@@ -9,7 +9,7 @@ import datetime
 from collections.abc import Callable
 from dataclasses import replace
 from types import FunctionType, MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from Script.Config import game_config
 from Script.Core import get_text, num
@@ -84,6 +84,10 @@ _STAT_FIELDS = (
     (7, needs.set, "hunger"),
 )
 """ 玩家基础数值项键到领域写入函数及字段名的映射表。 """
+_SCALED_STAT_FIELDS = frozenset(
+    {"hit", "mana", "eja", "tired", "urine", "hunger"}
+)
+""" 常用更改页中采用四位定点数存储的连续字段名集合。 """
 _RESOURCES = MappingProxyType({3: 1, 4: 2, 5: 4})
 """ 全局变量资源项键（3、4、5）到仓库物品编号的映射。 """
 
@@ -289,11 +293,14 @@ def edit_player(key: int, value: int) -> str:
     """
     for stat_key, setter, field in _STAT_FIELDS:
         if key == stat_key:
-            setter(0, **{field: value})
+            stored = (
+                num.from_int(value) if field in _SCALED_STAT_FIELDS else value
+            )
+            cast(Any, setter)(0, **{field: stored})
     if key == 8:
         for talent_id in _ARTS_TALENTS:
             abilities.talent(0)[talent_id] = 1
-            needs.set(0, sanity=9999, sanity_max=9999)
+            needs.set(0, sanity=num.from_int(9999), sanity_max=9999)
     elif key == 9:
         for material_id in warehouse.stock():
             warehouse.set(material_id, 99999)
@@ -315,7 +322,7 @@ def edit_player(key: int, value: int) -> str:
         target_id = activity.target(0)
         for state_id, state in game_config.config_character_state.items():
             if state.type == 0:
-                status.add(target_id, state_id, value)
+                status.add(target_id, state_id, num.from_int(value))
     elif key == 16:
         return _recruit_adv(value)
     elif key == 17:

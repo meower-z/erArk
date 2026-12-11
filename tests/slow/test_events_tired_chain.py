@@ -39,7 +39,7 @@ class EventsTiredChainTest(SlowTestCase):
         无
         """
         super().setUp()
-        from Script.Core import constant
+        from Script.Core import constant, num
 
         self.pl = identity.of(0)
         self.amiya = identity.of(AMIYA_ID)
@@ -61,7 +61,7 @@ class EventsTiredChainTest(SlowTestCase):
         )
         behave(self.kaltsit.cid, constant.Behavior.SHARE_BLANKLY)
         for chara in (self.amiya, self.kaltsit):
-            kernel_data.set_needs(chara.cid, hit=1)
+            kernel_data.set_needs(chara.cid, hit=num.from_int(1))
             kernel_data.put(
                 kernel_data.domain("flags").set, chara.cid, tired=False
             )
@@ -196,12 +196,12 @@ class EventsTiredChainTest(SlowTestCase):
         """
         from typing import cast
 
-        from Script.Core import constant
+        from Script.Core import constant, num
         from Script.Kernel import core
         from Script.Modules.domains import player_pending
         from Script.Modules.gameplay_resolution import events
 
-        kernel_data.set_needs(self.pl.cid, hit=1)
+        kernel_data.set_needs(self.pl.cid, hit=num.from_int(1))
         game = cast(core.GameState, None)
         self.assertTrue(events._player_spent(game), "没排结束时成立")
         kernel_data.written(

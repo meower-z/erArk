@@ -6,6 +6,7 @@
 """
 
 from Script.Config import game_config, normal_config
+from Script.Core import num
 from Script.Design import attr_calculation, game_time, handle_premise
 from Script.Modules.domains import abilities, activity, dirty, first_record
 from Script.Modules.domains import h_state, wardrobe
@@ -17,6 +18,8 @@ def update_semen_dirty(
     part_type: int,
     semen_count: int,
     update_shoot_position_flag: bool = True,
+    *,
+    scaled: bool = False,
 ) -> None:
     """
     更新部位的被射精污浊数据
@@ -24,8 +27,9 @@ def update_semen_dirty(
     character_id -- 角色id
     part_cid -- 部位cid
     part_type -- 部位类型，0为身体，1为穿着服装，2为浴场衣柜，3为宿舍衣柜
-    semen_count -- 精液量
+    semen_count -- 精液量（scaled=False 为未缩放 ml，scaled=True 为四位定点 Num）
     update_shoot_position_flag -- 是否更新射精部位
+    scaled -- semen_count 是否已按 num.SCALE 缩放
     """
     talent = abilities.talent(character_id)
 
@@ -65,10 +69,35 @@ def update_semen_dirty(
                     game_time.now(),
                     list(activity.position(character_id)),
                 ]
-        now_semen_data[1] += semen_count
-        now_semen_data[1] = max(now_semen_data[1], 0)
-        if semen_count > 0:
-            now_semen_data[3] += semen_count
+        if scaled:
+            body_delta = num.Num(semen_count)
+            int_delta = (
+                num.whole(body_delta)
+                if semen_count >= 0
+                else -num.whole(num.Num(-semen_count))
+            )
+            if part_type != 0 and semen_count != 0 and int_delta == 0:
+                int_delta = 1 if semen_count > 0 else -1
+        else:
+            body_delta = num.from_int(semen_count)
+            int_delta = semen_count
+        if part_type == 0:
+            now_semen_data[1] = num.Num(
+                max(now_semen_data[1] + body_delta, num.Num(0))
+            )
+            if body_delta > 0:
+                min_total = (
+                    (now_semen_data[1] + num.SCALE - 1) // num.SCALE
+                    if now_semen_data[1] > 0
+                    else 0
+                )
+                now_semen_data[3] = max(
+                    now_semen_data[3] + int_delta, min_total
+                )
+        else:
+            now_semen_data[1] = max(now_semen_data[1] + int_delta, 0)
+            if int_delta > 0:
+                now_semen_data[3] += int_delta
         now_semen_data[2] = attr_calculation.get_semen_now_level(
             now_semen_data[1], part_cid, part_type
         )
@@ -147,14 +176,17 @@ def calculate_semen_flow(
 
         with dirty.editing(character_id) as d:
             if part_type == 0:
-                max_volume = game_config.config_body_part[part_cid].max_volume
-                if d.body_semen[part_cid][1] > max_volume:
+                max_volume_fp = num.from_int(
+                    game_config.config_body_part[part_cid].max_volume
+                )
+                if d.body_semen[part_cid][1] > max_volume_fp:
                     flow_list = game_config.config_body_part_full_flow[part_cid]
-                    semen_count = d.body_semen[part_cid][1] - max_volume
+                    flow_base_fp = d.body_semen[part_cid][1] - max_volume_fp
                 else:
                     flow_list = game_config.config_body_part_normal_flow[
                         part_cid
                     ]
+                    flow_base_fp = num.from_int(semen_count)
             else:
                 max_volume = game_config.config_clothing_type[
                     part_cid
@@ -163,11 +195,14 @@ def calculate_semen_flow(
                     flow_list = game_config.config_cloth_part_full_flow[
                         part_cid
                     ]
-                    semen_count = d.cloth_semen[part_cid][1] - max_volume
+                    flow_base_fp = num.from_int(
+                        d.cloth_semen[part_cid][1] - max_volume
+                    )
                 else:
                     flow_list = game_config.config_cloth_part_normal_flow[
                         part_cid
                     ]
+                    flow_base_fp = num.from_int(semen_count)
 
             for flow_str in flow_list:
                 flow_type = flow_str[0]
@@ -181,8 +216,8 @@ def calculate_semen_flow(
                 elif flow_type == "E":
                     now_flow_dict["type"] = 2
                 now_flow_dict["id"] = flow_cid
-                now_flow_dict["remaining_volume"] = max(
-                    1, int(semen_count * flow_rate / 100)
+                now_flow_dict["remaining_volume"] = num.from_int(
+                    max(1, (flow_base_fp * flow_rate) // (100 * num.SCALE))
                 )
                 flow_targets.append(now_flow_dict)
 

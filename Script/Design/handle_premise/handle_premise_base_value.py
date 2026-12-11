@@ -19,7 +19,7 @@ def handle_self_not_tired(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    return needs.of(character_id)["hit"] > 1
+    return needs.of(character_id)["hit"] > num.SCALE
 
 
 @add_premise(constant_promise.Premise.HP_LOW)
@@ -31,8 +31,8 @@ def handle_hp_low(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["hit"] / needs.of(character_id)["hit_max"]
-    if value < 0.3:
+    n = needs.of(character_id)
+    if n["hit"] * 10 < n["hit_max"] * 3 * num.SCALE:
         return 1
     else:
         return 0
@@ -47,8 +47,8 @@ def handle_hp_high(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["hit"] / needs.of(character_id)["hit_max"]
-    if value > 0.7:
+    n = needs.of(character_id)
+    if n["hit"] * 10 > n["hit_max"] * 7 * num.SCALE:
         return 1
     else:
         return 0
@@ -63,8 +63,8 @@ def handle_hp_max(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["hit"] / needs.of(character_id)["hit_max"]
-    if value >= 1:
+    n = needs.of(character_id)
+    if n["hit"] >= num.from_int(n["hit_max"]):
         return 1
     else:
         return 0
@@ -79,10 +79,10 @@ def handle_mp_0(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["mana"]
-    if value == 0:
-        return_value = max(
-            1, needs.of(character_id)["hit_max"] - needs.of(character_id)["hit"]
+    n = needs.of(character_id)
+    if n["mana"] == 0:
+        return_value = num.Num(
+            max(num.SCALE, num.from_int(n["hit_max"]) - n["hit"])
         )
         return num.whole(return_value)
     else:
@@ -98,8 +98,8 @@ def handle_mp_low(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["mana"] / needs.of(character_id)["mana_max"]
-    if value < 0.3:
+    n = needs.of(character_id)
+    if n["mana"] * 10 < n["mana_max"] * 3 * num.SCALE:
         return 1
     else:
         return 0
@@ -114,8 +114,8 @@ def handle_mp_high(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["mana"] / needs.of(character_id)["mana_max"]
-    if value > 0.7:
+    n = needs.of(character_id)
+    if n["mana"] * 10 > n["mana_max"] * 7 * num.SCALE:
         return 1
     else:
         return 0
@@ -130,8 +130,8 @@ def handle_mp_max(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    value = needs.of(character_id)["mana"] / needs.of(character_id)["mana_max"]
-    if value >= 1:
+    n = needs.of(character_id)
+    if n["mana"] >= num.from_int(n["mana_max"]):
         return 1
     else:
         return 0
@@ -146,13 +146,10 @@ def handle_hp_or_mp_low(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    hp_value = needs.of(character_id)["hit"] / needs.of(character_id)["hit_max"]
-    mp_value = (
-        needs.of(character_id)["mana"] / needs.of(character_id)["mana_max"]
-    )
-    if hp_value < 0.3:
+    n = needs.of(character_id)
+    if n["hit"] * 10 < n["hit_max"] * 3 * num.SCALE:
         return 1
-    elif mp_value < 0.3:
+    elif n["mana"] * 10 < n["mana_max"] * 3 * num.SCALE:
         return 1
     else:
         return 0
@@ -167,13 +164,10 @@ def handle_hp_or_mp_ge_80(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    hp_value = needs.of(character_id)["hit"] / needs.of(character_id)["hit_max"]
-    mp_value = (
-        needs.of(character_id)["mana"] / needs.of(character_id)["mana_max"]
-    )
-    if hp_value < 0.8:
+    n = needs.of(character_id)
+    if n["hit"] * 10 < n["hit_max"] * 8 * num.SCALE:
         return 1
-    elif mp_value < 0.8:
+    elif n["mana"] * 10 < n["mana_max"] * 8 * num.SCALE:
         return 1
     else:
         return 0
@@ -189,10 +183,8 @@ def handle_target_hp_low(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    value = (
-        needs.of(target_data.cid)["hit"] / needs.of(target_data.cid)["hit_max"]
-    )
-    if value < 0.3:
+    n = needs.of(target_data.cid)
+    if n["hit"] * 10 < n["hit_max"] * 3 * num.SCALE:
         return 1
     else:
         return 0
@@ -208,10 +200,8 @@ def handle_target_hp_high(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    value = (
-        needs.of(target_data.cid)["hit"] / needs.of(target_data.cid)["hit_max"]
-    )
-    if value > 0.7:
+    n = needs.of(target_data.cid)
+    if n["hit"] * 10 > n["hit_max"] * 7 * num.SCALE:
         return 1
     else:
         return 0
@@ -227,7 +217,7 @@ def handle_target_hp_ne_1(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if needs.of(target_data.cid)["hit"] > 1:
+    if needs.of(target_data.cid)["hit"] > num.SCALE:
         return 1
     else:
         return 0
@@ -260,11 +250,8 @@ def handle_target_mp_low(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    value = (
-        needs.of(target_data.cid)["mana"]
-        / needs.of(target_data.cid)["mana_max"]
-    )
-    if value < 0.3:
+    n = needs.of(target_data.cid)
+    if n["mana"] * 10 < n["mana_max"] * 3 * num.SCALE:
         return 1
     else:
         return 0
@@ -280,11 +267,8 @@ def handle_target_mp_high(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    value = (
-        needs.of(target_data.cid)["mana"]
-        / needs.of(target_data.cid)["mana_max"]
-    )
-    if value > 0.7:
+    n = needs.of(target_data.cid)
+    if n["mana"] * 10 > n["mana_max"] * 7 * num.SCALE:
         return 1
     else:
         return 0
@@ -300,11 +284,12 @@ def handle_self_and_target_hp_ge_70(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    value1 = needs.of(character_id)["hit"] / needs.of(character_id)["hit_max"]
-    value2 = (
-        needs.of(target_data.cid)["hit"] / needs.of(target_data.cid)["hit_max"]
-    )
-    if value1 > 0.7 and value2 > 0.7:
+    n1 = needs.of(character_id)
+    n2 = needs.of(target_data.cid)
+    if (
+        n1["hit"] * 10 > n1["hit_max"] * 7 * num.SCALE
+        and n2["hit"] * 10 > n2["hit_max"] * 7 * num.SCALE
+    ):
         return 1
     else:
         return 0
@@ -320,16 +305,10 @@ def handle_t_hp_or_mp_low(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    value1 = (
-        needs.of(target_data.cid)["hit"] / needs.of(target_data.cid)["hit_max"]
-    )
-    value2 = (
-        needs.of(target_data.cid)["mana"]
-        / needs.of(target_data.cid)["mana_max"]
-    )
-    if value1 < 0.3:
+    n = needs.of(target_data.cid)
+    if n["hit"] * 10 < n["hit_max"] * 3 * num.SCALE:
         return 1
-    elif value2 < 0.3:
+    elif n["mana"] * 10 < n["mana_max"] * 3 * num.SCALE:
         return 1
     return 0
 
@@ -343,9 +322,7 @@ def handle_tired_le_0(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value <= 0:
+    if needs.of(character_id)["tired"] <= 0:
         return 1
     else:
         return 0
@@ -360,9 +337,7 @@ def handle_tired_ge_10(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value >= 0.1:
+    if needs.of(character_id)["tired"] >= 160 * 1000:
         return 1
     else:
         return 0
@@ -377,9 +352,7 @@ def handle_tired_ge_50(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value >= 0.5:
+    if needs.of(character_id)["tired"] >= 160 * 5000:
         return 1
     else:
         return 0
@@ -394,9 +367,7 @@ def handle_tired_le_74(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value <= 0.74:
+    if needs.of(character_id)["tired"] <= 160 * 7400:
         return 1
     else:
         return 0
@@ -411,9 +382,7 @@ def handle_tired_ge_75(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value > 0.74:
+    if needs.of(character_id)["tired"] > 160 * 7400:
         return 1
     else:
         return 0
@@ -428,9 +397,7 @@ def handle_tired_le_84(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value <= 0.84:
+    if needs.of(character_id)["tired"] <= 160 * 8400:
         return 1
     else:
         return 0
@@ -445,10 +412,9 @@ def handle_tired_ge_85(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value > 0.84:
-        return num.whole(needs.of(character_id)["tired"] * 5)
+    tired = needs.of(character_id)["tired"]
+    if tired > 160 * 8400:
+        return num.whole(num.Num(tired * 5))
     else:
         return 0
 
@@ -462,9 +428,7 @@ def handle_tired_l_100(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value < 1:
+    if needs.of(character_id)["tired"] < 160 * num.SCALE:
         return 1
     else:
         return 0
@@ -479,10 +443,9 @@ def handle_tired_100(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["tired"] / 160
-    if value >= 1:
-        return num.whole(needs.of(character_id)["tired"] * 5)
+    tired = needs.of(character_id)["tired"]
+    if tired >= 160 * num.SCALE:
+        return num.whole(num.Num(tired * 5))
     else:
         return 0
 
@@ -496,9 +459,7 @@ def handle_t_tired_ge_50(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["tired"] / 160
-    if value >= 0.5:
+    if needs.of(activity.target(character_id))["tired"] >= 160 * 5000:
         return 1
     else:
         return 0
@@ -513,9 +474,7 @@ def handle_t_tired_le_74(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["tired"] / 160
-    if value <= 0.74:
+    if needs.of(activity.target(character_id))["tired"] <= 160 * 7400:
         return 1
     else:
         return 0
@@ -530,9 +489,7 @@ def handle_t_tired_ge_75(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["tired"] / 160
-    if value > 0.74:
+    if needs.of(activity.target(character_id))["tired"] > 160 * 7400:
         return 1
     else:
         return 0
@@ -547,9 +504,7 @@ def handle_t_tired_le_84(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["tired"] / 160
-    if value <= 0.84:
+    if needs.of(activity.target(character_id))["tired"] <= 160 * 8400:
         return 1
     else:
         return 0
@@ -564,10 +519,9 @@ def handle_t_tired_ge_85(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["tired"] / 160
-    if value > 0.84:
-        return num.whole(needs.of(activity.target(character_id))["tired"] * 5)
+    tired = needs.of(activity.target(character_id))["tired"]
+    if tired > 160 * 8400:
+        return num.whole(num.Num(tired * 5))
     else:
         return 0
 
@@ -581,9 +535,7 @@ def handle_t_tired_100(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["tired"] / 160
-    if value >= 1:
+    if needs.of(activity.target(character_id))["tired"] >= 160 * num.SCALE:
         return 1
     else:
         return 0
@@ -598,9 +550,7 @@ def handle_urinate_le_12(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["urine"] / 240
-    if value <= 0.125:
+    if needs.of(character_id)["urine"] <= 240 * 1250:
         return 1
     else:
         return 0
@@ -615,9 +565,7 @@ def handle_urinate_le_49(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["urine"] / 240
-    if value <= 0.49:
+    if needs.of(character_id)["urine"] <= 240 * 4900:
         return 1
     else:
         return 0
@@ -632,9 +580,7 @@ def handle_urinate_le_79(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["urine"] / 240
-    if value <= 0.79:
+    if needs.of(character_id)["urine"] <= 240 * 7900:
         return 1
     else:
         return 0
@@ -649,10 +595,9 @@ def handle_urinate_ge_80(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["urine"] / 240
-    if value > 0.79:
-        extra_value = int(needs.of(character_id)["urine"] - 240 * 0.8)
+    urine = needs.of(character_id)["urine"]
+    if urine > 240 * 7900:
+        extra_value = int(num.to_float(num.Num(urine - 240 * 8000)))
         return extra_value * 5
     else:
         return 0
@@ -668,10 +613,9 @@ def handle_urinate_ge_125(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["urine"] / 240
-    if value >= 1.5:
-        return num.whole(needs.of(character_id)["urine"] * 5)
+    urine = needs.of(character_id)["urine"]
+    if urine >= 240 * 15000:
+        return num.whole(num.Num(urine * 5))
     else:
         return 0
 
@@ -685,9 +629,7 @@ def handle_target_urinate_le_49(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["urine"] / 240
-    if value <= 0.49:
+    if needs.of(activity.target(character_id))["urine"] <= 240 * 4900:
         return 1
     else:
         return 0
@@ -702,9 +644,7 @@ def handle_pl_urinate_le_49(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(0)["urine"] / 240
-    if value <= 0.49:
+    if needs.of(0)["urine"] <= 240 * 4900:
         return 1
     else:
         return 0
@@ -719,9 +659,7 @@ def handle_target_urinate_le_79(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["urine"] / 240
-    if value <= 0.79:
+    if needs.of(activity.target(character_id))["urine"] <= 240 * 7900:
         return 1
     else:
         return 0
@@ -736,9 +674,7 @@ def handle_target_urinate_ge_80(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["urine"] / 240
-    if value > 0.79:
+    if needs.of(activity.target(character_id))["urine"] > 240 * 7900:
         return 1
     else:
         return 0
@@ -753,9 +689,7 @@ def handle_hunger_le_20(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["hunger"] / 240
-    if value <= 0.20:
+    if needs.of(character_id)["hunger"] <= 240 * 2000:
         return 1
     else:
         return 0
@@ -770,9 +704,7 @@ def handle_hunger_le_79(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["hunger"] / 240
-    if value <= 0.79:
+    if needs.of(character_id)["hunger"] <= 240 * 7900:
         return 1
     else:
         return 0
@@ -787,11 +719,9 @@ def handle_hunger_ge_80(character_id: int) -> float:
     Return arguments:
     float -- 权重
     """
-
-    value = needs.of(character_id)["hunger"] / 240
-    if value > 0.79:
-        # print(f"debug {character_id}角色饿了")
-        extra_value = needs.of(character_id)["hunger"] - 240 * 0.8
+    hunger = needs.of(character_id)["hunger"]
+    if hunger > 240 * 7900:
+        extra_value = num.to_float(num.Num(hunger - 240 * 8000))
         return extra_value * 5
     else:
         return 0
@@ -806,9 +736,7 @@ def handle_target_hunger_le_79(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["hunger"] / 240
-    if value <= 0.79:
+    if needs.of(activity.target(character_id))["hunger"] <= 240 * 7900:
         return 1
     else:
         return 0
@@ -823,9 +751,7 @@ def handle_target_hunger_ge_80(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(activity.target(character_id))["hunger"] / 240
-    if value > 0.79:
+    if needs.of(activity.target(character_id))["hunger"] > 240 * 7900:
         return 1
     else:
         return 0
@@ -840,9 +766,10 @@ def handle_milk_le_29(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["milk"] / pregnancy.milk_max(character_id)
-    if value <= 0.29:
+    if (
+        needs.of(character_id)["milk"]
+        <= pregnancy.milk_max(character_id) * 2900
+    ):
         return 1
     else:
         return 0
@@ -857,9 +784,7 @@ def handle_milk_ge_30(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["milk"] / pregnancy.milk_max(character_id)
-    if value > 0.29:
+    if needs.of(character_id)["milk"] > pregnancy.milk_max(character_id) * 2900:
         return 1
     else:
         return 0
@@ -874,9 +799,10 @@ def handle_milk_le_79(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    value = needs.of(character_id)["milk"] / pregnancy.milk_max(character_id)
-    if value <= 0.79:
+    if (
+        needs.of(character_id)["milk"]
+        <= pregnancy.milk_max(character_id) * 7900
+    ):
         return 1
     else:
         return 0
@@ -891,14 +817,12 @@ def handle_milk_ge_80(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-
-    if needs.of(character_id)["milk"] == 0:
+    milk = needs.of(character_id)["milk"]
+    if milk == 0:
         return 0
 
-    value = needs.of(character_id)["milk"] / pregnancy.milk_max(character_id)
-
-    if value > 0.80:
-        return num.whole(needs.of(character_id)["milk"])
+    if milk > pregnancy.milk_max(character_id) * 8000:
+        return num.whole(milk)
     else:
         return 0
 
@@ -915,11 +839,8 @@ def handle_target_milk_le_29(character_id: int) -> int:
     target_character_data: identity.Identity = identity.of(
         activity.target(character_id)
     )
-
-    value = needs.of(target_character_data.cid)["milk"] / pregnancy.milk_max(
-        target_character_data.cid
-    )
-    if value <= 0.29:
+    tid = target_character_data.cid
+    if needs.of(tid)["milk"] <= pregnancy.milk_max(tid) * 2900:
         return 1
     else:
         return 0
@@ -937,11 +858,8 @@ def handle_target_milk_ge_30(character_id: int) -> int:
     target_character_data: identity.Identity = identity.of(
         activity.target(character_id)
     )
-
-    value = needs.of(target_character_data.cid)["milk"] / pregnancy.milk_max(
-        target_character_data.cid
-    )
-    if value > 0.29:
+    tid = target_character_data.cid
+    if needs.of(tid)["milk"] > pregnancy.milk_max(tid) * 2900:
         return 1
     else:
         return 0
@@ -959,11 +877,8 @@ def handle_target_milk_le_79(character_id: int) -> int:
     target_character_data: identity.Identity = identity.of(
         activity.target(character_id)
     )
-
-    value = needs.of(target_character_data.cid)["milk"] / pregnancy.milk_max(
-        target_character_data.cid
-    )
-    if value <= 0.79:
+    tid = target_character_data.cid
+    if needs.of(tid)["milk"] <= pregnancy.milk_max(tid) * 7900:
         return 1
     else:
         return 0
@@ -981,11 +896,8 @@ def handle_target_milk_ge_80(character_id: int) -> int:
     target_character_data: identity.Identity = identity.of(
         activity.target(character_id)
     )
-
-    value = needs.of(target_character_data.cid)["milk"] / pregnancy.milk_max(
-        target_character_data.cid
-    )
-    if value > 0.79:
+    tid = target_character_data.cid
+    if needs.of(tid)["milk"] > pregnancy.milk_max(tid) * 7900:
         return 1
     else:
         return 0
@@ -1266,7 +1178,7 @@ def handle_sanity_point_l_5(character_id: int) -> int:
     int -- 权重
     """
 
-    if needs.of(character_id)["sanity"] < 5:
+    if needs.of(character_id)["sanity"] < num.from_int(5):
         return 1
     else:
         return 0
@@ -1282,7 +1194,7 @@ def handle_sanity_point_ge_5(character_id: int) -> int:
     int -- 权重
     """
 
-    if needs.of(character_id)["sanity"] >= 5:
+    if needs.of(character_id)["sanity"] >= num.from_int(5):
         return 1
     else:
         return 0
@@ -1298,7 +1210,7 @@ def handle_sanity_point_l_10(character_id: int) -> int:
     int -- 权重
     """
 
-    if needs.of(character_id)["sanity"] < 10:
+    if needs.of(character_id)["sanity"] < num.from_int(10):
         return 1
     else:
         return 0
@@ -1314,7 +1226,7 @@ def handle_sanity_point_ge_10(character_id: int) -> int:
     int -- 权重
     """
 
-    if needs.of(character_id)["sanity"] >= 10:
+    if needs.of(character_id)["sanity"] >= num.from_int(10):
         return 1
     else:
         return 0
@@ -1330,7 +1242,7 @@ def handle_sanity_point_ge_20(character_id: int) -> int:
     int -- 权重
     """
 
-    if needs.of(character_id)["sanity"] >= 20:
+    if needs.of(character_id)["sanity"] >= num.from_int(20):
         return 1
     else:
         return 0
@@ -1346,7 +1258,7 @@ def handle_sanity_point_ge_40(character_id: int) -> int:
     int -- 权重
     """
 
-    if needs.of(character_id)["sanity"] >= 40:
+    if needs.of(character_id)["sanity"] >= num.from_int(40):
         return 1
     else:
         return 0
@@ -1362,7 +1274,7 @@ def handle_sanity_point_ge_50(character_id: int) -> int:
     int -- 权重
     """
 
-    if needs.of(character_id)["sanity"] >= 50:
+    if needs.of(character_id)["sanity"] >= num.from_int(50):
         return 1
     else:
         return 0

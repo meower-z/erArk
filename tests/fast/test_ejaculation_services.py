@@ -16,7 +16,7 @@ from types import ModuleType
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import get_text
+from Script.Core import get_text, num
 from Script.Design import attr_calculation, handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, dirty, first_record
@@ -99,8 +99,12 @@ class SemenDirtyServiceTest(FastTestCase):
         """验证向目标部位 2 写入 500ml 精液会更新污浊量、等级、累计总量、射精部位、插入状态与初体验记录。"""
         semen_dirty_service.update_semen_dirty(TARGET, MOUTH, 0, 500)
         part = dirty.view(TARGET).body_semen[MOUTH]
-        level = attr_calculation.get_semen_now_level(500, MOUTH, 0)
-        self.assertEqual((part[1], part[2], part[3]), (500, level, 500))
+        level = attr_calculation.get_semen_now_level(
+            num.from_int(500), MOUTH, 0
+        )
+        self.assertEqual(
+            (part[1], part[2], part[3]), (num.from_int(500), level, 500)
+        )
         self.assertEqual(h_state.get(TARGET, "shoot_position_body"), MOUTH)
         self.assertEqual(h_state.get(TARGET, "insert_position"), -1)
         self.assertEqual(h_state.get(0, "current_sex_position"), -1)
@@ -146,8 +150,8 @@ class SemenDirtyServiceTest(FastTestCase):
             {
                 "type": FLOW_TYPES[flow[0]],
                 "id": int(flow[1:].split("-")[0]),
-                "remaining_volume": max(
-                    1, over * int(flow[1:].split("-")[1]) // 100
+                "remaining_volume": num.from_int(
+                    max(1, over * int(flow[1:].split("-")[1]) // 100)
                 ),
             }
             for flow in game_config.config_body_part_full_flow[MOUTH]
@@ -159,6 +163,69 @@ class SemenDirtyServiceTest(FastTestCase):
         )
         semen_dirty_service.calculate_semen_flow(0, MOUTH, 0, amount)
         self.assertEqual(dirty.view(0).semen_flow, [])
+
+    def test_scaled_sub_ml_preserves_body12_and_cloth_conservation(
+        self,
+    ) -> None:
+        """验证 scaled=True 传入小于 1ml 的定点增量时身体满足 BODY-12 且服装不静默丢失。"""
+        update = semen_dirty_service.update_semen_dirty
+        half_ml = num.Num(5_000)
+        update(
+            TARGET,
+            MOUTH,
+            0,
+            half_ml,
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        part = dirty.view(TARGET).body_semen[MOUTH]
+        self.assertEqual((part[1], part[3]), (5_000, 1))
+        self.assertGreaterEqual(part[3] * num.SCALE, part[1])
+        update(
+            TARGET,
+            MOUTH,
+            0,
+            half_ml,
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        part = dirty.view(TARGET).body_semen[MOUTH]
+        self.assertEqual((part[1], part[3]), (10_000, 1))
+        self.assertGreaterEqual(part[3] * num.SCALE, part[1])
+        update(
+            TARGET,
+            MOUTH,
+            0,
+            half_ml,
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        part = dirty.view(TARGET).body_semen[MOUTH]
+        self.assertEqual((part[1], part[3]), (15_000, 2))
+        self.assertGreaterEqual(part[3] * num.SCALE, part[1])
+
+        worn = wardrobe.of(TARGET).cloth_wear
+        cloth = min(cid for cid in worn if worn[cid])
+        update(
+            TARGET,
+            cloth,
+            1,
+            half_ml,
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        cpart = dirty.view(TARGET).cloth_semen[cloth]
+        self.assertEqual((cpart[1], cpart[3]), (1, 1))
+        update(
+            TARGET,
+            cloth,
+            1,
+            num.Num(-5_000),
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        cpart = dirty.view(TARGET).cloth_semen[cloth]
+        self.assertEqual((cpart[1], cpart[3]), (0, 1))
 
 
 class CommonEjaculationTest(FastTestCase):
@@ -191,7 +258,7 @@ class CommonEjaculationTest(FastTestCase):
 
     def test_shot_spends_extra_semen_first(self) -> None:
         """验证常规射精先扣减额外精液再扣减基础精液，并更新射精计数、全局精液统计与污浊标记。"""
-        h_meters.set(0, semen=1000, extra_semen=4)
+        h_meters.set(0, semen=num.from_int(1000), extra_semen=4)
         level = h_state.orgasm_level(0, 3)
         before = tallies.get(tallies.SEMEN)
         amount = game_config.config_semen_shoot_amount[0].base_semen_amount
@@ -203,7 +270,7 @@ class CommonEjaculationTest(FastTestCase):
         )
         self.assertEqual(
             (h_meters.of(0)["semen"], h_meters.of(0)["extra_semen"]),
-            (1000 - (amount - 4), 0),
+            (num.from_int(1000 - (amount - 4)), 0),
         )
         self.assertEqual(tallies.get(tallies.SEMEN), before + amount)
         self.assertEqual(h_state.orgasm_level(0, 3), level + 1)
@@ -212,7 +279,7 @@ class CommonEjaculationTest(FastTestCase):
 
     def test_no_semen_left_shoots_nothing(self) -> None:
         """验证无剩余精液时返回 0 射精量与对应文本，且不改动全局精液统计与 just_shoot。"""
-        h_meters.set(0, semen=0, extra_semen=0)
+        h_meters.set(0, semen=num.Num(0), extra_semen=0)
         before = tallies.get(tallies.SEMEN)
         self.assertEqual(
             ejaculation_service.common_ejaculation(),
@@ -272,7 +339,9 @@ class EjaculationFlowTest(FastTestCase):
             SHOT[0],
         )
         self.assertEqual(self.world.stories, [banner(text)])
-        self.assertEqual(dirty.view(TARGET).body_semen[MOUTH][1], SHOT[1])
+        self.assertEqual(
+            dirty.view(TARGET).body_semen[MOUTH][1], num.from_int(SHOT[1])
+        )
         self.assertEqual(h_state.get(0, "shoot_semen_amount"), SHOT[1])
         self.assertEqual(h_meters.shoot_position(), MOUTH)
         self.assert_settled()
@@ -325,7 +394,9 @@ class EjaculationFlowTest(FastTestCase):
         """验证 draw_flag 为 False 时不发出剧情包，但仍写入目标部位污浊并结算成就。"""
         ejaculation_service.ejaculation_flow(MOUTH, 0, TARGET, draw_flag=False)
         self.assertEqual(self.world.stories, [])
-        self.assertEqual(dirty.view(TARGET).body_semen[MOUTH][1], SHOT[1])
+        self.assertEqual(
+            dirty.view(TARGET).body_semen[MOUTH][1], num.from_int(SHOT[1])
+        )
         self.assert_settled()
 
 

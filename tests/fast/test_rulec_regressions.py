@@ -147,7 +147,15 @@ def make_reg_env(*, target_is_row_index: bool = False) -> CompileEnv:
     cm = ColumnMeta
     snap = SchemaSnapshot.from_columns(
         char_cols=(
-            cm(0, "character", "metrics", "hp", "num", 100),
+            cm(
+                0,
+                "character",
+                "metrics",
+                "hp",
+                "num",
+                100 * NUM_SCALE,
+                NUM_SCALE,
+            ),
             cm(1, "character", "tags", "busy", "bool", False),
             cm(2, "character", "tags", "level", "int", 1),
             cm(3, "character", "state", "kind", "enum", "idle"),
@@ -156,7 +164,7 @@ def make_reg_env(*, target_is_row_index: bool = False) -> CompileEnv:
         ),
         global_cols=(
             cm(0, "global", "switches", "paused", "bool", False),
-            cm(1, "global", "switches", "rate", "num", 1),
+            cm(1, "global", "switches", "rate", "num", NUM_SCALE, NUM_SCALE),
         ),
     )
     env = CompileEnv(

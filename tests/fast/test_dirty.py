@@ -14,7 +14,7 @@ from fractions import Fraction
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import game_type
+from Script.Core import game_type, num
 from Script.Design import game_time, handle_premise
 from Script.Kernel import core
 from Script.Modules import load_order
@@ -48,10 +48,10 @@ class DirtyTest(FastTestCase):
 
         with working.based_on(core.state()) as buf:
             with dirty.editing(1) as d:
-                d.body_semen[8][1] = Fraction(5, 2)
+                d.body_semen[8][1] = num.exact(Fraction(5, 2))
                 d.body_semen[8][2] = 1
                 d.body_semen[8][3] = 10
-                d.absorbed_total_semen = Fraction(7, 4)
+                d.absorbed_total_semen = num.exact(Fraction(7, 4))
                 d.semen_flow.append(
                     {
                         "source": {"type": 0, "id": 6},
@@ -59,7 +59,7 @@ class DirtyTest(FastTestCase):
                             {
                                 "type": 0,
                                 "id": 10,
-                                "remaining_volume": Fraction(3, 2),
+                                "remaining_volume": num.exact(Fraction(3, 2)),
                             }
                         ],
                     }
@@ -70,16 +70,14 @@ class DirtyTest(FastTestCase):
             effects = buf.effects()
         next_state = core.preview(core.state(), effects)
         self.assertTrue(dirty.has_semen_flow(1, next_state))
-        self.assertEqual(
-            dirty.body_semen_amount(1, 8, next_state), Fraction(5, 2)
-        )
-        self.assertIs(type(dirty.body_semen_amount(1, 8, next_state)), Fraction)
+        self.assertEqual(dirty.body_semen_amount(1, 8, next_state), 25_000)
+        self.assertIs(type(dirty.body_semen_amount(1, 8, next_state)), int)
         self.assertEqual(dirty.enema_capacity(1, next_state), 2)
         v = dirty.view(1, next_state)
-        self.assertEqual(v.absorbed_total_semen, Fraction(7, 4))
-        self.assertIs(type(v.absorbed_total_semen), Fraction)
+        self.assertEqual(v.absorbed_total_semen, 17_500)
+        self.assertIs(type(v.absorbed_total_semen), int)
         self.assertEqual(
-            v.semen_flow[0]["targets"][0]["remaining_volume"], Fraction(3, 2)
+            v.semen_flow[0]["targets"][0]["remaining_volume"], 15_000
         )
         self.assertEqual(v.condom_decoration, {(0, 0): [12, 8]})
 
@@ -87,10 +85,10 @@ class DirtyTest(FastTestCase):
         """reset 保留累计与吸收/流通并清当前量与装饰；clear 全部清空"""
         with working.based_on(core.state()):
             with dirty.editing(1) as d:
-                d.body_semen[2][1] = 15
+                d.body_semen[2][1] = num.from_int(15)
                 d.body_semen[2][2] = 2
                 d.body_semen[2][3] = 30
-                d.absorbed_total_semen = 12
+                d.absorbed_total_semen = num.from_int(12)
                 d.a_clean = 1
                 d.enema_capacity = 3
                 d.condom_decoration[(1, 10)] = [5]
@@ -103,7 +101,7 @@ class DirtyTest(FastTestCase):
         self.assertEqual(after_reset.body_semen[2][1], 0)
         self.assertEqual(after_reset.body_semen[2][2], 0)
         self.assertEqual(after_reset.body_semen[2][3], 30)
-        self.assertEqual(after_reset.absorbed_total_semen, 12)
+        self.assertEqual(after_reset.absorbed_total_semen, num.from_int(12))
         self.assertEqual(after_reset.a_clean, 0)
         self.assertEqual(after_reset.enema_capacity, 0)
         self.assertEqual(after_reset.condom_decoration, {})
@@ -154,11 +152,11 @@ class DirtyTest(FastTestCase):
         self.assertFalse(hasattr(c1, "dirty"))
         self.assertFalse(hasattr(c2, "dirty"))
         v1 = dirty.view(1, next_state)
-        self.assertEqual(v1.body_semen[0][1], Fraction(3, 2))
-        self.assertIs(type(v1.body_semen[0][1]), Fraction)
-        self.assertEqual(v1.absorbed_total_semen, Fraction(7, 2))
+        self.assertEqual(v1.body_semen[0][1], 15_000)
+        self.assertIs(type(v1.body_semen[0][1]), int)
+        self.assertEqual(v1.absorbed_total_semen, 35_000)
         self.assertEqual(
-            v1.semen_flow[0]["targets"][0]["remaining_volume"], Fraction(9, 4)
+            v1.semen_flow[0]["targets"][0]["remaining_volume"], 22_500
         )
         self.assertEqual(v1.cloth_semen[10][1], 20)
         self.assertEqual(v1.cloth_locker_semen[10][1], 20)
@@ -225,13 +223,13 @@ class DirtyTest(FastTestCase):
             ),
         ):
             with dirty.editing(1) as d:
-                d.body_semen[6][1] = 33
+                d.body_semen[6][1] = num.from_int(33)
                 d.body_semen[6][3] = 33
-                d.body_semen[7][1] = 21
+                d.body_semen[7][1] = num.from_int(21)
                 d.body_semen[7][3] = 21
-                d.body_semen[8][1] = 25
+                d.body_semen[8][1] = num.from_int(25)
                 d.body_semen[8][3] = 25
-                d.body_semen[15][1] = 17
+                d.body_semen[15][1] = num.from_int(17)
                 d.body_semen[15][3] = 17
             settle_default.handle_dirty_reset_in_shower(
                 1, 5, game_type.CharacterStatusChange(), now
@@ -239,12 +237,12 @@ class DirtyTest(FastTestCase):
             effects = buf.effects()
         next_state = core.preview(core.state(), effects)
         v = dirty.view(1, next_state)
-        self.assertEqual(v.body_semen[6][1], Fraction(33, 5))
-        self.assertEqual(v.body_semen[7][1], Fraction(147, 10))
-        self.assertEqual(v.body_semen[8][1], Fraction(15, 2))
-        self.assertEqual(v.body_semen[15][1], 17)
+        self.assertEqual(v.body_semen[6][1], 66_000)
+        self.assertEqual(v.body_semen[7][1], 147_000)
+        self.assertEqual(v.body_semen[8][1], 75_000)
+        self.assertEqual(v.body_semen[15][1], 170_000)
         for part_id in (6, 7, 8, 15):
-            self.assertNotIsInstance(v.body_semen[part_id][1], float)
+            self.assertIs(type(v.body_semen[part_id][1]), int)
 
     def test_clear_inside_editing_persists(self) -> None:
         """editing 块内调用 clear 后继续修改，清空与后续修改一起持久化"""
@@ -281,8 +279,8 @@ class DirtyTest(FastTestCase):
             with dirty.editing(1) as d:
                 d.a_clean = 2
                 d.enema_capacity = 3
-                d.absorbed_total_semen = Fraction(5, 2)
-                d.body_semen[0][1] = Fraction(3, 2)
+                d.absorbed_total_semen = num.exact(Fraction(5, 2))
+                d.body_semen[0][1] = num.exact(Fraction(3, 2))
                 d.body_semen[0][3] = 5
                 d.body_semen_in_unconscious = [0]
                 d.cloth_semen[all_types[0]][1] = 6
@@ -300,7 +298,11 @@ class DirtyTest(FastTestCase):
                     {
                         "source": {"type": 0, "id": 6},
                         "targets": [
-                            {"type": 0, "id": 10, "remaining_volume": 2}
+                            {
+                                "type": 0,
+                                "id": 10,
+                                "remaining_volume": num.from_int(2),
+                            }
                         ],
                     }
                 ]
@@ -308,8 +310,8 @@ class DirtyTest(FastTestCase):
         v = dirty.view(1, core.preview(core.state(), effects))
         self.assertEqual(v.a_clean, 2)
         self.assertEqual(v.enema_capacity, 3)
-        self.assertEqual(v.absorbed_total_semen, Fraction(5, 2))
-        self.assertEqual(v.body_semen[0][1], Fraction(3, 2))
+        self.assertEqual(v.absorbed_total_semen, 25_000)
+        self.assertEqual(v.body_semen[0][1], 15_000)
         self.assertEqual(v.body_semen_in_unconscious, [0])
         self.assertEqual(v.cloth_semen[all_types[0]][1], 6)
         self.assertEqual(v.cloth_locker_semen[all_types[0]][1], 4)

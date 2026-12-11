@@ -273,13 +273,15 @@ def npc_gain_and_lost_cumflation(character_id: int) -> None:
     character_data = identity.of(character_id)
 
     # 计算腹部精液总量
-    abdomen_all_semen: num.Num = 0
+    abdomen_all_semen: num.Num = num.from_int(0)
     for i in [6, 7, 8, 15]:
-        abdomen_all_semen += dirty.body_semen_amount(character_id, i)
+        abdomen_all_semen = num.Num(
+            abdomen_all_semen + dirty.body_semen_amount(character_id, i)
+        )
 
     # 判断是否获得或失去精液膨腹
     now_draw_text = ""
-    if abdomen_all_semen >= 6000 and not talent[32]:
+    if abdomen_all_semen >= num.from_int(6000) and not talent[32]:
         talent[32] = 1
         # 记录特殊履历：第一次获得精液膨腹素质（附记当时的腹部精液总量，失去再获得由dict去重不重写）
         first_record_handle.record_first_special_record(
@@ -288,7 +290,7 @@ def npc_gain_and_lost_cumflation(character_id: int) -> None:
         now_draw_text += _("\n○{0}获得了[精液膨腹]\n").format(
             character_data.name
         )
-    elif abdomen_all_semen < 6000 and talent[32]:
+    elif abdomen_all_semen < num.from_int(6000) and talent[32]:
         talent[32] = 0
         now_draw_text += _("\n○{0}失去了[精液膨腹]\n").format(
             character_data.name

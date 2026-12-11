@@ -13,7 +13,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 from Script.Config import game_config
-from Script.Core import mod_manager
+from Script.Core import mod_manager, num
 from Script.Modules.domains import (
     action_info,
     activity,
@@ -123,7 +123,7 @@ class ModLoaderTest(FastTestCase):
         aim(player.cid, 0)
         with kernel_data.writing():
             action_info.set(player.cid, "day_first_shoot_semen", False)
-            h_meters.set(0, semen=50, extra_semen=0)
+            h_meters.set(0, semen=num.from_int(50), extra_semen=0)
             h_state.set(0, endure_not_shot_count=0)
         for flag in ("p_orgasm_strong", "p_orgasm_normal"):
             kernel_data.put(activity.set_second_behavior, player.cid, flag, 0)

@@ -41,6 +41,29 @@ NEEDS = {
 """ 旧角色的十四项数值。版本 1 的存档用例里，其中十项是旧角色对象的属性，GS1_NEEDS 的四项写进 body.needs """
 GS1_NEEDS = ("tired", "hunger", "urine", "milk")
 """ 版本 1 旧存档里已在 GameState（文件 "2"）里的四项 """
+CONTINUOUS_NEEDS = frozenset(
+    {
+        "tired",
+        "hunger",
+        "urine",
+        "milk",
+        "hit",
+        "mana",
+        "sanity",
+        "sleep",
+        "drunk",
+    }
+)
+""" body.needs 中按四位定点存储的连续字段 """
+
+
+def scaled_needs() -> dict[str, int]:
+    """把旧档基准 NEEDS 里的连续项转为四位定点整数，未缩放整数字段原样保留"""
+    num = game("Script.Core.num")
+    return {
+        k: num.exact(v) if k in CONTINUOUS_NEEDS else int(v)
+        for k, v in NEEDS.items()
+    }
 
 
 def game(name: str) -> ModuleType:
@@ -89,11 +112,12 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         core = game("Script.Kernel.core")
         needs = game("Script.Modules.domains.needs")
         working = game("plugins.working_buffer")
+        current = scaled_needs()
         with working.based_on(core.state()):
-            needs.set(self.old, **NEEDS)
+            needs.set(self.old, **current)
             self.replace()
             got = dict(needs.of(self.new))
-        want = {**NEEDS, **self.template_maxima(), "drunk": 0}
+        want = {**current, **self.template_maxima(), "drunk": 0}
         self.assertEqual(got, want)
 
     def test_pickled_stats_copy_attributes(self) -> None:
@@ -103,17 +127,18 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         needs = game("Script.Modules.domains.needs")
         upgrade = game("Script.Modules.save_load.upgrade")
         working = game("plugins.working_buffer")
+        current = scaled_needs()
         old = self.loaded["character_data"][self.old]
         vars(old)["pregnancy"] = game_type.PREGNANCY()
         for name, stat in upgrade.PICKLED_NEEDS.items():
             setattr(old, name, NEEDS[stat])
         with working.based_on(core.state()):
-            needs.set(self.old, **{k: NEEDS[k] for k in GS1_NEEDS})
+            needs.set(self.old, **{k: current[k] for k in GS1_NEEDS})
             self.replace()
             new = self.loaded["character_data"][self.new]
             upgrade.adopt_pickled({"character_data": {self.new: new}})
             got = dict(needs.of(self.new))
-        want = {**NEEDS, **self.template_maxima(), "drunk": 0}
+        want = {**current, **self.template_maxima(), "drunk": 0}
         self.assertEqual(got, want)
 
     def test_main_power_operator_follows_id(self) -> None:

@@ -9,7 +9,7 @@ import random
 from unittest import mock
 
 from Script.Config import config_def, game_config
-from Script.Core import game_type
+from Script.Core import game_type, num
 from Script.Modules.domains import activity, needs
 from Script.Modules.gameplay_resolution import food_effects
 from Script.Settle import default
@@ -27,7 +27,7 @@ NOW = datetime.datetime(2026, 1, 1, 12, 0)
 FOOD_RUN = """
 import random
 from Script.Config import config_def, game_config
-from Script.Core import game_type
+from Script.Core import game_type, num
 from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import food_effects
@@ -204,7 +204,7 @@ class EatSettleTest(FoodEffectsCase):
         aim(0, 0)
         game_config.config_recipes[RECIPE] = recipe(2, 60)
         behave(0, target_food=food(4, recipe_id=RECIPE))
-        kernel_data.put(needs.set, 0, hit=0, mana=100)
+        kernel_data.put(needs.set, 0, hit=num.Num(0), mana=num.from_int(100))
         self.hit_max = needs.of(0)["hit_max"]
 
     def settle(self) -> game_type.TargetChange:
@@ -229,8 +229,8 @@ class EatSettleTest(FoodEffectsCase):
         tuple[int, int] -- 预期的 (hit_point, mana_point) 变更值
         """
         return (
-            int(hpmp * (10 + self.hit_max * 0.005)),
-            int(hpmp * (20 + self.hit_max * 0.01)),
+            num.from_int(int(hpmp * (10 + self.hit_max * 0.005))),
+            num.from_int(int(hpmp * (20 + self.hit_max * 0.01))),
         )
 
     def test_seeded_hp_and_mp(self) -> None:

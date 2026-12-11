@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 from unittest import mock
 
-from Script.Core import save_handle
+from Script.Core import num, save_handle
 from Script.Kernel import core
 from Script.Modules.domains import country, dirty, needs, playthrough
 from plugins import working_buffer as working
@@ -131,7 +131,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
             core.value(state, None, working.OFFSTAGE),
         )
         self.assertIn("1", offstage)
-        self.assertEqual(offstage["1"][needs.KEY]["hunger"], 55)
+        self.assertEqual(offstage["1"][needs.KEY]["hunger"], num.from_int(55))
         self.assertEqual(offstage["1"][dirty.KEY]["mouth"], 7)
         self.assertNotIn("open", offstage["1"])
 

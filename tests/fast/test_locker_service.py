@@ -43,6 +43,7 @@ import json
 from types import MappingProxyType
 from Script.Config import map_config
 map_config.init_map_data(edges=False)
+from Script.Core import num
 from Script.Design import attr_calculation, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, activity, chara_life
@@ -65,7 +66,7 @@ with working.based_on(core.state()):
         abilities.talent(cid).replace(attr_calculation.get_talent_zero({}))
         abilities.ability(cid).replace(attr_calculation.get_ability_zero({}))
         abilities.experience(cid).replace(attr_calculation.get_experience_zero({}))
-    h_meters.set(0, semen=1000, semen_max=1000)
+    h_meters.set(0, semen=num.from_int(1000), semen_max=1000)
     warehouse.start({})
     action_info.set(0, "day_first_shoot_semen", False)
     roster.add(1)
@@ -99,7 +100,7 @@ with working.based_on(core.state()):
         "shot": {
             "before": before,
             "after": list(dirty.view(1).cloth_locker_semen[9][1:]),
-            "spent": semen_before - h_meters.of(0)["semen"],
+            "spent": num.whole(num.Num(semen_before - h_meters.of(0)["semen"])),
             "banners": len(banners),
         },
         "last": svc.steal_last(1, locker_type, 10, locker[10]),

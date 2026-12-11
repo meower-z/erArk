@@ -20,7 +20,7 @@ from unittest import mock
 from immutables import Map
 
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time, handle_npc_ai
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -117,7 +117,7 @@ class GroupSexInviteFlowTest(FastTestCase):
             ),
             (
                 "tired_100",
-                lambda: kernel_data.set_needs(AMIYA, tired=160),
+                lambda: kernel_data.set_needs(AMIYA, tired=num.from_int(160)),
                 constant.Behavior.SLEEP,
             ),
             (
@@ -133,7 +133,7 @@ class GroupSexInviteFlowTest(FastTestCase):
             ),
             (
                 "drunk_level_3",
-                lambda: kernel_data.set_needs(AMIYA, drunk=1000),
+                lambda: kernel_data.set_needs(AMIYA, drunk=num.from_int(1000)),
                 constant.Behavior.SLEEP,
             ),
             (

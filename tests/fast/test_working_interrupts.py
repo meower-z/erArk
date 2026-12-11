@@ -13,7 +13,7 @@ from unittest import mock
 
 from immutables import Map
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time, handle_npc_ai
 from Script.Kernel import core
 from Script.Modules.domains import identity
@@ -309,7 +309,12 @@ class TimeElapseEarlyEndSingleInterruptTest(FastTestCase):
             self.npc, constant.Behavior.REST, start_time=start_dt, duration=60
         )
         kernel_data.set_needs(
-            self.npc, hit=100, hit_max=100, mana=100, mana_max=100, tired=0
+            self.npc,
+            hit=num.from_int(100),
+            hit_max=100,
+            mana=num.from_int(100),
+            mana_max=100,
+            tired=num.Num(0),
         )
         self._reset_before_elapse(clock)
         with (
@@ -363,7 +368,12 @@ class TimeElapseEarlyEndSingleInterruptTest(FastTestCase):
             self.npc, constant.Behavior.REST, start_time=start_dt, duration=60
         )
         kernel_data.set_needs(
-            self.npc, hit=100, hit_max=100, mana=100, mana_max=100, tired=0
+            self.npc,
+            hit=num.from_int(100),
+            hit_max=100,
+            mana=num.from_int(100),
+            mana_max=100,
+            tired=num.Num(0),
         )
         self._reset_before_elapse(clock + 5)
         with mock.patch.object(

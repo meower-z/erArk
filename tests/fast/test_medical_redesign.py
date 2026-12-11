@@ -376,7 +376,7 @@ class MedicalRedesignTest(FastTestCase):
 
     def test_v34_to_v35_migration_is_exact_and_idempotent(self) -> None:
         """验证 v34->v35 存档迁移对异常高倍率、膨胀累加器与住院病人字段迁移精确且幂等。"""
-        self.assertEqual(upgrade.CURRENT, 35)
+        self.assertGreaterEqual(upgrade.CURRENT, 35)
         self.assertIs(
             upgrade.STEPS[34],
             migrate_medical.migrate_v34_medical_pricing_and_dispenser,

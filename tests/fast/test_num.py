@@ -11,23 +11,28 @@ from tests.fast.base import FastTestCase
 class NumTest(FastTestCase):
     """exact、shown 与 jitter 的取值"""
 
-    def test_exact_float_is_six_decimals(self) -> None:
-        """浮点取 6 位小数，整数与字符串精确"""
-        self.assertEqual(num.exact(0.1), Fraction(1, 10))
-        self.assertEqual(num.exact(1 / 3).denominator, 10**6)
+    def test_exact_float_is_four_decimals(self) -> None:
+        """浮点与分数按四位小数四舍六入五成双转为定点整数 Num"""
+        self.assertEqual(num.exact(0.1), 1000)
+        self.assertEqual(num.exact(1 / 3), 3333)
+        self.assertEqual(num.exact(2 / 3), 6667)
         self.assertIs(type(num.exact(3)), int)
-        self.assertEqual(num.exact("0.25"), Fraction(1, 4))
+        self.assertEqual(num.exact(3), 30_000)
+        self.assertEqual(num.exact("0.25"), 2500)
+        self.assertEqual(num.exact(Fraction(7, 72)), 972)
 
     def test_shown_floors(self) -> None:
         """显示向下取整，负数也一样"""
-        self.assertEqual(num.shown(Fraction(7, 2)), 3)
-        self.assertEqual(num.shown(Fraction(-1, 2)), -1)
-        self.assertIs(type(num.shown(Fraction(7, 2))), int)
+        self.assertEqual(num.shown(num.exact(Fraction(7, 2))), 3)
+        self.assertEqual(num.shown(num.exact(Fraction(-1, 2))), -1)
+        self.assertIs(type(num.shown(num.exact(Fraction(7, 2)))), int)
 
     def test_jitter_draws_once(self) -> None:
         """jitter 只抽一次整百分比"""
         with mock.patch.object(random, "randint", return_value=90) as draw:
-            self.assertEqual(num.jitter(10, 80, 120), 9)
+            self.assertEqual(
+                num.jitter(num.from_int(10), 80, 120), num.from_int(9)
+            )
         draw.assert_called_once_with(80, 120)
 
     def test_div_round_matches_fraction_round_all_signs_and_ties(self) -> None:
@@ -82,11 +87,11 @@ class NumTest(FastTestCase):
         with self.assertRaises(ZeroDivisionError):
             num.from_ratio(1, 0)
 
-        self.assertEqual(num.mul_ratio(10_000, 3, 4), 7500)
-        self.assertEqual(num.mul_ratio(10_000, 1, 3), 3333)
-        self.assertEqual(num.mul_ratio(-10_000, 1, 3), -3334)
-        self.assertEqual(num.mul_fp(15_000, 20_000), 30_000)
-        self.assertEqual(num.mul_fp(-15_000, 5_000), -7_500)
-        self.assertEqual(num.mul_fp(-1, 1), -1)
-        self.assertEqual(num.to_float(12_345), 1.2345)
-        self.assertEqual(num.to_float(-5_000), -0.5)
+        self.assertEqual(num.mul_ratio(num.Num(10_000), 3, 4), 7500)
+        self.assertEqual(num.mul_ratio(num.Num(10_000), 1, 3), 3333)
+        self.assertEqual(num.mul_ratio(num.Num(-10_000), 1, 3), -3334)
+        self.assertEqual(num.mul_fp(num.Num(15_000), num.Num(20_000)), 30_000)
+        self.assertEqual(num.mul_fp(num.Num(-15_000), num.Num(5_000)), -7_500)
+        self.assertEqual(num.mul_fp(num.Num(-1), num.Num(1)), -1)
+        self.assertEqual(num.to_float(num.Num(12_345)), 1.2345)
+        self.assertEqual(num.to_float(num.Num(-5_000)), -0.5)

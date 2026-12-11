@@ -880,3 +880,13 @@ reads = "plugins/rulec 下全部 .py 文件的导入语句与字符串字面量"
 used_for = "测试：plugins/rulec 严格领域无关且不导入业务层模块或引用领域键名"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R110"
+file = "tests/static/test_fixed_point_scale.py"
+symbol = "scanned"
+mechanism = "ast"
+reads = "Script 与 plugins 下全部 .py 文件的语法树（经 sources.tree），由 hits_in 扫描连续 Num 读取与非零数字字面量比较及裸真除法"
+used_for = "测试：四位定点连续数值不与未缩放非零字面量直接比较且不直接参与未反缩放真除法"
+when = "test"
+capture = "suite"

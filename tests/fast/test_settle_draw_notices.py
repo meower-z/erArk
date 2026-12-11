@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from Script.Config import game_config
-from Script.Core import game_type, get_text
+from Script.Core import game_type, get_text, num
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty
@@ -103,7 +103,7 @@ class SettleNoticeTest(FastTestCase):
         """
         dirty.set(TARGET, a_clean=3)
         with dirty.editing(0) as d:
-            d.body_semen[8][1] = 100
+            d.body_semen[8][1] = num.from_int(100)
         text = get_text._("{0}的后穴喷出了{1}ml的精液\n").format(
             identity.of(TARGET).name, 90
         )

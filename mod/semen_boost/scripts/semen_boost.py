@@ -178,6 +178,7 @@ def modded_common_ejaculation() -> tuple[str, int]:
         semen_text: 射精文本
         semen_count:  射精量
     """
+    from Script.Core import num
     from Script.Design import handle_premise, handle_ability
     from Script.Modules.domains import action_info, dirty, h_meters, h_state
     from Script.Modules.domains import tallies
@@ -280,17 +281,18 @@ def modded_common_ejaculation() -> tuple[str, int]:
     # 优先扣除临时额外精液值，不够的再扣除基础精液值
     meters = h_meters.of(0)
     extra = meters["extra_semen"]
+    zero = num.from_int(0)
     if extra > semen_count:
         h_meters.set(
             0,
             extra_semen=extra - semen_count,
-            semen=max(0, meters["semen"]),
+            semen=max(zero, meters["semen"]),
         )
     else:
-        remaining = semen_count - extra
+        remaining = num.from_int(semen_count - extra)
         h_meters.set(
             0,
-            semen=max(0, meters["semen"] - remaining),
+            semen=num.Num(max(zero, meters["semen"] - remaining)),
             extra_semen=0,
         )
 

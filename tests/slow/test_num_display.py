@@ -14,7 +14,6 @@
 
 import importlib
 from collections.abc import Callable
-from fractions import Fraction
 from unittest import mock
 
 from tests.slow.base import SlowTestCase
@@ -25,8 +24,6 @@ from tests.kernel_project import identity
 
 WIDTH = 120
 """ 绘制宽度 """
-THIRD = Fraction(1, 3)
-""" 加在每个连续数值上的零头 """
 H_METERS_MAX = {"semen": "semen_max"}
 """ h.meters 里有上限、画成数值条的连续数值到它的上限项：n 取上限 """
 NEEDS_MAX = {"hit": "hit_max", "mana": "mana_max", "sanity": "sanity_max"}
@@ -72,42 +69,51 @@ class NumDisplayTest(SlowTestCase):
         working = importlib.import_module("plugins.working_buffer")
         self.enterContext(working.based_on(core.state()))
 
-    def set_values(self, extra: Fraction) -> None:
+    def set_values(self, extra: int) -> None:
         """
         把两人的每个连续数值设为 n + extra
         Keyword arguments:
-        extra -- 加在 n 上的零头
+        extra -- 加在 n 上的定点数零头
         Return arguments:
         无
         """
+        from Script.Core import num
         from Script.Modules.domains import status
 
         dirty = importlib.import_module("Script.Modules.domains.dirty")
         h_meters = importlib.import_module("Script.Modules.domains.h_meters")
         needs = importlib.import_module("Script.Modules.domains.needs")
+        ten_plus = num.Num(num.from_int(10) + extra)
+        status_plus = num.Num(num.from_int(STATUS_VALUE) + extra)
         for character in (self.player, self.operator):
-            needs.set(character.cid, **dict.fromkeys(NEEDS, 10 + extra))
+            needs.set(character.cid, **dict.fromkeys(NEEDS, ten_plus))
             current = needs.of(character.cid)
             needs.set(
                 character.cid,
-                **{k: current[m] + extra for k, m in NEEDS_MAX.items()},
+                **{
+                    k: num.Num(num.from_int(current[m]) + extra)
+                    for k, m in NEEDS_MAX.items()
+                },
             )
             meters = h_meters.of(character.cid)
             h_meters.set(
                 character.cid,
-                **{k: meters[m] + extra for k, m in H_METERS_MAX.items()},
-                **dict.fromkeys(H_METERS, 10 + extra),
+                **{
+                    k: num.Num(num.from_int(meters[m]) + extra)
+                    for k, m in H_METERS_MAX.items()
+                },
+                **dict.fromkeys(H_METERS, ten_plus),
             )
             for status_id in status.of(character.cid):
                 kernel_data.put(
-                    status.set, character.cid, status_id, STATUS_VALUE + extra
+                    status.set, character.cid, status_id, status_plus
                 )
             with dirty.editing(character.cid) as d:
                 for slot in d.body_semen.values():
-                    slot[1] = 10 + extra
+                    slot[1] = ten_plus
                     slot[2] = 1
 
-    def screen(self, extra: Fraction) -> list[str]:
+    def screen(self, extra: int) -> list[str]:
         """
         数值设为 n + extra 后绘制状态头、状态栏（H 外与 H 中）与身体栏，返回绘出的文字
         Keyword arguments:
@@ -159,12 +165,15 @@ class NumDisplayTest(SlowTestCase):
 
     def test_panels_same_text_with_thirds(self) -> None:
         """n 与 n + 1/3 绘出的状态头、状态栏与身体栏文字相同"""
-        whole = self.screen(Fraction(0))
+        from Script.Core import num
+
+        whole = self.screen(num.from_int(0))
         self.assertIn("乳汁量为10ml", "".join(whole))
-        self.assertEqual(self.screen(THIRD), whole)
+        self.assertEqual(self.screen(num.from_ratio(1, 3)), whole)
 
     def test_settle_text_lists_only_seen_changes(self) -> None:
         """显示值没变的 ±1/3 不列出，显示值变了 2 的列出 +2"""
+        from Script.Core import num
         from Script.Modules.domains import status
 
         from Script.Config import normal_config
@@ -178,19 +187,29 @@ class NumDisplayTest(SlowTestCase):
             "Script.Modules.gameplay_resolution.settle_hooks"
         )
 
-        self.set_values(Fraction(0))
+        third = num.from_ratio(1, 3)
+        base_status = num.from_int(STATUS_VALUE)
+        self.set_values(num.from_int(0))
         quiet_up, quiet_down, seen = sorted(status.of(self.operator.cid))[:3]
         kernel_data.put(
-            status.set, self.operator.cid, quiet_up, STATUS_VALUE + THIRD
+            status.set,
+            self.operator.cid,
+            quiet_up,
+            num.Num(base_status + third),
         )
-        kernel_data.put(status.set, self.operator.cid, quiet_down, STATUS_VALUE)
-        kernel_data.put(status.set, self.operator.cid, seen, STATUS_VALUE + 2)
+        kernel_data.put(status.set, self.operator.cid, quiet_down, base_status)
+        kernel_data.put(
+            status.set,
+            self.operator.cid,
+            seen,
+            num.Num(base_status + num.from_int(2)),
+        )
         change = game_type.CharacterStatusChange()
         target_change = game_type.TargetChange()
         target_change.status_data = {
-            quiet_up: THIRD,
-            quiet_down: -THIRD,
-            seen: 2,
+            quiet_up: third,
+            quiet_down: num.Num(-third),
+            seen: num.from_int(2),
         }
         change.target_change[self.operator_id] = target_change
         normal_config.system_setting.draw_setting[7] = 1

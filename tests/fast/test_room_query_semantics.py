@@ -8,9 +8,8 @@
 
 import os
 import random
-from fractions import Fraction
 
-from Script.Core import constant, constant_promise
+from Script.Core import constant, constant_promise, num
 from Script.Design import handle_npc_ai, handle_premise
 from Script.Design.handle_premise import handle_premise_H, handle_premise_place
 from Script.Kernel import core, read_views, triggers
@@ -181,20 +180,20 @@ class RoomQuerySemanticsTest(FastTestCase):
         shame_with_conscious = status.of(1)[16]
         self.assertGreater(shame_with_conscious, 0)
 
-        kernel_data.put(status.set, 1, 16, 0)
+        kernel_data.put(status.set, 1, 16, num.from_int(0))
         with kernel_data.writing():
             flags.set(1, hidden_sex_mode=0, exhibitionism_sex_mode=1)
             wardrobe.set_part(1, "cloth_wear", 8, [1])
             wardrobe.set_part(1, "cloth_wear", 9, [1])
         kernel_data.written(realtime_settle.settle_conscious_continuous, 1, 5)
         self.assertGreater(status.of(1)[16], 0)
-        self.assertIsInstance(status.of(1)[16], (int, Fraction))
+        self.assertIs(type(status.of(1)[16]), int)
 
     def test_settle_sleep_disturbance_updates_sleep_value(self) -> None:
         """睡眠吵醒结算直接遍历不可变房间元组并减少同房睡眠角色熟睡值"""
         behave(0, constant.Behavior.CHAT)
         behave(1, constant.Behavior.SLEEP)
-        kernel_data.put(needs.set, 1, sleep=500)
+        kernel_data.put(needs.set, 1, sleep=num.from_int(500))
         before = needs.of(1)["sleep"]
         kernel_data.written(realtime_settle.settle_sleep_h, 0, 5)
         self.assertLess(needs.of(1)["sleep"], before)

@@ -10,7 +10,7 @@ from typing import Any
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import handle_premise, instuct_judege
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, modes, npc_constraints
@@ -30,7 +30,7 @@ EMPTY = [-1, -1]
 UI_FREE_RUN = """
 from unittest import mock
 from Script.Config import game_config, map_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import attr_calculation, handle_premise, instuct_judege
 from Script.Modules.domains import chara_life, flags, h_state, identity, modes
 from Script.Modules.domains import relations, roster
@@ -55,7 +55,7 @@ for cid in range(6):
     chara_data.seed(cid, STANDARD_OUTFIT)
     if cid:
         kernel_data.put(roster.add, cid)
-    kernel_data.set_needs(cid, hit=1000, hit_max=1000, sanity=1000, sanity_max=1000)
+    kernel_data.set_needs(cid, hit=num.from_int(1000), hit_max=1000, sanity=num.from_int(1000), sanity_max=1000)
 lists = game_config.config_behavior_id_list_of_group_sex_body_part
 ids = {b: f"I_{b}" for part in lists.values() for b in part}
 out = []
@@ -76,11 +76,11 @@ with kernel_data.writing():
         chara_life.work_type.set(cid, education_constant.STUDENT_WORK_TYPE)
         flags.set(cid, is_h=True)
     modes.set_sex_class(True)
-    kernel_data.set_needs(4, hit=10)
+    kernel_data.set_needs(4, hit=num.from_int(10))
     watch = svc.target_choices("A", "anal")
     payload["watch"] = [[c.cid, c.watch_only] for c in watch]
-    kernel_data.set_needs(4, hit=1000)
-    kernel_data.set_needs(2, hit=1)
+    kernel_data.set_needs(4, hit=num.from_int(1000))
+    kernel_data.set_needs(2, hit=num.from_int(1))
     out += [watch, inv.invite_candidates([])]
     modes.set_sex_class(False)
     for flag in range(4):
@@ -146,7 +146,7 @@ class InviteTest(FastTestCase):
     def test_candidates_skip_scene_player_refused_and_exhausted(self) -> None:
         """验证邀请名单排除同场、玩家、拒邀与疲劳角色，且不结算催眠代价。"""
         flags.set(4, go_to_join_group_sex=True)
-        kernel_data.set_needs(5, hit=1)
+        kernel_data.set_needs(5, hit=num.from_int(1))
         self.assertEqual(inv.invite_candidates([1]), ([2, 3, 4], [4]))
         self.judged = False
         self.assertEqual(inv.invite_candidates([1]), ([], []))
@@ -226,7 +226,7 @@ class InviteTest(FastTestCase):
 
     def test_invite_refusals(self) -> None:
         """验证疲劳、拒邀、状态异常优先阻断以及课堂模式跳过实行值判定的邀请分支。"""
-        kernel_data.set_needs(2, hit=1)
+        kernel_data.set_needs(2, hit=num.from_int(1))
         self.assertEqual(inv.invite(2), "***干员2过于疲劳，无法参加群交***\n")
         self.judged = False
         self.assertEqual(inv.invite(3), "\n干员3拒绝了群交邀请\n")

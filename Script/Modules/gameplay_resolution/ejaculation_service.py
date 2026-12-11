@@ -86,7 +86,7 @@ def emit_endure_panel() -> bool:
         endured = False
     if endured:
         h_state.set(0, endure_not_shot_count=now_count + 1)
-        h_meters.set(0, eja=0)
+        h_meters.set(0, eja=num.from_int(0))
         text = _("\n{0}忍住了射精\n").format(identity.of(0).name)
         notice = (Text(text, use_text_width=True), Divider())
         narrative_hooks.emit_story(StoryPayload(notice=notice))
@@ -357,7 +357,9 @@ def common_ejaculation() -> tuple[str, int]:
         meters = h_meters.of(0)
         semen_ml = min(
             int(semen_count),
-            num.whole(meters["semen"] + meters["extra_semen"]),
+            num.whole(
+                num.Num(meters["semen"] + num.from_int(meters["extra_semen"]))
+            ),
         )
         semen_text += str(semen_ml) + _("ml精液") + extra_text
 
@@ -370,18 +372,16 @@ def common_ejaculation() -> tuple[str, int]:
         tallies.add(tallies.SEMEN, semen_ml)
 
         extra = meters["extra_semen"]
+        zero = num.from_int(0)
         if extra > semen_ml:
             h_meters.set(
                 0,
                 extra_semen=extra - semen_ml,
-                semen=max(0, meters["semen"]),
+                semen=max(zero, meters["semen"]),
             )
         else:
-            h_meters.set(
-                0,
-                semen=max(0, meters["semen"] - (semen_ml - extra)),
-                extra_semen=0,
-            )
+            left = num.Num(meters["semen"] - num.from_int(semen_ml - extra))
+            h_meters.set(0, semen=max(zero, left), extra_semen=0)
 
         return semen_text, semen_ml
 

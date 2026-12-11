@@ -11,7 +11,9 @@ NUM-27 的修复把越界的疲劳拉回 160，写进 body.needs，饥饿不动�
 """
 
 from fractions import Fraction
+from typing import cast
 
+from Script.Core import num
 from Script.Kernel import core
 from Script.Modules.domains import needs, pregnancy
 from plugins import working_buffer as working
@@ -19,17 +21,27 @@ from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
 from tests import kernel_data
 
-CASES: list[tuple[str, str, int | Fraction, int | Fraction]] = [
-    ("NUM-27", "tired", Fraction(319, 2), Fraction(321, 2)),
-    ("NUM-27", "sleep", 100, Fraction(301, 3)),
-    ("NUM-27", "drunk", 0, Fraction(-1, 2)),
-    ("NUM-28", "urine", 0, Fraction(-1, 3)),
-    ("NUM-29", "urine", 300, Fraction(901, 3)),
-    ("BODY-26", "milk", Fraction(399, 2), Fraction(401, 2)),
-    ("NUM-20", "hit", 100, Fraction(201, 2)),
-    ("NUM-21", "mana", 0, Fraction(-1, 3)),
-    ("NUM-22", "sanity", 0, Fraction(1, 3)),
-    ("MIND-24", "sleep", 0, 101),
+CASES: list[tuple[str, str, int, int]] = [
+    (
+        "NUM-27",
+        "tired",
+        num.exact(Fraction(319, 2)),
+        num.exact(Fraction(321, 2)),
+    ),
+    ("NUM-27", "sleep", num.from_int(100), num.exact(Fraction(301, 3))),
+    ("NUM-27", "drunk", num.Num(0), num.exact(Fraction(-1, 2))),
+    ("NUM-28", "urine", num.Num(0), num.exact(Fraction(-1, 3))),
+    ("NUM-29", "urine", num.from_int(300), num.exact(Fraction(901, 3))),
+    (
+        "BODY-26",
+        "milk",
+        num.exact(Fraction(399, 2)),
+        num.exact(Fraction(401, 2)),
+    ),
+    ("NUM-20", "hit", num.from_int(100), num.exact(Fraction(201, 2))),
+    ("NUM-21", "mana", num.Num(0), num.exact(Fraction(-1, 3))),
+    ("NUM-22", "sanity", num.Num(0), num.exact(Fraction(1, 3))),
+    ("MIND-24", "sleep", num.Num(0), num.from_int(101)),
     ("NUM-30", "desire", 0, -1),
     ("SUPP-05", "angry", 0, -1),
 ]
@@ -62,15 +74,15 @@ class NeedsChecksTest(FastTestCase):
         """合法值不报，越界值报"""
         for check_id, stat, good, bad in CASES:
             with self.subTest(check_id, stat=stat):
-                needs.set(1, **{stat: good})
+                needs.set(1, **cast(needs.NeedsUpdate, {stat: good}))
                 self.assertFalse(self.flagged(check_id))
-                needs.set(1, **{stat: bad})
+                needs.set(1, **cast(needs.NeedsUpdate, {stat: bad}))
                 self.assertTrue(self.flagged(check_id))
-                needs.set(1, **{stat: good})
+                needs.set(1, **cast(needs.NeedsUpdate, {stat: good}))
 
     def test_milk_above_its_max(self) -> None:
         """乳汁 150：乳汁上限 200 时 BODY-26 不报，上限改成 149 时报"""
-        needs.set(1, milk=150)
+        needs.set(1, milk=num.from_int(150))
         self.assertFalse(self.flagged("BODY-26"))
         pregnancy.set_milk_max(1, 149)
         self.assertTrue(self.flagged("BODY-26"))
@@ -83,9 +95,14 @@ class NeedsChecksTest(FastTestCase):
 
     def test_repair_pulls_tired_back(self) -> None:
         """NUM-27 对应的领域读档修补把越界的疲劳拉回 160，饥饿不动"""
-        needs.set(1, tired=Fraction(321, 2), hunger=Fraction(7, 3))
+        needs.set(
+            1,
+            tired=num.exact(Fraction(321, 2)),
+            hunger=num.exact(Fraction(7, 3)),
+        )
         needs.repair_need_bounds()
         stats = needs.of(1)
         self.assertEqual(
-            (stats["tired"], stats["hunger"]), (160, Fraction(7, 3))
+            (stats["tired"], stats["hunger"]),
+            (num.from_int(160), num.exact(Fraction(7, 3))),
         )

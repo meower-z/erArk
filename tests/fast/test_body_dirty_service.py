@@ -12,6 +12,7 @@ import sys
 from unittest import mock
 
 from Script.Config import game_config, normal_config
+from Script.Core import num
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -186,7 +187,7 @@ class BodyPartAndDetailTextTest(BodyDirtyServiceCase):
     def test_love_juice_virgin_blood_and_urine_thresholds(self) -> None:
         """验证爱液、当日破处血与尿液五档在详略两种模式下的输出。"""
         self._set_visual(2)
-        status.set(1, 8, 1000)
+        status.set(1, 8, num.from_int(1000))
         abilities.talent(1)[0] = 0
         with first_record.editing(1) as fr:
             fr.first_part_sex_dict[6] = {"time": game_time.now(), "partner": 0}
@@ -199,7 +200,7 @@ class BodyPartAndDetailTextTest(BodyDirtyServiceCase):
             (360, "尿液4"),
         )
         for urine_val, expected_key in urine_cases:
-            needs.set(1, urine=urine_val)
+            needs.set(1, urine=num.from_int(urine_val))
             compact = svc.build_body_dirty_report(1)
             self.assertIn(
                 f" {game_config.ui_text_data['dirty'][expected_key]}",
@@ -218,7 +219,7 @@ class BodyPartAndDetailTextTest(BodyDirtyServiceCase):
             )
 
         normal_config.system_setting.draw_setting[10] = 1
-        needs.set(1, urine=360)
+        needs.set(1, urine=num.from_int(360))
         detailed = svc.build_body_dirty_report(1)
         self.assertTrue(
             any("[爱液]:<lavender>" in line for line in detailed.part_lines)
@@ -272,12 +273,12 @@ class BodyPartAndDetailTextTest(BodyDirtyServiceCase):
         """验证腹部累计、灌肠、乳汁与生理透视、插入体位、捆绑、道具、套池、香薰及每 6 项换行。"""
         wardrobe.set_part(1, "cloth_wear", 9, [2])
         with dirty.editing(1) as d:
-            d.body_semen[6][1] = 600
-            d.body_semen[15][1] = 200
+            d.body_semen[6][1] = num.from_int(600)
+            d.body_semen[15][1] = num.from_int(200)
             d.a_clean = 1
             d.enema_capacity = 1
         self._set_visual(3)
-        needs.set(1, milk=Fraction(31, 3), desire=45)
+        needs.set(1, milk=num.exact(Fraction(31, 3)), desire=45)
         pregnancy.update(1, reproduction_period=5, fertilization_rate=30)
         h_state.set(1, insert_position=6, bondage=1)
         h_state.set(0, current_sex_position=1)

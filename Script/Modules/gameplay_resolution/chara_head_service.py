@@ -9,7 +9,7 @@
 from types import FunctionType
 
 from Script.Config import normal_config
-from Script.Core import get_text
+from Script.Core import get_text, num
 from Script.Design import attr_calculation
 from Script.Modules.domains import chara_profile, h_meters, identity
 from Script.Modules.domains import inventory, relations
@@ -46,11 +46,11 @@ def _eja_text() -> str:
     eja_val = h_meters.of(0)["eja"]
     if eja_val <= 0:
         return ""
-    if eja_val <= 300:
+    if eja_val <= num.from_int(300):
         return _(" <射精欲:低>")
-    if eja_val <= 600:
+    if eja_val <= num.from_int(600):
         return _(" <射精欲:中>")
-    if eja_val <= 900:
+    if eja_val <= num.from_int(900):
         return _(" <射精欲:高>")
     return _(" <射精欲:极>")
 

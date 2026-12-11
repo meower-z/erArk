@@ -5,8 +5,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 from types import FunctionType
-from Script.Core import constant, game_path_config, game_type
-from Script.Core import get_text
+from Script.Core import constant, game_path_config, game_type, get_text, num
 from Script.Config import character_config, game_config
 from Script.Design import attr_calculation, character_handle, child_stage_gate
 from typing import Any, TypedDict
@@ -540,7 +539,8 @@ def migrate_character_replacement(
         if not upgrade.copy_pickled(
             old_character, new_character, new_tem.Hp, new_tem.Mp
         ):
-            needs.set(new_id, hit_max=new_tem.Hp, mana_max=new_tem.Mp, drunk=0)
+            hp, mp = new_tem.Hp, new_tem.Mp
+            needs.set(new_id, hit_max=hp, mana_max=mp, drunk=num.from_int(0))
         activity.copy_on_replace(
             old_character, new_character, old_id, new_id, old_to_new_id_map
         )
@@ -1094,7 +1094,7 @@ def update_character_config_data(value: identity.Identity, cid: int) -> int:
     # 状态
     for key in game_config.config_character_state:
         if key not in status.of(value.cid):
-            status.set(value.cid, key, 0)
+            status.set(value.cid, key, num.from_int(0))
             update_count += 1
     # 设置
     chara_setting = chara_profile.chara_setting(cid)
@@ -1501,7 +1501,7 @@ def _clear_young_child_h_state(character: identity.Identity) -> int:
             count += 1
     count += pregnancy.reset_except(character.cid, KEEP_PREGNANCY_ATTR_SET)
     if needs.of(character.cid)["milk"] != 0:
-        needs.set(character.cid, milk=0)
+        needs.set(character.cid, milk=num.from_int(0))
         count += 1
     return count
 
@@ -1784,7 +1784,7 @@ def _take_young_child_off_line(
             if state.type == 0
         ]:
             if status.of(character.cid).get(state_id, 0):
-                status.set(character.cid, state_id, 0)
+                status.set(character.cid, state_id, num.from_int(0))
                 count += 1
     for character in identity.table().values():
         if (

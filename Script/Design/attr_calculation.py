@@ -6,7 +6,7 @@
 import datetime
 import random
 from types import FunctionType
-from Script.Core import get_text, game_type
+from Script.Core import get_text, game_type, num
 from Script.Core.num import Num
 from Script.Design import game_time
 from Script.Config import game_config
@@ -101,7 +101,7 @@ def get_status_zero(status_dict: dict[int, Num]) -> dict[int, Num]:
     status_list = status_dict
     for status in game_config.config_character_state:
         if status not in status_dict:
-            status_list[status] = 0
+            status_list[status] = num.from_int(0)
     return status_list
 
 
@@ -310,7 +310,7 @@ def get_status_level(value: Num) -> int:
     # 通过config_character_state_level配置表来计算状态等级
     for now_cid in game_config.config_character_state_level:
         now_data = game_config.config_character_state_level[now_cid]
-        if value >= now_data.max_value:
+        if value >= num.from_int(now_data.max_value):
             continue
         return now_data.level
     # 到达极限值时输出config_character_state_level的最后一个作为返回值
@@ -348,32 +348,15 @@ def get_juel(value: Num) -> int:
     juel -- 最终珠值
     """
     level = get_status_level(value)
-    if level == 0:
-        juel = round(1 * value)
-    elif level == 1:
-        juel = round(1 * value)
-    elif level == 2:
-        juel = round(0.9 * value)
-    elif level == 3:
-        juel = round(0.75 * value)
-    elif level == 4:
-        juel = round(0.6 * value)
-    elif level == 5:
-        juel = round(0.4 * value)
-    elif level == 6:
-        juel = round(0.3 * value)
-    elif level == 7:
-        juel = round(0.2 * value)
-    elif level == 8:
-        juel = round(0.15 * value)
-    elif level == 9:
-        juel = round(0.12 * value)
-    else:
-        juel = round(0.1 * value)
-    return juel
+    rate = (
+        (1.0, 1.0, 0.9, 0.75, 0.6, 0.4, 0.3, 0.2, 0.15, 0.12)[level]
+        if 0 <= level <= 9
+        else 0.1
+    )
+    return round(rate * num.to_float(value))
 
 
-def get_pain_adjust(value: int, level_flag: bool = False) -> float:
+def get_pain_adjust(value: Num | int, level_flag: bool = False) -> float:
     """
     按润滑程度修正苦痛值比例
     Keyword arguments:
@@ -383,9 +366,9 @@ def get_pain_adjust(value: int, level_flag: bool = False) -> float:
     just -- 调整比例
     """
     if level_flag:
-        level = value
+        level = int(value)
     else:
-        level = get_status_level(value)
+        level = get_status_level(num.Num(value))
     if level <= -4:
         just: float = 50
     elif level == -3:
@@ -455,7 +438,7 @@ def get_angry_text(value: int) -> str:
         return _("愤怒")
 
 
-def get_semen_now_level(value: Num, part_cid: int, part_type: int) -> int:
+def get_semen_now_level(value: Num | int, part_cid: int, part_type: int) -> int:
     """
     按当前部位精液量返回精液覆盖等级\n
     Keyword arguments:\n
@@ -477,12 +460,14 @@ def get_semen_now_level(value: Num, part_cid: int, part_type: int) -> int:
             max_volume = 12000
         else:
             max_volume = game_config.config_body_part[part_cid].max_volume
+        volume: float = num.to_float(num.Num(value))
     else:
         max_volume = game_config.config_clothing_type[part_cid].max_volume
-    return get_semen_level_by_volume(value, max_volume)
+        volume = value
+    return get_semen_level_by_volume(volume, max_volume)
 
 
-def get_semen_level_by_volume(value: Num | float, max_volume: float) -> int:
+def get_semen_level_by_volume(value: int | float, max_volume: float) -> int:
     """
     按精液量与容积基数返回1~10级精液覆盖等级（部位与体外卵共用的阶梯换算）\n
     Keyword arguments:\n
@@ -522,13 +507,12 @@ def get_tired_level(value: Num) -> int:
     Return arguments:
     level -- 困倦等级
     """
-    if value / 160 <= 0.74:
+    if value <= 160 * 7400:
         return 0
-    elif 0.74 < value / 160 <= 0.84:
+    elif value <= 160 * 8400:
         return 1
-    elif 0.84 < value / 160 < 1:
+    elif value < 160 * num.SCALE:
         return 2
-    # elif value / 160 >= 1:
     else:
         return 3
 
@@ -544,7 +528,7 @@ def get_sleep_level(value: Num) -> tuple[int, str]:
     """
     for now_cid in game_config.config_sleep_level:
         now_data = game_config.config_sleep_level[now_cid]
-        if value > now_data.sleep_point:
+        if value > num.from_int(now_data.sleep_point):
             continue
         else:
             return now_cid, now_data.name

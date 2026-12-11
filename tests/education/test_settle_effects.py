@@ -13,6 +13,7 @@ from _bootstrap import make_character, move_to, open_all_classroom, relations
 from _bootstrap import period_time, pl, play, remove_character, roster
 from _bootstrap import schedule_handle, schedule_template_handle, section
 from _bootstrap import semester_handle, set_time, sex_class_handle, start
+from Script.Core import num
 from Script.Settle import common_default, default as settle_default
 from Script.System.Instruct_System import handle_instruct
 from Script.Design import character_behavior, second_behavior
@@ -334,11 +335,11 @@ check(
     "日程活动的自习（本节没排课）不计出勤（第五轮）",
     student_a_growth.attend_class_count == attend_before,
 )
-kernel_data.put(status.set, 201, 19, 100)
+kernel_data.put(status.set, 201, 19, num.from_int(100))
 EFFECT[549](201, 45, change, game_time.now())
 check(
     "翘课：置 flag、抑郁回落一节课的量",
-    student_a_growth.skip_class_flag and status.of(201)[19] == 55,
+    student_a_growth.skip_class_flag and status.of(201)[19] == num.from_int(55),
 )
 
 section("623 翘课被抓 / 622 炫耀")
@@ -958,8 +959,8 @@ behave(teacher.cid, constant.Behavior.TEACH, start_time=_t0, duration=5)
 behave(student_a.cid, _attent, start_time=_t1, duration=43)
 behave(student_b.cid, _attent, start_time=_t0, duration=5)
 for _one in (student_a, student_b):
-    kernel_data.set_needs(_one.cid, hit_max=100, hit=100)
-    kernel_data.set_needs(_one.cid, mana_max=100, mana=100)
+    kernel_data.set_needs(_one.cid, hit_max=100, hit=num.from_int(100))
+    kernel_data.set_needs(_one.cid, mana_max=100, mana=num.from_int(100))
     aim(_one.cid, _one.cid)
 reset_mark(201, 202)
 student_a_growth.last_absent_period = []
@@ -976,7 +977,7 @@ check(
         "L6 复审补：教师晚到开讲，512 跳过听课节次不同的女儿A，没有手动结算她下一节的听课行为——体力不变、"
         "也没写去重标记（此前体力 100 → 1）"
     ),
-    _hit_a == 100 and student_a_growth.last_attend_period == [],
+    _hit_a == num.from_int(100) and student_a_growth.last_attend_period == [],
     (_hit_a, student_a_growth.last_attend_period),
 )
 check(
@@ -990,11 +991,13 @@ check(
         "L6 复审补对照：对女儿A 直接跑一遍真实的 judge_character_status（改前 512 对她做的事），"
         "体力就会掉——上面的「体力不变」不是恒真"
     ),
-    kernel_data.needs_of(student_a.cid)["hit"] < 100,
+    kernel_data.needs_of(student_a.cid)["hit"] < num.from_int(100),
     kernel_data.needs_of(student_a.cid)["hit"],
 )
 for _one in (student_a, student_b):
-    kernel_data.set_needs(_one.cid, hit=100, mana=100)
+    kernel_data.set_needs(
+        _one.cid, hit=num.from_int(100), mana=num.from_int(100)
+    )
     behave(_one.cid, constant.Behavior.SHARE_BLANKLY)
 behave(teacher.cid, constant.Behavior.SHARE_BLANKLY)
 move_to(101, classroom_path(ROOM1))

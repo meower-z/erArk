@@ -6,7 +6,7 @@ import datetime
 import random
 from collections.abc import Callable
 from types import FunctionType
-from Script.Core import game_path_config, game_type, constant, get_text
+from Script.Core import game_path_config, game_type, constant, get_text, num
 from Script.Design import (
     handle_premise,
     attr_calculation,
@@ -416,11 +416,11 @@ def judge_weak_up_in_sleep_h(
 
     # 浅睡和半梦半醒时递增苏醒概率
     sleep = needs.of(target_character_id)["sleep"]
-    weak_rate = game_config.config_sleep_level[1].sleep_point - sleep
-    if sleep <= game_config.config_sleep_level[0].sleep_point:
-        weak_rate += game_config.config_sleep_level[0].sleep_point - sleep
+    lv1 = num.from_int(game_config.config_sleep_level[1].sleep_point)
+    lv0 = num.from_int(game_config.config_sleep_level[0].sleep_point)
+    weak_rate = lv1 - sleep + (lv0 - sleep if sleep <= lv0 else 0)
     # 判定是否吵醒
-    if weak_rate >= random.randint(1, 100):
+    if weak_rate >= num.from_int(random.randint(1, 100)):
         needs.note_woken(target_character_id, character_id)
 
 
@@ -437,7 +437,7 @@ def wake_by_noise(character_id: int, target_character_id: int) -> None:
     now_character_data: identity.Identity = identity.of(character_id)
     target_data: identity.Identity = identity.of(target_character_id)
     # 清空疲劳和睡眠程度
-    needs.set(target_character_id, tired=0, sleep=0)
+    needs.set(target_character_id, tired=num.from_int(0), sleep=num.from_int(0))
     if flags.get(target_character_id, "unconscious_h") == 1:
         # 睡奸目标：走现有无意识H恢复流程
         info_text = _("\n因为{0}的动作，{1}从梦中惊醒过来\n").format(

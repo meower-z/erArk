@@ -26,7 +26,7 @@ class JuelEventEffectTest(SlowTestCase):
 
         from Script.Design import game_time
 
-        from Script.Core import game_type
+        from Script.Core import game_type, num
         from Script.Design import settle_behavior
 
         npc_id = next(
@@ -58,6 +58,8 @@ class JuelEventEffectTest(SlowTestCase):
             after[0] - before[0], 1, f"宝珠0：{before[0]} -> {after[0]}"
         )
         self.assertEqual(
-            after[1] - before[1], 10, f"状态12：{before[1]} -> {after[1]}"
+            after[1] - before[1],
+            num.from_int(10),
+            f"状态12：{before[1]} -> {after[1]}",
         )
         self.assertGreater(after[2], before[2], "经验0")

@@ -12,7 +12,7 @@ import random
 from unittest import mock
 
 from Script.Config import config_def, game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import (
     game_time,
     handle_npc_ai,
@@ -184,16 +184,16 @@ class NpcAiGateFilterTest(FastTestCase):
             action_info.set(cid, "wake_time", game_time.now())
             needs.set(
                 cid,
-                hit=100,
+                hit=num.from_int(100),
                 hit_max=100,
-                mana=100,
+                mana=num.from_int(100),
                 mana_max=100,
-                tired=10,
-                hunger=50,
-                urine=20,
-                milk=0,
+                tired=num.from_int(10),
+                hunger=num.from_int(50),
+                urine=num.from_int(20),
+                milk=num.from_int(0),
                 desire=10,
-                drunk=0,
+                drunk=num.from_int(0),
             )
         aim(1, 0)
 
@@ -281,26 +281,31 @@ class NpcAiGateFilterTest(FastTestCase):
         self._assert_all_tiers_and_winner_match(1, "sleep_pills")
         h_state.set_body_item(1, 9, False)
 
-        needs.set(1, drunk=120)
+        needs.set(1, drunk=num.from_int(120))
         self._assert_all_tiers_and_winner_match(1, "drunk_120")
-        needs.set(1, drunk=0, tired=160)
+        needs.set(1, drunk=num.from_int(0), tired=num.from_int(160))
         self._assert_all_tiers_and_winner_match(1, "tired_100")
-        needs.set(1, tired=145)
+        needs.set(1, tired=num.from_int(145))
         self._assert_all_tiers_and_winner_match(1, "tired_ge_85")
-        needs.set(1, tired=10, urine=190)
+        needs.set(1, tired=num.from_int(10), urine=num.from_int(190))
         self._assert_all_tiers_and_winner_match(1, "urine_190_boundary")
-        needs.set(1, urine=220)
+        needs.set(1, urine=num.from_int(220))
         self._assert_all_tiers_and_winner_match(1, "urine_220")
-        needs.set(1, urine=360)
+        needs.set(1, urine=num.from_int(360))
         self._assert_all_tiers_and_winner_match(1, "urine_360")
-        needs.set(1, urine=0, hunger=192)
+        needs.set(1, urine=num.from_int(0), hunger=num.from_int(192))
         self._set_time(game_time.now().replace(hour=12, minute=0))
         self._assert_all_tiers_and_winner_match(1, "hunger_192_boundary")
-        needs.set(1, hunger=230)
+        needs.set(1, hunger=num.from_int(230))
         self._assert_all_tiers_and_winner_match(1, "hunger_230")
-        needs.set(1, hunger=50, mana=0, desire=120)
+        needs.set(
+            1,
+            hunger=num.from_int(50),
+            mana=num.from_int(0),
+            desire=120,
+        )
         self._assert_all_tiers_and_winner_match(1, "mana_0_desire_120")
-        needs.set(1, mana=100, desire=10)
+        needs.set(1, mana=num.from_int(100), desire=10)
 
         flags.set(1, is_h=1)
         self._assert_all_tiers_and_winner_match(1, "is_h_normal")

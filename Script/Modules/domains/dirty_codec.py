@@ -42,7 +42,7 @@ SCHEMA_FIELDS: Mapping[str, schema.ColumnSpec] = {
     "enema_capacity": schema.Int(0),
     "semen_flow": schema.Bag(()),
     "penis_dirty_dict": schema.Bag(core.EMPTY_DATA),
-    "absorbed_total_semen": schema.Num(0),
+    "absorbed_total_semen": schema.Num(0, scale=num.SCALE),
     "condom_decoration": schema.Bag(core.EMPTY_DATA),
 }
 """ body.dirty 的声明式字段规格 """
@@ -211,7 +211,7 @@ def encode(d: game_type.DIRTY, exact: bool = False) -> dict[str, core.JSON]:
     if is_mapping(pd) and pd:
         out["penis_dirty_dict"] = {str(k): bool(v) for k, v in pd.items()}
 
-    abs_raw = getattr(d, "absorbed_total_semen", 0)
+    abs_raw = getattr(d, "absorbed_total_semen", Num(0))
     abs_val: Num = num.exact(abs_raw) if exact else abs_raw
     if abs_val != 0 or type(abs_val) is not int:
         out["absorbed_total_semen"] = abs_val
@@ -246,7 +246,7 @@ def decode(raw: Mapping[str, Any]) -> game_type.DIRTY:
     d.semen_flow = _decode_flow(raw.get("semen_flow"))
     if "penis_dirty_dict" in raw:
         d.penis_dirty_dict = dict(raw["penis_dirty_dict"])
-    d.absorbed_total_semen = raw.get("absorbed_total_semen", 0)
+    d.absorbed_total_semen = raw.get("absorbed_total_semen", Num(0))
     d.condom_decoration = _decode_condom(raw.get("condom_decoration"))
     return d
 

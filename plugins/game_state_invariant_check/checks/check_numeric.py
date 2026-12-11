@@ -7,7 +7,6 @@
 """
 
 from collections.abc import Mapping
-from fractions import Fraction
 import math
 from typing import Any, TypeGuard
 
@@ -46,10 +45,10 @@ _PLAYER = CharacterUniverse.PLAYER
 _DEBUG = frozenset({modes.DEBUG})
 _NUM04_UNCLAMPED_STR = frozenset({"71"})
 _NUM27_BOUNDS: tuple[tuple[str, str, int], ...] = (
-    ("tired", "needs.tired", 160),
-    ("hunger", "needs.hunger", 240),
-    ("sleep", "needs.sleep", 100),
-    ("drunk", "needs.drunk", 100),
+    ("tired", "needs.tired", 160 * num.SCALE),
+    ("hunger", "needs.hunger", 240 * num.SCALE),
+    ("sleep", "needs.sleep", 100 * num.SCALE),
+    ("drunk", "needs.drunk", 100 * num.SCALE),
 )
 type _SexGroup = tuple[tuple[int, str, str, int], ...]
 _CONFIG_STR_KEYS_CACHE: dict[str, tuple[int, int, frozenset[str]]] = {}
@@ -74,9 +73,9 @@ def _pc(
     )
 
 
-def _exact(value: object) -> TypeGuard[int | Fraction]:
-    """随时间结算的连续数值（num.Num）的合法类型：int 或 Fraction，不含 bool。"""
-    return type(value) is int or type(value) is Fraction
+def _exact(value: object) -> TypeGuard[int]:
+    """随时间结算的连续数值（num.Num）的合法类型：纯 int 定点数，不含 bool。"""
+    return type(value) is int
 
 
 def _is_finite_number(v: object) -> bool:
@@ -538,7 +537,7 @@ def _check_num_13_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 def check_num_13_status_data_non_negative(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验角色状态值（body.status）均为非负 int 或 Fraction（debug 跳过）。"""
+    """校验角色状态值（body.status）均为非负定点整数 int（debug 跳过）。"""
     return run_per_char_check(ctx, _ALL, _check_num_13_char)
 
 
@@ -548,7 +547,7 @@ def _check_num_14_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     over = {
         _parse_key(k): v
         for k, v in ctx.status_raw(cid).items()
-        if type(v) in (int, float, Fraction) and v > 99999
+        if type(v) in (int, float) and v > 99999 * num.SCALE
     }
     if not over:
         return []
@@ -771,7 +770,7 @@ def _check_num_20_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     if (
         _exact(hp)
         and (type(hp_max) is int or type(hp_max) is float)
-        and 1 <= hp <= hp_max
+        and num.SCALE <= hp <= hp_max * num.SCALE
     ):
         return []
     return [
@@ -794,7 +793,7 @@ def _check_num_20_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 def check_num_20_hit_point_range(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验每个存活角色的当前体力为 int/Fraction 且在 [1, 体力上限] 内（debug 跳过）。"""
+    """校验每个存活角色的当前体力为定点 int 且在 [SCALE, 体力上限 * SCALE] 内（debug 跳过）。"""
     return run_per_char_check(ctx, _ALL, _check_num_20_char)
 
 
@@ -806,7 +805,7 @@ def _check_num_21_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     if (
         _exact(mp)
         and (type(mp_max) is int or type(mp_max) is float)
-        and 0 <= mp <= mp_max
+        and 0 <= mp <= mp_max * num.SCALE
     ):
         return []
     return [
@@ -829,7 +828,7 @@ def _check_num_21_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 def check_num_21_mana_point_range(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验每个角色的当前气力为 int/Fraction 且在 [0, 气力上限] 内（debug 跳过）。"""
+    """校验每个角色的当前气力为定点 int 且在 [0, 气力上限 * SCALE] 内（debug 跳过）。"""
     return run_per_char_check(ctx, _ALL, _check_num_21_char)
 
 
@@ -841,7 +840,7 @@ def _check_num_22_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     if (
         _exact(sp)
         and (type(sp_max) is int or type(sp_max) is float)
-        and 0 <= sp <= sp_max
+        and 0 <= sp <= sp_max * num.SCALE
     ):
         return []
     extra = (
@@ -868,7 +867,7 @@ def _check_num_22_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 def check_num_22_sanity_point_range(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验每个角色的当前理智为 int/Fraction 且在 [0, 理智上限] 内（debug 跳过）。"""
+    """校验每个角色的当前理智为定点 int 且在 [0, 理智上限 * SCALE] 内（debug 跳过）。"""
     return run_per_char_check(ctx, _ALL, _check_num_22_char)
 
 
@@ -877,7 +876,7 @@ def _check_num_23_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
         return []
     meters = ctx.h_meters_raw(cid)
     eja = meters["eja"]
-    if (_exact(eja) or type(eja) is float) and eja >= 0:
+    if _exact(eja) and eja >= 0:
         return []
     endure = ctx.h_state_raw(cid).get("endure_not_shot_count", 0)
     return [
@@ -901,7 +900,7 @@ def _check_num_23_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 def check_num_23_eja_point_non_negative(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验角色射精槽为非负 int/Fraction/float，不设上限（debug 跳过）。"""
+    """校验角色射精槽为非负定点 int，不设上限（debug 跳过）。"""
     return run_per_char_check(ctx, _ALL, _check_num_23_char)
 
 
@@ -918,7 +917,7 @@ def _check_num_24_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
         _exact(semen)
         and type(tem_extra) is int
         and (type(semen_max) is int or type(semen_max) is float)
-        and 0 <= semen <= semen_max
+        and 0 <= semen <= semen_max * num.SCALE
         and 0 <= tem_extra <= semen_max * 4
     ):
         return []
@@ -1068,7 +1067,7 @@ def _check_num_27_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 def check_num_27_fatigue_family_range(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验 body.needs 的 tired/hunger/sleep/drunk 为 int/Fraction 且在各自量程内（debug 跳过）。"""
+    """校验 body.needs 的 tired/hunger/sleep/drunk 为定点 int 且在各自量程内（debug 跳过）。"""
     return run_per_char_check(ctx, _ALL, _check_num_27_char)
 
 
@@ -1099,7 +1098,7 @@ def _check_num_28_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 def check_num_28_urinate_point_non_negative(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验 body.needs 的 urine 为非负 int 或 Fraction（debug 跳过）。"""
+    """校验 body.needs 的 urine 为非负定点 int（debug 跳过）。"""
     return run_per_char_check(ctx, _ALL, _check_num_28_char)
 
 
@@ -1107,7 +1106,7 @@ def _check_num_29_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     if ctx.debug_mode:
         return []
     urinate = ctx.needs_raw(cid)["urine"]
-    if not ((_exact(urinate) or type(urinate) is float) and urinate > 300):
+    if not (type(urinate) in (int, float) and urinate > 300 * num.SCALE):
         return []
     diff = playthrough.settings(playthrough.DIFFICULTY, ctx.game)
     return [

@@ -31,7 +31,7 @@ class TalkCommonNestedTest(SlowTestCase):
 
         from Script.Config import normal_config
         from Script.Config import game_config
-        from Script.Core import constant
+        from Script.Core import constant, num
         from Script.Design import talk
 
         self.walk(ROOM)
@@ -57,9 +57,11 @@ class TalkCommonNestedTest(SlowTestCase):
             status.set,
             operator_id,
             MOUTH,
-            next(
-                iter(game_config.config_character_state_level.values())
-            ).max_value,
+            num.from_int(
+                next(
+                    iter(game_config.config_character_state_level.values())
+                ).max_value
+            ),
         )
         rendered = []
         """ talk_common_judge 每次的输入与输出 """

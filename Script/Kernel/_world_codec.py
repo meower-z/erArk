@@ -11,6 +11,7 @@ from array import array
 from typing import TYPE_CHECKING
 
 from Script.Kernel._world_encoding import (
+    NUM_SCALE,
     VM_ABI_VERSION,
     BufferLayout,
     VmBufferExport,
@@ -69,7 +70,7 @@ def _buf_view(buf: array[int] | bytearray, writable: bool) -> memoryview:
 def export_vm_buffers(
     world: _WorldBase, *, writable: bool = False
 ) -> VmBufferExport:
-    """导出供原生 VM 零拷贝借用的列缓冲与元数据（num_scale 报告当前内联实际比例 1；writable=True 仅开放 6 条数据缓冲且要求可写并持有 lock_buffers）"""
+    """导出供原生 VM 零拷贝借用的列缓冲与元数据（num_scale = NUM_SCALE 仅适用于 spec.scale == NUM_SCALE 的定点列，spec.scale == 1 的列内联存未缩放整数、浮点溢出；writable=True 仅开放 6 条数据缓冲且要求可写并持有 lock_buffers）"""
     if world._detached:
         raise StaleViewError(
             "World handle is detached: call core.world() for the active World"
@@ -85,7 +86,7 @@ def export_vm_buffers(
     return VmBufferExport(
         abi_version=VM_ABI_VERSION,
         layout_hash=world._layout_hash,
-        num_scale=1,
+        num_scale=NUM_SCALE,
         char_stride=cs.stride,
         char_struct_count=cs.struct_count,
         global_stride=gs.stride,

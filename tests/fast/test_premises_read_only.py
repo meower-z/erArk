@@ -13,7 +13,7 @@ from tests.chara_activity import aim
 from collections.abc import Callable
 from typing import Any
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import handle_premise
 from tests.fast.base import FastTestCase
 from Script.Modules.domains import flags, chara_life, relations
@@ -103,7 +103,9 @@ class PremisesReadOnlyTest(FastTestCase):
             kernel_data.put(flags.set, self.npc.cid, unconscious_h=4)
             ca.talent(self.npc)[71] = ca.talent(self.npc)[72] = 1
             ca.talent(self.player)[332] = 1
-            kernel_data.set_needs(self.player.cid, sanity=100, sanity_max=100)
+            kernel_data.set_needs(
+                self.player.cid, sanity=num.from_int(100), sanity_max=100
+            )
 
         self.check(prepare)
 

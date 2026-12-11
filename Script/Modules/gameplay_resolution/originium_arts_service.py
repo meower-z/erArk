@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from Script.Config import game_config
-from Script.Core.num import Num
+from Script.Core import num
 from Script.Modules.domains import abilities, dirty, hypnosis, modes
 from Script.Modules.domains import player_ability, player_collection
 from Script.Modules.domains import relations, roster, status, warehouse
@@ -46,7 +46,7 @@ class ArtConditionProgress:
 
     kind: str
     required_primary: int
-    current_primary: Num
+    current_primary: int
     required_secondary: int | None = None
     current_secondary: int | None = None
     satisfied: bool = False
@@ -140,7 +140,7 @@ def _has_any_talent(character_id: int, talent_ids: Sequence[int]) -> bool:
 def _progress(
     kind: str,
     req1: int,
-    cur1: Num,
+    cur1: int,
     req2: int | None = None,
     cur2: int | None = None,
 ) -> ArtConditionProgress:
@@ -194,7 +194,7 @@ def evaluate_art_unlock_condition(cid: int) -> ArtConditionProgress | None:
         )
         return _progress("panty_collection_total", req1, panty_total)
     if tid == 308:
-        semen_total: Num = 0
+        semen_total = 0
         orgasm_exp = 0
         for chara_id in roster.active():
             body_semen = dirty.view(chara_id).body_semen
@@ -409,7 +409,7 @@ def reduce_negative_mark(
     ability[ability_id] = new_level
     reset_status_id = NEGATIVE_MARK_STATUS_MAP.get(ability_id)
     if reset_status_id is not None:
-        status.set(character_id, reset_status_id, 0)
+        status.set(character_id, reset_status_id, num.from_int(0))
     return NegativeMarkReductionResult(
         True,
         character_id,

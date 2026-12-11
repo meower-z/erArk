@@ -167,7 +167,12 @@ class SaveV1Test(SlowTestCase):
         path = index.file(SLOT, index.SAVE_FILE)
         with open(path, encoding="utf-8") as f:
             first_file = json.load(f)
-        self.assertIn('"$frac"', json.dumps(first_file), "文件 2 里有 Fraction")
+        self.assertGreaterEqual(first_file["version"], 36)
+        self.assertNotIn(
+            '"$frac"',
+            json.dumps(first_file),
+            "v36 定点数存档不含 Fraction 标签",
+        )
         self.assertIn(power.PLANT, first_file["data"], "文件 2 里有动力设施")
         self.assertIn(facility.LEVEL, first_file["data"], "文件 2 里有设施等级")
         self.assertIn(economy.SHELVES, first_file["data"], "文件 2 里有货架")

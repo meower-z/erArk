@@ -2,7 +2,7 @@
 玩家特殊能力：角色的键 player.ability
 =====================================
 值只存偏离默认值 DEFAULTS 的项：{字段名: 值}，没有这一项时各项均取 PLAYER_ABILITY() 的默认值。
-today_sanity_point_cost 保留精确数值类型（int 或 Fraction）。
+today_sanity_point_cost 为四位定点整数 Num（×10_000），其余九项为未缩放值。
 air_hypnosis_position 存成空串或场景路径元组，读出时元组换回列表。
 写入整值替换这个键，值与类型都未变时不写；恢复默认值的项从表里删去。
 """
@@ -36,7 +36,7 @@ _DEFAULTS: Mapping[str, core.JSON] = {
     "hormone": False,
     "visual": False,
     "tactile": False,
-    "today_sanity_point_cost": 0,
+    "today_sanity_point_cost": Num(0),
     "hypnosis_type": 0,
     "air_hypnosis_position": "",
     "carry_chara_id_in_time_stop": 0,
@@ -57,7 +57,7 @@ schema.declare_struct(
         "hormone": schema.Bool(False),
         "visual": schema.Bool(False),
         "tactile": schema.Bool(False),
-        "today_sanity_point_cost": schema.Num(0),
+        "today_sanity_point_cost": schema.Num(0, scale=num.SCALE),
         "hypnosis_type": schema.Int(0),
         "air_hypnosis_position": schema.Bag(""),
         "carry_chara_id_in_time_stop": schema.Int(0),
@@ -175,13 +175,13 @@ def set(cid: int, **values: Any) -> None:
 
 def add_sanity_cost(cid: int, by: Num) -> None:
     """
-    累加今日理智消耗（保留 int/Fraction 精确类型），写进当前缓冲区
+    累加今日理智消耗（四位定点整数 Num），写进当前缓冲区
     Keyword arguments:
     cid -- 角色id
     by -- 增加的理智消耗
     """
     current = get(cid, "today_sanity_point_cost")
-    set(cid, today_sanity_point_cost=current + by)
+    set(cid, today_sanity_point_cost=Num(current + by))
 
 
 def reset(cid: int) -> None:
@@ -248,7 +248,7 @@ def remap(cids: Iterable[int], mapping: Mapping[int, int]) -> None:
 def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
     """
     读档时调用。把角色对象上携带的 pl_ability 写入 player.ability，
-    today_sanity_point_cost 经 num.exact 转为精确数值，随后删掉该属性
+    today_sanity_point_cost 经 num.exact 转为四位定点整数，随后删掉该属性
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     """

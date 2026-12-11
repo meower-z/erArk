@@ -1,7 +1,7 @@
 """特殊状态相关的前提处理函数"""
 
 from types import FunctionType
-from Script.Core import constant_promise, get_text
+from Script.Core import constant_promise, get_text, num
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import (
     activity,
@@ -43,7 +43,7 @@ def handle_self_exhausted(character_id: int) -> int:
     from Script.Design import attr_calculation
 
     # 体力耗尽（力竭）
-    if needs.of(character_id)["hit"] <= 1:
+    if needs.of(character_id)["hit"] <= num.SCALE:
         return 1
     # 疲劳状态
     if flags.get(character_id, "tired"):

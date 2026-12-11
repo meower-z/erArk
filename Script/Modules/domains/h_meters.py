@@ -4,12 +4,12 @@
 h.meters 存每个角色的射精槽上限、当前射精槽、精液槽上限、当前精液槽与临时额外精液量。
 角色没有这一项时读默认值 DEFAULT（各项为 0）。
 这个键归本模块的规则 apply 所有：通过 add 或 set 记一次操作，规则按顺序把操作套到当前值上，
-保留 int 与 Fraction 精确数值类型。
+eja 与 semen 为四位定点整数 Num（×10_000），上限与 extra_semen 为未缩放 int。
 全局键 h.shoot_position 记当前射精位置（int），默认 0，整值替换，值未变时不写。
 """
 
 from collections.abc import Mapping
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, Unpack, cast, overload
 
 from Script.Core import num
 from Script.Core.num import Num
@@ -30,7 +30,7 @@ OLD_CHARA_FIELDS: Mapping[str, str] = {
 }
 """ 旧角色对象上的五个属性名到 h.meters 项名 """
 EXACT_FIELDS = frozenset({"eja_point", "semen_point"})
-""" 旧档导入时需经 num.exact 转为精确数值的属性 """
+""" 旧档导入时需经 num.exact 转为四位定点整数的属性 """
 
 
 class HMeters(TypedDict):
@@ -48,11 +48,28 @@ class HMeters(TypedDict):
     """ 临时额外精液量 """
 
 
+NumField = Literal["eja", "semen"]
+""" 连续四位定点字段名 """
+
+IntField = Literal["eja_max", "semen_max", "extra_semen"]
+""" 未缩放整数字段名 """
+
+
+class HMetersUpdate(TypedDict, total=False):
+    """h_meters.set 可选更新字段集"""
+
+    eja_max: int
+    eja: Num
+    semen_max: int
+    semen: Num
+    extra_semen: int
+
+
 DEFAULT: HMeters = {
     "eja_max": 0,
-    "eja": 0,
+    "eja": Num(0),
     "semen_max": 0,
-    "semen": 0,
+    "semen": Num(0),
     "extra_semen": 0,
 }
 """ 角色没有 h.meters 时读到的值 """
@@ -77,8 +94,8 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     Return arguments:
     JSON -- 新的数值表或原表 old
     """
-    table = cast(Mapping[str, Num], old)
-    args = cast(Mapping[str, Num], operand)
+    table = cast(Mapping[str, int], old)
+    args = cast(Mapping[str, Any], operand)
     if op == "set":
         if len(args) == 1:
             ((stat, val),) = args.items()
@@ -120,9 +137,9 @@ schema.declare_struct(
     "character",
     {
         "eja_max": schema.Int(0),
-        "eja": schema.Num(0),
+        "eja": schema.Num(0, scale=num.SCALE),
         "semen_max": schema.Int(0),
-        "semen": schema.Num(0),
+        "semen": schema.Num(0, scale=num.SCALE),
         "extra_semen": schema.Int(0),
     },
     default=_DEFAULT_MAP,
@@ -158,13 +175,35 @@ def of(cid: int, game: core.GameState | None = None) -> HMeters:
     return cast(HMeters, working.get(str(cid), KEY, game))
 
 
+@overload
 def add(
     cid: int,
-    stat: str,
+    stat: NumField,
     by: Num,
     *,
     max: Num | None = None,
     min: Num | None = None,
+) -> None: ...
+
+
+@overload
+def add(
+    cid: int,
+    stat: IntField,
+    by: int,
+    *,
+    max: int | None = None,
+    min: int | None = None,
+) -> None: ...
+
+
+def add(
+    cid: int,
+    stat: str,
+    by: int,
+    *,
+    max: int | None = None,
+    min: int | None = None,
 ) -> None:
     """
     给一项数值加 by，再按给出的 max、min 夹住，记进当前缓冲区
@@ -183,7 +222,7 @@ def add(
     working.change(str(cid), KEY, "add", operand)
 
 
-def set(cid: int, **values: Num) -> None:
+def set(cid: int, **values: Unpack[HMetersUpdate]) -> None:
     """
     把给出的项换成新值，记进当前缓冲区
     Keyword arguments:
@@ -229,7 +268,7 @@ def copy_replaced(old: object, new: object, old_id: int, new_id: int) -> None:
                 setattr(new, attr, getattr(old, attr))
         return
     current = of(old_id)
-    current_map = cast(Mapping[str, Num], current)
+    current_map = cast(Mapping[str, int], current)
     if current is not _DEFAULT_MAP and any(
         not _same_num(current_map[k], v) for k, v in DEFAULT.items()
     ):
@@ -267,7 +306,7 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
         }
         if not found:
             continue
-        values: dict[str, Num] = {}
+        values: dict[str, int] = {}
         for attr, stat in OLD_CHARA_FIELDS.items():
             raw = found.get(attr, 0)
             values[stat] = num.exact(raw) if attr in EXACT_FIELDS else raw
@@ -275,5 +314,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> int:
             values[k] != v or type(values[k]) is not int
             for k, v in DEFAULT.items()
         ):
-            set(cid, **values)
+            set(cid, **cast(HMetersUpdate, values))
     return 0

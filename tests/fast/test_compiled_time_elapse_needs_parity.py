@@ -19,7 +19,7 @@ from unittest import mock
 
 from immutables import Map
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time
 from Script.Kernel import _native, core
 from Script.Modules import backend_load_order
@@ -98,17 +98,17 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             )
             kernel_data.set_needs(
                 cid,
-                hit=800,
+                hit=num.from_int(800),
                 hit_max=1000,
-                mana=600,
+                mana=num.from_int(600),
                 mana_max=1000,
-                sanity=100,
+                sanity=num.from_int(100),
                 sanity_max=100,
-                tired=10,
-                hunger=20,
-                urine=5,
-                milk=0,
-                drunk=0,
+                tired=num.from_int(10),
+                hunger=num.from_int(20),
+                urine=num.from_int(5),
+                milk=num.Num(0),
+                drunk=num.Num(0),
             )
 
     def _run_py_reference(
@@ -161,17 +161,26 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         ca.talent(2)[27] = 1
         kernel_data.put(pregnancy.set_milk_max, 2, 150)
         kernel_data.set_needs(
-            2, hit=Fraction(1501, 2), mana=Fraction(1199, 2), milk=149
+            2,
+            hit=num.exact(Fraction(1501, 2)),
+            mana=num.exact(Fraction(1199, 2)),
+            milk=num.from_int(149),
         )
         ca.talent(3)[27] = 1
-        kernel_data.set_needs(3, tired=160, urine=300, hunger=240, milk=200)
+        kernel_data.set_needs(
+            3,
+            tired=num.from_int(160),
+            urine=num.from_int(300),
+            hunger=num.from_int(240),
+            milk=num.from_int(200),
+        )
         kernel_data.put(activity.set_dead, 4, True)
         behave(5, constant.Behavior.WAIT, start_time=start_dt, duration=0)
         behave(6, constant.Behavior.REST, start_time=start_dt, duration=20)
-        kernel_data.set_needs(7, drunk=10)
+        kernel_data.set_needs(7, drunk=num.from_int(10))
         with working.based_on(core.state()) as buf:
             with dirty.editing(8) as d:
-                d.body_semen[8] = ["腹", 20, 1, 20]
+                d.body_semen[8] = ["腹", num.from_int(20), 1, 20]
             core.reset_state(core.preview(core.state(), buf.effects()))
         raw_id_tbl = core.value(core.state(), None, identity.KEY)
         assert isinstance(raw_id_tbl, Mapping)
@@ -217,9 +226,11 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 f"expected untouched needs for npc {cid}",
             )
 
-        self.assertGreater(needs.of(6, rust_state)["hit"], 800)
-        self.assertLess(needs.of(7, rust_state)["drunk"], 10)
-        self.assertLess(dirty.body_semen_amount(8, 8, rust_state), 20)
+        self.assertGreater(needs.of(6, rust_state)["hit"], num.from_int(800))
+        self.assertLess(needs.of(7, rust_state)["drunk"], num.from_int(10))
+        self.assertLess(
+            dirty.body_semen_amount(8, 8, rust_state), num.from_int(20)
+        )
 
         core.reset_state(snapshot)
         with (
@@ -306,7 +317,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         self._setup_world_state(base, npc_ids=(1, 2), duration=20)
 
         def mutate_npc_two_on_wake() -> None:
-            needs.add(2, "hit", -50)
+            needs.add(2, "hit", num.from_int(-50))
 
         from Script.Design import handle_npc_ai
 
@@ -320,6 +331,6 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         ):
             core.step()
         after = core.state()
-        self.assertEqual(needs.of(2, after)["hit"], 750)
-        self.assertGreater(needs.of(1, after)["tired"], 10)
-        self.assertGreater(needs.of(2, after)["tired"], 10)
+        self.assertEqual(needs.of(2, after)["hit"], num.from_int(750))
+        self.assertGreater(needs.of(1, after)["tired"], num.from_int(10))
+        self.assertGreater(needs.of(2, after)["tired"], num.from_int(10))

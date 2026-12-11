@@ -10,7 +10,7 @@ import random
 from types import FunctionType
 
 from Script.Config import game_config
-from Script.Core import constant, get_text
+from Script.Core import constant, get_text, num
 from Script.Design import attr_calculation, basement, game_time, handle_premise
 from Script.Design import map_handle, virgin_break_gate
 from Script.Modules.domains import abilities, activity, body_manage, chara_life
@@ -92,12 +92,12 @@ def judge_can_escape(character_id: int) -> tuple[bool, float, float]:
     escape_value = prob / 100
     escape_value *= (prison.setting(4) + 1) * 0.4
     escape_value *= abilities.ability(character_id)[42]
-    escape_value *= needs.of(character_id)["hit"] / 100
-    escape_value *= needs.of(character_id)["mana"] / 100
+    escape_value *= num.to_float(needs.of(character_id)["hit"]) / 100
+    escape_value *= num.to_float(needs.of(character_id)["mana"]) / 100
 
     warden_value: float = abilities.ability(warden_id)[42]
-    warden_value *= needs.of(warden_id)["hit"] / 100
-    warden_value *= needs.of(warden_id)["mana"] / 100
+    warden_value *= num.to_float(needs.of(warden_id)["hit"]) / 100
+    warden_value *= num.to_float(needs.of(warden_id)["mana"]) / 100
 
     if escape_value > warden_value:
         return True, escape_value, warden_value

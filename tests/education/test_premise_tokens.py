@@ -10,6 +10,7 @@ from _bootstrap import game_type, handle_premise, make_character, move_to
 from _bootstrap import open_all_classroom, period_time, pl, remove_character
 from _bootstrap import schedule_handle, schedule_template_handle, section
 from _bootstrap import set_time, settle_behavior, sex_class_handle
+from Script.Core import num
 from Script.Design import handle_ability, second_behavior
 from Script.Modules.domains import chara_life, flags, hypnosis, modes, relations
 from tests import chara_abilities as ca, kernel_data
@@ -454,14 +455,14 @@ ca.talent(student)[103] = 0
 ca.talent(student)[104] = 1
 schedule_handle.set_selected_course(201, 0, 0, E.COURSE_TYPE_INTEREST, 99999)
 _ct_interest = f"CVP_A1_CourseType|{E.COURSE_TYPE_INTEREST}_E_1"
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 check(
     "排着不存在的兴趣课：CVP CourseType 不成立，照常上课 / 体力缺课两个学生前提都为 0（此前都按有课判）",
     HP(_ct_interest, 201) == 0
     and HP("self_course_attend", 201) == 0
     and HP("self_course_absent_by_hp", 201) == 0,
 )
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 ca.talent(student)[104] = 0
 ca.talent(student)[103] = 1
 schedule_handle.set_selected_course(

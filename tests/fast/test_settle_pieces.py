@@ -12,7 +12,7 @@ from collections.abc import Callable
 from fractions import Fraction
 from unittest import mock
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import dirty, h_meters, needs, player_ability
@@ -82,9 +82,7 @@ class SettlePiecesTest(FastTestCase):
                 out[name] = read(chara)
         return out
 
-    def assert_exact(
-        self, values: dict[str, object], expected: Fraction
-    ) -> None:
+    def assert_exact(self, values: dict[str, object], expected: int) -> None:
         """
         四种切法都等于手算值
         Keyword arguments:
@@ -107,52 +105,52 @@ class SettlePiecesTest(FastTestCase):
         return chara
 
     def test_tired(self) -> None:
-        """干员醒着等待 8 分钟：疲劳加 8 * 7/72 = 7/9"""
+        """干员醒着等待 8 分钟：疲劳每分钟加 972，合计 7776"""
 
         def prepare() -> identity.Identity:
             chara = self.npc(constant.Behavior.WAIT)
-            needs.set(chara.cid, tired=0)
+            needs.set(chara.cid, tired=num.Num(0))
             return chara
 
         self.assert_exact(
             self.by_cuts(prepare, lambda c: needs.of(c.cid)["tired"]),
-            Fraction(7, 9),
+            8 * 972,
         )
 
     def test_sleep_tired(self) -> None:
-        """睡 8 分钟：疲劳 100 减 8/3"""
+        """睡 8 分钟：疲劳 100 每分钟减 3333，合计减 26664"""
 
         def prepare() -> identity.Identity:
             chara = self.npc(constant.Behavior.SLEEP)
-            needs.set(chara.cid, tired=100)
+            needs.set(chara.cid, tired=num.from_int(100))
             return chara
 
         self.assert_exact(
             self.by_cuts(prepare, lambda c: needs.of(c.cid)["tired"]),
-            100 - Fraction(8, 3),
+            num.from_int(100) - 8 * 3333,
         )
 
     def test_player_semen(self) -> None:
-        """玩家等待 8 分钟：精液加 8/20"""
+        """玩家等待 8 分钟：精液加 8 * 500 = 4000"""
 
         def prepare() -> identity.Identity:
             player = self.world.chara(0, "博士")
-            h_meters.set(0, semen=0, semen_max=100)
+            h_meters.set(0, semen=num.Num(0), semen_max=100)
             self.behave(0, constant.Behavior.WAIT, 8)
             return player
 
         self.assert_exact(
             self.by_cuts(prepare, lambda c: h_meters.of(c.cid)["semen"]),
-            Fraction(2, 5),
+            4000,
         )
 
     def test_visual_sanity(self) -> None:
-        """视觉系技艺开着等待 8 分钟：理智 100 减 8/12"""
+        """视觉系技艺开着等待 8 分钟：理智 100 每分钟减 833，合计减 6664"""
 
         def prepare() -> identity.Identity:
             player = self.world.chara(0, "博士")
             kernel_data.put(player_ability.set, player.cid, visual=True)
-            kernel_data.set_needs(player.cid, sanity=100)
+            kernel_data.set_needs(player.cid, sanity=num.from_int(100))
             self.behave(0, constant.Behavior.WAIT, 8)
             return player
 
@@ -160,44 +158,48 @@ class SettlePiecesTest(FastTestCase):
             self.by_cuts(
                 prepare, lambda c: kernel_data.needs_of(c.cid)["sanity"]
             ),
-            100 - Fraction(2, 3),
+            num.from_int(100) - 8 * 833,
         )
 
     def test_drunk(self) -> None:
-        """微醺（醉酒值 40）、不饿不饱、醒着等待 8 分钟：醉酒值减 8/10"""
+        """微醺（醉酒值 40）、不饿不饱、醒着等待 8 分钟：醉酒值减 8000"""
 
         def prepare() -> identity.Identity:
             chara = self.npc(constant.Behavior.WAIT)
-            kernel_data.set_needs(chara.cid, drunk=40)
-            needs.set(chara.cid, hunger=120)
+            kernel_data.set_needs(chara.cid, drunk=num.from_int(40))
+            needs.set(chara.cid, hunger=num.from_int(120))
             return chara
 
         self.assert_exact(
             self.by_cuts(
                 prepare, lambda c: kernel_data.needs_of(c.cid)["drunk"]
             ),
-            40 - Fraction(4, 5),
+            num.from_int(40) - 8000,
         )
 
     def test_absorb_and_hunger_on_grid(self) -> None:
-        """体内 250 ml、饥饿 100、体力气力全满，5 分钟：吸收 max(1/5, 250/500) * 5 = 5/2 ml，饥饿加 5 * 3/4 再减 5/2"""
+        """体内 250 ml、饥饿 100、体力气力全满，5 分钟：吸收 25000，饥饿加 37500 再减 25000"""
         self.npc(constant.Behavior.WAIT)
         self.enterContext(working.based_on(core.state()))
         with dirty.editing(1) as d:
-            d.body_semen[8][1] = 250
-        needs.set(1, hunger=100)
+            d.body_semen[8][1] = num.from_int(250)
+        needs.set(1, hunger=num.from_int(100))
         with mock.patch("random.randint", return_value=100):
             self.settle(1, [0, 5])
-        self.assertEqual(dirty.body_semen_amount(1, 8), Fraction(495, 2))
-        self.assertEqual(dirty.get(1, "absorbed_total_semen"), Fraction(5, 2))
-        self.assertEqual(needs.of(1)["hunger"], Fraction(405, 4))
+        self.assertEqual(
+            dirty.body_semen_amount(1, 8), num.exact(Fraction(495, 2))
+        )
+        self.assertEqual(
+            dirty.get(1, "absorbed_total_semen"), num.exact(Fraction(5, 2))
+        )
+        self.assertEqual(needs.of(1)["hunger"], num.exact(Fraction(405, 4)))
 
     def test_hunger_rate_on_grid(self) -> None:
         """体力剩一半、气力全满，5 分钟：饥饿加 5 * 3/4 * (2 - 50/100) = 45/8"""
         chara = self.npc(constant.Behavior.WAIT)
-        kernel_data.set_needs(chara.cid, hit=50)
+        kernel_data.set_needs(chara.cid, hit=num.from_int(50))
         self.enterContext(working.based_on(core.state()))
-        needs.set(1, hunger=0)
+        needs.set(1, hunger=num.Num(0))
         with mock.patch("random.randint", return_value=100):
             self.settle(1, [0, 5])
-        self.assertEqual(needs.of(1)["hunger"], Fraction(45, 8))
+        self.assertEqual(needs.of(1)["hunger"], num.exact(Fraction(45, 8)))

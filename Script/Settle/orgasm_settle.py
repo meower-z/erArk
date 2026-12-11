@@ -3,7 +3,7 @@
 from contextlib import nullcontext
 import random
 from types import FunctionType
-from Script.Core import game_type, get_text
+from Script.Core import game_type, get_text, num
 from Script.Design import attr_calculation, handle_premise, second_behavior
 from Script.Config import game_config
 from Script.Modules.gameplay_resolution import achievement_service
@@ -34,13 +34,13 @@ def orgasm_judge(
     """
     if character_id == 0:
         meters = h_meters.of(0)
-        if meters["eja"] < meters["eja_max"] and not skip_undure:
+        if meters["eja"] < num.from_int(meters["eja_max"]) and not skip_undure:
             return {}
         if handle_premise.handle_pl_semen_le_2(0):
             second_behavior.character_get_second_behavior(
                 0, "p_no_semen_climax"
             )
-            h_meters.set(0, eja=0)
+            h_meters.set(0, eja=num.Num(0))
             h_state.set(0, endure_not_shot_count=0)
             return {}
         if not skip_undure and ejaculation_service.emit_endure_panel():
@@ -52,7 +52,7 @@ def orgasm_judge(
             else ("p_orgasm_strong" if endure_cnt >= 4 else "p_orgasm_normal")
         )
         second_behavior.character_get_second_behavior(0, behavior_id)
-        h_meters.set(0, eja=0)
+        h_meters.set(0, eja=num.Num(0))
         return {
             behavior_id: ejaculation_service.resolve_ejaculation(emit=False)
         }
@@ -94,8 +94,8 @@ def orgasm_judge(
                     drink_semen_orgasm_flag = True
                 if hs is not None and pre_data >= 10:
                     hs.extra_orgasm_feel.setdefault(orgasm, 0)
-                    change_data.status_data.setdefault(orgasm, 0)
-                    hs.extra_orgasm_feel[orgasm] += int(
+                    change_data.status_data.setdefault(orgasm, num.Num(0))
+                    hs.extra_orgasm_feel[orgasm] += num.whole(
                         change_data.status_data[orgasm]
                     )
                     now_threshold = max(1000, 20000 * (0.9 ** (pre_data - 10)))

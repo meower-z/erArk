@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from Script.Core import text_handle, io_init, py_cmd, flow_handle
+from Script.Core import text_handle, io_init, py_cmd, flow_handle, num
 from Script.Config import game_config, normal_config
 
 from typing import TYPE_CHECKING
@@ -1076,7 +1076,7 @@ class StatusLevelDraw:
         from Script.Design import attr_calculation
 
         # 获取状态等级
-        status_level = attr_calculation.get_status_level(value)
+        status_level = attr_calculation.get_status_level(num.from_int(value))
         if status_level <= 6:
             grade = attr_calculation.judge_grade(status_level)
         elif status_level <= 9:

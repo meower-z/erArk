@@ -11,7 +11,7 @@ from typing import Any
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, flags, h_state
 from Script.Modules.domains import modes
@@ -214,7 +214,7 @@ class ChoiceTest(PanelCase):
     def test_target_choices_skip_player_and_other_parts(self) -> None:
         """验证对象候选排除玩家与其他槽位已占角色，并正确标记当前已选者。"""
         self.fill(mouth=[1, "kiss_h"], anal=[2, "make_lick_anal"])
-        kernel_data.set_needs(5, hit=1)
+        kernel_data.set_needs(5, hit=num.from_int(1))
         choices = svc.target_choices("A", "mouth")
         self.assertEqual(
             [
@@ -241,7 +241,7 @@ class ChoiceTest(PanelCase):
             chara_life.work_type.set(cid, education_constant.STUDENT_WORK_TYPE)
             flags.set(cid, is_h=True)
         modes.set_sex_class(True)
-        kernel_data.set_needs(3, hit=1)
+        kernel_data.set_needs(3, hit=num.from_int(1))
         choices = svc.target_choices("A", "mouth")
         self.assertEqual(
             [(c.cid, c.watch_only) for c in choices], [(2, False), (3, True)]

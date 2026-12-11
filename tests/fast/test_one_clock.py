@@ -265,31 +265,36 @@ class ContinuousEvolutionContractTest(FastTestCase):
         )
         kernel_data.set_needs(
             0,
-            hit=1000,
+            hit=num.from_int(1000),
             hit_max=1000,
-            mana=1000,
+            mana=num.from_int(1000),
             mana_max=1000,
-            sanity=100,
+            sanity=num.from_int(100),
             sanity_max=100,
-            tired=0,
-            hunger=0,
-            urine=0,
-            drunk=0,
+            tired=num.Num(0),
+            hunger=num.Num(0),
+            urine=num.Num(0),
+            drunk=num.Num(0),
         )
         kernel_data.set_needs(
             npc_id,
-            hit=500,
+            hit=num.from_int(500),
             hit_max=1000,
-            mana=500,
+            mana=num.from_int(500),
             mana_max=1000,
-            tired=40,
-            hunger=100,
-            urine=0,
-            milk=0,
-            drunk=20,
+            tired=num.from_int(40),
+            hunger=num.from_int(100),
+            urine=num.Num(0),
+            milk=num.Num(0),
+            drunk=num.from_int(20),
         )
         kernel_data.put(
-            h_meters.set, 0, semen=0, semen_max=100, eja=0, eja_max=100
+            h_meters.set,
+            0,
+            semen=num.Num(0),
+            semen_max=100,
+            eja=num.Num(0),
+            eja_max=100,
         )
         kernel_data.put(pregnancy.set_milk_max, npc_id, 200)
         kernel_data.put(player_ability.set, 0, visual=True)
@@ -322,12 +327,12 @@ class ContinuousEvolutionContractTest(FastTestCase):
         self.assertGreater(p30["hunger"], 0)
         self.assertGreater(p30["urine"], 0)
         self.assertGreater(p30["tired"], 0)
-        self.assertLess(p30["sanity"], 100)
+        self.assertLess(p30["sanity"], num.from_int(100))
         self.assertGreater(s30, 0)
         self.assertGreater(n30["milk"], 0)
-        self.assertGreater(n30["hit"], 500)
-        self.assertGreater(n30["mana"], 500)
-        self.assertLess(n30["drunk"], 20)
+        self.assertGreater(n30["hit"], num.from_int(500))
+        self.assertGreater(n30["mana"], num.from_int(500))
+        self.assertLess(n30["drunk"], num.from_int(20))
 
         for chunk in (5, 1):
             with self.subTest(chunk=chunk):
@@ -380,11 +385,11 @@ class ContinuousEvolutionContractTest(FastTestCase):
         chara_data.seed(0, STANDARD_OUTFIT)
         kernel_data.set_needs(
             0,
-            hit=100,
+            hit=num.from_int(100),
             hit_max=100,
-            mana=100,
+            mana=num.from_int(100),
             mana_max=100,
-            sanity=Fraction(1, 2),
+            sanity=num.exact(Fraction(1, 2)),
         )
         kernel_data.put(player_ability.set, 0, visual=True)
         kernel_data.set_world(modes.set_sex_class, True)
@@ -466,7 +471,12 @@ class ContinuousEvolutionContractTest(FastTestCase):
         behave(npc_id, constant.Behavior.WAIT, start_time=start_dt, duration=10)
         for cid in (0, npc_id):
             kernel_data.set_needs(
-                cid, hit=100, hit_max=100, mana=100, mana_max=100, sanity=100
+                cid,
+                hit=num.from_int(100),
+                hit_max=100,
+                mana=num.from_int(100),
+                mana_max=100,
+                sanity=num.from_int(100),
             )
 
         calls: list[tuple[int, int, int]] = []

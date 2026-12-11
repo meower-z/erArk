@@ -201,7 +201,7 @@ def _is_first_sex_today(character_id: int) -> bool:
 
 def _urine_text_index(character_id: int) -> str:
     """根据角色当前尿意占比返回对应的尿液污浊文本键。"""
-    ratio = needs.of(character_id)["urine"] / 240
+    ratio = num.to_float(needs.of(character_id)["urine"]) / 240
     if ratio <= 0.125:
         return "尿液0"
     if ratio <= 0.49:
@@ -286,11 +286,11 @@ def _collect_body_part_lines(
         set(get_exposed_body_parts(target_cid)) if visual_flag == 0 else set()
     )
     body_semen = dict(target_dirty.body_semen)
-    abdomen_all_semen: num.Num = 0
+    abdomen_all_semen: num.Num = num.from_int(0)
     for part_idx in range(len(game_config.config_body_part)):
         part_name = game_config.config_body_part[part_idx].name
         if len(body_semen) <= part_idx:
-            body_semen[part_idx] = [part_name, 0, 0, 0]
+            body_semen[part_idx] = [part_name, num.from_int(0), 0, 0]
         if part_idx in ABDOMEN_PART_IDS:
             abdomen_all_semen += body_semen[part_idx][1]
         if visual_flag == 0 and part_idx not in exposed_parts:

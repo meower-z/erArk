@@ -8,6 +8,7 @@
 
 from fractions import Fraction
 
+from Script.Core import num
 from Script.Design import handle_talent
 from Script.Modules.domains import dirty, first_record
 from Script.Modules.gameplay_resolution import first_record_service
@@ -36,9 +37,9 @@ class AbsorbedSemenTextTest(FastTestCase):
         self.world.chara(0, "博士")
         self.chara = self.world.chara(1, "干员")
         with kernel_data.writing(), dirty.editing(1) as d:
-            d.body_semen[7][1] = 6000 + Fraction(2, 5)
+            d.body_semen[7][1] = num.exact(6000 + Fraction(2, 5))
             d.body_semen[15][3] = 10
-            d.absorbed_total_semen = Fraction(117, 5)
+            d.absorbed_total_semen = num.exact(Fraction(117, 5))
 
     def test_cumflation_record_is_whole(self) -> None:
         """获得精液膨腹时，特殊履历里记的是 6000ml"""

@@ -1448,19 +1448,20 @@ def handle_target_add_huge_lubrication(
     target_data: identity.Identity = identity.of(activity.target(character_id))
     if activity.dead(target_data.cid):
         return
-    status.setdefault(target_data.cid, 8, 0)
-    now_lust = status.of(target_data.cid)[8]
-    now_lust_multiple = 10000 - int(now_lust * 0.1)
-    now_add_lust = now_lust_multiple
-    status.add(target_data.cid, 8, now_add_lust, max=99999)
+    status.setdefault(target_data.cid, 8, num.Num(0))
+    now_lust = num.to_float(status.of(target_data.cid)[8])
+    now_add_lust = num.from_int(10000 - int(now_lust * 0.1))
+    status.add(target_data.cid, 8, now_add_lust, max=num.from_int(99999))
     change_data.target_change.setdefault(
         target_data.cid, game_type.TargetChange()
     )
     target_change: game_type.TargetChange = change_data.target_change[
         target_data.cid
     ]
-    target_change.status_data.setdefault(8, 0)
-    target_change.status_data[8] += now_add_lust
+    target_change.status_data.setdefault(8, num.Num(0))
+    target_change.status_data[8] = num.Num(
+        target_change.status_data[8] + now_add_lust
+    )
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -1487,32 +1488,34 @@ def handle_target_add_huge_desire_and_submit(
         return
 
     # 欲情
-    status.setdefault(target_data.cid, 12, 0)
-    now_lust = status.of(target_data.cid)[12]
-    now_lust_multiple = 10000 - int(now_lust * 0.016)
-    now_add_lust = now_lust_multiple
-    status.add(target_data.cid, 12, now_add_lust, max=99999)
+    status.setdefault(target_data.cid, 12, num.Num(0))
+    now_lust = num.to_float(status.of(target_data.cid)[12])
+    now_add_lust = num.from_int(10000 - int(now_lust * 0.016))
+    status.add(target_data.cid, 12, now_add_lust, max=num.from_int(99999))
     change_data.target_change.setdefault(
         target_data.cid, game_type.TargetChange()
     )
     target_change: game_type.TargetChange = change_data.target_change[
         target_data.cid
     ]
-    target_change.status_data.setdefault(12, 0)
-    target_change.status_data[12] += now_add_lust
+    target_change.status_data.setdefault(12, num.Num(0))
+    target_change.status_data[12] = num.Num(
+        target_change.status_data[12] + now_add_lust
+    )
 
     # 屈服
-    status.setdefault(target_data.cid, 15, 0)
-    now_lust = status.of(target_data.cid)[15]
-    now_lust_multiple = 10000 - int(now_lust * 0.016)
-    now_add_lust = now_lust_multiple
-    status.add(target_data.cid, 15, now_add_lust, max=99999)
+    status.setdefault(target_data.cid, 15, num.Num(0))
+    now_lust = num.to_float(status.of(target_data.cid)[15])
+    now_add_lust = num.from_int(10000 - int(now_lust * 0.016))
+    status.add(target_data.cid, 15, now_add_lust, max=num.from_int(99999))
     change_data.target_change.setdefault(
         target_data.cid, game_type.TargetChange()
     )
     target_change = change_data.target_change[target_data.cid]
-    target_change.status_data.setdefault(15, 0)
-    target_change.status_data[15] += now_add_lust
+    target_change.status_data.setdefault(15, num.Num(0))
+    target_change.status_data[15] = num.Num(
+        target_change.status_data[15] + now_add_lust
+    )
 
     # 欲望值
     needs.set(target_data.cid, desire=100)
@@ -1545,19 +1548,20 @@ def handle_target_enema(
         return
 
     # 增加润滑
-    status.setdefault(target_data.cid, 8, 0)
-    now_lust = status.of(target_data.cid)[8]
-    now_lust_multiple = 2500 - int(now_lust * 0.04)
-    now_add_lust = now_lust_multiple
-    status.add(target_data.cid, 8, now_add_lust, max=99999)
+    status.setdefault(target_data.cid, 8, num.Num(0))
+    now_lust = num.to_float(status.of(target_data.cid)[8])
+    now_add_lust = num.from_int(2500 - int(now_lust * 0.04))
+    status.add(target_data.cid, 8, now_add_lust, max=num.from_int(99999))
     change_data.target_change.setdefault(
         target_data.cid, game_type.TargetChange()
     )
     target_change: game_type.TargetChange = change_data.target_change[
         target_data.cid
     ]
-    target_change.status_data.setdefault(8, 0)
-    target_change.status_data[8] += now_add_lust
+    target_change.status_data.setdefault(8, num.Num(0))
+    target_change.status_data[8] = num.Num(
+        target_change.status_data[8] + now_add_lust
+    )
 
     # 根据A扩张和当前灌肠液量来判定苦痛程度
     ability_lv = abilities.ability(target_data.cid)[10]
@@ -1607,19 +1611,20 @@ def handle_target_enema_end(
         return
 
     # 增加润滑
-    status.setdefault(target_data.cid, 8, 0)
-    now_lust = status.of(target_data.cid)[8]
-    now_lust_multiple = 2500 - int(now_lust * 0.04)
-    now_add_lust = now_lust_multiple
-    status.add(target_data.cid, 8, now_add_lust, max=99999)
+    status.setdefault(target_data.cid, 8, num.Num(0))
+    now_lust = num.to_float(status.of(target_data.cid)[8])
+    now_add_lust = num.from_int(2500 - int(now_lust * 0.04))
+    status.add(target_data.cid, 8, now_add_lust, max=num.from_int(99999))
     change_data.target_change.setdefault(
         target_data.cid, game_type.TargetChange()
     )
     target_change: game_type.TargetChange = change_data.target_change[
         target_data.cid
     ]
-    target_change.status_data.setdefault(8, 0)
-    target_change.status_data[8] += now_add_lust
+    target_change.status_data.setdefault(8, num.Num(0))
+    target_change.status_data[8] = num.Num(
+        target_change.status_data[8] + now_add_lust
+    )
 
     # A灌肠结束
     a_clean = dirty.get(target_data.cid, "a_clean")
@@ -1630,15 +1635,15 @@ def handle_target_enema_end(
         # 清空肠内精液量的90%
         with dirty.editing(character_id) as d:
             now_semen_data = d.body_semen[8]
-            semen_num = now_semen_data[1] * 0.9
-            if semen_num > 1:
-                now_semen_data[1] -= num.exact(semen_num)
+            semen_num = num.mul_ratio(now_semen_data[1], 9, 10)
+            if semen_num > num.SCALE:
+                now_semen_data[1] = num.Num(now_semen_data[1] - semen_num)
                 now_semen_data[2] = attr_calculation.get_semen_now_level(
                     now_semen_data[1], 8, 0
                 )
                 # 绘制提示信息
                 info_text = _("{0}的后穴喷出了{1}ml的精液\n").format(
-                    target_data.name, int(semen_num)
+                    target_data.name, num.shown(semen_num)
                 )
                 narrative_hooks.emit_notice_text(info_text, use_text_width=True)
     else:
@@ -1664,7 +1669,7 @@ def handle_target_add_urinate(
     """
     if not add_time:
         return
-    needs.set(activity.target(character_id), urine=240)
+    needs.set(activity.target(character_id), urine=num.from_int(240))
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -1710,7 +1715,7 @@ def handle_target_add_tired_tosleep(
     if not add_time:
         return
     target_id = activity.target(character_id)
-    needs.set(target_id, tired=160, sleep=100)
+    needs.set(target_id, tired=num.from_int(160), sleep=num.from_int(100))
     h_state.set_body_item(
         target_id, 9, True, now_time + datetime.timedelta(hours=8)
     )

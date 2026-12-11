@@ -19,10 +19,12 @@ from plugins.rulec import (
     DepClass,
     Instr,
     MAGIC,
+    NUM_SCALE,
     Opcode,
     PROGRAM_FORMAT_VERSION,
     ReadSet,
     SchemaSnapshot,
+    ValType,
     YieldReason,
     check_function_live,
     classify_read_set,
@@ -322,10 +324,12 @@ class RulecDepsCodecRegressionTest(FastTestCase):
         self.assertEqual(div_round(-5, 2), -2)
         self.assertEqual(div_round(-7, 2), -4)
         s = schema.Schema()
-        s.declare_scalar("third", "character", schema.Num(Fraction(1, 3)))
-        s.declare_scalar("he", "character", schema.Num(Fraction(1, 20_000)))
-        s.declare_scalar("ho", "character", schema.Num(Fraction(3, 20_000)))
         s.declare_scalar("kind", "character", schema.Enum("ready"))
+        s.declare_scalar(
+            "scaled_num", "character", schema.Num(2_400_000, scale=NUM_SCALE)
+        )
+        s.declare_scalar("raw_num", "character", schema.Num(200))
+        s.declare_scalar("spilled_num", "character", schema.Num(-1.0))
         snap = SchemaSnapshot.from_layout(
             s.column_layout(), enum_codes={"idle": 11, "ready": 22}
         )
@@ -345,10 +349,54 @@ class RulecDepsCodecRegressionTest(FastTestCase):
 
         art = compile_bundle({"ce": check_enum}, env, strict=True).artifact
         self.assertEqual(
-            art.char_col_defaults[snap.char_slot("third").slot_id], 3333
+            art.char_col_defaults[snap.char_slot("scaled_num").slot_id],
+            2_400_000,
         )
-        self.assertEqual(art.char_col_defaults[snap.char_slot("he").slot_id], 0)
-        self.assertEqual(art.char_col_defaults[snap.char_slot("ho").slot_id], 2)
+        self.assertEqual(
+            art.char_col_defaults[snap.char_slot("raw_num").slot_id], 200
+        )
+        self.assertEqual(
+            art.char_col_defaults[snap.char_slot("spilled_num").slot_id], 0
+        )
+        frac_snap = SchemaSnapshot.from_columns(
+            char_cols=(
+                ColumnMeta(
+                    0,
+                    "character",
+                    "third",
+                    None,
+                    "num",
+                    Fraction(1, 3),
+                    NUM_SCALE,
+                ),
+                ColumnMeta(
+                    1,
+                    "character",
+                    "he",
+                    None,
+                    "num",
+                    Fraction(1, 20_000),
+                    NUM_SCALE,
+                ),
+                ColumnMeta(
+                    2,
+                    "character",
+                    "ho",
+                    None,
+                    "num",
+                    Fraction(3, 20_000),
+                    NUM_SCALE,
+                ),
+            )
+        )
+
+        def noop(row: int) -> int:
+            return 0
+
+        frac_art = compile_bundle(
+            {"noop": noop}, CompileEnv(schema=frac_snap), strict=True
+        ).artifact
+        self.assertEqual(frac_art.char_col_defaults, (3333, 0, 2))
         kind_slot = snap.char_slot("kind").slot_id
         self.assertEqual(art.char_col_defaults[kind_slot], 22)
         self.assertEqual(
@@ -368,6 +416,49 @@ class RulecDepsCodecRegressionTest(FastTestCase):
         self.assertEqual(len(DepClass), 5)
         self.assertEqual(len(YieldReason), 12)
         self.assertEqual(encode_program(decode_program(raw)), raw)
+
+    def test_default_schema_num_scales_and_defaults(self) -> None:
+        """验证真实 default_schema 下定点与未缩放 Num 列的 ValType、默认值与哈希区分。"""
+        snap = SchemaSnapshot.from_layout(
+            schema.default_schema().column_layout()
+        )
+        hunger = snap.char_slot("body.needs", "hunger")
+        tired = snap.char_slot("body.needs", "tired")
+        eja = snap.char_slot("h.meters", "eja")
+        sanity_cost = snap.char_slot(
+            "player.ability", "today_sanity_point_cost"
+        )
+        absorbed = snap.char_slot("body.dirty", "absorbed_total_semen")
+        office = snap.global_slot("base.office_work")
+        storage = snap.global_slot("base.power_storage")
+        for meta in (hunger, tired, eja, sanity_cost, absorbed):
+            self.assertEqual(meta.scale, NUM_SCALE)
+            self.assertEqual(meta.val_type(), ValType.NUM)
+        for meta in (office, storage):
+            self.assertEqual(meta.scale, 1)
+            self.assertEqual(meta.val_type(), ValType.INT)
+        status_spec = schema.default_schema().table("body.status").value
+        self.assertIsNotNone(status_spec)
+        assert status_spec is not None
+        self.assertEqual(status_spec.scale, NUM_SCALE)
+
+        def noop(row: int) -> int:
+            return 0
+
+        art = compile_bundle(
+            {"noop": noop}, CompileEnv(schema=snap), strict=True
+        ).artifact
+        self.assertEqual(art.char_col_defaults[hunger.slot_id], 2_400_000)
+        self.assertEqual(art.char_col_defaults[tired.slot_id], 0)
+        self.assertEqual(art.global_col_defaults[office.slot_id], 200)
+        self.assertEqual(art.global_col_defaults[storage.slot_id], 0)
+        s1, s2 = schema.Schema(), schema.Schema()
+        s1.declare_scalar("v", "character", schema.Num(0, scale=1))
+        s2.declare_scalar("v", "character", schema.Num(0, scale=NUM_SCALE))
+        self.assertNotEqual(
+            SchemaSnapshot.from_layout(s1.column_layout()).layout_hash,
+            SchemaSnapshot.from_layout(s2.column_layout()).layout_hash,
+        )
 
     def test_i24_chinese_docstrings_and_400_loc_cap(self) -> None:
         """验证 plugins/rulec 下所有模块与函数具备中文文档串且严格不超过 400 行。"""

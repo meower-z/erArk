@@ -107,14 +107,14 @@ class OldSaveIntsTest(FastTestCase):
             adopted_cost,
         ]
         want = [
-            Fraction(25, 2),
-            Fraction(1, 3),
-            Fraction(1, 4),
-            4,
-            Fraction(7, 2),
-            Fraction(3, 2),
-            Fraction(9, 4),
-            Fraction(1, 10),
+            125_000,
+            3_333,
+            2_500,
+            40_000,
+            35_000,
+            15_000,
+            22_500,
+            1_000,
         ]
         self.assertEqual(
             [(type(v), v) for v in got], [(type(v), v) for v in want]
@@ -145,7 +145,7 @@ class OldSaveIntsTest(FastTestCase):
             got = needs.of(0)
         self.assertEqual(
             [(type(got[k]), got[k]) for k in ("hit_max", "mana_max")],
-            [(Fraction, Fraction(2001, 2)), (Fraction, Fraction(3201, 4))],
+            [(int, 1000), (int, 800)],
         )
 
     def test_pickled_stats_become_exact(self) -> None:
@@ -177,16 +177,16 @@ class OldSaveIntsTest(FastTestCase):
             got = needs.of(1)
             milk_max = pregnancy.milk_max(1)
         want = {
-            "hit": 900,
+            "hit": 9_000_000,
             "hit_max": 1000,
-            "mana": Fraction(25, 2),
+            "mana": 125_000,
             "mana_max": 800,
-            "sanity": Fraction(1, 3),
+            "sanity": 3_333,
             "sanity_max": 7,
             "angry": 20,
-            "sleep": Fraction(1, 4),
+            "sleep": 2_500,
             "desire": 0,
-            "drunk": Fraction(5, 2),
+            "drunk": 25_000,
         }
         self.assertEqual(
             {k: (type(v), v) for k, v in got.items() if k in want},
@@ -223,10 +223,10 @@ class OldSaveIntsTest(FastTestCase):
                 for k in ("tired", "hunger", "urine", "milk")
             ],
             [
-                (Fraction, Fraction(25, 2)),
-                (int, 240),
-                (Fraction, Fraction(1, 4)),
-                (Fraction, Fraction(19, 4)),
+                (int, 125_000),
+                (int, 2_400_000),
+                (int, 2_500),
+                (int, 47_500),
             ],
         )
         self.assertFalse(hasattr(npc, "tired_point"))

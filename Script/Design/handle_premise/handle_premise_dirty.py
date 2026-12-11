@@ -1,7 +1,7 @@
 """污浊与灌肠相关的前提处理函数"""
 
 from types import FunctionType
-from Script.Core import constant_promise, get_text
+from Script.Core import constant_promise, get_text, num
 from Script.Modules.gameplay_resolution import dirty_queries
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import activity, dirty
@@ -391,7 +391,7 @@ def handle_vw_semen_g_1(character_id: int) -> int:
     int -- 权重
     """
     all_semen_count = dirty_queries.get_v_and_w_semen_count(character_id)
-    if all_semen_count > 1:
+    if all_semen_count > num.SCALE:
         return 1
     return 0
 
@@ -408,7 +408,7 @@ def handle_t_vw_semen_g_1(character_id: int) -> int:
     all_semen_count = dirty_queries.get_v_and_w_semen_count(
         activity.target(character_id)
     )
-    if all_semen_count > 1:
+    if all_semen_count > num.SCALE:
         return 1
     return 0
 
@@ -423,7 +423,7 @@ def handle_vw_semen_le_200(character_id: int) -> int:
     int -- 权重
     """
     all_semen_count = dirty_queries.get_v_and_w_semen_count(character_id)
-    if all_semen_count <= 200:
+    if all_semen_count <= num.from_int(200):
         return 1
     return 0
 
@@ -440,7 +440,7 @@ def handle_t_vw_semen_le_200(character_id: int) -> int:
     all_semen_count = dirty_queries.get_v_and_w_semen_count(
         activity.target(character_id)
     )
-    if all_semen_count <= 200:
+    if all_semen_count <= num.from_int(200):
         return 1
     return 0
 
@@ -455,7 +455,7 @@ def handle_vw_semen_g_200(character_id: int) -> int:
     int -- 权重
     """
     all_semen_count = dirty_queries.get_v_and_w_semen_count(character_id)
-    if all_semen_count > 200:
+    if all_semen_count > num.from_int(200):
         return 1
     return 0
 
@@ -472,7 +472,7 @@ def handle_t_vw_semen_g_200(character_id: int) -> int:
     all_semen_count = dirty_queries.get_v_and_w_semen_count(
         activity.target(character_id)
     )
-    if all_semen_count > 200:
+    if all_semen_count > num.from_int(200):
         return 1
     return 0
 
@@ -487,7 +487,7 @@ def handle_vw_semen_le_1000(character_id: int) -> int:
     int -- 权重
     """
     all_semen_count = dirty_queries.get_v_and_w_semen_count(character_id)
-    if all_semen_count <= 1000:
+    if all_semen_count <= num.from_int(1000):
         return 1
     return 0
 
@@ -504,7 +504,7 @@ def handle_t_vw_semen_le_1000(character_id: int) -> int:
     all_semen_count = dirty_queries.get_v_and_w_semen_count(
         activity.target(character_id)
     )
-    if all_semen_count <= 1000:
+    if all_semen_count <= num.from_int(1000):
         return 1
     return 0
 
@@ -519,7 +519,7 @@ def handle_vw_semen_g_1000(character_id: int) -> int:
     int -- 权重
     """
     all_semen_count = dirty_queries.get_v_and_w_semen_count(character_id)
-    if all_semen_count > 1000:
+    if all_semen_count > num.from_int(1000):
         return 1
     return 0
 
@@ -536,7 +536,7 @@ def handle_t_vw_semen_g_1000(character_id: int) -> int:
     all_semen_count = dirty_queries.get_v_and_w_semen_count(
         activity.target(character_id)
     )
-    if all_semen_count > 1000:
+    if all_semen_count > num.from_int(1000):
         return 1
     return 0
 

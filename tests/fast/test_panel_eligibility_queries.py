@@ -8,6 +8,7 @@ ScoreAnswerTest 验证烹饪答题评分的档位判定、品质上下限与缺�
 """
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import make_food_service
@@ -34,6 +35,7 @@ QUESTION = {
 }
 """ 评分测试使用的标准四选项烹饪题目字典。 """
 CHILD_RUN = """
+from Script.Core import num
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import make_food_service
@@ -47,8 +49,8 @@ for cid in (0, 1):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1))
     chara_abilities.zero_tables(cid)
     chara_data.seed(cid, STANDARD_OUTFIT)
-kernel_data.set_needs(0, hunger=240, urine=0)
-kernel_data.set_needs(1, hunger=0, urine=240)
+kernel_data.set_needs(0, hunger=num.from_int(240), urine=num.Num(0))
+kernel_data.set_needs(1, hunger=num.Num(0), urine=num.from_int(240))
 blocks = []
 for target in (0, 1):
     aim(0, target)
@@ -120,8 +122,10 @@ class EatBlockTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(PARTNER, "干员")
-        kernel_data.set_needs(0, hunger=240, urine=0)
-        kernel_data.set_needs(PARTNER, hunger=240, urine=0)
+        kernel_data.set_needs(0, hunger=num.from_int(240), urine=num.Num(0))
+        kernel_data.set_needs(
+            PARTNER, hunger=num.from_int(240), urine=num.Num(0)
+        )
 
     def blocks(self, special: bool) -> list[EatBlock | None]:
         """
@@ -137,7 +141,7 @@ class EatBlockTest(FastTestCase):
         """验证无交互目标时普通食物依玩家自身饥饿与尿意判定，特殊调味始终返回无目标。"""
         self.assertEqual(self.blocks(False), [None, None, None])
         self.assertEqual(self.blocks(True), [EatBlock(0, "no_target")] * 3)
-        kernel_data.set_needs(0, hunger=0, urine=240)
+        kernel_data.set_needs(0, hunger=num.Num(0), urine=num.from_int(240))
         self.assertEqual(
             self.blocks(False),
             [EatBlock(0, "full"), EatBlock(0, "not_thirsty"), None],
@@ -147,10 +151,12 @@ class EatBlockTest(FastTestCase):
     def test_target_needs_decide(self) -> None:
         """验证有交互目标时普通与特殊调味均依目标饥饿与尿意判定，不受玩家自身数值影响。"""
         aim(0, PARTNER)
-        kernel_data.set_needs(0, hunger=0, urine=240)
+        kernel_data.set_needs(0, hunger=num.Num(0), urine=num.from_int(240))
         self.assertEqual(self.blocks(False), [None, None, None])
         self.assertEqual(self.blocks(True), [None, None, None])
-        kernel_data.set_needs(PARTNER, hunger=0, urine=240)
+        kernel_data.set_needs(
+            PARTNER, hunger=num.Num(0), urine=num.from_int(240)
+        )
         sated = [
             EatBlock(PARTNER, "full"),
             EatBlock(PARTNER, "not_thirsty"),
@@ -167,7 +173,9 @@ class EatBlockTest(FastTestCase):
             self.blocks(False), [EatBlock(PARTNER, "unconscious")] * 3
         )
         self.assertEqual(self.blocks(True), [None, None, None])
-        kernel_data.set_needs(PARTNER, hunger=0, urine=240)
+        kernel_data.set_needs(
+            PARTNER, hunger=num.Num(0), urine=num.from_int(240)
+        )
         self.assertEqual(
             self.blocks(False),
             [

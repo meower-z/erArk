@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 from unittest import mock
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import character_move, game_time, handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -208,7 +208,7 @@ class PlayerPendingScriptAndHEndTest(FastTestCase):
         self,
     ) -> None:
         """验证挂起解除催眠或解除时停时 has_h_end 为真，阻止 PlayerSpent、HEnd 与重复 plan_h_end。"""
-        kernel_data.set_needs(0, sanity=0, hit=1)
+        kernel_data.set_needs(0, sanity=num.from_int(0), hit=num.from_int(1))
         kernel_data.put(flags.set, AMIYA, is_h=True, tired=True)
         with mock.patch.object(
             handle_premise, "handle_target_in_hypnosis", return_value=True
@@ -258,7 +258,7 @@ class PlayerPendingScriptAndHEndTest(FastTestCase):
         self.assertFalse(player_pending.has_h_end(settled))
         self.assertEqual(events._h_end_for(settled, str(AMIYA)), str(AMIYA))
 
-        kernel_data.set_needs(0, hit=1)
+        kernel_data.set_needs(0, hit=num.from_int(1))
         settled_spent = _settled_state()
         self.assertTrue(events._player_spent(settled_spent))
 

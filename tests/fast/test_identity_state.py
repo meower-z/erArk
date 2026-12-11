@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 from unittest import mock
 
-from Script.Core import game_type, save_handle
+from Script.Core import game_type, num, save_handle
 from Script.Kernel import core
 from Script.Modules.domains import identity, needs, roster
 from plugins import working_buffer as working
@@ -240,7 +240,7 @@ class ReconcileTest(FastTestCase):
         self.world.chara(0, "博士")
         for cid, name in ((51, "癸"), (52, "子")):
             kernel_data.put(identity.put, record(cid, name))
-            kernel_data.put(needs.set, cid, hunger=5)
+            kernel_data.put(needs.set, cid, hunger=num.from_int(5))
         kernel_data.put(identity.discard, 51)
         reconciled = working.reconcile(core.state())
         offstage = core.value(reconciled, None, working.OFFSTAGE)

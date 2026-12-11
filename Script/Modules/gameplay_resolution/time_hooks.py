@@ -22,7 +22,7 @@ from fractions import Fraction
 from types import FunctionType
 from typing import Any, cast
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -48,10 +48,10 @@ TICKED = "ticked"
 SETTLED_DAY = "settled_day"
 """ GameState 的全局键：已跑过新一天结算的游戏日（同 actions.SETTLED_DAY） """
 
-_TIRED_PER_MINUTE_NPC = Fraction(7, 72)
-_URINE_PER_MINUTE = Fraction(4, 5)
-_HUNGER_PER_MINUTE = Fraction(3, 4)
-_MILK_PER_MINUTE = Fraction(3, 8)
+_TIRED_PER_MINUTE_NPC = 972
+_URINE_PER_MINUTE = 8000
+_HUNGER_PER_MINUTE = 7500
+_MILK_PER_MINUTE = 3750
 
 _BEH_START = expr.FormulaExpr.map_attr(
     "char.activity.behavior", ("start_time",), 0
@@ -145,8 +145,8 @@ _TIRED_RULE = expr.ChangeRule(
     ),
     scope="character",
     mode="add",
-    round_mode="exact",
-    max_value=160,
+    round_mode="floor",
+    max_value=160 * num.SCALE,
     skip_unchanged=True,
     op="patch",
 )
@@ -173,8 +173,8 @@ _URINE_RULE = expr.ChangeRule(
     condition=FAST_NEEDS_COND,
     scope="character",
     mode="add",
-    round_mode="exact",
-    max_value=300,
+    round_mode="floor",
+    max_value=300 * num.SCALE,
     skip_unchanged=True,
     op="patch",
 )
@@ -183,7 +183,10 @@ _HIT_ADJUST = expr.FormulaExpr.sub(
     expr.FormulaExpr.const(2),
     expr.FormulaExpr.div(
         expr.FormulaExpr.floor(
-            expr.FormulaExpr.map_attr("char.body.needs", ("hit",), 0)
+            expr.FormulaExpr.div(
+                expr.FormulaExpr.map_attr("char.body.needs", ("hit",), 0),
+                expr.FormulaExpr.const(num.SCALE),
+            )
         ),
         expr.FormulaExpr.map_attr("char.body.needs", ("hit_max",), 1),
     ),
@@ -193,7 +196,10 @@ _MANA_ADJUST = expr.FormulaExpr.sub(
     expr.FormulaExpr.const(2),
     expr.FormulaExpr.div(
         expr.FormulaExpr.floor(
-            expr.FormulaExpr.map_attr("char.body.needs", ("mana",), 0)
+            expr.FormulaExpr.div(
+                expr.FormulaExpr.map_attr("char.body.needs", ("mana",), 0),
+                expr.FormulaExpr.const(num.SCALE),
+            )
         ),
         expr.FormulaExpr.map_attr("char.body.needs", ("mana_max",), 1),
     ),
@@ -217,8 +223,8 @@ _HUNGER_RULE = expr.ChangeRule(
     condition=FAST_NEEDS_COND,
     scope="character",
     mode="add",
-    round_mode="exact",
-    max_value=240,
+    round_mode="floor",
+    max_value=240 * num.SCALE,
     skip_unchanged=True,
     op="patch",
 )
@@ -229,16 +235,24 @@ _MILK_RULE = expr.ChangeRule(
     formula=expr.FormulaExpr.min(
         expr.FormulaExpr.add(
             expr.FormulaExpr.map_attr("char.body.needs", ("milk",), 0),
-            expr.FormulaExpr.jitter(
-                expr.FormulaExpr.mul(
-                    _TRUE_ADD_TIME, expr.FormulaExpr.const(_MILK_PER_MINUTE)
-                ),
-                80,
-                120,
-                "milk",
+            expr.FormulaExpr.floor(
+                expr.FormulaExpr.jitter(
+                    expr.FormulaExpr.mul(
+                        _TRUE_ADD_TIME,
+                        expr.FormulaExpr.const(_MILK_PER_MINUTE),
+                    ),
+                    80,
+                    120,
+                    "milk",
+                )
             ),
         ),
-        expr.FormulaExpr.map_attr("char.body.pregnancy", ("milk_max",), 200),
+        expr.FormulaExpr.mul(
+            expr.FormulaExpr.map_attr(
+                "char.body.pregnancy", ("milk_max",), 200
+            ),
+            expr.FormulaExpr.const(num.SCALE),
+        ),
     ),
     condition=expr.BoolExpr.and_(
         FAST_NEEDS_COND,
@@ -246,7 +260,7 @@ _MILK_RULE = expr.ChangeRule(
     ),
     scope="character",
     mode="value",
-    round_mode="exact",
+    round_mode="floor",
     skip_unchanged=True,
     op="patch",
 )

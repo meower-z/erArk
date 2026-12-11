@@ -21,6 +21,7 @@ from unittest import mock
 
 from immutables import Map
 
+from Script.Core import num
 from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import abilities, body_manage, economy, flags
 from Script.Modules.domains import fridge, h_meters, inventory, needs
@@ -172,11 +173,16 @@ class SaveCodecTest(FastTestCase):
         assert kernel_state_mod.is_persistent_map(offstage)
         self.assertEqual(
             dict(player),
-            {**added, "tired": BIG, "urine": Fraction(3, 1), "hunger": 12},
+            {
+                **added,
+                "tired": num.exact(BIG),
+                "urine": num.from_int(3),
+                "hunger": 12,
+            },
         )
         self.assertEqual(
             dict(offstage["7"]["body.needs"]),
-            {**added, "tired": 3, "hunger": Fraction(5, 2)},
+            {**added, "tired": 3, "hunger": num.exact(Fraction(5, 2))},
         )
 
     def test_character_field_named_offstage_round_trips(self) -> None:

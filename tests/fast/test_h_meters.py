@@ -11,6 +11,7 @@
 
 from fractions import Fraction
 
+from Script.Core import num
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import h_meters
@@ -40,34 +41,40 @@ class HMetersTest(FastTestCase):
         self.assertEqual(dict(h_meters.of(0)), h_meters.DEFAULT)
         self.assertEqual(h_meters.shoot_position(), 0)
         with working.based_on(core.state()) as buf:
-            h_meters.set(0, eja_max=1000, semen_max=100, semen=50)
-            h_meters.add(0, "eja", Fraction(5, 2), max=1000)
-            h_meters.add(0, "semen", Fraction(1, 4), max=100)
+            h_meters.set(0, eja_max=1000, semen_max=100, semen=num.from_int(50))
+            h_meters.add(
+                0, "eja", num.exact(Fraction(5, 2)), max=num.from_int(1000)
+            )
+            h_meters.add(
+                0, "semen", num.exact(Fraction(1, 4)), max=num.from_int(100)
+            )
             h_meters.add(0, "extra_semen", 30)
             h_meters.set_shoot_position(2)
             effects = buf.effects()
         next_state = core.preview(core.state(), effects)
         got = h_meters.of(0, next_state)
         self.assertEqual(got["eja_max"], 1000)
-        self.assertEqual(got["eja"], Fraction(5, 2))
-        self.assertIs(type(got["eja"]), Fraction)
-        self.assertEqual(got["semen"], Fraction(201, 4))
-        self.assertIs(type(got["semen"]), Fraction)
+        self.assertEqual(got["eja"], 25_000)
+        self.assertIs(type(got["eja"]), int)
+        self.assertEqual(got["semen"], 502_500)
+        self.assertIs(type(got["semen"]), int)
         self.assertEqual(got["extra_semen"], 30)
         self.assertEqual(h_meters.shoot_position(next_state), 2)
 
     def test_clamp_bounds_and_unknown_op(self) -> None:
         """add 的 min 与 max 夹住结果；未知操作名报 ValueError"""
         with working.based_on(core.state()) as buf:
-            h_meters.set(0, eja=10, semen=95, semen_max=100)
-            h_meters.add(0, "eja", -50, min=0)
-            h_meters.add(0, "semen", 20, max=100)
+            h_meters.set(
+                0, eja=num.from_int(10), semen=num.from_int(95), semen_max=100
+            )
+            h_meters.add(0, "eja", num.from_int(-50), min=num.Num(0))
+            h_meters.add(0, "semen", num.from_int(20), max=num.from_int(100))
             effects = buf.effects()
         next_state = core.preview(core.state(), effects)
         got = h_meters.of(0, next_state)
         self.assertEqual(got["eja"], 0)
         self.assertIs(type(got["eja"]), int)
-        self.assertEqual(got["semen"], 100)
+        self.assertEqual(got["semen"], 1_000_000)
         with self.assertRaises(ValueError):
             h_meters.fold({"eja_max": 0}, "mul", {})
 
@@ -102,9 +109,9 @@ class HMetersTest(FastTestCase):
         got = h_meters.of(0, next_state)
         self.assertEqual(
             (got["eja_max"], got["eja"], got["semen_max"], got["semen"]),
-            (1000, Fraction(25, 2), 120, Fraction(7, 3)),
+            (1000, 125_000, 120, 23_333),
         )
-        self.assertIs(type(got["eja"]), Fraction)
+        self.assertIs(type(got["eja"]), int)
         self.assertEqual(got["extra_semen"], 40)
         self.assertEqual(h_meters.shoot_position(next_state), 6)
 

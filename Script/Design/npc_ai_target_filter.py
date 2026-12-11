@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time, handle_premise
 from Script.Design.handle_premise import state_views
 from Script.Modules.domains import (
@@ -90,15 +90,15 @@ _EQ1_FLAG_KEYS = frozenset(
 )
 
 _NEED_CHECKS: dict[str, Callable[[needs.Needs], bool]] = {
-    "tired_ge_100": lambda n: n["tired"] / 160 >= 1,
-    "tired_ge_85": lambda n: n["tired"] / 160 > 0.84,
-    "tired_ge_10": lambda n: n["tired"] / 160 >= 0.1,
-    "urinate_ge_125": lambda n: n["urine"] / 240 >= 1.5,
+    "tired_ge_100": lambda n: n["tired"] >= 160 * num.SCALE,
+    "tired_ge_85": lambda n: n["tired"] > 160 * 8400,
+    "tired_ge_10": lambda n: n["tired"] >= 160 * 1000,
+    "urinate_ge_125": lambda n: n["urine"] >= 240 * 15000,
     "urinate_ge_80": lambda n: (
-        n["urine"] / 240 > 0.79 and int(n["urine"] - 240 * 0.8) > 0
+        n["urine"] > 240 * 7900 and n["urine"] - 240 * 8000 >= num.SCALE
     ),
     "hunger_ge_80": lambda n: (
-        n["hunger"] / 240 > 0.79 and (n["hunger"] - 240 * 0.8) > 0
+        n["hunger"] > 240 * 7900 and n["hunger"] > 240 * 8000
     ),
     "has_milk": lambda n: n["milk"] > 0,
     "mana_is_0": lambda n: n["mana"] == 0,

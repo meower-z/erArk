@@ -7,19 +7,18 @@
 """
 
 from collections.abc import Mapping
-from fractions import Fraction
 from typing import cast
 
+from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core
 from Script.Modules.domains import needs
 from tests.fast.base import FastTestCase
 
 KINDS: dict[str, tuple[Num, Num, Num]] = {
-    "int": (230, 5, 240),
-    "fraction": (Fraction(479, 2), Fraction(1, 3), Fraction(481, 2)),
-    "fraction over one": (Fraction(230, 1), Fraction(5, 1), Fraction(240, 1)),
-    "mixed": (230, Fraction(7, 72), 240),
+    "whole": (num.from_int(230), num.from_int(5), num.from_int(240)),
+    "fractional": (Num(2_395_000), Num(3_333), Num(2_405_000)),
+    "small_step": (num.from_int(230), Num(972), num.from_int(240)),
 }
 """ 每种数值：(当前值, 每次加的量, 上限) """
 
@@ -50,8 +49,8 @@ def added(x: Num, by: Num, **bounds: Num) -> Num:
     )
     assert isinstance(new, Mapping)
     value = new["tired"]
-    assert isinstance(value, (int, Fraction))
-    return value
+    assert type(value) is int
+    return Num(value)
 
 
 class NeedsFoldTest(FastTestCase):
@@ -72,28 +71,32 @@ class NeedsFoldTest(FastTestCase):
         for name, (start, by, cap) in KINDS.items():
             for steps in (0, 1, 2, 3, 100):
                 with self.subTest(name, steps=steps):
-                    x = start + by * steps - by
-                    self.assertSame(added(x, by, max=cap), min(x + by, cap))
+                    x = Num(start + by * steps - by)
+                    self.assertSame(
+                        added(x, by, max=cap), Num(min(x + by, cap))
+                    )
             with self.subTest(name, at="cap"):
-                x = cap - by
-                self.assertSame(added(x, by, max=cap), min(x + by, cap))
+                x = Num(cap - by)
+                self.assertSame(added(x, by, max=cap), Num(min(x + by, cap)))
 
     def test_floored_subtract(self) -> None:
         """减量后按 0 夹住：高于、正好、低于 0"""
         for name, (_, by, _) in KINDS.items():
-            for x in (by * 3, by, 0):
+            for x in (Num(by * 3), by, Num(0)):
                 with self.subTest(name, x=x):
-                    self.assertSame(added(x, -by, min=0), max(x - by, 0))
+                    self.assertSame(
+                        added(x, Num(-by), min=Num(0)), Num(max(x - by, 0))
+                    )
 
     def test_set_replaces_given_stats(self) -> None:
         """set 只换给出的项，别的项不动"""
         new = needs.fold(
-            needs_with(milk=Fraction(37, 8)), "set", {"hunger": 0, "tired": 0}
+            needs_with(milk=Num(46_250)), "set", {"hunger": 0, "tired": 0}
         )
         assert isinstance(new, Mapping)
         self.assertEqual(
             dict(new),
-            {**needs.DEFAULT, "hunger": 0, "milk": Fraction(37, 8)},
+            {**needs.DEFAULT, "hunger": 0, "milk": 46_250},
         )
 
     def test_unknown_op_raises(self) -> None:

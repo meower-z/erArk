@@ -4,7 +4,7 @@
 - 单键修改与提交的 CPU 耗时与内存分配在 N=20 与 N=250 键规模下呈亚线性 O(log N) 增长，
   覆盖 abilities.talent、body.status 与 inventory.items 三张热点子表。
 - 全部已迁移规则键写入期仅折叠一次，提交期发 commit 效果且 fold 零重放。
-- 无操作写入短路不递增 revision、不产出效果；int 0 与 Fraction(0) 类型变更照常提交。
+- 无操作写入短路不递增 revision、不产出效果；真实改动照常提交并保持定点数 int 类型。
 - abilities.copy_tables 直接共享持久化 Map 引用，修改目标不影响源角色。
 - 全部已迁移子表经 kernel_state.encode/decode 与 working.reconcile 往返后保持精确等价与 Map 类型。
 """
@@ -15,12 +15,12 @@ import time
 import tracemalloc
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from fractions import Fraction
 from typing import Any, cast
 from unittest import mock
 
 from immutables import Map
 
+from Script.Core import num
 from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import abilities, body_manage, economy, flags
 from Script.Modules.domains import fridge, h_meters, identity, inventory
@@ -168,7 +168,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
         small, large = _base_state(20), _base_state(250)
         targets: tuple[tuple[str, Callable[[int], None]], ...] = (
             (abilities.TALENT, lambda v: abilities.talent(1).__setitem__(0, v)),
-            (status.KEY, lambda v: status.set(1, 0, v)),
+            (status.KEY, lambda v: status.set(1, 0, num.Num(v))),
             (inventory.ITEMS, lambda v: inventory.set_item(1, 0, v)),
         )
         for key, write_fn in targets:
@@ -223,10 +223,10 @@ class SubtableScalingAndParityTest(KernelTestCase):
         with mock.patch.dict(working._keys, patched):
             with working.based_on(base) as buf:
                 for step in (5, 2):
-                    status.add(1, 0, step)
+                    status.add(1, 0, num.Num(step))
                     inventory.add_item(1, 0, step)
-                    needs.add(1, "tired", step)
-                    h_meters.add(1, "eja", step)
+                    needs.add(1, "tired", num.Num(step))
+                    h_meters.add(1, "eja", num.Num(step))
                     tallies.add(tallies.SEMEN, step)
                     economy.add_income(step * 10)
                     economy.add_traded(1, step)
@@ -277,15 +277,15 @@ class SubtableScalingAndParityTest(KernelTestCase):
         keys = (*_RULE_KEYS, flags.KEY, body_manage.KEY)
         with working.based_on(seeded) as buf:
             rev_before = working.revision(*keys)
-            status.add(1, 0, 0)
-            status.set(1, 1, 1)
+            status.add(1, 0, num.Num(0))
+            status.set(1, 1, num.Num(1))
             status.replace(1, status.of(1))
             inventory.set_item(1, 1, 1)
             inventory.drop_item(1, 999)
             abilities.talent(1)[1] = 1
-            needs.add(1, "tired", 0)
-            needs.add(1, "tired", -5, min=0)
-            h_meters.set(1, eja=0)
+            needs.add(1, "tired", num.Num(0))
+            needs.add(1, "tired", num.Num(-5), min=num.Num(0))
+            h_meters.set(1, eja=num.Num(0))
             tallies.set(tallies.SEMEN, 7)
             economy.add_income(0)
             economy.add_traded(1, 0)
@@ -296,13 +296,15 @@ class SubtableScalingAndParityTest(KernelTestCase):
             self.assertEqual(working.revision(*keys), rev_before)
             self.assertEqual(buf.effects(), ())
 
-            status.set(1, 0, Fraction(0))
-            needs.set(1, tired=Fraction(0))
+            status.set(1, 0, num.from_ratio(1, 2))
+            needs.set(1, tired=num.from_ratio(1, 2))
             effects = buf.effects()
         after = core.preview(seeded, effects)
         self.assertEqual(len(effects), 2)
-        self.assertIs(type(status.of(1, after)[0]), Fraction)
-        self.assertIs(type(needs.of(1, after)["tired"]), Fraction)
+        self.assertIs(type(status.of(1, after)[0]), int)
+        self.assertIs(type(needs.of(1, after)["tired"]), int)
+        self.assertEqual(status.of(1, after)[0], num.from_ratio(1, 2))
+        self.assertEqual(needs.of(1, after)["tired"], num.from_ratio(1, 2))
 
     def test_abilities_copy_tables_shares_persistent_maps(self) -> None:
         """abilities.copy_tables 直接共享持久化 Map 引用，改写目标不影响源角色"""
@@ -339,12 +341,12 @@ class SubtableScalingAndParityTest(KernelTestCase):
             },
         )
         with working.based_on(base) as buf:
-            status.set(1, 0, Fraction(1, 3))
+            status.set(1, 0, num.from_ratio(1, 3))
             inventory.set_item(1, 2, 9)
             abilities.talent(1)[5] = 2
-            needs.set(1, tired=Fraction(5, 2))
+            needs.set(1, tired=num.from_ratio(5, 2))
             needs.note_woken(1, 0)
-            h_meters.set(1, eja=Fraction(7, 4), semen=12)
+            h_meters.set(1, eja=num.from_ratio(7, 4), semen=num.from_int(12))
             tallies.add(tallies.SEMEN, 40)
             economy.add_income(88)
             economy.add_traded(1, 15)
@@ -357,7 +359,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
             fridge.add(fridge.URINE, 1, 15)
             flags.set(1, is_h=True, is_follow=2)
             body_manage.set(1, 24, 1)
-            status.set(7, 0, 3)
+            status.set(7, 0, num.from_int(3))
             abilities.talent(7)[1] = 1
             saved = core.preview(base, buf.effects())
 
@@ -394,7 +396,15 @@ class SubtableScalingAndParityTest(KernelTestCase):
                 type(needs.of(1, reconciled)["tired"]),
                 type(h_meters.of(1, reconciled)["eja"]),
             ),
-            (Fraction, Fraction, Fraction),
+            (int, int, int),
+        )
+        self.assertEqual(
+            (
+                status.of(1, reconciled)[0],
+                needs.of(1, reconciled)["tired"],
+                h_meters.of(1, reconciled)["eja"],
+            ),
+            (num.from_ratio(1, 3), num.from_ratio(5, 2), num.from_ratio(7, 4)),
         )
         with working.based_on(reconciled) as post:
             abilities.talent(1)[5] = 3

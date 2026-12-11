@@ -3,11 +3,11 @@
 存档角色标记、行动记录、玩家能力与收藏品往返测试
 ================================================
 开新游戏（SlowTestCase.setUp），存档目录换成临时目录。
-- 写入四个新键的非默认值（含 Fraction 类型的 today_sanity_point_cost），存盘后校验 save.json 版本为当前版本、
-  含 "$frac" 与四个新键，且重读后数值与类型完整保留；
+- 写入四个新键的非默认值（含四位定点 Num 类型的 today_sanity_point_cost），存盘后校验 save.json 版本为当前版本、
+  不含 "$frac" 且含四个新键，重读后数值与 int 类型完整保留；
 - 存盘后再存一次，save.json（除 head 外）相同；
 - 存盘前后以相同随机种子推进 60 分钟，内核状态、花名册顺序与随机数状态一致；
-- 构造带四个旧属性的 v16 旧存档读回，验证 adopt_old_save 把 float 转为精确 Fraction，
+- 构造带四个旧属性的 v16 旧存档读回，验证 adopt_old_save 与 v36 迁移把 float 转为四位定点 int，
   且载入后的 Identity 对象不含这四个属性。
 """
 
@@ -17,7 +17,6 @@ import json
 import os
 import random
 import tempfile
-from fractions import Fraction
 from typing import Any
 from unittest import mock
 
@@ -83,7 +82,8 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
         )
 
     def test_round_trip_and_continue(self) -> None:
-        """四个新角色键存读、$frac 保留、二次存盘一致、续玩 60 分钟一致"""
+        """四个新角色键存读、四位定点整数保留、二次存盘一致、续玩 60 分钟一致"""
+        num = game("Script.Core.num")
         save_handle = game("Script.Core.save_handle")
         kernel = game("Script.Kernel.core")
         index = game("Script.Modules.save_load.index")
@@ -104,7 +104,7 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
             0,
             visual=True,
             jj_size=2,
-            today_sanity_point_cost=Fraction(5, 3),
+            today_sanity_point_cost=num.from_ratio(5, 3),
         )
         kd.put(player_collection.set_token, npc_id, True)
         kd.put(player_collection.set_bonus, 1, True)
@@ -117,7 +117,7 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
         with open(path, encoding="utf-8") as f:
             first_file = json.load(f)
         self.assertEqual(first_file["version"], upgrade.CURRENT)
-        self.assertIn('"$frac"', json.dumps(first_file))
+        self.assertNotIn('"$frac"', json.dumps(first_file))
         pl_data = first_file["characters"]["0"]["data"]
         self.assertIn(player_ability.KEY, pl_data)
         self.assertIn(player_collection.KEY, pl_data)
@@ -136,8 +136,8 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
         self.load(SLOT)
         self.assertEqual(self.state_json(), before_save)
         cost = player_ability.get(0, "today_sanity_point_cost")
-        self.assertIs(type(cost), Fraction)
-        self.assertEqual(cost, Fraction(5, 3))
+        self.assertIs(type(cost), int)
+        self.assertEqual(cost, num.from_ratio(5, 3))
         self.assertEqual(flags.get(npc_id, "is_follow"), 1)
         self.assertEqual(action_info.get(npc_id, "talk_count"), 4)
         self.assertTrue(player_collection.get("token_list")[npc_id])
@@ -169,6 +169,7 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
 
     def test_adopt_synthetic_v16_save(self) -> None:
         """合成 v16 旧存档（角色带四个旧属性、float 理智消耗）读档后完整迁入内核并删去旧属性"""
+        num = game("Script.Core.num")
         game_type = game("Script.Core.game_type")
         save_handle = game("Script.Core.save_handle")
         index = game("Script.Modules.save_load.index")
@@ -220,8 +221,8 @@ class SaveCharaFlagsPlayerTest(SlowTestCase):
         self.assertEqual(flags.get(npc_id, "vistor"), 2)
         self.assertEqual(action_info.get(npc_id, "health_check_today"), 1)
         cost = player_ability.get(0, "today_sanity_point_cost")
-        self.assertIs(type(cost), Fraction)
-        self.assertEqual(cost, Fraction(1, 4))
+        self.assertIs(type(cost), int)
+        self.assertEqual(cost, num.from_ratio(1, 4))
         self.assertEqual(player_ability.get(0, "jj_size"), 3)
         self.assertEqual(player_collection.get("used_condoms"), [7, 9])
         for cid in (0, npc_id):

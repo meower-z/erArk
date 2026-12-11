@@ -2,11 +2,10 @@
 选择睡眠时间的界面面板。
 """
 
-from fractions import Fraction
 from types import FunctionType
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import diary_panel
-from Script.Core import get_text, flow_handle, constant
+from Script.Core import get_text, flow_handle, constant, num
 from Script.Config import normal_config
 from Script.Design import (
     map_handle,
@@ -66,27 +65,16 @@ class Sleep_Panel:
 
         # 计算回复时间（小时），然后向上取整，且最小为1
         # 比率同 realtime_settle.settle_sleep：体力每分钟 上限/400+3，气力每分钟 上限/200+6，疲劳每分钟 1/3
-        hit_point_add_base = (
-            needs.of(self.pl_character_data.cid)["hit_max"] * Fraction(1, 400)
-            + 3
-        )
-        mana_point_add_base = (
-            needs.of(self.pl_character_data.cid)["mana_max"] * Fraction(1, 200)
-            + 6
-        )
+        pl_needs = needs.of(self.pl_character_data.cid)
+        hit_point_add_base = pl_needs["hit_max"] / 400 + 3
+        mana_point_add_base = pl_needs["mana_max"] / 200 + 6
         hp_recover_time = math.ceil(
-            (
-                needs.of(self.pl_character_data.cid)["hit_max"]
-                - needs.of(self.pl_character_data.cid)["hit"]
-            )
+            (pl_needs["hit_max"] - num.to_float(pl_needs["hit"]))
             / hit_point_add_base
             / 60
         )
         mp_recover_time = math.ceil(
-            (
-                needs.of(self.pl_character_data.cid)["mana_max"]
-                - needs.of(self.pl_character_data.cid)["mana"]
-            )
+            (pl_needs["mana_max"] - num.to_float(pl_needs["mana"]))
             / mana_point_add_base
             / 60
         )
@@ -94,21 +82,18 @@ class Sleep_Panel:
         hpmp_need_time = max(hpmp_need_time, 1)
         # 其他回复所需时间，最大为8小时
         tired_recover_time = math.ceil(
-            Fraction(needs.of(self.pl_character_data.cid)["tired"] * 3, 60)
+            num.to_float(pl_needs["tired"]) * 3 / 60
         )  # 疲劳
         # 理智和精液
         sanity_recover_time = math.ceil(
-            (
-                needs.of(self.pl_character_data.cid)["sanity_max"]
-                - needs.of(self.pl_character_data.cid)["sanity"]
-            )
-            / needs.of(self.pl_character_data.cid)["sanity_max"]
+            (pl_needs["sanity_max"] - num.to_float(pl_needs["sanity"]))
+            / pl_needs["sanity_max"]
             / 0.15
         )  # 理智
         pl_meters = h_meters.of(self.pl_character_data.cid)
         semen_recover_time = math.ceil(
-            (pl_meters["semen_max"] - pl_meters["semen"])
-            / needs.of(self.pl_character_data.cid)["sanity_max"]
+            (pl_meters["semen_max"] - num.to_float(pl_meters["semen"]))
+            / pl_needs["sanity_max"]
             / 0.15
         )  # 精液
         all_recover_time = max(

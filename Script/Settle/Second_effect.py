@@ -655,11 +655,12 @@ def handle_add_small_p_feel(
     now_time -- 结算的时间
     """
 
-    now_add_lust = 100 + h_meters.of(0)["eja"] * 0.4
+    now_add_lust = num.from_int(
+        int(100 + num.to_float(h_meters.of(0)["eja"]) * 0.4)
+    )
     # now_add_lust *= adjust
-    now_add_lust = int(now_add_lust)
     h_meters.add(0, "eja", now_add_lust)
-    change_data.eja_point += now_add_lust
+    change_data.eja_point = num.Num(change_data.eja_point + now_add_lust)
     action_info.set(0, "last_eaj_add_time", game_time.now())
 
 
@@ -1397,12 +1398,13 @@ def handle_add_middle_v_feel(
     now_time -- 结算的时间
     """
 
-    now_add_lust = 300 + h_meters.of(character_id)["eja"] * 0.4
+    now_add_lust = num.from_int(
+        int(300 + num.to_float(h_meters.of(character_id)["eja"]) * 0.4)
+    )
     # adjust = handle_ability.get_ability_adjust(character_data.ability[3])
     # now_add_lust *= adjust
-    now_add_lust = int(now_add_lust)
     h_meters.add(character_id, "eja", now_add_lust)
-    change_data.eja_point += now_add_lust
+    change_data.eja_point = num.Num(change_data.eja_point + now_add_lust)
     action_info.set(character_id, "last_eaj_add_time", game_time.now())
 
 
@@ -1916,12 +1918,13 @@ def handle_add_large_p_feel(
     now_time -- 结算的时间
     """
 
-    now_add_lust = 1000 + h_meters.of(character_id)["eja"] * 0.4
+    now_add_lust = num.from_int(
+        int(1000 + num.to_float(h_meters.of(character_id)["eja"]) * 0.4)
+    )
     # adjust = handle_ability.get_ability_adjust(character_data.ability[3])
     # now_add_lust *= adjust
-    now_add_lust = int(now_add_lust)
     h_meters.add(character_id, "eja", now_add_lust)
-    change_data.eja_point += now_add_lust
+    change_data.eja_point = num.Num(change_data.eja_point + now_add_lust)
     action_info.set(character_id, "last_eaj_add_time", game_time.now())
 
 
@@ -2626,8 +2629,7 @@ def handle_down_small_pain(
     now_time -- 结算的时间
     """
 
-    now_add_lust = -50 - status.of(character_id)[17] / 10
-    now_add_lust = int(now_add_lust)
+    now_add_lust = int(-50 - num.to_float(status.of(character_id)[17]) / 10)
 
     base_chara_state_common_settle(
         character_id,
@@ -2656,8 +2658,7 @@ def handle_down_small_disgust(
     now_time -- 结算的时间
     """
 
-    now_add_lust = -50 - status.of(character_id)[20] / 10
-    now_add_lust = int(now_add_lust)
+    now_add_lust = int(-50 - num.to_float(status.of(character_id)[20]) / 10)
 
     base_chara_state_common_settle(
         character_id,
@@ -2685,8 +2686,7 @@ def handle_down_middle_pain(
     change_data -- 状态变更信息记录对象
     now_time -- 结算的时间
     """
-    now_add_lust = -500 - status.of(character_id)[17] / 5
-    now_add_lust = int(now_add_lust)
+    now_add_lust = int(-500 - num.to_float(status.of(character_id)[17]) / 5)
 
     base_chara_state_common_settle(
         character_id,
@@ -2714,8 +2714,7 @@ def handle_down_middle_disgust(
     change_data -- 状态变更信息记录对象
     now_time -- 结算的时间
     """
-    now_add_lust = -500 - status.of(character_id)[20] / 5
-    now_add_lust = int(now_add_lust)
+    now_add_lust = int(-500 - num.to_float(status.of(character_id)[20]) / 5)
 
     base_chara_state_common_settle(
         character_id,
@@ -2743,8 +2742,7 @@ def handle_down_large_pain(
     change_data -- 状态变更信息记录对象
     now_time -- 结算的时间
     """
-    now_add_lust = -2000 - status.of(character_id)[17] / 3
-    now_add_lust = int(now_add_lust)
+    now_add_lust = int(-2000 - num.to_float(status.of(character_id)[17]) / 3)
 
     base_chara_state_common_settle(
         character_id,
@@ -2772,8 +2770,7 @@ def handle_down_large_disgust(
     change_data -- 状态变更信息记录对象
     now_time -- 结算的时间
     """
-    now_add_lust = -2000 - status.of(character_id)[20] / 3
-    now_add_lust = int(now_add_lust)
+    now_add_lust = int(-2000 - num.to_float(status.of(character_id)[20]) / 3)
 
     base_chara_state_common_settle(
         character_id,
@@ -2805,13 +2802,15 @@ def handle_add_large_pain_first_sex(
     now_add_lust: float = 4000
     # 润滑修正
     adjust = attr_calculation.get_pain_adjust(
-        num.whole(status.of(character_id)[8])
+        attr_calculation.get_status_level(status.of(character_id)[8]),
+        level_flag=True,
     )
     now_add_lust *= adjust
     # print("润滑修正", now_add_lust)
     # 欲情修正
     adjust = attr_calculation.get_pain_adjust(
-        num.whole(status.of(character_id)[12])
+        attr_calculation.get_status_level(status.of(character_id)[12]),
+        level_flag=True,
     )
     adjust = adjust / 3 if adjust >= 2 else adjust / 2
     now_add_lust *= adjust
@@ -2853,12 +2852,14 @@ def handle_add_large_pain_first_a_sex(
     now_add_lust: float = 2000
     # 润滑修正
     adjust = attr_calculation.get_pain_adjust(
-        num.whole(status.of(character_id)[8])
+        attr_calculation.get_status_level(status.of(character_id)[8]),
+        level_flag=True,
     )
     now_add_lust *= adjust
     # 欲情修正
     adjust = attr_calculation.get_pain_adjust(
-        num.whole(status.of(character_id)[12])
+        attr_calculation.get_status_level(status.of(character_id)[12]),
+        level_flag=True,
     )
     adjust = adjust / 3 if adjust >= 2 else adjust / 2
     now_add_lust *= adjust
@@ -2897,12 +2898,14 @@ def handle_add_large_pain_first_u_sex(
     now_add_lust: float = 4000
     # 润滑修正
     adjust = attr_calculation.get_pain_adjust(
-        num.whole(status.of(character_id)[8])
+        attr_calculation.get_status_level(status.of(character_id)[8]),
+        level_flag=True,
     )
     now_add_lust *= adjust
     # 欲情修正
     adjust = attr_calculation.get_pain_adjust(
-        num.whole(status.of(character_id)[12])
+        attr_calculation.get_status_level(status.of(character_id)[12]),
+        level_flag=True,
     )
     adjust = adjust / 3 if adjust >= 2 else adjust / 2
     now_add_lust *= adjust
@@ -2941,12 +2944,14 @@ def handle_add_large_pain_first_w_sex(
     now_add_lust: float = 3000
     # 润滑修正
     adjust = attr_calculation.get_pain_adjust(
-        num.whole(status.of(character_id)[8])
+        attr_calculation.get_status_level(status.of(character_id)[8]),
+        level_flag=True,
     )
     now_add_lust *= adjust
     # 欲情修正
     adjust = attr_calculation.get_pain_adjust(
-        num.whole(status.of(character_id)[12])
+        attr_calculation.get_status_level(status.of(character_id)[12]),
+        level_flag=True,
     )
     adjust = adjust / 3 if adjust >= 2 else adjust / 2
     now_add_lust *= adjust
@@ -2983,8 +2988,8 @@ def handle_add_urinate(
         return
 
     if h_state.body_item_on(character_id, 8):
-        if needs.of(character_id)["urine"] >= 30:
-            needs.set(character_id, urine=240)
+        if needs.of(character_id)["urine"] >= num.from_int(30):
+            needs.set(character_id, urine=num.from_int(240))
 
 
 @settle_behavior.add_settle_second_behavior_effect(
@@ -3004,8 +3009,11 @@ def handle_add_sleep_point(
         return
 
     if handle_premise.handle_self_sleep_pills(character_id):
-        needs.set(character_id, sleep=100)
-        needs.set(character_id, tired=max(10, needs.of(character_id)["tired"]))
+        needs.set(character_id, sleep=num.from_int(100))
+        needs.set(
+            character_id,
+            tired=max(num.from_int(10), needs.of(character_id)["tired"]),
+        )
 
 
 @settle_behavior.add_settle_second_behavior_effect(
@@ -3029,12 +3037,12 @@ def handle_milking_machine(
         now_milk = num.whole(
             min(
                 needs.of(character_id)["milk"],
-                5 * activity.behavior(character_id).duration,
+                num.from_int(5 * activity.behavior(character_id).duration),
             )
         )
         fridge.add(fridge.MILK, character_id, now_milk)
         player_collection.add_total("milk_total", character_id, now_milk)
-        needs.add(character_id, "milk", -(now_milk))
+        needs.add(character_id, "milk", num.from_int(-now_milk))
         milk_ml = activity.behavior(character_id).milk_ml
         activity.update_behavior(character_id, milk_ml=milk_ml + now_milk)
 
@@ -3082,12 +3090,12 @@ def handle_urine_collector(
         now_urine = num.whole(
             min(
                 needs.of(character_id)["urine"],
-                5 * activity.behavior(character_id).duration,
+                num.from_int(5 * activity.behavior(character_id).duration),
             )
         )
         fridge.add(fridge.URINE, character_id, now_urine)
         player_collection.add_total("urine_total", character_id, now_urine)
-        needs.add(character_id, "urine", -(now_urine))
+        needs.add(character_id, "urine", num.from_int(-now_urine))
         urine_ml = activity.behavior(character_id).urine_ml
         activity.update_behavior(character_id, urine_ml=urine_ml + now_urine)
 
@@ -3117,14 +3125,16 @@ def handle_b_orgasm_to_milk(
 
     # 额外增加乳汁
     add_milk = int(pregnancy.milk_max(character_id) * 0.2)
-    needs.add(character_id, "milk", add_milk)
+    needs.add(character_id, "milk", num.from_int(add_milk))
     # 喷乳至回到最大值的40%，其余的喷出
     eject_milk = int(
-        needs.of(character_id)["milk"] - pregnancy.milk_max(character_id) * 0.4
+        num.to_float(needs.of(character_id)["milk"])
+        - pregnancy.milk_max(character_id) * 0.4
     )
     if eject_milk > 0:
         needs.set(
-            character_id, milk=int(pregnancy.milk_max(character_id) * 0.4)
+            character_id,
+            milk=num.from_int(int(pregnancy.milk_max(character_id) * 0.4)),
         )
         milk_ml = activity.behavior(character_id).milk_ml
         activity.update_behavior(character_id, milk_ml=milk_ml + eject_milk)
@@ -3164,11 +3174,11 @@ def handle_u_orgasm_to_pee(
 
     # 额外增加尿意
     add_urine = int(240 * 0.2)
-    needs.add(character_id, "urine", add_urine)
+    needs.add(character_id, "urine", num.from_int(add_urine))
     # 喷至回到最大值的40%，其余的喷出
-    eject_urine = int(needs.of(character_id)["urine"] - 240 * 0.4)
+    eject_urine = int(num.to_float(needs.of(character_id)["urine"]) - 240 * 0.4)
     if eject_urine > 0:
-        needs.set(character_id, urine=int(240 * 0.4))
+        needs.set(character_id, urine=num.from_int(int(240 * 0.4)))
 
         # 如果已经装上采尿器了，则收集至采尿器中
         if h_state.body_item_on(character_id, 5):

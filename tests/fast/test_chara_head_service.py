@@ -10,7 +10,7 @@ from typing import Any
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, chara_profile
@@ -31,7 +31,7 @@ from tests.ui_free_subprocess import run_ui_free
 BACKEND_RUN = """
 import contextlib, datetime, io
 from Script.Config import game_config, normal_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, activity, flags
@@ -54,7 +54,7 @@ with contextlib.redirect_stdout(io.StringIO()), working.based_on(core.state()):
         abilities.ability(cid).replace(attr_calculation.get_ability_zero({}))
         relations.favorability.set(cid, {0: 1234 * cid})
         relations.trust.set(cid, 20.5 * cid)
-        needs.set(cid, hunger=240, urine=240, tired=170, drunk=300)
+        needs.set(cid, hunger=num.from_int(240), urine=num.from_int(240), tired=num.from_int(170), drunk=num.from_int(300))
         flags.set(cid, is_follow=1, tired=1, unconscious_h=4, vistor=1,
             bagging_chara_id=2, imprisonment=1, hidden_sex_mode=4,
             exhibitionism_sex_mode=1)
@@ -64,7 +64,7 @@ with contextlib.redirect_stdout(io.StringIO()), working.based_on(core.state()):
         action_info.set(cid, "sleep_disturbed_end_time",
             game_time.now() + datetime.timedelta(minutes=5))
     abilities.ability(0)[30] = 1
-    h_meters.set(0, eja=700)
+    h_meters.set(0, eja=num.from_int(700))
     for item_id in (0, 1, 3):
         inventory.set_item(0, item_id, 0)
     inventory.set_item(0, 2, 1)
@@ -134,7 +134,7 @@ class NeedTagTest(HeadCase):
 
     def test_npc_hunger_only_at_meal_hours(self) -> None:
         """验证非玩家角色在 12 点显示 <饿> 而在 10 点隐藏，且 10 点时仍保留饥饿悬停提示。"""
-        needs.set(1, hunger=240)
+        needs.set(1, hunger=num.from_int(240))
         self.at_hour(1, 12)
         self.assertIn(" <饿>", self.texts(1))
         self.at_hour(1, 10)
@@ -149,7 +149,7 @@ class NeedTagTest(HeadCase):
         同时验证角色 1 的 <尿> 在设置 17 为 0 时仍显示。
         """
         for cid in (0, 1):
-            needs.set(cid, hunger=240, urine=240)
+            needs.set(cid, hunger=num.from_int(240), urine=num.from_int(240))
             self.at_hour(cid, 10)
         self.assertEqual(
             [t for t in self.texts(0) if t in (" <饿>", " <尿>")],
@@ -369,7 +369,7 @@ class HeadMessageTest(HeadCase):
             (901, " <射精欲:极>"),
         ]
         for eja, suffix in cases:
-            h_meters.set(0, eja=eja)
+            h_meters.set(0, eja=num.from_int(eja))
             self.assertEqual(
                 head.head_message(0),
                 "博士" + chara_profile.nick_name(0) + suffix,
@@ -377,7 +377,7 @@ class HeadMessageTest(HeadCase):
 
     def test_panel_quick_drug_buttons(self) -> None:
         """验证玩家持有道具 3 与道具 11 时的快捷按钮数量及 quick_drugs 返回值，以及非玩家角色无快捷按钮。"""
-        needs.set(0, sanity_max=100, sanity=50)
+        needs.set(0, sanity_max=100, sanity=num.from_int(50))
         h_meters.set(0, semen_max=100)
         for cid in (0, 1):
             for item_id in (0, 1, 2, 3, 11):

@@ -1,7 +1,7 @@
 """H 相关的前提处理函数"""
 
 from types import FunctionType
-from Script.Core import constant_promise, get_text
+from Script.Core import constant_promise, get_text, num
 from Script.Config import game_config
 from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
@@ -1431,11 +1431,8 @@ def handle_pl_semen_le_2(character_id: int) -> int:
     int -- 权重
     """
     pl_character_data = identity.of(0)
-    if (
-        h_meters.of(pl_character_data.cid)["semen"]
-        + h_meters.of(pl_character_data.cid)["extra_semen"]
-        <= 2
-    ):
+    m = h_meters.of(pl_character_data.cid)
+    if m["semen"] + num.from_int(m["extra_semen"]) <= num.from_int(2):
         return 1
     return 0
 
@@ -1450,7 +1447,8 @@ def handle_pl_semen_g_2(character_id: int) -> int:
     int -- 权重
     """
     m = h_meters.of(0)
-    return 1 if m["semen"] + m["extra_semen"] > 2 else 0
+    total = m["semen"] + num.from_int(m["extra_semen"])
+    return 1 if total > num.from_int(2) else 0
 
 
 @add_premise(constant_promise.Premise.PL_SEMEN_LE_50)
@@ -1463,7 +1461,8 @@ def handle_pl_semen_le_50(character_id: int) -> int:
     int -- 权重
     """
     m = h_meters.of(0)
-    return 1 if m["semen"] + m["extra_semen"] <= 50 else 0
+    total = m["semen"] + num.from_int(m["extra_semen"])
+    return 1 if total <= num.from_int(50) else 0
 
 
 @add_premise(constant_promise.Premise.PL_SEMEN_GE_50)
@@ -1476,7 +1475,8 @@ def handle_pl_semen_ge_50(character_id: int) -> int:
     int -- 权重
     """
     m = h_meters.of(0)
-    return 1 if m["semen"] + m["extra_semen"] >= 50 else 0
+    total = m["semen"] + num.from_int(m["extra_semen"])
+    return 1 if total >= num.from_int(50) else 0
 
 
 @add_premise(constant_promise.Premise.PL_SEMEN_L_100)
@@ -1489,7 +1489,8 @@ def handle_pl_semen_l_100(character_id: int) -> int:
     int -- 权重
     """
     m = h_meters.of(0)
-    return 1 if m["semen"] + m["extra_semen"] < 100 else 0
+    total = m["semen"] + num.from_int(m["extra_semen"])
+    return 1 if total < num.from_int(100) else 0
 
 
 @add_premise(constant_promise.Premise.PL_SEMEN_GE_100)
@@ -1502,7 +1503,8 @@ def handle_pl_semen_ge_100(character_id: int) -> int:
     int -- 权重
     """
     m = h_meters.of(0)
-    return 1 if m["semen"] + m["extra_semen"] >= 100 else 0
+    total = m["semen"] + num.from_int(m["extra_semen"])
+    return 1 if total >= num.from_int(100) else 0
 
 
 @add_premise(constant_promise.Premise.PL_SEMEN_TMP_GE_MAX)
@@ -1562,7 +1564,7 @@ def handle_pl_eja_point_low(character_id: int) -> int:
     int -- 权重
     """
     pl_character_data = identity.of(0)
-    if h_meters.of(pl_character_data.cid)["eja"] <= 300:
+    if h_meters.of(pl_character_data.cid)["eja"] <= num.from_int(300):
         return 1
     return 0
 
@@ -1577,7 +1579,7 @@ def handle_pl_eja_point_middle(character_id: int) -> int:
     int -- 权重
     """
     pl_character_data = identity.of(0)
-    if h_meters.of(pl_character_data.cid)["eja"] <= 600:
+    if h_meters.of(pl_character_data.cid)["eja"] <= num.from_int(600):
         return 1
     return 0
 
@@ -1592,7 +1594,7 @@ def handle_pl_eja_point_high(character_id: int) -> int:
     int -- 权重
     """
     pl_character_data = identity.of(0)
-    if h_meters.of(pl_character_data.cid)["eja"] <= 900:
+    if h_meters.of(pl_character_data.cid)["eja"] <= num.from_int(900):
         return 1
     return 0
 
@@ -1607,7 +1609,7 @@ def handle_pl_eja_point_extreme(character_id: int) -> int:
     int -- 权重
     """
     pl_character_data = identity.of(0)
-    if h_meters.of(pl_character_data.cid)["eja"] > 900:
+    if h_meters.of(pl_character_data.cid)["eja"] > num.from_int(900):
         return 1
     return 0
 

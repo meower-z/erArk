@@ -10,7 +10,7 @@ from collections.abc import Callable
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import save_handle
+from Script.Core import num, save_handle
 from Script.Kernel import core
 from Script.Modules.domains import activity, h_meters, needs, player_ability
 from Script.Modules.domains import power_supply
@@ -201,7 +201,9 @@ class PowerSleepSummaryTest(FastTestCase):
             (520, intro + growth, 1010),
         ):
             with self.subTest(cost=cost):
-                player_ability.set(0, today_sanity_point_cost=cost)
+                player_ability.set(
+                    0, today_sanity_point_cost=num.from_int(cost)
+                )
                 needs.set(0, sanity_max=1000)
                 self.expect(sleep_settle.update_sleep, [text])
                 self.assertEqual(needs.of(0)["sanity_max"], sanity_max)
@@ -231,7 +233,9 @@ class PowerSleepSummaryTest(FastTestCase):
             (520, "\n在刻苦的锻炼下，博士理智最大值成长了10点\n", 1010),
         ):
             with self.subTest(cost=cost):
-                player_ability.set(0, today_sanity_point_cost=cost)
+                player_ability.set(
+                    0, today_sanity_point_cost=num.from_int(cost)
+                )
                 needs.set(0, sanity_max=1000)
                 self.assertEqual(sleep_settle.sanity_point_grow(), text)
                 self.assertEqual(self.world.summaries, [])
@@ -250,6 +254,8 @@ class PowerSleepSummaryTest(FastTestCase):
             ),
         ):
             with self.subTest(extra=extra, duration=duration):
-                h_meters.set(0, semen=100, semen_max=100, extra_semen=extra)
+                h_meters.set(
+                    0, semen=num.from_int(100), semen_max=100, extra_semen=extra
+                )
                 activity.update_behavior(0, duration=duration)
                 self.expect(sleep_settle.refresh_temp_semen_max, notices)

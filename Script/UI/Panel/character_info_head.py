@@ -126,7 +126,11 @@ class CharacterInfoHead:
             semen_point_draw.set(
                 "SemenPointBar",
                 int(meters["semen_max"]),
-                num.shown(meters["semen"] + meters["extra_semen"]),
+                num.shown(
+                    num.Num(
+                        meters["semen"] + num.from_int(meters["extra_semen"])
+                    )
+                ),
                 _("精液"),
                 tooltip=_("精液，进行射精时消耗"),
             )

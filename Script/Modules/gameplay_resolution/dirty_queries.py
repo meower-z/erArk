@@ -17,12 +17,12 @@ def get_v_and_w_semen_count(character_id: int) -> num.Num:
     Keyword arguments:
     character_id -- int，角色编号
     Return arguments:
-    num.Num -- 身体部位 6 与 7 的当前精液量合计（int 或 Fraction）
+    num.Num -- 身体部位 6 与 7 的当前精液量合计（四位定点整数 Num）
     """
     all_semen_count = dirty.body_semen_amount(
         character_id, 6
     ) + dirty.body_semen_amount(character_id, 7)
-    return all_semen_count
+    return num.Num(all_semen_count)
 
 
 def get_inserted_character_id() -> int:

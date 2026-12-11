@@ -1,13 +1,13 @@
-"""连续数值：整数或有理数，从不为浮点；只在显示时取整"""
+"""连续数值：以 SCALE = 10_000 缩放的四位定点整数 Num，从不为浮点或分数；显示与取整向下取整"""
 
 import math
 import random
 from fractions import Fraction
-from typing import Final
+from typing import Final, NewType
 
 SCALE: Final[int] = 10_000
 
-type Num = int | Fraction
+Num = NewType("Num", int)
 
 
 def div_round(a: int, b: int) -> int:
@@ -31,76 +31,86 @@ def div_round(a: int, b: int) -> int:
     return q
 
 
-def from_int(n: int) -> int:
+def from_int(n: int) -> Num:
     """将未缩放整数转换为四位定点整数"""
-    return n * SCALE
+    return Num(n * SCALE)
 
 
-def from_ratio(n: int, d: int) -> int:
+def from_ratio(n: int, d: int) -> Num:
     """将精确有理数 n/d 按四舍六入五成双转换为四位定点整数"""
-    return div_round(n * SCALE, d)
+    return Num(div_round(n * SCALE, d))
 
 
-def mul_ratio(x: int, n: int, d: int) -> int:
+def mul_ratio(x: Num, n: int, d: int) -> Num:
     """按整数比例 n/d 向下取整缩放定点整数"""
-    return (x * n) // d
+    return Num((x * n) // d)
 
 
-def mul_fp(a: int, b: int) -> int:
+def mul_fp(a: Num, b: Num) -> Num:
     """两个四位定点整数相乘并向下取整还原尺度"""
-    return (a * b) // SCALE
+    return Num((a * b) // SCALE)
 
 
-def to_float(x: int) -> float:
+def to_float(x: Num) -> float:
     """将四位定点整数显式反缩放为浮点数"""
     return x / SCALE
 
 
 def exact(x: int | float | str | Fraction) -> Num:
     """
-    转为精确值：int 与 Fraction 原样返回，str 经 Fraction(str)，float 取 6 位小数
+    将外部或旧存档的未缩放数值按四舍六入五成双转为四位定点整数；拒绝 bool 与非有限浮点
     Keyword arguments:
-    x -- 要转换的值
+    x -- 要转换的未缩放数值（int、Fraction、有限 float 或 str）
     Return arguments:
-    Num -- 精确值
+    Num -- 四位定点整数（值 × SCALE）
     """
-    if isinstance(x, int | Fraction):
-        return x
+    if isinstance(x, bool):
+        raise TypeError(f"bool is not a valid Num input: {x!r}")
+    if isinstance(x, int):
+        return Num(x * SCALE)
+    if isinstance(x, Fraction):
+        return Num(div_round(x.numerator * SCALE, x.denominator))
     if isinstance(x, str):
-        return Fraction(x)
-    return Fraction(f"{x:.6f}")
+        frac = Fraction(x)
+        return Num(div_round(frac.numerator * SCALE, frac.denominator))
+    if not isinstance(x, float):
+        raise TypeError(f"unsupported Num input: {x!r}")
+    if not math.isfinite(x):
+        raise ValueError(f"non-finite float is not a valid Num: {x!r}")
+    numerator, denominator = x.as_integer_ratio()
+    return Num(div_round(numerator * SCALE, denominator))
 
 
 def shown(x: Num) -> int:
     """
     显示用的取整：向下取整
     Keyword arguments:
-    x -- 数值
+    x -- 四位定点整数
     Return arguments:
     int -- 显示的整数
     """
-    return math.floor(x)
+    return x // SCALE
 
 
 def whole(x: Num) -> int:
     """
     作为比率、上下限、下标或次数读取时的取整：向下取整
     Keyword arguments:
-    x -- 数值
+    x -- 四位定点整数
     Return arguments:
     int -- 整数
     """
-    return math.floor(x)
+    return x // SCALE
 
 
 def jitter(x: Num, low: int, high: int) -> Num:
     """
-    以整百分比随机浮动，只抽一次
+    以整百分比随机浮动并向下取整，只抽一次
     Keyword arguments:
-    x -- 基础值
+    x -- 基础定点值
     low -- 最低百分比
     high -- 最高百分比
     Return arguments:
-    Num -- x * randint(low, high) / 100
+    Num -- (x * randint(low, high)) // 100
     """
-    return x * Fraction(random.randint(low, high), 100)
+    return Num((x * random.randint(low, high)) // 100)

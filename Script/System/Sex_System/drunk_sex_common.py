@@ -1,6 +1,5 @@
 """醉酒：醉酒等级、醉酒值的增减、是否接受酒类食物与品酒"""
 
-from fractions import Fraction
 from types import FunctionType
 from Script.Core import game_type, get_text, num
 from Script.Config import game_config
@@ -23,20 +22,20 @@ def get_drunk_level(character_id: int) -> tuple[int, str]:
     value: num.Num = needs.of(character_id)["drunk"]
     # 如果角色千杯不醉，则醉酒值*0.1
     if handle_premise.handle_self_have_never_drunk(character_id):
-        value *= Fraction(1, 10)
+        value = num.mul_ratio(value, 1, 10)
     # 如果角色酒量好，则醉酒值*0.8
     elif handle_premise.handle_self_have_good_alcohol_tolerance(character_id):
-        value *= Fraction(4, 5)
+        value = num.mul_ratio(value, 4, 5)
     # 如果角色酒量差，则醉酒值*1.5
     elif handle_premise.handle_self_have_bad_alcohol_tolerance(character_id):
-        value *= Fraction(3, 2)
+        value = num.mul_ratio(value, 3, 2)
     # 如果角色一杯就倒，则醉酒值*5
     elif handle_premise.handle_self_have_easily_drunk(character_id):
-        value *= 5
+        value = num.Num(value * 5)
     # 遍历醉酒等级配置，找到第一个醉酒值上限大于等于当前值的等级
     for now_cid in game_config.config_drunk_level:
         now_data = game_config.config_drunk_level[now_cid]
-        if value > now_data.drunk_point:
+        if value > num.from_int(now_data.drunk_point):
             continue
         else:
             return now_cid, now_data.name
@@ -86,7 +85,10 @@ def add_drunk_point(
     # 增加角色的醉酒值，并确保不超过100
     needs.set(
         character_id,
-        drunk=min(100, needs.of(character_id)["drunk"] + add_value),
+        drunk=min(
+            num.from_int(100),
+            num.Num(needs.of(character_id)["drunk"] + num.from_int(add_value)),
+        ),
     )
 
 
@@ -103,33 +105,37 @@ def reduce_drunk_point(character_id: int, time: int) -> None:
     if needs.of(character_id)["drunk"] <= 0:
         return
     # 每分钟减少 1/10
-    base_reduce = Fraction(time, 10)
-    coefficient: num.Num = 1
+    reduce_value: num.Num = num.Num(time * num.Num(1000))
     # 根据当前醉酒程度获取修正系数：醉酒×0.8，烂醉×0.5，其他状态不影响
     drunk_cid, __ = get_drunk_level(character_id)
     if drunk_cid == 2:
-        coefficient *= Fraction(4, 5)
+        reduce_value = num.mul_ratio(reduce_value, 4, 5)
     elif drunk_cid == 3:
-        coefficient *= Fraction(1, 2)
+        reduce_value = num.mul_ratio(reduce_value, 1, 2)
     # 根据当前空腹程度获取修正系数：饥饿×1.2，饱腹×0.8，其他状态不影响
     if handle_premise.handle_hunger_ge_80(character_id):
-        coefficient *= Fraction(6, 5)
+        reduce_value = num.mul_ratio(reduce_value, 6, 5)
     elif handle_premise.handle_hunger_le_20(character_id):
-        coefficient *= Fraction(4, 5)
+        reduce_value = num.mul_ratio(reduce_value, 4, 5)
     # 如果当前正在睡觉，则醉酒值减少速度加快，按1.5倍计算
     if handle_premise.handle_action_sleep(character_id):
-        coefficient *= Fraction(3, 2)
+        reduce_value = num.mul_ratio(reduce_value, 3, 2)
     # 计算最终减少值，并确保醉酒值不低于0
-    reduce_value: num.Num = base_reduce * coefficient
     needs.set(
         character_id,
-        drunk=max(0, needs.of(character_id)["drunk"] - reduce_value),
+        drunk=max(
+            num.Num(0),
+            num.Num(needs.of(character_id)["drunk"] - reduce_value),
+        ),
     )
     # 减少的醉酒值按 3/2 转化为尿意值
-    add_urinate: num.Num = reduce_value * Fraction(3, 2)
+    add_urinate: num.Num = num.mul_ratio(reduce_value, 3, 2)
     needs.set(
         character_id,
-        urine=min(300, needs.of(character_id)["urine"] + add_urinate),
+        urine=min(
+            num.from_int(300),
+            num.Num(needs.of(character_id)["urine"] + add_urinate),
+        ),
     )
 
 
@@ -197,7 +203,7 @@ def taste_wine(character_id: int) -> None:
     elif handle_premise.handle_self_have_never_drunk(character_id):
         alcohol_tolerance = 5
     # 根据醉酒值和酒量计算一个权重值，用于选择酒的度数，醉酒值越高、酒量越好，权重值越高
-    weight = drunk_value * 0.5 + alcohol_tolerance * 10
+    weight = num.to_float(drunk_value) * 0.5 + alcohol_tolerance * 10
     # 该值随机上下浮动，增加随机性
     weight *= random.uniform(0.5, 1.5)
     # 根据权重值选择酒的度数，权重值越高，选择度数越高的酒的概率越大

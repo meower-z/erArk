@@ -14,7 +14,7 @@ from typing import Any, cast
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import game_type
+from Script.Core import game_type, num
 from Script.Design import attr_calculation, clothing, second_behavior
 from Script.Kernel import core
 from Script.Kernel.state import same_map
@@ -183,13 +183,13 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             with h_state.editing(1) as hs:
                 hs.orgasm_level[4] = 10
             part_change = game_type.CharacterStatusChange()
-            part_change.status_data[4] = 5000
+            part_change.status_data[4] = num.from_int(5000)
             orgasm_settle.orgasm_judge(1, part_change)
             self.assertEqual(h_state.orgasm_level(1, 4), 10)
             self.assertEqual(h_state.view(1).extra_orgasm_feel[4], 5000)
 
             second_change = game_type.CharacterStatusChange()
-            second_change.status_data[4] = 16000
+            second_change.status_data[4] = num.from_int(16000)
             orgasm_settle.orgasm_judge(1, second_change)
             self.assertEqual(h_state.orgasm_level(1, 4), 11)
             self.assertEqual(h_state.get(1, "extra_orgasm_count"), 1)
@@ -341,15 +341,15 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             mock.patch.object(game_config, "config_mark_up_data", custom_cfg),
         ):
             self.world.chara(2, "屈服零级")
-            status.set(1, 10, 6000)
+            status.set(1, 10, num.from_int(6000))
             abilities.ability(1)[14] = 1
             abilities.ability(1)[15] = 2
             abilities.ability(1)[17] = 1
             abilities.ability(1)[18] = 2
             change = game_type.CharacterStatusChange()
-            change.status_data[17] = 1000
-            change.status_data[18] = 1000
-            change.status_data[20] = 1000
+            change.status_data[17] = num.from_int(1000)
+            change.status_data[18] = num.from_int(1000)
+            change.status_data[20] = num.from_int(1000)
             second_behavior.mark_effect(1, change)
             self.assertEqual(abilities.ability(1)[14], 2)
             self.assertEqual(activity.second_behavior(1, "yield_mark_2"), 1)
@@ -360,7 +360,7 @@ class WardrobeAndNoopSettleCleanupTest(FastTestCase):
             self.assertEqual(abilities.ability(1)[18], 3)
             self.assertEqual(activity.second_behavior(1, "hate_mark_3"), 1)
 
-            status.set(2, 10, 6000)
+            status.set(2, 10, num.from_int(6000))
             second_behavior.mark_effect(2, game_type.CharacterStatusChange())
             self.assertEqual(abilities.ability(2)[14], 2)
             self.assertEqual(activity.second_behavior(2, "yield_mark_2"), 1)

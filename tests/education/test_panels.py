@@ -14,7 +14,7 @@ from Script.UI.Panel import course_select_panel, schedule_template_panel
 from Script.Modules.tk_ui import student_select
 from typing import TYPE_CHECKING
 from Script.Design import game_time, instuct_judege
-from Script.Core import text_handle
+from Script.Core import num, text_handle
 from Script.System.Pregnancy_System import pregnancy_constant
 from Script.UI.Moudle import view
 import inspect
@@ -1417,14 +1417,14 @@ check(
     _tip,
 )
 set_time(period_time(0))
-kernel_data.set_needs(_st.cid, hit=10)
+kernel_data.set_needs(_st.cid, hit=num.from_int(10))
 _tip = class_tip_service.get_now_class_tip(201)
 check(
     "L1 体力不足（上课状态是体力缺课、不是翘课）：不亮 <翘>",
     _tip is None or not _tip[0],
     _tip,
 )
-kernel_data.set_needs(_st.cid, hit=100)
+kernel_data.set_needs(_st.cid, hit=num.from_int(100))
 kernel_data.put(flags.set, 201, is_h=True)
 _tip = class_tip_service.get_now_class_tip(201)
 check(

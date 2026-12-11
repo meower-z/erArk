@@ -72,13 +72,17 @@ def _encode_col_default(meta: ColumnMeta, pool: ConstPoolBuilder) -> int:
     if kind == "bool":
         return 1 if val else 0
     if kind == "num":
-        if isinstance(val, Fraction):
-            return div_round(val.numerator * NUM_SCALE, val.denominator)
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return (
-                val * NUM_SCALE if type(val) is int else round(val * NUM_SCALE)
-            )
-        return 0
+        if meta.scale == NUM_SCALE:
+            if type(val) is int:
+                return val
+            if isinstance(val, Fraction):
+                return div_round(val.numerator * NUM_SCALE, val.denominator)
+            if isinstance(val, float):
+                return round(val * NUM_SCALE)
+            return 0
+        if meta.scale == 1:
+            return val if type(val) is int else 0
+        raise ValueError(f"unsupported num column scale {meta.scale!r}")
     if kind == "enum" and isinstance(val, str):
         return pool.resolve_enum(val)
     if isinstance(val, (int, bool)):

@@ -2,8 +2,7 @@
 
 from types import FunctionType
 from collections.abc import Callable, Collection, Iterable
-from Script.Core import constant, get_text, num
-from Script.Core import constant_promise
+from Script.Core import constant, constant_promise, get_text, num
 from Script.Design import attr_calculation, character, instuct_judege
 from Script.Config import game_config
 
@@ -527,7 +526,8 @@ def handle_comprehensive_value_premise(
                 else "shoot_position_cloth"
             )
             return 1 if h_state.get(tid, key) == part_cid else 0
-        final_value = status.of(final_character_id).get(type_son_id, 0)
+        val = status.of(final_character_id).get(type_son_id, num.from_int(0))
+        final_value = num.to_float(val)
     elif premise_all_value_list[1][0] == "F":
         if "Flag" in premise_all_value_list[1]:
             final_value = chara_profile.author_flag(
@@ -540,15 +540,15 @@ def handle_comprehensive_value_premise(
     elif premise_all_value_list[1][0] == "D":
         if "Dirty" in premise_all_value_list[1]:
             b2_value = premise_all_value_list[1].split("Dirty|")[1]
-            part_type = b2_value[0]
-            part_cid = int(b2_value[1:])
+            part_type, part_cid = b2_value[0], int(b2_value[1:])
+            cid = final_character_data.cid
             # 区分是身体还是服装
-            fn = (
-                dirty.body_semen_amount
-                if part_type == "B"
-                else dirty.cloth_semen_amount
-            )
-            final_value = fn(final_character_data.cid, part_cid)
+            if part_type == "B":
+                final_value = num.to_float(
+                    dirty.body_semen_amount(cid, part_cid)
+                )
+            else:
+                final_value = dirty.cloth_semen_amount(cid, part_cid)
     elif premise_all_value_list[1][0] == "G":
         # 养成数值前提（Plan 22 三期）：出勤、性格倾向、照料值等，编号见 education_constant.GROWTH_VALUE_*
         # 必须排在攻略程度之前——"Growth" 与 "Gift" 的首字母都是 G，落到默认分支会被当成攻略程度

@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 from unittest import mock
 
-from Script.Core import constant, game_type
+from Script.Core import constant, game_type, num
 from Script.Design import (
     character_move,
     game_time,
@@ -157,7 +157,7 @@ class PlayerReactionsFlowsTest(FastTestCase):
 
     def test_arts_break_single_double_and_priority_over_h_end(self) -> None:
         """验证单解除、双解除按催眠->时停顺序执行，已挂起技艺解除时抑制重复排H结束且优先于已有H_END。"""
-        kernel_data.set_needs(0, sanity=0, hit=1)
+        kernel_data.set_needs(0, sanity=num.Num(0), hit=num.from_int(1))
         kernel_data.set_world(modes.set_time_stop, True)
         kernel_data.put(flags.set, AMIYA, is_h=True)
         with mock.patch.object(

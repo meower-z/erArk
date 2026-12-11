@@ -11,7 +11,7 @@ from typing import Any, cast
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import save_handle
+from Script.Core import num, save_handle
 from Script.Design import character_behavior
 from Script.Kernel import core
 from Script.Modules import backend_load_order
@@ -87,10 +87,10 @@ class LoadResetRepairsTest(FastTestCase):
         kernel_data.put(
             needs.set,
             1,
-            tired=Fraction(321, 2),
-            hunger=-5,
+            tired=num.exact(Fraction(321, 2)),
+            hunger=num.from_int(-5),
             sleep=cast(Any, True),
-            drunk=Fraction(7, 3),
+            drunk=num.exact(Fraction(7, 3)),
             angry=-4,
         )
         self.assertTrue(self.failures("NUM-27"))
@@ -98,10 +98,10 @@ class LoadResetRepairsTest(FastTestCase):
 
         repaired = self.run_load_reset()
         stats = needs.of(1, repaired)
-        self.assertEqual(stats["tired"], 160)
+        self.assertEqual(stats["tired"], num.from_int(160))
         self.assertEqual(stats["hunger"], 0)
         self.assertEqual(stats["sleep"], 0)
-        self.assertEqual(stats["drunk"], Fraction(7, 3))
+        self.assertEqual(stats["drunk"], num.exact(Fraction(7, 3)))
         self.assertEqual(stats["angry"], 0)
         self.assertEqual(self.failures("NUM-27"), [])
         self.assertEqual(self.failures("SUPP-05"), [])
@@ -110,9 +110,9 @@ class LoadResetRepairsTest(FastTestCase):
         self.assertEqual(again.characters, repaired.characters)
 
         kernel_data.put(modes.set_debug, True)
-        kernel_data.put(needs.set, 1, tired=999, angry=-9)
+        kernel_data.put(needs.set, 1, tired=num.from_int(999), angry=-9)
         in_debug = self.run_load_reset()
-        self.assertEqual(needs.of(1, in_debug)["tired"], 999)
+        self.assertEqual(needs.of(1, in_debug)["tired"], num.from_int(999))
         self.assertEqual(needs.of(1, in_debug)["angry"], -9)
 
     def test_wardrobe_repairs_via_load_reset(self) -> None:

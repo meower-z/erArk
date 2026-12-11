@@ -121,6 +121,7 @@ from Script.Core import (
     game_type,
     get_text,
     io_init,
+    num,
     save_handle,
 )  # noqa: F401,E402
 from Script.UI.Moudle import draw  # noqa: E402
@@ -273,8 +274,20 @@ def make_character(
             cid,
             born_time=game_time.now() - datetime.timedelta(days=born_days),
         )
-    kernel_data.set_needs(cid, tired=0, hunger=0, urine=0, milk=0)
-    kernel_data.set_needs(cid, hit=100, hit_max=100, mana=100, mana_max=100)
+    kernel_data.set_needs(
+        cid,
+        tired=num.from_int(0),
+        hunger=num.from_int(0),
+        urine=num.from_int(0),
+        milk=num.from_int(0),
+    )
+    kernel_data.set_needs(
+        cid,
+        hit=num.from_int(100),
+        hit_max=100,
+        mana=num.from_int(100),
+        mana_max=100,
+    )
     # 婴儿/幼女不进在编名册，与真实成长阶段边界一致
     if cid and stage not in (101, 102):
         roster.add(cid)

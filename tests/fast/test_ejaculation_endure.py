@@ -9,7 +9,7 @@
 from unittest import mock
 
 from Script.Config import normal_config
-from Script.Core import flow_handle, get_text
+from Script.Core import flow_handle, get_text, num
 from Script.Kernel import core
 from Script.Modules.domains import abilities, h_meters, h_state
 from Script.Modules.gameplay_resolution import ejaculation_service, modal_hooks
@@ -90,7 +90,7 @@ class EndureCase(FastTestCase):
         """
         abilities.ability(0)[30] = level
         h_state.set(0, endure_not_shot_count=count)
-        h_meters.set(0, eja=1000, eja_max=1000)
+        h_meters.set(0, eja=num.from_int(1000), eja_max=1000)
         with mock.patch.object(
             ejaculation_service.random, "randint", return_value=roll
         ) as randint:
@@ -119,7 +119,7 @@ class EndureCase(FastTestCase):
         None -- 无返回值
         """
         self.assertEqual(h_state.get(0, "endure_not_shot_count"), count)
-        self.assertEqual(h_meters.of(0)["eja"], 1000)
+        self.assertEqual(h_meters.of(0)["eja"], num.from_int(1000))
         self.assertEqual(self.world.stories, [])
 
 

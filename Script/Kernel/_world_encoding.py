@@ -46,7 +46,7 @@ I64_MIN = -(1 << 63)
 I64_MAX = (1 << 63) - 1
 """ 有符号 64 位整数上界 """
 NUM_SCALE = 10_000
-""" 四位定点连续数值目标缩放因子（待 NUM 列切换定点数后启用，当前 VmBufferExport.num_scale 报告实际内联比例 1） """
+""" 四位定点缩放因子（用于声明 spec.scale == NUM_SCALE 的 NUM 列；spec.scale == 1 的 NUM 列内联存未缩放整数、浮点溢出） """
 COL_ABSENT = 0
 """ 列三态存在标记：未显式写入，读取回退列默认值 """
 COL_INLINE = 1
@@ -156,7 +156,7 @@ class BufferLayout:
 
 @dataclass(frozen=True, slots=True)
 class VmBufferExport:
-    """供原生 VM 零拷贝借用的列式世界完整缓冲与布局描述符（num_scale 报告当前内联实际比例；使用完毕需 release 或配合 with 释放视图）"""
+    """供原生 VM 零拷贝借用的列式世界完整缓冲与布局描述符（num_scale = NUM_SCALE 仅适用于 spec.scale == NUM_SCALE 的定点列，spec.scale == 1 的列内联存未缩放整数、浮点溢出；用完需 release 或配合 with）"""
 
     abi_version: int
     layout_hash: int
@@ -309,8 +309,8 @@ def _compute_layout_hash(
             fld = "-" if slot.field is None else _lp(slot.field)
             line = (
                 f"col:{slot.id}:{_lp(slot.table)}:{fld}:{slot.spec.kind.value}:"
-                f"{ik}:{ml}:{int(slot.sparse)}:{int(slot.fold)}:"
-                f"{int(slot.derived)}\n"
+                f"{ik}:{ml}:{slot.spec.scale}:{int(slot.sparse)}:"
+                f"{int(slot.fold)}:{int(slot.derived)}\n"
             )
             hasher.update(line.encode("utf-8"))
         for meta in structs:
@@ -322,7 +322,8 @@ def _compute_layout_hash(
             hasher.update(line.encode("utf-8"))
         for fslot in scope_layout.families:
             line = (
-                f"fam:{fslot.id}:{_lp(fslot.table)}:{fslot.spec.kind.value}\n"
+                f"fam:{fslot.id}:{_lp(fslot.table)}:{fslot.spec.kind.value}:"
+                f"{fslot.spec.scale}\n"
             )
             hasher.update(line.encode("utf-8"))
         for bslot in scope_layout.bags:

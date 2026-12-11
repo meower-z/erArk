@@ -2,7 +2,7 @@
 
 import datetime
 from types import FunctionType
-from Script.Core import constant_promise, get_text
+from Script.Core import constant_promise, get_text, num
 from Script.Design import game_time
 from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
@@ -294,8 +294,7 @@ def handle_tired_ge_75_or_sleep_time(character_id: int) -> int:
         if hour in {0, 1, 2, 3, 4, 5, 22, 23}:
             now_hour = hour if hour > 20 else hour + 24
             return (now_hour - 21) * 100
-    value = needs.of(character_id)["tired"] / 160
-    if value > 0.74:
+    if needs.of(character_id)["tired"] > 160 * 7400:
         return 1
     return 0
 
@@ -311,7 +310,7 @@ def handle_tired_ge_75_or_sleep_time_or_hp1(character_id: int) -> int:
     """
     if handle_tired_ge_75_or_sleep_time(character_id):
         return 1
-    elif needs.of(character_id)["hit"] <= 1:
+    elif needs.of(character_id)["hit"] <= num.SCALE:
         return 1
     return 0
 

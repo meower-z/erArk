@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import math
 import random
 from types import FunctionType
-from Script.Core import game_path_config, get_text
+from Script.Core import game_path_config, get_text, num
 from Script.Design import (
     character_handle,
     child_stage_gate,
@@ -289,7 +289,9 @@ def get_fertilization_rate(character_id: int) -> tuple[float, str]:
     semen_level = womb_semen[2]
     now_reproduction = pregnancy.of(character_id).reproduction_period
     # 基础概率
-    now_rate = get_base_fertilization_rate(semen_count, semen_level)
+    now_rate = get_base_fertilization_rate(
+        num.to_float(semen_count), semen_level
+    )
 
     # 假孕孕肚修正：假孕状态下无法受精
     fake_pregnancy_flag = bool(
@@ -383,11 +385,11 @@ def check_fertilization(character_id: int) -> int | None:
 
         # 多胎判定用的临时精液量：须在清空精液之前读取子宫精液量与等级
         with dirty.editing(character_id) as d:
-            semen_total = d.body_semen[7][1]
+            semen_total = num.to_float(d.body_semen[7][1])
             semen_level = d.body_semen[7][2]
             # 清空小穴和子宫的当前精液量
             for body_cid in [6, 7]:
-                d.body_semen[body_cid][1] = 0
+                d.body_semen[body_cid][1] = num.Num(0)
                 d.body_semen[body_cid][2] = 0
         multiple_birth_flag = egg_handle.is_multiple_birth(character_id)
 

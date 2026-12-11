@@ -12,7 +12,7 @@
 
 import random
 from types import FunctionType
-from Script.Core import get_text, constant
+from Script.Core import get_text, constant, num
 from Script.Design import (
     attr_calculation,
     child_stage_gate,
@@ -143,12 +143,15 @@ def lay_soft_egg(character_id: int) -> int:
         for part_cid in (6, 7):
             now_semen_data = d.body_semen[part_cid]
             move_count = int(
-                now_semen_data[1]
+                num.to_float(now_semen_data[1])
                 * pregnancy_constant.SOFT_EGG_SEMEN_TRANSFER_RATE
             )
             if move_count <= 0:
                 continue
-            now_semen_data[1] = max(now_semen_data[1] - move_count, 0)
+            now_semen_data[1] = max(
+                num.Num(now_semen_data[1] - num.from_int(move_count)),
+                num.Num(0),
+            )
             now_semen_data[2] = attr_calculation.get_semen_now_level(
                 now_semen_data[1], part_cid, 0
             )

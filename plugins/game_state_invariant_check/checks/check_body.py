@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import datetime
-from fractions import Fraction
 import math
 from typing import Any, TypeGuard
 
+from Script.Core import num
 from Script.Modules.domains import (
     abilities,
     dirty as dirty_domain,
@@ -134,13 +134,14 @@ def _reg(
     )
 
 
-def _num(x: object) -> TypeGuard[int | float | Fraction]:
-    """判断x是否为可安全参与大小比较的有限非bool数值。"""
-    return (
-        isinstance(x, (int, float, Fraction))
-        and not isinstance(x, bool)
-        and math.isfinite(x)
-    )
+def _num(x: object) -> TypeGuard[int]:
+    """判断 x 是否为纯 int（非 bool）整数值。"""
+    return type(x) is int
+
+
+def _finite_num(x: object) -> TypeGuard[int | float]:
+    """判断 x 是否为可安全参与大小比较的有限非 bool 数值（int 或 float）。"""
+    return (type(x) is int or type(x) is float) and math.isfinite(x)
 
 
 def _is_int_str(k: object) -> bool:
@@ -493,7 +494,7 @@ def _check_equipment_condition_bound_char(
         if isinstance(raw_cloth, Mapping)
         else 0
     )
-    if not _num(val) or not (-4 <= val <= 2):
+    if not _finite_num(val) or not (-4 <= val <= 2):
         msg = f"角色id={cid}({ctx.char_name(cid)})的equipment_condition越界: {val!r} (合法范围[-4,2])"
         return [_fail("BODY-08", msg, [cid])]
     return []
@@ -538,7 +539,7 @@ def _check_condom_decoration_char(
         else:
             pos_ok = False
         value_ok = isinstance(v, (list, tuple)) and all(
-            _num(x) and x >= 0 for x in v
+            _finite_num(x) and x >= 0 for x in v
         )
         if not (key_ok and pos_ok and value_ok):
             msg = f"角色id={cid}({ctx.char_name(cid)})的condom_decoration存在非法挂点: 键={k!r} 值={v!r}"
@@ -596,20 +597,14 @@ def _check_semen_table_shape_char(
     raw_dirty = ctx.dirty_raw(cid)
     if not raw_dirty:
         return []
-    raw_bs = raw_dirty.get("body_semen")
-    raw_cs = raw_dirty.get("cloth_semen")
-    raw_ls = raw_dirty.get("cloth_locker_semen")
-    if not raw_bs and not raw_cs and not raw_ls:
+    tables = tuple((name, raw_dirty.get(name)) for name in _SEMEN_TABLES)
+    if not any(sub for _, sub in tables):
         return []
     ct, bp, _ = _get_config_sets()
     if ct is None or bp is None:
         return []
     failures: list[CheckFailure] = []
-    for table_name, raw_sub in (
-        ("body_semen", raw_bs),
-        ("cloth_semen", raw_cs),
-        ("cloth_locker_semen", raw_ls),
-    ):
+    for table_name, raw_sub in tables:
         if not raw_sub:
             continue
         if not isinstance(raw_sub, Mapping):
@@ -683,8 +678,9 @@ def check_semen_total_ge_current(
             raw_sub = raw_dirty.get(table_name)
             if not raw_sub or not isinstance(raw_sub, Mapping):
                 continue
+            scale = num.SCALE if table_name == "body_semen" else 1
             for k_str, entry in raw_sub.items():
-                if _raw_semen_ok(entry) and entry[2] < entry[0]:
+                if _raw_semen_ok(entry) and entry[2] * scale < entry[0]:
                     p = int(k_str) if _is_int_str(k_str) else k_str
                     hits.append((cid, table_name, p, entry[0], entry[2]))
     if not hits:
@@ -1124,11 +1120,14 @@ def check_pregnancy_belly_talent(
 
 def _check_milk_bounds_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     milk = ctx.needs_raw(cid).get("milk")
-    milk_max = ctx.pregnancy_raw(cid).get("milk_max", 200)
+    mmax = ctx.pregnancy_raw(cid).get("milk_max", 200)
     if not (
-        _num(milk) and _num(milk_max) and milk_max > 0 and 0 <= milk <= milk_max
+        _num(milk)
+        and _finite_num(mmax)
+        and 0 < mmax
+        and 0 <= milk <= mmax * num.SCALE
     ):
-        msg = f"角色id={cid}({ctx.char_name(cid)})乳汁量非法: milk={milk!r} milk_max={milk_max!r}"
+        msg = f"角色id={cid}({ctx.char_name(cid)})乳汁量非法: milk={milk!r} milk_max={mmax!r}"
         return [_fail("BODY-26", msg, [cid])]
     return []
 
