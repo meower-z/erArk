@@ -1,8 +1,8 @@
 """行为结算效果函数（各自用 add_settle_behavior_effect 按 id 注册），以及部位交初体验的记录函数 record_first_part_sex"""
 
 import datetime
-from fractions import Fraction
-import random, math
+import random
+import math
 from types import FunctionType
 
 from Script.Design import basement, settle_behavior, map_handle
@@ -100,12 +100,13 @@ def handle_add_small_hit_point(
     # 如果气力=0则恢复减半
     if needs.of(character_id)["mana"] == 0:
         now_add_hit_point /= 2
-    now_add_hit_point = int(now_add_hit_point)
-    needs.add(character_id, "hit", now_add_hit_point)
-    change_data.hit_point += now_add_hit_point
+    add_hp = num.from_int(int(now_add_hit_point))
+    needs.add(character_id, "hit", add_hp)
+    change_data.hit_point = num.Num(change_data.hit_point + add_hp)
     # 如果超过最大值则=最大值
-    if needs.of(character_id)["hit"] >= needs.of(character_id)["hit_max"]:
-        needs.set(character_id, hit=needs.of(character_id)["hit_max"])
+    hit_max = num.from_int(needs.of(character_id)["hit_max"])
+    if needs.of(character_id)["hit"] >= hit_max:
+        needs.set(character_id, hit=hit_max)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -130,11 +131,12 @@ def handle_add_small_mana_point(
     if activity.dead(character_id):
         return
     add_mana_point = add_time * (20 + needs.of(character_id)["hit_max"] * 0.01)
-    add_mana_point = int(add_mana_point)
-    needs.add(character_id, "mana", add_mana_point)
-    change_data.mana_point += add_mana_point
-    if needs.of(character_id)["mana"] > needs.of(character_id)["mana_max"]:
-        needs.set(character_id, mana=needs.of(character_id)["mana_max"])
+    add_mp = num.from_int(int(add_mana_point))
+    needs.add(character_id, "mana", add_mp)
+    change_data.mana_point = num.Num(change_data.mana_point + add_mp)
+    mana_max = num.from_int(needs.of(character_id)["mana_max"])
+    if needs.of(character_id)["mana"] > mana_max:
+        needs.set(character_id, mana=mana_max)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -849,12 +851,13 @@ def handle_add_both_small_hit_point(
     # 如果气力=0则恢复减半
     if needs.of(character_id)["mana"] == 0:
         now_add_hit_point /= 2
-    now_add_hit_point = int(now_add_hit_point)
-    needs.add(character_id, "hit", now_add_hit_point)
-    change_data.hit_point += now_add_hit_point
+    add_hp = num.from_int(int(now_add_hit_point))
+    needs.add(character_id, "hit", add_hp)
+    change_data.hit_point = num.Num(change_data.hit_point + add_hp)
     # 如果超过最大值则=最大值
-    if needs.of(character_id)["hit"] >= needs.of(character_id)["hit_max"]:
-        needs.set(character_id, hit=needs.of(character_id)["hit_max"])
+    hit_max = num.from_int(needs.of(character_id)["hit_max"])
+    if needs.of(character_id)["hit"] >= hit_max:
+        needs.set(character_id, hit=hit_max)
     # 交互对象也同样#
     if activity.target(character_id) != character_id:
         target_data: identity.Identity = identity.of(
@@ -873,15 +876,15 @@ def handle_add_both_small_hit_point(
         # 如果气力=0则恢复减半
         if needs.of(target_data.cid)["mana"] == 0:
             now_add_hit_point /= 2
-        now_add_hit_point = int(now_add_hit_point)
-        needs.add(target_data.cid, "hit", now_add_hit_point)
-        target_change.hit_point += now_add_hit_point
+        target_add_hp = num.from_int(int(now_add_hit_point))
+        needs.add(target_data.cid, "hit", target_add_hp)
+        target_change.hit_point = num.Num(
+            target_change.hit_point + target_add_hp
+        )
         # 如果超过最大值则=最大值
-        if (
-            needs.of(target_data.cid)["hit"]
-            >= needs.of(target_data.cid)["hit_max"]
-        ):
-            needs.set(target_data.cid, hit=needs.of(target_data.cid)["hit_max"])
+        target_hit_max = num.from_int(needs.of(target_data.cid)["hit_max"])
+        if needs.of(target_data.cid)["hit"] >= target_hit_max:
+            needs.set(target_data.cid, hit=target_hit_max)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -906,11 +909,12 @@ def handle_add_both_small_mana_point(
     if activity.dead(character_id):
         return
     add_mana_point = add_time * (20 + needs.of(character_id)["hit_max"] * 0.01)
-    add_mana_point = int(add_mana_point)
-    needs.add(character_id, "mana", add_mana_point)
-    change_data.mana_point += add_mana_point
-    if needs.of(character_id)["mana"] > needs.of(character_id)["mana_max"]:
-        needs.set(character_id, mana=needs.of(character_id)["mana_max"])
+    add_mp = num.from_int(int(add_mana_point))
+    needs.add(character_id, "mana", add_mp)
+    change_data.mana_point = num.Num(change_data.mana_point + add_mp)
+    mana_max = num.from_int(needs.of(character_id)["mana_max"])
+    if needs.of(character_id)["mana"] > mana_max:
+        needs.set(character_id, mana=mana_max)
     # 交互对象也同样#
     if activity.target(character_id) != character_id:
         target_data: identity.Identity = identity.of(
@@ -925,17 +929,15 @@ def handle_add_both_small_mana_point(
         add_mana_point = add_time * (
             20 + needs.of(target_data.cid)["hit_max"] * 0.01
         )
-        add_mana_point = int(add_mana_point)
-        needs.add(target_data.cid, "mana", add_mana_point)
-        target_change.mana_point += add_mana_point
+        target_add_mp = num.from_int(int(add_mana_point))
+        needs.add(target_data.cid, "mana", target_add_mp)
+        target_change.mana_point = num.Num(
+            target_change.mana_point + target_add_mp
+        )
         # 如果超过最大值则=最大值
-        if (
-            needs.of(target_data.cid)["mana"]
-            >= needs.of(target_data.cid)["mana_max"]
-        ):
-            needs.set(
-                target_data.cid, mana=needs.of(target_data.cid)["mana_max"]
-            )
+        target_mana_max = num.from_int(needs.of(target_data.cid)["mana_max"])
+        if needs.of(target_data.cid)["mana"] >= target_mana_max:
+            needs.set(target_data.cid, mana=target_mana_max)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -1398,9 +1400,10 @@ def handle_penetrating_vision_on(
     if activity.dead(character_id):
         return
     player_ability.set(character_id, visual=True)
-    needs.add(character_id, "sanity", -1, min=0)
-    change_data.sanity_point -= 1
-    player_ability.add_sanity_cost(character_id, 1)
+    cost = num.from_int(1)
+    needs.add(character_id, "sanity", num.Num(-cost), min=num.Num(0))
+    change_data.sanity_point = num.Num(change_data.sanity_point - cost)
+    player_ability.add_sanity_cost(character_id, cost)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -1505,11 +1508,13 @@ def handle_hypnosis_one(
     if activity.dead(character_id):
         return
     # 结算理智消耗
-    santi_down = hypnosis_service.calculate_hypnosis_sanity_cost(
-        activity.target(character_id)
+    santi_down = num.from_int(
+        hypnosis_service.calculate_hypnosis_sanity_cost(
+            activity.target(character_id)
+        )
     )
-    needs.add(character_id, "sanity", -santi_down, min=0)
-    change_data.sanity_point -= santi_down
+    needs.add(character_id, "sanity", num.Num(-santi_down), min=num.Num(0))
+    change_data.sanity_point = num.Num(change_data.sanity_point - santi_down)
     player_ability.add_sanity_cost(character_id, santi_down)
     # 结算催眠度增加
     hypnosis_degree_grow = hypnosis_service.hypnosis_degree_calculation(
@@ -1578,12 +1583,14 @@ def handle_hypnosis_all(
     if character_id in scene_character_list:
         scene_character_list.remove(character_id)
     # 基础理智消耗
-    sanity_point_cost: num.Num = 10
+    sanity_point_cost: num.Num = num.from_int(10)
     # 遍历角色列表
     for target_id in scene_character_list:
         # 计算理智消耗
-        santi_down = hypnosis_service.calculate_hypnosis_sanity_cost(target_id)
-        sanity_point_cost += santi_down
+        santi_down = num.from_int(
+            hypnosis_service.calculate_hypnosis_sanity_cost(target_id)
+        )
+        sanity_point_cost = num.Num(sanity_point_cost + santi_down)
         hypnosis_character_list.append(target_id)
         # 如果超出了现有理智，则取现有理智
         if sanity_point_cost >= needs.of(character_data.cid)["sanity"]:
@@ -1592,8 +1599,15 @@ def handle_hypnosis_all(
             )
             break
     # 结算理智消耗
-    needs.add(character_data.cid, "sanity", -sanity_point_cost, min=0)
-    change_data.sanity_point -= sanity_point_cost
+    needs.add(
+        character_data.cid,
+        "sanity",
+        num.Num(-sanity_point_cost),
+        min=num.Num(0),
+    )
+    change_data.sanity_point = num.Num(
+        change_data.sanity_point - sanity_point_cost
+    )
     player_ability.add_sanity_cost(character_data.cid, sanity_point_cost)
     # 遍历催眠角色列表
     for target_id in hypnosis_character_list:
@@ -1694,10 +1708,10 @@ def handle_target_hypnosis_increase_body_sensitivity_on(
     target_character_data = identity.of(activity.target(character_id))
     if activity.dead(character_id):
         return
-    santi_down = 10
+    santi_down = num.from_int(10)
     hypnosis.set(target_character_data.cid, increase_body_sensitivity=True)
-    needs.add(character_id, "sanity", -santi_down, min=0)
-    change_data.sanity_point -= santi_down
+    needs.add(character_id, "sanity", num.Num(-santi_down), min=num.Num(0))
+    change_data.sanity_point = num.Num(change_data.sanity_point - santi_down)
     player_ability.add_sanity_cost(character_id, santi_down)
 
 
@@ -1747,9 +1761,10 @@ def handle_target_hypnosis_force_climax(
         return
     if activity.dead(character_id):
         return
-    needs.add(character_id, "sanity", -50, min=0)
-    change_data.sanity_point -= 50
-    player_ability.add_sanity_cost(character_id, 50)
+    santi_down = num.from_int(50)
+    needs.add(character_id, "sanity", num.Num(-santi_down), min=num.Num(0))
+    change_data.sanity_point = num.Num(change_data.sanity_point - santi_down)
+    player_ability.add_sanity_cost(character_id, santi_down)
 
     base_chara_climix_common_settle(
         activity.target(character_id),
@@ -1780,7 +1795,7 @@ def handle_target_hypnosis_force_ovulation_on(
     target_character_data = identity.of(activity.target(character_id))
     if activity.dead(character_id):
         return
-    santi_down = 10
+    santi_down = num.from_int(10)
     hypnosis.set(target_character_data.cid, force_ovulation=True)
     from Script.System.Pregnancy_System import egg_handle
 
@@ -1789,8 +1804,8 @@ def handle_target_hypnosis_force_ovulation_on(
         # 无壳卵生：强制进入排卵日的同时给予本日的体外排卵机会（周期直接改写不经过每日推进，需在此补置）
         if egg_handle.is_egg_soft(activity.target(character_id)):
             target_preg.external_ovulation_chance = True
-    needs.add(character_id, "sanity", -santi_down, min=0)
-    change_data.sanity_point -= santi_down
+    needs.add(character_id, "sanity", num.Num(-santi_down), min=num.Num(0))
+    change_data.sanity_point = num.Num(change_data.sanity_point - santi_down)
     player_ability.add_sanity_cost(character_id, santi_down)
 
 
@@ -1847,9 +1862,11 @@ def handle_target_hypnosis_blockhead_switch_change(
     if not target_in_blockhead:
         hypnosis.set(target_character_data.cid, blockhead=True)
         flags.set(target_character_data.cid, unconscious_h=6)
-        santi_down = 10
-        needs.add(character_id, "sanity", -santi_down, min=0)
-        change_data.sanity_point -= santi_down
+        santi_down = num.from_int(10)
+        needs.add(character_id, "sanity", num.Num(-santi_down), min=num.Num(0))
+        change_data.sanity_point = num.Num(
+            change_data.sanity_point - santi_down
+        )
         player_ability.add_sanity_cost(character_id, santi_down)
 
 
@@ -1909,9 +1926,11 @@ def handle_target_hypnosis_active_h_switch_change(
         hypnosis.set(target_character_data.cid, active_h=True)
         h_state.set(target_character_data.cid, npc_active_h=True)
         flags.set(target_character_data.cid, unconscious_h=6)
-        santi_down = 10
-        needs.add(character_id, "sanity", -santi_down, min=0)
-        change_data.sanity_point -= santi_down
+        santi_down = num.from_int(10)
+        needs.add(character_id, "sanity", num.Num(-santi_down), min=num.Num(0))
+        change_data.sanity_point = num.Num(
+            change_data.sanity_point - santi_down
+        )
         player_ability.add_sanity_cost(character_id, santi_down)
         instruct_plan_service.plan_instruct_common_settle(constant.Behavior.H)
 
@@ -1970,9 +1989,11 @@ def handle_target_hypnosis_pain_as_pleasure_switch_change(
         hypnosis.set(target_character_data.cid, pain_as_pleasure=False)
     else:
         hypnosis.set(target_character_data.cid, pain_as_pleasure=True)
-        santi_down = 10
-        needs.add(character_id, "sanity", -santi_down, min=0)
-        change_data.sanity_point -= santi_down
+        santi_down = num.from_int(10)
+        needs.add(character_id, "sanity", num.Num(-santi_down), min=num.Num(0))
+        change_data.sanity_point = num.Num(
+            change_data.sanity_point - santi_down
+        )
         player_ability.add_sanity_cost(character_id, santi_down)
 
 
@@ -2128,9 +2149,10 @@ def handle_target_be_free_in_time_stop(
         character_id,
         free_in_time_stop_chara_id=activity.target(character_id),
     )
-    needs.add(character_id, "sanity", -50, min=0)
-    change_data.sanity_point -= 50
-    player_ability.add_sanity_cost(character_id, 50)
+    santi_down = num.from_int(50)
+    needs.add(character_id, "sanity", num.Num(-santi_down), min=num.Num(0))
+    change_data.sanity_point = num.Num(change_data.sanity_point - santi_down)
+    player_ability.add_sanity_cost(character_id, santi_down)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -3005,16 +3027,17 @@ def handle_add_medium_hit_point(
         return
     if activity.dead(character_id):
         return
-    add_hit_point: num.Num = int(
-        add_time * (20 + needs.of(character_id)["hit_max"] * 0.01)
+    add_hit_point: num.Num = num.from_int(
+        int(add_time * (20 + needs.of(character_id)["hit_max"] * 0.01))
     )
     needs.add(character_id, "hit", add_hit_point)
-    if needs.of(character_id)["hit"] > needs.of(character_id)["hit_max"]:
-        add_hit_point -= (
-            needs.of(character_id)["hit"] - needs.of(character_id)["hit_max"]
+    hit_max = num.from_int(needs.of(character_id)["hit_max"])
+    if needs.of(character_id)["hit"] > hit_max:
+        add_hit_point = num.Num(
+            add_hit_point - (needs.of(character_id)["hit"] - hit_max)
         )
-        needs.set(character_id, hit=needs.of(character_id)["hit_max"])
-    change_data.hit_point += add_hit_point
+        needs.set(character_id, hit=hit_max)
+    change_data.hit_point = num.Num(change_data.hit_point + add_hit_point)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -3038,16 +3061,17 @@ def handle_add_medium_mana_point(
         return
     if activity.dead(character_id):
         return
-    add_mana_point: num.Num = int(
-        add_time * (30 + needs.of(character_id)["hit_max"] * 0.02)
+    add_mana_point: num.Num = num.from_int(
+        int(add_time * (30 + needs.of(character_id)["hit_max"] * 0.02))
     )
     needs.add(character_id, "mana", add_mana_point)
-    if needs.of(character_id)["mana"] > needs.of(character_id)["mana_max"]:
-        add_mana_point -= (
-            needs.of(character_id)["mana"] - needs.of(character_id)["mana_max"]
+    mana_max = num.from_int(needs.of(character_id)["mana_max"])
+    if needs.of(character_id)["mana"] > mana_max:
+        add_mana_point = num.Num(
+            add_mana_point - (needs.of(character_id)["mana"] - mana_max)
         )
-        needs.set(character_id, mana=needs.of(character_id)["mana_max"])
-    change_data.mana_point += add_mana_point
+        needs.set(character_id, mana=mana_max)
+    change_data.mana_point = num.Num(change_data.mana_point + add_mana_point)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -3557,7 +3581,7 @@ def handle_target_add_small_p_feel(
     target_data: identity.Identity = identity.of(activity.target(character_id))
     if activity.dead(target_data.cid):
         return
-    status.setdefault(target_data.cid, 3, 0)
+    status.setdefault(target_data.cid, 3, num.Num(0))
     now_lust_multiple = 30
     now_add_lust: float = add_time + now_lust_multiple
     adjust = handle_ability.get_ability_adjust(
@@ -4101,12 +4125,15 @@ def handle_add_small_p_feel(
     if activity.dead(character_id):
         return
     now_lust_multiple = 10
-    now_add_lust = (
-        add_time + now_lust_multiple + h_meters.of(character_id)["eja"] * 0.4
+    now_add_lust = num.from_int(
+        int(
+            add_time
+            + now_lust_multiple
+            + num.to_float(h_meters.of(character_id)["eja"]) * 0.4
+        )
     )
-    now_add_lust = int(now_add_lust)
     h_meters.add(character_id, "eja", now_add_lust)
-    change_data.eja_point += now_add_lust
+    change_data.eja_point = num.Num(change_data.eja_point + now_add_lust)
     action_info.set(character_id, "last_eaj_add_time", now_time)
 
 
@@ -4761,7 +4788,7 @@ def handle_self_h_state_reset(
         for state_id in game_config.config_character_state:
             if game_config.config_character_state[state_id].type == 0:
                 hs.orgasm_level[state_id] = attr_calculation.get_status_level(
-                    num.whole(status.of(character_id)[state_id])
+                    status.of(character_id)[state_id]
                 )
     # 清零H相关二段状态
     for second_behavior_id in activity.second_behaviors(character_id):
@@ -4835,10 +4862,10 @@ def handle_update_orgasm_level(
         for state_id in game_config.config_character_state:
             if game_config.config_character_state[state_id].type == 0:
                 hs.orgasm_level[state_id] = attr_calculation.get_status_level(
-                    num.whole(status.of(character_id)[state_id])
+                    status.of(character_id)[state_id]
                 )
                 ths.orgasm_level[state_id] = attr_calculation.get_status_level(
-                    num.whole(status.of(target_data.cid)[state_id])
+                    status.of(target_data.cid)[state_id]
                 )
 
 
@@ -4870,7 +4897,7 @@ def handle_scene_all_characters_update_orgasm_level(
                 if game_config.config_character_state[state_id].type == 0:
                     hs.orgasm_level[state_id] = (
                         attr_calculation.get_status_level(
-                            num.whole(status.of(chara_id)[state_id])
+                            status.of(chara_id)[state_id]
                         )
                     )
 
@@ -7201,7 +7228,7 @@ def handle_milk_add_adjust(
     if not add_time:
         return
 
-    now_milk = int(needs.of(activity.target(character_id))["milk"])
+    now_milk = num.whole(needs.of(activity.target(character_id))["milk"])
     activity.update_behavior(
         character_id,
         milk_ml=activity.behavior(character_id).milk_ml + (now_milk),
@@ -7210,7 +7237,7 @@ def handle_milk_add_adjust(
     player_collection.add_total(
         "milk_total", activity.target(character_id), now_milk
     )
-    needs.set(activity.target(character_id), milk=0)
+    needs.set(activity.target(character_id), milk=num.Num(0))
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -7264,11 +7291,11 @@ def handle_aromatherapy_add_adjust(
     if flags.get(target_character_data.cid, "aromatherapy") == 1:
         needs.set(
             target_character_data.cid,
-            hit=needs.of(target_character_data.cid)["hit_max"],
+            hit=num.from_int(needs.of(target_character_data.cid)["hit_max"]),
         )
         needs.set(
             target_character_data.cid,
-            mana=needs.of(target_character_data.cid)["mana_max"],
+            mana=num.from_int(needs.of(target_character_data.cid)["mana_max"]),
         )
 
 
@@ -7302,9 +7329,10 @@ def handle_urethral_swab_add_adjust(
         if activity.dead(target_data.cid):
             return
         # 润滑调整
-        status.setdefault(target_data.cid, 8, 0)
+        status.setdefault(target_data.cid, 8, num.Num(0))
         pain_adjust = attr_calculation.get_pain_adjust(
-            num.whole(status.of(target_data.cid)[8])
+            attr_calculation.get_status_level(status.of(target_data.cid)[8]),
+            level_flag=True,
         )
 
         # 扩长等级相对于插入等级的调整，棉棒默认为无影响
@@ -7357,9 +7385,10 @@ def handle_urethral_finger_insertion_add_adjust(
         if activity.dead(target_data.cid):
             return
         # 润滑调整
-        status.setdefault(target_data.cid, 8, 0)
+        status.setdefault(target_data.cid, 8, num.Num(0))
         pain_adjust = attr_calculation.get_pain_adjust(
-            num.whole(status.of(target_data.cid)[8])
+            attr_calculation.get_status_level(status.of(target_data.cid)[8]),
+            level_flag=True,
         )
 
         # 扩长等级相对于插入等级的调整，手指为-2级扩张
@@ -7458,25 +7487,25 @@ def handle_dirty_reset_in_shower(
     if not add_time or not dirty.needs_reset(character_id):
         return
     # 保留比例
-    keep_rate_dict: dict[int, num.Num] = {
-        6: Fraction(1, 5),
-        7: Fraction(7, 10),
-        8: Fraction(3, 10),
-        15: 1,
+    keep_rate_dict: dict[int, tuple[int, int]] = {
+        6: (1, 5),
+        7: (7, 10),
+        8: (3, 10),
+        15: (1, 1),
     }
     # 身体管理被要求不洗精液时则上调比例
     if handle_premise.handle_ask_not_wash_semen(character_id):
-        keep_rate_dict[6] = Fraction(4, 5)
-        keep_rate_dict[7] = Fraction(9, 10)
+        keep_rate_dict[6] = (4, 5)
+        keep_rate_dict[7] = (9, 10)
     # 保留数据
     with dirty.editing(character_id) as d:
         keep_data = {}
-        for body_cid in keep_rate_dict:
+        for body_cid, (rate_n, rate_d) in keep_rate_dict.items():
             # 计算保留数据，使用原数据以继承0号和3号元素
             body_dirty = d.body_semen[body_cid].copy()
-            new_dirty: num.Num = body_dirty[1] * keep_rate_dict[body_cid]
-            if new_dirty < 5:
-                new_dirty = 0
+            new_dirty: num.Num = num.mul_ratio(body_dirty[1], rate_n, rate_d)
+            if new_dirty < num.from_int(5):
+                new_dirty = num.Num(0)
             body_dirty[1] = new_dirty
             body_dirty[2] = attr_calculation.get_semen_now_level(
                 new_dirty, body_cid, 0
@@ -8848,7 +8877,12 @@ def handle_skip_class_add_just(
     # 翘课换来的那点轻松：抑郁小幅回落。不给任何学习收益，这是翘课的代价
     if 19 in status.of(character_id):
         status.set(
-            character_id, 19, max(0, status.of(character_id)[19] - add_time)
+            character_id,
+            19,
+            max(
+                num.Num(0),
+                num.Num(status.of(character_id)[19] - num.from_int(add_time)),
+            ),
         )
 
 
@@ -9505,8 +9539,8 @@ def handle_sing_add_adjust(
                 )
 
             # 好意变化#
-            status.setdefault(target_data.cid, 11, 0)
-            now_lust = status.of(target_data.cid)[11]
+            status.setdefault(target_data.cid, 11, num.Num(0))
+            now_lust = num.to_float(status.of(target_data.cid)[11])
             now_lust_multiple = 30
             now_add_lust: float = add_time + now_lust_multiple
             if good_flag:
@@ -9514,19 +9548,23 @@ def handle_sing_add_adjust(
                 now_add_lust += now_lust / 10
             else:
                 now_add_lust *= adjust - 1
-            now_add_lust = int(now_add_lust)
-            status.add(target_data.cid, 11, now_add_lust, max=99999)
+            add_friendly = num.from_int(int(now_add_lust))
+            status.add(
+                target_data.cid, 11, add_friendly, max=num.from_int(99999)
+            )
             change_data.target_change.setdefault(
                 target_data.cid, game_type.TargetChange()
             )
             target_change = change_data.target_change[target_data.cid]
-            target_change.status_data.setdefault(11, 0)
-            target_change.status_data[11] += now_add_lust
+            target_change.status_data.setdefault(11, num.Num(0))
+            target_change.status_data[11] = num.Num(
+                target_change.status_data[11] + add_friendly
+            )
 
             # 恐怖、抑郁、反感变化
             if not good_flag:
                 for i in {18, 19, 20}:
-                    now_lust = status.of(target_data.cid)[i]
+                    now_lust = num.to_float(status.of(target_data.cid)[i])
                     now_lust_multiple = 100
                     now_add_lust = add_time + now_lust_multiple
                     if good_flag:
@@ -9534,14 +9572,18 @@ def handle_sing_add_adjust(
                     else:
                         now_add_lust *= 5 - adjust
                         now_add_lust += now_lust / 10
-                    now_add_lust = int(now_add_lust)
-                    status.add(target_data.cid, i, now_add_lust, max=99999)
+                    add_neg = num.from_int(int(now_add_lust))
+                    status.add(
+                        target_data.cid, i, add_neg, max=num.from_int(99999)
+                    )
                     change_data.target_change.setdefault(
                         target_data.cid, game_type.TargetChange()
                     )
                     target_change = change_data.target_change[target_data.cid]
-                    target_change.status_data.setdefault(i, 0)
-                    target_change.status_data[i] += now_add_lust
+                    target_change.status_data.setdefault(i, num.Num(0))
+                    target_change.status_data[i] = num.Num(
+                        target_change.status_data[i] + add_neg
+                    )
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -9650,8 +9692,8 @@ def handle_play_instrument_add_adjust(
                 )
 
             # 好意变化#
-            status.setdefault(target_data.cid, 11, 0)
-            now_lust = status.of(target_data.cid)[11]
+            status.setdefault(target_data.cid, 11, num.Num(0))
+            now_lust = num.to_float(status.of(target_data.cid)[11])
             now_lust_multiple = 30
             now_add_lust: float = add_time + now_lust_multiple
             if good_flag:
@@ -9659,19 +9701,23 @@ def handle_play_instrument_add_adjust(
                 now_add_lust += now_lust / 8
             else:
                 now_add_lust *= adjust - 1
-            now_add_lust = int(now_add_lust)
-            status.add(target_data.cid, 11, now_add_lust, max=99999)
+            add_friendly = num.from_int(int(now_add_lust))
+            status.add(
+                target_data.cid, 11, add_friendly, max=num.from_int(99999)
+            )
             change_data.target_change.setdefault(
                 target_data.cid, game_type.TargetChange()
             )
             target_change = change_data.target_change[target_data.cid]
-            target_change.status_data.setdefault(11, 0)
-            target_change.status_data[11] += now_add_lust
+            target_change.status_data.setdefault(11, num.Num(0))
+            target_change.status_data[11] = num.Num(
+                target_change.status_data[11] + add_friendly
+            )
 
             # 恐怖、抑郁、反感变化
             if not good_flag:
                 for i in {18, 19, 20}:
-                    now_lust = status.of(target_data.cid)[i]
+                    now_lust = num.to_float(status.of(target_data.cid)[i])
                     now_lust_multiple = 150
                     now_add_lust = add_time + now_lust_multiple
                     if good_flag:
@@ -9679,14 +9725,18 @@ def handle_play_instrument_add_adjust(
                     else:
                         now_add_lust *= 5 - adjust
                         now_add_lust += now_lust / 8
-                    now_add_lust = int(now_add_lust)
-                    status.add(target_data.cid, i, now_add_lust, max=99999)
+                    add_neg = num.from_int(int(now_add_lust))
+                    status.add(
+                        target_data.cid, i, add_neg, max=num.from_int(99999)
+                    )
                     change_data.target_change.setdefault(
                         target_data.cid, game_type.TargetChange()
                     )
                     target_change = change_data.target_change[target_data.cid]
-                    target_change.status_data.setdefault(i, 0)
-                    target_change.status_data[i] += now_add_lust
+                    target_change.status_data.setdefault(i, num.Num(0))
+                    target_change.status_data[i] = num.Num(
+                        target_change.status_data[i] + add_neg
+                    )
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -9868,36 +9918,37 @@ def handle_tech_add_p_adjust(
         feel_adjust = handle_ability.get_ability_adjust(ability[3])
         adjust = math.sqrt(abi_adjust * feel_adjust)
         # P快变化#
-        status.setdefault(target_data.cid, 3, 0)
-        now_lust = status.of(target_data.cid)[3]
+        status.setdefault(target_data.cid, 3, num.Num(0))
+        now_lust = num.to_float(status.of(target_data.cid)[3])
         now_lust_multiple = 50
         now_add_lust: float = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 8
-        now_add_lust = int(now_add_lust)
-        h_meters.add(target_data.cid, "eja", now_add_lust)
+        h_meters.add(target_data.cid, "eja", num.from_int(int(now_add_lust)))
         # change_data.target_change.setdefault(target_data.cid, game_type.TargetChange())
         # target_change: game_type.TargetChange = change_data.target_change[target_data.cid]
         # target_change.status_data.setdefault(3, 0)
         # target_change.status_data[3] += now_add_lust
         action_info.set(target_data.cid, "last_eaj_add_time", now_time)
         # 欲情变化#
-        status.setdefault(target_data.cid, 12, 0)
-        now_lust = status.of(target_data.cid)[12]
+        status.setdefault(target_data.cid, 12, num.Num(0))
+        now_lust = num.to_float(status.of(target_data.cid)[12])
         now_lust_multiple = 50
         now_add_lust = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 6
-        now_add_lust = int(now_add_lust)
-        status.add(target_data.cid, 12, now_add_lust, max=99999)
+        add_desire = num.from_int(int(now_add_lust))
+        status.add(target_data.cid, 12, add_desire, max=num.from_int(99999))
         change_data.target_change.setdefault(
             target_data.cid, game_type.TargetChange()
         )
         target_change: game_type.TargetChange = change_data.target_change[
             target_data.cid
         ]
-        target_change.status_data.setdefault(12, 0)
-        target_change.status_data[12] += now_add_lust
+        target_change.status_data.setdefault(12, num.Num(0))
+        target_change.status_data[12] = num.Num(
+            target_change.status_data[12] + add_desire
+        )
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -10221,15 +10272,15 @@ def handle_tech_add_pl_p_adjust(
         ability.setdefault(19, 0)
         adjust = handle_ability.get_ability_adjust(ability[30])
         # P快变化#
-        status.setdefault(character_id, 3, 0)
-        now_lust = status.of(character_id)[3]
+        status.setdefault(character_id, 3, num.Num(0))
+        now_lust = num.to_float(status.of(character_id)[3])
         now_lust_multiple = 50
         now_add_lust: float = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 8
-        now_add_lust = int(now_add_lust)
-        h_meters.add(character_id, "eja", now_add_lust)
-        change_data.eja_point += now_add_lust
+        add_eja = num.from_int(int(now_add_lust))
+        h_meters.add(character_id, "eja", add_eja)
+        change_data.eja_point = num.Num(change_data.eja_point + add_eja)
         action_info.set(character_id, "last_eaj_add_time", now_time)
 
 
@@ -10262,9 +10313,10 @@ def handle_target_lubrication_adjust_add_pain(
         if activity.dead(target_data.cid):
             return
         # 获取调整值#
-        status.setdefault(target_data.cid, 8, 0)
+        status.setdefault(target_data.cid, 8, num.Num(0))
         pain_adjust = attr_calculation.get_pain_adjust(
-            num.whole(status.of(target_data.cid)[8])
+            attr_calculation.get_status_level(status.of(target_data.cid)[8]),
+            level_flag=True,
         )
         base_chara_state_common_settle(
             activity.target(character_id),
@@ -10305,9 +10357,10 @@ def handle_target_v_adjust_add_pain(
         if activity.dead(target_data.cid):
             return
         # 润滑调整
-        status.setdefault(target_data.cid, 8, 0)
+        status.setdefault(target_data.cid, 8, num.Num(0))
         pain_adjust = attr_calculation.get_pain_adjust(
-            num.whole(status.of(target_data.cid)[8])
+            attr_calculation.get_status_level(status.of(target_data.cid)[8]),
+            level_flag=True,
         )
         # 腰技的调整
         waist_tech = abilities.ability(character_id)[76]
@@ -10363,9 +10416,10 @@ def handle_target_a_adjust_add_pain(
         if activity.dead(target_data.cid):
             return
         # 润滑调整
-        status.setdefault(target_data.cid, 8, 0)
+        status.setdefault(target_data.cid, 8, num.Num(0))
         pain_adjust = attr_calculation.get_pain_adjust(
-            num.whole(status.of(target_data.cid)[8])
+            attr_calculation.get_status_level(status.of(target_data.cid)[8]),
+            level_flag=True,
         )
         # 腰技的调整
         waist_tech = abilities.ability(character_id)[76]
@@ -10421,9 +10475,10 @@ def handle_target_u_adjust_add_pain(
         if activity.dead(target_data.cid):
             return
         # 润滑调整
-        status.setdefault(target_data.cid, 8, 0)
+        status.setdefault(target_data.cid, 8, num.Num(0))
         pain_adjust = attr_calculation.get_pain_adjust(
-            num.whole(status.of(target_data.cid)[8])
+            attr_calculation.get_status_level(status.of(target_data.cid)[8]),
+            level_flag=True,
         )
         # 腰技的调整
         waist_tech = abilities.ability(character_id)[76]
@@ -10480,9 +10535,10 @@ def handle_target_w_adjust_add_pain(
         if activity.dead(target_data.cid):
             return
         # 润滑调整
-        status.setdefault(target_data.cid, 8, 0)
+        status.setdefault(target_data.cid, 8, num.Num(0))
         pain_adjust = attr_calculation.get_pain_adjust(
-            num.whole(status.of(target_data.cid)[8])
+            attr_calculation.get_status_level(status.of(target_data.cid)[8]),
+            level_flag=True,
         )
         # 腰技的调整
         waist_tech = abilities.ability(character_id)[76]
@@ -10859,15 +10915,15 @@ def handle_finger_tech_add_pl_p_adjust(
         adjust_2 = handle_ability.get_ability_adjust(ability[70])
         adjust = adjust_1 / 2 + adjust_2
         # P快变化#
-        status.setdefault(character_id, 3, 0)
-        now_lust = status.of(character_id)[3]
+        status.setdefault(character_id, 3, num.Num(0))
+        now_lust = num.to_float(status.of(character_id)[3])
         now_lust_multiple = 50
         now_add_lust: float = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 8
-        now_add_lust = int(now_add_lust)
-        h_meters.add(character_id, "eja", now_add_lust)
-        change_data.eja_point += now_add_lust
+        add_eja = num.from_int(int(now_add_lust))
+        h_meters.add(character_id, "eja", add_eja)
+        change_data.eja_point = num.Num(change_data.eja_point + add_eja)
         action_info.set(character_id, "last_eaj_add_time", now_time)
 
 
@@ -10906,15 +10962,15 @@ def handle_tongue_tech_add_pl_p_adjust(
         adjust_2 = handle_ability.get_ability_adjust(ability[71])
         adjust = adjust_1 / 2 + adjust_2
         # P快变化#
-        status.setdefault(character_id, 3, 0)
-        now_lust = status.of(character_id)[3]
+        status.setdefault(character_id, 3, num.Num(0))
+        now_lust = num.to_float(status.of(character_id)[3])
         now_lust_multiple = 50
         now_add_lust: float = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 8
-        now_add_lust = int(now_add_lust)
-        h_meters.add(character_id, "eja", now_add_lust)
-        change_data.eja_point += now_add_lust
+        add_eja = num.from_int(int(now_add_lust))
+        h_meters.add(character_id, "eja", add_eja)
+        change_data.eja_point = num.Num(change_data.eja_point + add_eja)
         action_info.set(character_id, "last_eaj_add_time", now_time)
 
 
@@ -10953,15 +11009,15 @@ def handle_feet_tech_add_pl_p_adjust(
         adjust_2 = handle_ability.get_ability_adjust(ability[72])
         adjust = adjust_1 / 2 + adjust_2
         # P快变化#
-        status.setdefault(character_id, 3, 0)
-        now_lust = status.of(character_id)[3]
+        status.setdefault(character_id, 3, num.Num(0))
+        now_lust = num.to_float(status.of(character_id)[3])
         now_lust_multiple = 50
         now_add_lust: float = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 8
-        now_add_lust = int(now_add_lust)
-        h_meters.add(character_id, "eja", now_add_lust)
-        change_data.eja_point += now_add_lust
+        add_eja = num.from_int(int(now_add_lust))
+        h_meters.add(character_id, "eja", add_eja)
+        change_data.eja_point = num.Num(change_data.eja_point + add_eja)
         action_info.set(character_id, "last_eaj_add_time", now_time)
 
 
@@ -11000,15 +11056,15 @@ def handle_breast_tech_add_pl_p_adjust(
         adjust_2 = handle_ability.get_ability_adjust(ability[73])
         adjust = adjust_1 / 2 + adjust_2
         # P快变化#
-        status.setdefault(character_id, 3, 0)
-        now_lust = status.of(character_id)[3]
+        status.setdefault(character_id, 3, num.Num(0))
+        now_lust = num.to_float(status.of(character_id)[3])
         now_lust_multiple = 50
         now_add_lust: float = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 8
-        now_add_lust = int(now_add_lust)
-        h_meters.add(character_id, "eja", now_add_lust)
-        change_data.eja_point += now_add_lust
+        add_eja = num.from_int(int(now_add_lust))
+        h_meters.add(character_id, "eja", add_eja)
+        change_data.eja_point = num.Num(change_data.eja_point + add_eja)
         action_info.set(character_id, "last_eaj_add_time", now_time)
 
 
@@ -11047,15 +11103,15 @@ def handle_vagina_tech_add_pl_p_adjust(
         adjust_2 = handle_ability.get_ability_adjust(ability[74])
         adjust = adjust_1 / 2 + adjust_2
         # P快变化#
-        status.setdefault(character_id, 3, 0)
-        now_lust = status.of(character_id)[3]
+        status.setdefault(character_id, 3, num.Num(0))
+        now_lust = num.to_float(status.of(character_id)[3])
         now_lust_multiple = 50
         now_add_lust: float = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 8
-        now_add_lust = int(now_add_lust)
-        h_meters.add(character_id, "eja", now_add_lust)
-        change_data.eja_point += now_add_lust
+        add_eja = num.from_int(int(now_add_lust))
+        h_meters.add(character_id, "eja", add_eja)
+        change_data.eja_point = num.Num(change_data.eja_point + add_eja)
         action_info.set(character_id, "last_eaj_add_time", now_time)
 
 
@@ -11094,15 +11150,15 @@ def handle_anus_tech_add_pl_p_adjust(
         adjust_2 = handle_ability.get_ability_adjust(ability[75])
         adjust = adjust_1 / 2 + adjust_2
         # P快变化#
-        status.setdefault(character_id, 3, 0)
-        now_lust = status.of(character_id)[3]
+        status.setdefault(character_id, 3, num.Num(0))
+        now_lust = num.to_float(status.of(character_id)[3])
         now_lust_multiple = 50
         now_add_lust: float = add_time + now_lust_multiple
         now_add_lust *= adjust
         now_add_lust += now_lust / 8
-        now_add_lust = int(now_add_lust)
-        h_meters.add(character_id, "eja", now_add_lust)
-        change_data.eja_point += now_add_lust
+        add_eja = num.from_int(int(now_add_lust))
+        h_meters.add(character_id, "eja", add_eja)
+        change_data.eja_point = num.Num(change_data.eja_point + add_eja)
         action_info.set(character_id, "last_eaj_add_time", now_time)
 
 
@@ -11186,8 +11242,8 @@ def handle_high_obscenity_failed_adjust(
         )
         target_change = change_data.target_change[target_data.cid]
         # 加反感
-        status.setdefault(target_data.cid, 20, 0)
-        now_lust = status.of(target_data.cid)[20]
+        status.setdefault(target_data.cid, 20, num.Num(0))
+        now_lust = num.to_float(status.of(target_data.cid)[20])
         now_lust_multiple: float = 10000
         now_add_lust: float = add_time + now_lust_multiple
         adjust = handle_ability.get_ability_adjust(
@@ -11195,13 +11251,13 @@ def handle_high_obscenity_failed_adjust(
         )
         now_add_lust *= adjust
         now_add_lust += now_lust / 2
-        now_add_lust = int(now_add_lust)
-        status.add(target_data.cid, 20, now_add_lust, max=99999)
+        add_disgust = num.from_int(int(now_add_lust))
+        status.add(target_data.cid, 20, add_disgust, max=num.from_int(99999))
         change_data.target_change.setdefault(
             target_data.cid, game_type.TargetChange()
         )
-        target_change.status_data.setdefault(20, 0)
-        target_change.status_data[20] = now_add_lust
+        target_change.status_data.setdefault(20, num.Num(0))
+        target_change.status_data[20] = add_disgust
         # 加愤怒
         needs.add(target_data.cid, "angry", 100)
         flags.set(target_data.cid, angry_with_player=True)
@@ -11260,8 +11316,8 @@ def handle_do_h_failed_adjust(
         )
         target_change = change_data.target_change[target_data.cid]
         # 加反感
-        status.setdefault(target_data.cid, 20, 0)
-        now_lust = status.of(target_data.cid)[20]
+        status.setdefault(target_data.cid, 20, num.Num(0))
+        now_lust = num.to_float(status.of(target_data.cid)[20])
         now_lust_multiple: float = 20000
         now_add_lust: float = add_time + now_lust_multiple
         adjust = handle_ability.get_ability_adjust(
@@ -11269,13 +11325,13 @@ def handle_do_h_failed_adjust(
         )
         now_add_lust *= adjust
         now_add_lust += now_lust / 2
-        now_add_lust = int(now_add_lust)
-        status.add(target_data.cid, 20, now_add_lust, max=99999)
+        add_disgust = num.from_int(int(now_add_lust))
+        status.add(target_data.cid, 20, add_disgust, max=num.from_int(99999))
         change_data.target_change.setdefault(
             target_data.cid, game_type.TargetChange()
         )
-        target_change.status_data.setdefault(20, 0)
-        target_change.status_data[20] = now_add_lust
+        target_change.status_data.setdefault(20, num.Num(0))
+        target_change.status_data[20] = add_disgust
         # 加愤怒
         needs.add(target_data.cid, "angry", 100)
         flags.set(target_data.cid, angry_with_player=True)
@@ -11349,10 +11405,10 @@ def handle_urinate_point_zero(
     """
     if not add_time:
         return
-    needs.set(character_id, urine=0)
+    needs.set(character_id, urine=num.Num(0))
     # 尿道的精液一起归零
     with dirty.editing(character_id) as d:
-        d.body_semen[9][1] = 0
+        d.body_semen[9][1] = num.Num(0)
         d.body_semen[9][2] = 0
 
 
@@ -11399,7 +11455,7 @@ def handle_hunger_point_zero(
     """
     if not add_time:
         return
-    needs.set(character_id, hunger=0)
+    needs.set(character_id, hunger=num.Num(0))
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -11421,7 +11477,7 @@ def handle_target_hunger_point_zero(
     """
     if not add_time:
         return
-    needs.set(activity.target(character_id), hunger=0)
+    needs.set(activity.target(character_id), hunger=num.Num(0))
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -11443,7 +11499,7 @@ def handle_sleep_point_zero(
     """
     if not add_time:
         return
-    needs.set(character_id, sleep=0)
+    needs.set(character_id, sleep=num.Num(0))
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -11466,7 +11522,7 @@ def handle_target_sleep_point_zero(
     if not add_time:
         return
     target_data: identity.Identity = identity.of(activity.target(character_id))
-    needs.set(target_data.cid, sleep=0)
+    needs.set(target_data.cid, sleep=num.Num(0))
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -11489,7 +11545,11 @@ def handle_add_small_urinate_point(
     if not add_time:
         return
     needs.set(
-        character_id, urine=min(needs.of(character_id)["urine"] + 60, 300)
+        character_id,
+        urine=min(
+            num.Num(needs.of(character_id)["urine"] + num.from_int(60)),
+            num.from_int(300),
+        ),
     )
 
 
@@ -11513,7 +11573,13 @@ def handle_target_add_small_urinate_point(
     if not add_time:
         return
     target_id = activity.target(character_id)
-    needs.set(target_id, urine=min(needs.of(target_id)["urine"] + 60, 300))
+    needs.set(
+        target_id,
+        urine=min(
+            num.Num(needs.of(target_id)["urine"] + num.from_int(60)),
+            num.from_int(300),
+        ),
+    )
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -11625,13 +11691,14 @@ def handle_add_small_sanity_point(
     """
     if not add_time:
         return
-    add_sanity_point = int(
-        add_time / 60 * 0.15 * needs.of(character_id)["sanity_max"]
+    add_sanity_point = num.from_int(
+        int(add_time / 60 * 0.15 * needs.of(character_id)["sanity_max"])
     )
     needs.add(character_id, "sanity", add_sanity_point)
     # 如果超过最大值则=最大值
-    if needs.of(character_id)["sanity"] >= needs.of(character_id)["sanity_max"]:
-        needs.set(character_id, sanity=needs.of(character_id)["sanity_max"])
+    sanity_max = num.from_int(needs.of(character_id)["sanity_max"])
+    if needs.of(character_id)["sanity"] >= sanity_max:
+        needs.set(character_id, sanity=sanity_max)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -11656,8 +11723,10 @@ def handle_add_small_semen_point(
     if character_id > 0:
         return
     semen_max = h_meters.of(character_id)["semen_max"]
-    add_semen_point = int(add_time / 60 * 0.15 * semen_max)
-    h_meters.add(character_id, "semen", add_semen_point, max=semen_max)
+    add_semen_point = num.from_int(int(add_time / 60 * 0.15 * semen_max))
+    h_meters.add(
+        character_id, "semen", add_semen_point, max=num.from_int(semen_max)
+    )
 
 
 @settle_behavior.add_settle_behavior_effect(

@@ -10,6 +10,7 @@ from Script.Core import (
     constant_promise,
     game_type,
     get_text,
+    num,
 )
 from Script.Design import handle_ability, map_handle, instuct_judege
 from Script.Design import handle_npc_ai_in_h, handle_premise, child_stage_gate
@@ -668,7 +669,7 @@ def handle_hypnosis_all() -> None:
     # 计算当前理智值是否足够进行催眠
     now_npc_num = len(scene_state.occupants(now_scene_str)) - 1
     sanity_point_cost = 10 + 10 * now_npc_num
-    if needs.of(character_data.cid)["sanity"] < sanity_point_cost:
+    if needs.of(character_data.cid)["sanity"] < num.from_int(sanity_point_cost):
         draw_text = _(
             "\n当前理智值不足，至少需要{0}点理智值，无法进行集体催眠\n"
         ).format(sanity_point_cost)

@@ -1,6 +1,5 @@
 """通用结算函数：体力与气力、状态与快感、好感与信赖、绝顶与经验的基础结算"""
 
-from fractions import Fraction
 from types import FunctionType
 from Script.Design import attr_calculation, character_handle, game_time
 from Script.Design import handle_ability, handle_premise, map_handle
@@ -95,11 +94,12 @@ def base_chara_hp_mp_common_settle(
     if mp_value in [-1, 1]:
         mp_value = int(add_time * mp_adjust * mp_value)
     if mp_value != 0:
+        mp_delta = num.from_int(mp_value)
         # 进行结算
-        needs.add(character_id, "mana", mp_value)
+        needs.add(character_id, "mana", mp_delta)
         # 结算信息记录
         if change_data is not None:
-            change_data.mana_point += mp_value
+            change_data.mana_point = num.Num(change_data.mana_point + mp_delta)
         if change_data_to_target_change is not None:
             change_data_to_target_change.target_change.setdefault(
                 character_id, game_type.TargetChange()
@@ -107,15 +107,24 @@ def base_chara_hp_mp_common_settle(
             target_change: game_type.TargetChange = (
                 change_data_to_target_change.target_change[character_id]
             )
-            target_change.mana_point += mp_value
+            target_change.mana_point = num.Num(
+                target_change.mana_point + mp_delta
+            )
         # 最小为0，最大为上限
         now = needs.of(character_id)
-        needs.set(character_id, mana=min(now["mana_max"], max(0, now["mana"])))
+        needs.set(
+            character_id,
+            mana=min(
+                num.from_int(now["mana_max"]), max(num.Num(0), now["mana"])
+            ),
+        )
         # 如果气力为0则体力进行等值消耗
         if needs.of(character_id)["mana"] == 0 and mp_value < 0:
-            needs.add(character_id, "hit", mp_value)
+            needs.add(character_id, "hit", mp_delta)
             if change_data is not None:
-                change_data.hit_point += mp_value
+                change_data.hit_point = num.Num(
+                    change_data.hit_point + mp_delta
+                )
             if change_data_to_target_change is not None:
                 change_data_to_target_change.target_change.setdefault(
                     character_id, game_type.TargetChange()
@@ -123,8 +132,13 @@ def base_chara_hp_mp_common_settle(
                 target_change = change_data_to_target_change.target_change[
                     character_id
                 ]
-                target_change.hit_point += mp_value
-            needs.set(character_id, hit=max(1, needs.of(character_id)["hit"]))
+                target_change.hit_point = num.Num(
+                    target_change.hit_point + mp_delta
+                )
+            needs.set(
+                character_id,
+                hit=max(num.Num(num.SCALE), needs.of(character_id)["hit"]),
+            )
         # 交互对象也同样
         if (
             target_flag
@@ -137,10 +151,14 @@ def base_chara_hp_mp_common_settle(
             )
             target_change = change_data.target_change[target_character_id]
             # 进行结算
-            needs.add(target_character_id, "mana", mp_value)
-            target_change.mana_point += mp_value
+            needs.add(target_character_id, "mana", mp_delta)
+            target_change.mana_point = num.Num(
+                target_change.mana_point + mp_delta
+            )
             now = needs.of(target_character_id)
-            mana = min(now["mana_max"], max(0, now["mana"]))
+            mana = min(
+                num.from_int(now["mana_max"]), max(num.Num(0), now["mana"])
+            )
             needs.set(target_character_id, mana=mana)
     # 体力结算
     if hp_value in [-1, 1]:
@@ -151,11 +169,12 @@ def base_chara_hp_mp_common_settle(
             hp_value_last = hp_value * 3
         else:
             hp_value_last = hp_value
+        hp_delta = num.from_int(hp_value_last)
         # 进行结算
-        needs.add(character_id, "hit", hp_value_last)
+        needs.add(character_id, "hit", hp_delta)
         # 结算信息记录
         if change_data is not None:
-            change_data.hit_point += hp_value_last
+            change_data.hit_point = num.Num(change_data.hit_point + hp_delta)
         if change_data_to_target_change is not None:
             change_data_to_target_change.target_change.setdefault(
                 character_id, game_type.TargetChange()
@@ -163,10 +182,18 @@ def base_chara_hp_mp_common_settle(
             target_change = change_data_to_target_change.target_change[
                 character_id
             ]
-            target_change.hit_point += hp_value_last
+            target_change.hit_point = num.Num(
+                target_change.hit_point + hp_delta
+            )
         # 最小为1，最大为上限
         now = needs.of(character_id)
-        needs.set(character_id, hit=min(now["hit_max"], max(1, now["hit"])))
+        needs.set(
+            character_id,
+            hit=min(
+                num.from_int(now["hit_max"]),
+                max(num.Num(num.SCALE), now["hit"]),
+            ),
+        )
         # 交互对象也同样
         if (
             target_flag
@@ -177,32 +204,39 @@ def base_chara_hp_mp_common_settle(
                 hp_value_last = hp_value * 3
             else:
                 hp_value_last = hp_value
+            target_hp_delta = num.from_int(hp_value_last)
             # 结算信息记录
             change_data.target_change.setdefault(
                 target_character_id, game_type.TargetChange()
             )
             target_change = change_data.target_change[target_character_id]
             # 进行结算
-            needs.add(target_character_id, "hit", hp_value_last)
-            target_change.hit_point += hp_value_last
+            needs.add(target_character_id, "hit", target_hp_delta)
+            target_change.hit_point = num.Num(
+                target_change.hit_point + target_hp_delta
+            )
             now = needs.of(target_character_id)
-            hit = min(now["hit_max"], max(1, now["hit"]))
+            hit = min(
+                num.from_int(now["hit_max"]),
+                max(num.Num(num.SCALE), now["hit"]),
+            )
             needs.set(target_character_id, hit=hit)
 
 
 def base_chara_state_common_settle(
     character_id: int,
-    add_time: num.Num,
+    add_time: int,
     state_id: int,
     base_value: int = 30,
     ability_level: int = -1,
-    extra_adjust: num.Num | float = 0,
+    extra_adjust: float = 0,
     tenths_add: bool = True,
     change_data: (
         game_type.CharacterStatusChange | game_type.TargetChange | None
     ) = None,
     change_data_to_target_change: game_type.CharacterStatusChange | None = None,
     exact: bool = False,
+    add_time_scaled: bool = False,
 ) -> None:
     """
     基础角色状态通用结算函数\n
@@ -229,7 +263,11 @@ def base_chara_state_common_settle(
     mentel_state_set = {9, 10, 11, 13, 14, 15, 16, 18, 19, 20}  # 心智状态
 
     # 基础固定值
-    time_base_value = add_time + base_value
+    time_base_value = (
+        num.Num(add_time + num.from_int(base_value))
+        if add_time_scaled
+        else num.from_int(add_time + base_value)
+    )
 
     # 系数加成，区分快感状态和普通状态
     if state_id in feel_state_set:
@@ -288,15 +326,17 @@ def base_chara_state_common_settle(
                     final_adjust *= continuous_adjust
 
     # 最终值：系数是浮点，在这里转为精确值
-    final_value = time_base_value * num.exact(final_adjust)
+    final_value = num.mul_fp(time_base_value, num.exact(final_adjust))
     if tenths_add:
         # 现有状态值（整数部分）的十分之一，最大不超过3倍最终值
-        tenths_value = Fraction(
-            num.whole(status.of(character_id)[state_id]), 10
+        tenths_value = num.mul_ratio(
+            num.from_int(num.whole(status.of(character_id)[state_id])), 1, 10
         )
-        final_value += min(3 * final_value, tenths_value)
+        final_value = num.Num(
+            final_value + min(num.Num(3 * final_value), tenths_value)
+        )
     if not exact:
-        final_value = int(final_value)
+        final_value = num.from_int(num.whole(final_value))
 
     # 心控-苦痛快感化，将苦痛状态转化为快感状态
     if (
@@ -314,11 +354,18 @@ def base_chara_state_common_settle(
             change_data=change_data,
             change_data_to_target_change=change_data_to_target_change,
             exact=exact,
+            add_time_scaled=True,
         )
         return
 
     # 结算最终值
-    status.add(character_id, state_id, final_value, max=99999, min=0)
+    status.add(
+        character_id,
+        state_id,
+        final_value,
+        max=num.from_int(99999),
+        min=num.Num(0),
+    )
 
     # 顺从对恭顺、露出对羞耻、施虐对先导、受虐对苦痛而产生的额外快感
     if state_id in [10, 14, 16, 17]:
@@ -333,8 +380,10 @@ def base_chara_state_common_settle(
 
     # 结算信息记录对象
     if change_data is not None:
-        change_data.status_data.setdefault(state_id, 0)
-        change_data.status_data[state_id] += final_value
+        change_data.status_data.setdefault(state_id, num.Num(0))
+        change_data.status_data[state_id] = num.Num(
+            change_data.status_data[state_id] + final_value
+        )
     if change_data_to_target_change is not None:
         change_data_to_target_change.target_change.setdefault(
             character_id, game_type.TargetChange()
@@ -342,8 +391,10 @@ def base_chara_state_common_settle(
         target_change: game_type.TargetChange = (
             change_data_to_target_change.target_change[character_id]
         )
-        target_change.status_data.setdefault(state_id, 0)
-        target_change.status_data[state_id] += final_value
+        target_change.status_data.setdefault(state_id, num.Num(0))
+        target_change.status_data[state_id] = num.Num(
+            target_change.status_data[state_id] + final_value
+        )
 
 
 def chara_feel_state_adjust(
@@ -616,8 +667,9 @@ def extra_feel_settle(
     """
     if activity.dead(character_id):
         return
-    share: num.Num = Fraction(final_value, 20)
-    final_value = max(10, share) if exact else int(max(10, share))
+    share: num.Num = num.mul_ratio(final_value, 1, 20)
+    extra_value = max(num.from_int(10), share)
+    final_value = extra_value if exact else num.from_int(num.whole(extra_value))
 
     # 顺从对恭顺
     if state_id == 10 and abilities.ability(character_id)[31] >= 5:
@@ -631,6 +683,7 @@ def extra_feel_settle(
             change_data=change_data,
             change_data_to_target_change=change_data_to_target_change,
             exact=exact,
+            add_time_scaled=True,
         )
         base_chara_experience_common_settle(
             character_id,
@@ -650,6 +703,7 @@ def extra_feel_settle(
             change_data=change_data,
             change_data_to_target_change=change_data_to_target_change,
             exact=exact,
+            add_time_scaled=True,
         )
         base_chara_experience_common_settle(
             character_id,
@@ -669,6 +723,7 @@ def extra_feel_settle(
             change_data=change_data,
             change_data_to_target_change=change_data_to_target_change,
             exact=exact,
+            add_time_scaled=True,
         )
         base_chara_experience_common_settle(
             character_id,
@@ -688,6 +743,7 @@ def extra_feel_settle(
             change_data=change_data,
             change_data_to_target_change=change_data_to_target_change,
             exact=exact,
+            add_time_scaled=True,
         )
         base_chara_experience_common_settle(
             character_id,
@@ -1136,7 +1192,7 @@ def base_chara_climix_common_settle(
 
     # 触发射精面板
     if part_id == 3:
-        h_meters.set(character_id, eja=0)
+        h_meters.set(character_id, eja=num.Num(0))
         ejaculation_service.resolve_ejaculation()
 
 

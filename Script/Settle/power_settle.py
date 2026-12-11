@@ -6,7 +6,7 @@
 from types import FunctionType
 
 from Script.Config import game_config
-from Script.Core import get_text
+from Script.Core import get_text, num
 from Script.Modules.domains import achievement, power, power_supply
 from Script.Modules.domains import status
 from Script.Modules.domains import identity
@@ -92,7 +92,11 @@ def store_power_by_human_power(
     if per_degree is None:
         return 0.0
     character = identity.of(character_id)
-    status.set(character_id, 12, int(status.of(character_id)[12] / 2))
+    status.set(
+        character_id,
+        12,
+        num.from_int(num.whole(status.of(character_id)[12]) // 2),
+    )
     power.store(per_degree)
     if draw_flag:
         if climax_degree <= 4:

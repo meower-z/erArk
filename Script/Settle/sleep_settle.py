@@ -56,7 +56,7 @@ def update_sleep() -> None:
         settle_character_juel(character_id)
         # 玩家结算
         if character_id == 0:
-            h_meters.set(0, eja=0)  # 清零射精槽
+            h_meters.set(0, eja=num.Num(0))  # 清零射精槽
             action_info.set(character_data.cid, "day_first_shoot_semen", True)
             assistant_id = relations.assistant_character_id(character_id)
             # 对玩家助理结算
@@ -128,11 +128,11 @@ def settle_character_juel(character_id: int) -> int:
         elif character_data.sex == 1:
             if status_id == 3:
                 continue
-        status_value: num.Num = 0
+        status_value: num.Num = num.Num(0)
         # 获得状态值并清零
         if status_id in status.of(character_id):
             status_value = status.of(character_id)[status_id]
-            status.set(character_id, status_id, 0)
+            status.set(character_id, status_id, num.Num(0))
             # print("status_value :",status_value)
         # 只要状态值不为0就结算为对应珠
         if status_value != 0:
@@ -193,11 +193,14 @@ def sanity_point_grow() -> str:
     """
     character_data: identity.Identity = identity.of(0)
     today_cost = player_ability.get(0, "today_sanity_point_cost")
-    player_ability.set(0, today_sanity_point_cost=0)
+    player_ability.set(0, today_sanity_point_cost=num.Num(0))
     # 消耗超过90时进行成长
-    if today_cost >= 50 and needs.of(character_data.cid)["sanity_max"] < 9999:
+    if (
+        today_cost >= num.from_int(50)
+        and needs.of(character_data.cid)["sanity_max"] < 9999
+    ):
         # 成长值为消耗值的1/50，四舍五入取整
-        grow_value = round(today_cost / 50)
+        grow_value = num.div_round(today_cost, 50 * num.SCALE)
         needs.add(character_data.cid, "sanity_max", grow_value)
         needs.set(
             character_data.cid,

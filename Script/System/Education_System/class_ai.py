@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import random
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time, map_handle
 from Script.System.Education_System import education_constant, schedule_handle
 from typing import TYPE_CHECKING
@@ -74,7 +74,7 @@ def get_negative_status_level_sum(character_id: int) -> int:
     level_sum = 0
     for state_id in education_constant.NEGATIVE_STATE_ID_LIST:
         level_sum += attr_calculation.get_status_level(
-            status.of(character_id).get(state_id, 0)
+            status.of(character_id).get(state_id, num.Num(0))
         )
     return level_sum
 
@@ -422,7 +422,8 @@ def get_course_stage(character_id: int) -> int:
     # 第一道闸：体力
     if (
         needs.of(character_id)["hit_max"]
-        and needs.of(character_id)["hit"] / needs.of(character_id)["hit_max"]
+        and num.to_float(needs.of(character_id)["hit"])
+        / needs.of(character_id)["hit_max"]
         < education_constant.ABSENT_HP_RATE
     ):
         return education_constant.COURSE_STAGE_ABSENT_HP
@@ -709,7 +710,8 @@ def judge_student_join_class(
         return True
     if (
         needs.of(student_id)["hit_max"]
-        and needs.of(student_id)["hit"] / needs.of(student_id)["hit_max"]
+        and num.to_float(needs.of(student_id)["hit"])
+        / needs.of(student_id)["hit_max"]
         < education_constant.ABSENT_HP_RATE
     ):
         return False

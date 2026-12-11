@@ -18,7 +18,7 @@
 import datetime
 import random
 from types import FunctionType
-from Script.Core import game_type, get_text, constant
+from Script.Core import game_type, get_text, constant, num
 from Script.Design import game_time, map_handle
 from Script.System.Education_System import education_constant, growth_handle
 from Script.Modules.domains import abilities, activity, chara_life, education
@@ -1155,7 +1155,8 @@ def judge_hp_low_only_watch(character_id: int) -> bool:
     if not needs.of(character_id)["hit_max"]:
         return False
     return (
-        needs.of(character_id)["hit"] / needs.of(character_id)["hit_max"]
+        num.to_float(needs.of(character_id)["hit"])
+        / needs.of(character_id)["hit_max"]
         < education_constant.ABSENT_HP_RATE
     )
 
