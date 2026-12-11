@@ -15,7 +15,7 @@ add 加 0 与 set 同值短路跳过，adopt_old_save 会将旧存档存在的�
 from collections.abc import Mapping
 from typing import Any, cast
 
-from Script.Kernel import core, schema, state as kernel_state
+from Script.Kernel import schema, state as kernel_state
 from Script.Modules.domains import _store
 
 KEY = "base.tallies"
@@ -37,59 +37,6 @@ PICKLED = {
     "week_fall_chara_pink_certificate_add": FALLEN,
 }
 """ 版本 13 之前的存档里，罗德岛对象上的属性名到计数名 """
-
-
-def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    """
-    base.tallies 的一次持久化局部更新；无实际变化时原样返回 old。
-    add 给一项计数加 by，set 把给出各项换成新值
-    Keyword arguments:
-    old -- 当前的 {计数名: 数}
-    op -- "add" 或 "set"，别的名字报 ValueError
-    operand -- add 时为 {"name": 计数名, "by": 加的量}，set 时为 {计数名: 新值}
-    Return arguments:
-    JSON -- 新的计数表或原表 old
-    """
-    table = cast(Mapping[str, int], old)
-    if op == "add":
-        args = cast(Mapping[str, Any], operand)
-        name = str(args["name"])
-        by = cast(int, args["by"])
-        if by == 0 and name in table and type(table[name]) is int:
-            return old
-        return kernel_state.map_set(
-            cast(Mapping[str, core.JSON], table),
-            name,
-            table.get(name, 0) + by,
-        )
-    if op == "set":
-        updates = cast(Mapping[str, int], operand)
-        if len(updates) == 1:
-            ((name, val),) = updates.items()
-            if (
-                name in table
-                and type(table[name]) is type(val)
-                and table[name] == val
-            ):
-                return old
-            return kernel_state.map_set(
-                cast(Mapping[str, core.JSON], table), name, val
-            )
-        batch: kernel_state.MapBatch | None = None
-        for name, val in updates.items():
-            if (
-                name in table
-                and type(table[name]) is type(val)
-                and table[name] == val
-            ):
-                continue
-            if batch is None:
-                batch = kernel_state.MapBatch(
-                    cast(Mapping[str, core.JSON], table)
-                )
-            batch[name] = val
-        return old if batch is None else batch.finish()
-    raise ValueError(f"{KEY} has no op {op}")
 
 
 schema.declare_family(

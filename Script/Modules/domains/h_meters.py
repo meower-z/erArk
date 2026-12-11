@@ -186,7 +186,6 @@ def set(cid: int, **values: Unpack[HMetersUpdate]) -> None:
     cid -- 角色id
     values -- 项名到新值
     """
-    _store.writable_world()
     who = str(cid)
     for stat, val in cast(Mapping[str, int], values).items():
         _store.set_field(who, KEY, stat, val)

@@ -92,7 +92,6 @@ def record(who: str, key: str, op: str, operand: core.JSON) -> None:
     op -- 操作名："add"、"set"、"drop" 或 "replace"，别的名字报 ValueError
     operand -- 各操作对应的参数
     """
-    _store.writable_world()
     if op == "add":
         args = cast(Mapping[str, Any], operand)
         subkey = str(args["id"])

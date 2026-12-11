@@ -23,11 +23,14 @@ from Script.Modules.domains import (
     h_meters,
     inventory,
     needs,
+    roster,
     status,
     tallies,
     warehouse,
 )
 from Script.System.Cooking_System import cooking
+from tests import kernel_project
+from tests.education._outside_step import outside_step_keys
 from tests.fast.base import FastTestCase
 from tests.world import ROOT
 
@@ -330,3 +333,66 @@ class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
         self.assertEqual(status.of(1)[0], 70_000)
         self.assertEqual(tallies.get(tallies.SEMEN), 12)
         self.assertEqual(warehouse.amount(1), 150)
+
+    def test_outside_step_auto_commit_counts_and_struct_setters(self) -> None:
+        """auto_commit_outside_step 对 counts.record 与 needs/h_meters.set 生效且守卫不弱化"""
+        w = self._fresh_world()
+        saved_store = {
+            attr: getattr(_store, attr)
+            for attr in (
+                "put",
+                "set_field",
+                "delete_field",
+                "set_family_entry",
+                "delete_family_entry",
+                "delete_table",
+            )
+        }
+
+        saved_roster = {
+            attr: getattr(roster, attr)
+            for attr in ("add_character", "remove_character", "forget")
+        }
+
+        def restore_store() -> None:
+            for attr, fn in saved_store.items():
+                setattr(_store, attr, fn)
+            for attr, fn in saved_roster.items():
+                setattr(roster, attr, fn)
+
+        self.addCleanup(restore_store)
+        kernel_project.auto_commit_outside_step(
+            outside_step_keys() | {needs.KEY, h_meters.KEY}
+        )
+
+        status.set(1, 0, num.from_int(5))
+        status.add(1, 0, num.from_int(3))
+        inventory.set_item(1, 100, 4)
+        inventory.add_item(1, 100, 2)
+        inventory.drop_item(1, 100)
+        needs.set(1, tired=num.from_int(12))
+        h_meters.set(1, eja=num.from_int(7))
+
+        self.assertEqual(status.of(1)[0], 80_000)
+        self.assertNotIn(100, inventory.items(1))
+        self.assertEqual(needs.get(1, "tired"), 120_000)
+        self.assertEqual(h_meters.of(1)["eja"], 70_000)
+
+        with kernel_project.stepping():
+            with self.assertRaises(RuntimeError):
+                status.add(1, 0, num.from_int(1))
+            with self.assertRaises(RuntimeError):
+                needs.set(1, tired=num.from_int(1))
+            with self.assertRaises(RuntimeError):
+                h_meters.set(1, eja=num.from_int(1))
+
+        with self.assertRaises(RuntimeError):
+            tallies.add(tallies.SEMEN, 5)
+
+        with w.read_only_guard():
+            with self.assertRaises(core.ReadOnlyViolationError):
+                status.add(1, 0, num.from_int(1))
+            with self.assertRaises(core.ReadOnlyViolationError):
+                needs.set(1, tired=num.from_int(1))
+            with self.assertRaises(core.ReadOnlyViolationError):
+                h_meters.set(1, eja=num.from_int(1))
