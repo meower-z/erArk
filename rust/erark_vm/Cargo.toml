@@ -1,0 +1,6 @@
+[package]
+name = "erark_vm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

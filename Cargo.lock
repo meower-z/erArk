@@ -111,6 +111,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "erark_vm"
+version = "0.1.0"
+
+[[package]]
 name = "expr"
 version = "0.1.0"
 dependencies = [
