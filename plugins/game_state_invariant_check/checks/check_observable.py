@@ -195,24 +195,20 @@ def _scene(position: object) -> game_type.Scene | None:
 
 def _sleep_level(ctx: CheckContext, cid: int) -> int | None:
     """由熟睡值计算睡眠等级，配置未载入或无法计算时返回 None。"""
-    if game_config is None or not getattr(
-        game_config, "config_sleep_level", None
-    ):
+    if not getattr(game_config, "config_sleep_level", None):
         return None
     value = ctx.needs_raw(cid)["sleep"]
+    if type(value) is not int:
+        return None
     try:
-        return attr_calculation.get_sleep_level(num.exact(value))[0]
+        return attr_calculation.get_sleep_level(value)[0]
     except Exception:
         return None
 
 
 def _positive_number(value: object) -> bool:
     """判断 value 是否为非 bool 数值且大于零。"""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and value > 0
-    )
+    return (type(value) is int or type(value) is float) and value > 0
 
 
 def _offline_context(ctx: CheckContext, cid: int) -> str:
@@ -535,10 +531,11 @@ def check_observable_08(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     """报出 unconscious_h=2 且醉酒值 <=0 的角色（warning 级）。"""
     if ctx.debug_mode or ctx.time_stop or ctx.flag(cid, "unconscious_h") != 2:
         return []
-    drunk_point = ctx.needs_raw(cid)["drunk"]
-    if drunk_point > 0:
+    drunk = ctx.needs_raw(cid)["drunk"]
+    if drunk > 0:
         return []
-    detail = f"cid={cid}({ctx.char_name(cid)}) drunk_point={drunk_point}"
+    shown = num.shown(drunk) if type(drunk) is int else drunk
+    detail = f"cid={cid}({ctx.char_name(cid)}) drunk_point={shown}"
     return _warn(
         "OBS-08",
         "醉酒型无意识H不得在醉酒值耗尽后残留",

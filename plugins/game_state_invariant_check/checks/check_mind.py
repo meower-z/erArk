@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from fractions import Fraction
 import functools
 from typing import Any, Protocol, TypeGuard, cast
 
@@ -124,9 +123,9 @@ def _scene_key(position: object) -> str | None:
     return map_handle.get_map_system_path_str_for_list(position)
 
 
-def _num(x: object) -> TypeGuard[int | float | Fraction]:
-    """判断 x 是否为非 bool 的 int/float/Fraction 数值。"""
-    return isinstance(x, (int, float, Fraction)) and not isinstance(x, bool)
+def _num(x: object) -> TypeGuard[int | float]:
+    """判断 x 是否为非 bool 的 int/float 数值。"""
+    return type(x) is int or type(x) is float
 
 
 def _is_int_key(k: object) -> bool:
@@ -1003,12 +1002,12 @@ def check_sleep_behavior_state_alignment(
     identity_fields=True,
 )
 def check_sleep_point_bound(ctx: CheckContext, cid: int) -> list[CheckFailure]:
-    """校验非 debug 下玩家与已登场干员熟睡值为非 bool 数值且落在 [0, 100] 内。"""
+    """校验非 debug 下玩家与已登场干员熟睡值为定点 int 且落在 [0, 100 * SCALE] 内。"""
     if ctx.debug_mode:
         return []
     needs_map = ctx.needs_raw(cid)
     sp = needs_map["sleep"]
-    if _num(sp) and 0 <= sp <= 100:
+    if type(sp) is int and 0 <= sp <= 100 * num.SCALE:
         return []
     return [
         make_failure(

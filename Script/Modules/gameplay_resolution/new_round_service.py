@@ -14,7 +14,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from Script.Config import game_config
-from Script.Core.num import Num
 from Script.Design import handle_talent
 from Script.Kernel import core
 from Script.Modules.domains import abilities, first_record, h_meters
@@ -157,11 +156,11 @@ def step(type_id: int, level: int, delta: int) -> int:
     return max(0, min(level + delta, top))
 
 
-def maxima() -> dict[str, Num]:
+def maxima() -> dict[str, int]:
     """
     读取博士当前的体力、气力、理智与精液四项属性上限。
     Return arguments:
-    dict[str, Num] -- 四项属性上限键值映射
+    dict[str, int] -- 四项属性上限键值映射
     """
     pl_needs = needs.of(0)
     return {
@@ -200,15 +199,15 @@ def cost(type_id: int, level: int) -> int:
     return game_config.config_new_round_inherit[cid].point_cost
 
 
-def growth_preview(now_rate: int) -> list[Num]:
+def growth_preview(now_rate: int) -> list[int]:
     """
     按继承比例生成博士四项属性上限的当前值与继承值序列。
     Keyword arguments:
     now_rate -- int，属性上限继承比例百分比
     Return arguments:
-    list[Num] -- 按四项顺序交替排列的当前值与继承值列表
+    list[int] -- 按四项顺序交替排列的当前值与继承值列表
     """
-    row: list[Num] = []
+    row: list[int] = []
     for key, value in maxima().items():
         base = GROWTH[key][0]
         row += [value, base + int((value - base) * now_rate / 100)]

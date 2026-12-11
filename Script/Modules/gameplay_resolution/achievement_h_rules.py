@@ -7,6 +7,7 @@ H 场景成就结算规则（achievement_h_rules）
 """
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Design import handle_premise, map_handle
 from Script.Modules.domains import abilities, achievement, activity, dirty
 from Script.Modules.domains import h_state, relations, scene_state
@@ -172,7 +173,7 @@ def settle_semen_shoot() -> list[int]:
     now_semen_shoot_count = h_state.view(0).orgasm_count.get(3, [0, 0])[0]
     all_semen_shoot_count = abilities.experience(0)[21]
     target_dirty = dirty.view(target_character_id)
-    inner_all_semen = 0
+    inner_all_semen = num.from_int(0)
     cloth_all_semen = 0
     for i in [6, 7, 8, 9]:
         inner_all_semen += target_dirty.body_semen[i][1]
@@ -182,7 +183,7 @@ def settle_semen_shoot() -> list[int]:
         (all_semen_shoot_count, 1201),
         (now_semen_shoot_count, 1202),
         (all_semen_shoot_count, 1203),
-        (inner_all_semen, 1204),
+        (num.whole(inner_all_semen), 1204),
         (cloth_all_semen, 1205),
         (abilities.talent(target_character_id)[32], 1206),
     ]

@@ -88,8 +88,9 @@ def _status_bar(
     if status_id == 3 and character_data.sex == 1:
         return None
     config = game_config.config_character_state[status_id]
-    value = num.shown(statuses[status_id]) if status_id in statuses else 0
-    level = attr_calculation.get_status_level(value)
+    raw = statuses[status_id] if status_id in statuses else num.from_int(0)
+    value = num.shown(raw)
+    level = attr_calculation.get_status_level(raw)
     edge = hs.orgasm_edge_count.get(status_id, 0)
     edge += hs.time_stop_orgasm_count.get(status_id, 0)
     tooltip = config.info

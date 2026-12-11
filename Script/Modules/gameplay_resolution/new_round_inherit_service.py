@@ -14,7 +14,6 @@ from typing import cast
 
 from Script.Config import game_config
 from Script.Core import constant, get_text
-from Script.Core.num import Num
 from Script.Design import character, character_handle, child_stage_gate
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility
@@ -98,7 +97,7 @@ def inherit_player(inherit: Mapping[str, core.JSON]) -> str:
                 abilities.talent(0)[i] = old_talent[i]
     text += _("玩家源石技艺继承完毕\n")
     now_rate = _rate(inherit, 2)
-    old_max = cast(Mapping[str, Num], inherit["player_maxima"])
+    old_max = cast(Mapping[str, int], inherit["player_maxima"])
     grown = {
         key: int(base + (old_max[key] - base) * now_rate / 100)
         for key, (base, _per) in GROWTH.items()
@@ -146,7 +145,7 @@ def inherit_npcs(inherit: Mapping[str, core.JSON], fallen_ids: set[int]) -> str:
     """
     text = "\n" + _("开始继承干员数据\n")
     old = cast(Mapping[str, core.JSON], inherit["abilities"])
-    social = cast(Mapping[str, tuple[Num, Num]], inherit["fallen_social"])
+    social = cast(Mapping[str, tuple[float, int]], inherit["fallen_social"])
     hyp = cast(Mapping[str, float], inherit.get("npc_hypnosis", {}))
     roster.clear_active()
     for now_id, now_npc_data in npc_template.table().items():

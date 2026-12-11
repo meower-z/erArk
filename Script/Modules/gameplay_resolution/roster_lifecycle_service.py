@@ -9,7 +9,7 @@ Script/Settle/default.py 中的 ASSISTANT_RESET、CHARA_OFF_LINE 与 CHARA_ON_LI
 import datetime
 
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import attr_calculation
 from Script.Modules.domains import activity, dirty, flags, h_state, needs
 from Script.Modules.domains import relations, roster, status
@@ -49,7 +49,7 @@ def chara_off_line(character_id: int) -> None:
     h_state.reset(character_id)
     for state_id in game_config.config_character_state:
         if game_config.config_character_state[state_id].type == 0:
-            status.set(character_id, state_id, 0)
+            status.set(character_id, state_id, num.from_int(0))
     flags.set(character_id, is_follow=0)
     if roster.has(character_id):
         roster.remove(character_id)
@@ -71,9 +71,12 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     Return arguments:
     无
     """
-    needs.set(character_id, hit=needs.of(character_id)["hit_max"])
-    needs.set(character_id, mana=needs.of(character_id)["mana_max"])
-    needs.set(character_id, hunger=0, tired=0, urine=0, sleep=0)
+    needs.set(character_id, hit=num.from_int(needs.of(character_id)["hit_max"]))
+    needs.set(
+        character_id, mana=num.from_int(needs.of(character_id)["mana_max"])
+    )
+    zero = num.from_int(0)
+    needs.set(character_id, hunger=zero, tired=zero, urine=zero, sleep=zero)
     old_imprisonment = flags.get(character_id, "imprisonment")
     old_in_diplomatic_visit = flags.get(character_id, "in_diplomatic_visit")
     flags.reset(character_id)

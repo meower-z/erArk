@@ -10,6 +10,7 @@ import enum
 from dataclasses import dataclass
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Modules.domains import h_meters, identity, inventory, needs
 from Script.Modules.domains import player_ability
 
@@ -65,18 +66,30 @@ def use_drug(item_id: int) -> DrugUse:
         return DrugUse(DrugEffect.GIFT_ONLY)
     inventory.add_item(0, item_id, -1)
     if item_id <= 3:
-        needs.add(0, "sanity", effect, max=needs.of(0)["sanity_max"])
+        needs.add(
+            0,
+            "sanity",
+            num.from_int(effect),
+            max=num.from_int(needs.of(0)["sanity_max"]),
+        )
         return DrugUse(DrugEffect.SANITY, effect)
     if item_id == 11:
         semen_max = h_meters.of(0)["semen_max"]
-        h_meters.add(0, "semen", int(semen_max * (effect / 100)), max=semen_max)
+        h_meters.add(
+            0,
+            "semen",
+            num.from_int(int(semen_max * (effect / 100))),
+            max=num.from_int(semen_max),
+        )
         return DrugUse(DrugEffect.SEMEN, effect)
     if item_id == 12:
         if drunk_sex_common.get_drunk_level(0)[0] == 0:
             inventory.add_item(0, item_id, 1)
             return DrugUse(DrugEffect.NOT_DRUNK)
-        effect = int(effect * (1 - (needs.of(0)["drunk"] / 100) * 0.7))
-        needs.add(0, "drunk", -effect, min=0)
+        effect = int(
+            effect * (1 - (num.to_float(needs.of(0)["drunk"]) / 100) * 0.7)
+        )
+        needs.add(0, "drunk", num.from_int(-effect), min=num.from_int(0))
         return DrugUse(DrugEffect.SOBERED, effect)
     size = player_ability.get(0, "jj_size")
     if item_id == 16:

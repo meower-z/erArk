@@ -9,6 +9,7 @@ from collections.abc import Callable
 from types import MappingProxyType
 from typing import Any
 
+from Script.Core import num
 from Script.Design import attr_calculation, game_time
 from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
@@ -35,6 +36,22 @@ _BASE_FIELDS = (
     (24, needs.set, "drunk"),
 )
 """ 基础属性子页数值项编号到领域写入函数及字段名的映射表。 """
+_SCALED_BASE_FIELDS = frozenset(
+    {
+        "hit",
+        "mana",
+        "sanity",
+        "tired",
+        "urine",
+        "hunger",
+        "sleep",
+        "milk",
+        "drunk",
+        "eja",
+        "semen",
+    }
+)
+""" 基础属性子页中采用四位定点数存储的连续字段名集合。 """
 _DATE_PARTS = ("year", "month", "day")
 """ 日期分量索引 0、1、2 对应的年、月、日属性名元组。 """
 
@@ -43,7 +60,10 @@ def _base(cid: int, index: Any, value: int) -> bool:
     """修改角色基础属性、好感度、信赖度或乳汁上限（子页 000）。"""
     for key, setter, field in _BASE_FIELDS:
         if index == key:
-            setter(cid, **{field: value})
+            stored = (
+                num.from_int(value) if field in _SCALED_BASE_FIELDS else value
+            )
+            setter(cid, **{field: stored})
     if index == 17:
         relations.set_favor(cid, 0, value)
     elif index == 18:
@@ -74,7 +94,7 @@ def _second(cid: int, index: Any, value: int) -> bool:
 
 def _state(cid: int, index: Any, value: int) -> bool:
     """修改角色指定状态项的数值（子页 006）。"""
-    status.set(cid, index, value)
+    status.set(cid, index, num.from_int(value))
     return True
 
 
@@ -86,8 +106,9 @@ def _assistant(cid: int, index: Any, value: int) -> bool:
 
 def _add_semen(slots: Any, value: int, place: int) -> None:
     """为精液槽表全部位增加精液量并重算对应精液等级。"""
+    delta = num.from_int(value) if place == 0 else value
     for i in range(len(slots)):
-        slots[i][1] += value
+        slots[i][1] += delta
         slots[i][2] = attr_calculation.get_semen_now_level(
             slots[i][1], i, place
         )
@@ -104,12 +125,18 @@ def _dirty(cid: int, index: Any, value: int) -> bool:
             _add_semen(d.cloth_locker_semen, value, 2)
         elif index[0] in (0, 1, 2):
             table = (d.body_semen, d.cloth_semen, d.cloth_locker_semen)
-            table[index[0]][index[1]][index[2]] = value
+            table[index[0]][index[1]][index[2]] = (
+                num.from_int(value)
+                if index[0] == 0 and index[2] == 1
+                else value
+            )
         elif index[0] in (4, 6):
-            slots = d.body_semen if index[0] == 4 else d.cloth_semen
-            slots[index[1]][1] = value
+            is_body = index[0] == 4
+            slots = d.body_semen if is_body else d.cloth_semen
+            stored = num.from_int(value) if is_body else value
+            slots[index[1]][1] = stored
             slots[index[1]][2] = attr_calculation.get_semen_now_level(
-                value, index[1], 0 if index[0] == 4 else 1
+                stored, index[1], 0 if is_body else 1
             )
         elif index[0] in (5, 7):
             slots = d.body_semen if index[0] == 5 else d.cloth_semen
@@ -180,7 +207,7 @@ def _pregnancy(cid: int, index: Any, value: int) -> bool:
     elif index == 6:
         _shift_year(relations.child_id_list(cid)[-1], "born_time", -1)
     elif index == 7:
-        needs.set(cid, milk=value)
+        needs.set(cid, milk=num.from_int(value))
     elif index == 8:
         pregnancy.set_milk_max(cid, value)
     elif index[0] in (2, 3, 4):
