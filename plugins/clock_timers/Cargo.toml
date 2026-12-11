@@ -1,7 +1,0 @@
-[package]
-name = "clock_timers"
-version.workspace = true
-edition.workspace = true
-publish = false
-
-[dependencies]

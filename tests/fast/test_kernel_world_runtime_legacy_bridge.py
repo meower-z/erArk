@@ -13,7 +13,6 @@ from collections.abc import Callable
 from unittest import mock
 
 from Script.Kernel import core
-from plugins import character_location
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
@@ -369,9 +368,10 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         toy = Toy()
         swallow = [True]
         world_commits: list[int] = []
+        loc_key = toy.name("location")
         move_now = toy.action("MoveNow")(
-            lambda act: character_location.relocate(
-                core.state(), act.who, "room_b"
+            lambda act: (
+                core.StateChange(act.who, loc_key, "room_a", "room_b"),
             )
         )
         toy.input_hook(core.pick_next_action)(
@@ -380,14 +380,12 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         toy.output_hook(core.start_action)(
             lambda effs: () if swallow[0] else effs
         )
-        core.on_world_commit(tables=(character_location.LOCATION_KEY,))(
+        core.on_world_commit(tables=(loc_key,))(
             toy.own(lambda _w, feed, _r, _c: world_commits.append(len(feed)))
         )
 
-        s0 = game(
-            0, {"a": 0}, {"a": {character_location.LOCATION_KEY: "room_a"}}
-        )
-        core.load((character_location, toy.module))
+        s0 = game(0, {"a": 0}, {"a": {loc_key: "room_a"}})
+        core.load((toy.module,))
         core.reset_state(s0)
         _ = core.world()
         self.assertTrue(core._world_rt.has_world())
@@ -401,7 +399,7 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         core.step()
         self.assertEqual(
             (
-                core.value(core.state(), "a", character_location.LOCATION_KEY),
+                core.value(core.state(), "a", loc_key),
                 core.world().action("a").action_id,
                 bool(world_commits),
             ),

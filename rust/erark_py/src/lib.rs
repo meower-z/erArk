@@ -1,20 +1,12 @@
-mod action_history_bridge;
-mod action_state_deltas_bridge;
-mod character_activation_status_bridge;
-mod character_location_bridge;
-mod clock_timers_bridge;
 mod commit_batch;
 mod condition_filter_bridge;
 mod engine_bridge;
 mod expr_bridge;
 mod graph_bridge;
-mod interaction_target_bridge;
-mod player_context_bridge;
 mod runtime_bridge;
 mod sampling_bridge;
 mod seasonal_calendar_bridge;
 mod state_bridge;
-mod walking_movement_bridge;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -32,29 +24,6 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PySet, PyString, PyTuple, PyType};
 
-use crate::action_history_bridge::{
-    action_history_append_from_data, action_history_count_recent_in_data,
-    action_history_count_recent_state, action_history_has_recent_in_data,
-    action_history_has_recent_state, action_history_last_from_data,
-    action_history_last_id_from_data, action_history_last_id_state, action_history_last_state,
-    action_history_on_end_action, action_history_plugin_info, action_history_recent_from_data,
-    action_history_recent_ids_from_data, action_history_recent_ids_state,
-    action_history_recent_state, action_history_record_state,
-};
-use crate::action_state_deltas_bridge::{
-    action_state_deltas_apply_commit_state, action_state_deltas_diff_commit_state,
-    action_state_deltas_diff_maps, action_state_deltas_filter_window,
-    action_state_deltas_merge_commit_maps, action_state_deltas_numeric_delta,
-    action_state_deltas_plugin_info, action_state_deltas_validate_key,
-};
-use crate::character_activation_status_bridge::{
-    cas_apply_active_delta, cas_check_single_location, cas_sort_character_keys,
-    cas_update_archived_field,
-};
-use crate::character_location_bridge::{
-    character_location_apply_delta, character_location_build_index,
-};
-use crate::clock_timers_bridge::{clock_timers_clamp, clock_timers_next_stop};
 use crate::commit_batch::PyNativeEffectBatch;
 use crate::condition_filter_bridge::PyRustConditionFilter;
 use crate::engine_bridge::{PyKernelEngine, PyRunContext};
@@ -64,17 +33,6 @@ use crate::expr_bridge::{
     expr_register_map_patch_rule, expr_register_time_elapse_hook,
 };
 use crate::graph_bridge::dijkstra_shortest_paths;
-use crate::interaction_target_bridge::{
-    interaction_target_apply_holding_delta, interaction_target_apply_targeted_by_delta,
-    interaction_target_build_holding, interaction_target_build_targeted_by,
-    interaction_target_clear_pending, interaction_target_compute_hold_duration,
-    interaction_target_holders_add, interaction_target_holders_remove,
-    interaction_target_holders_remove_many,
-};
-use crate::player_context_bridge::{
-    PyRustPlayerContextIndex, player_context_apply_delta, player_context_build_from_bucket,
-    player_context_build_index,
-};
 use crate::runtime_bridge::{
     PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
     PyTriggerTrackerCore,
@@ -85,11 +43,6 @@ use crate::state_bridge::{
     PyCharacters, PyCharactersItemsView, PyCharactersIter, PyCharactersKeysView,
     PyCharactersMutation, PyCharactersValuesView, PyCommitRouter, PyRustAction, PyRustCharacter,
     PyRustGameState, PyRustStateBatch, register_action_status_type,
-};
-use crate::walking_movement_bridge::{
-    PyWalkingRoutingTable, walking_movement_clear_pending,
-    walking_movement_continuation_action_fast, walking_movement_make_walk_action_fast,
-    walking_movement_plugin_info, walking_movement_set_active_table,
 };
 
 const ABI_VERSION: (u32, u32, u32) = (0, 25, 0);
@@ -1165,11 +1118,6 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
             .write()
             .expect("native callback registry lock poisoned");
         engine_bridge::register_kernel_native_callbacks(&mut registry);
-        character_location_bridge::register_native_callbacks(&mut registry);
-        clock_timers_bridge::register_native_callbacks(&mut registry);
-        player_context_bridge::register_native_callbacks(&mut registry);
-        interaction_target_bridge::register_native_callbacks(&mut registry);
-        walking_movement_bridge::register_native_callbacks(&mut registry);
     }
 
     m.add("ABI_VERSION", ABI_VERSION)?;
@@ -1217,76 +1165,7 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustSamplingRng>()?;
     m.add_class::<PyRustWeightedDistribution>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;
-    m.add_class::<PyRustPlayerContextIndex>()?;
-    m.add_class::<PyWalkingRoutingTable>()?;
-    m.add_function(wrap_pyfunction!(walking_movement_plugin_info, m)?)?;
-    m.add_function(wrap_pyfunction!(walking_movement_set_active_table, m)?)?;
-    m.add_function(wrap_pyfunction!(walking_movement_clear_pending, m)?)?;
-    m.add_function(wrap_pyfunction!(
-        walking_movement_continuation_action_fast,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
-        walking_movement_make_walk_action_fast,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(clock_timers_next_stop, m)?)?;
-    m.add_function(wrap_pyfunction!(clock_timers_clamp, m)?)?;
-    m.add_function(wrap_pyfunction!(character_location_build_index, m)?)?;
-    m.add_function(wrap_pyfunction!(character_location_apply_delta, m)?)?;
-    m.add_function(wrap_pyfunction!(player_context_build_index, m)?)?;
-    m.add_function(wrap_pyfunction!(player_context_build_from_bucket, m)?)?;
-    m.add_function(wrap_pyfunction!(player_context_apply_delta, m)?)?;
-    m.add_function(wrap_pyfunction!(interaction_target_build_targeted_by, m)?)?;
-    m.add_function(wrap_pyfunction!(
-        interaction_target_apply_targeted_by_delta,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(interaction_target_build_holding, m)?)?;
-    m.add_function(wrap_pyfunction!(
-        interaction_target_apply_holding_delta,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(interaction_target_holders_add, m)?)?;
-    m.add_function(wrap_pyfunction!(interaction_target_holders_remove, m)?)?;
-    m.add_function(wrap_pyfunction!(
-        interaction_target_holders_remove_many,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(
-        interaction_target_compute_hold_duration,
-        m
-    )?)?;
-    m.add_function(wrap_pyfunction!(interaction_target_clear_pending, m)?)?;
-    m.add_function(wrap_pyfunction!(cas_sort_character_keys, m)?)?;
-    m.add_function(wrap_pyfunction!(cas_apply_active_delta, m)?)?;
-    m.add_function(wrap_pyfunction!(cas_update_archived_field, m)?)?;
-    m.add_function(wrap_pyfunction!(cas_check_single_location, m)?)?;
     m.add_function(wrap_pyfunction!(dijkstra_shortest_paths, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_on_end_action, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_record_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_append_from_data, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_recent_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_recent_from_data, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_last_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_last_from_data, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_last_id_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_last_id_from_data, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_recent_ids_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_recent_ids_from_data, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_has_recent_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_has_recent_in_data, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_count_recent_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_count_recent_in_data, m)?)?;
-    m.add_function(wrap_pyfunction!(action_history_plugin_info, m)?)?;
-    m.add_function(wrap_pyfunction!(action_state_deltas_validate_key, m)?)?;
-    m.add_function(wrap_pyfunction!(action_state_deltas_numeric_delta, m)?)?;
-    m.add_function(wrap_pyfunction!(action_state_deltas_merge_commit_maps, m)?)?;
-    m.add_function(wrap_pyfunction!(action_state_deltas_diff_maps, m)?)?;
-    m.add_function(wrap_pyfunction!(action_state_deltas_filter_window, m)?)?;
-    m.add_function(wrap_pyfunction!(action_state_deltas_diff_commit_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_state_deltas_apply_commit_state, m)?)?;
-    m.add_function(wrap_pyfunction!(action_state_deltas_plugin_info, m)?)?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;
     m.add_function(wrap_pyfunction!(backend_info, m)?)?;

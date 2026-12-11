@@ -3,24 +3,6 @@
 version = 4
 
 [[package]]
-name = "action_history"
-version = "0.1.0"
-dependencies = [
- "erark_core",
- "erark_macros",
-]
-
-[[package]]
-name = "action_state_deltas"
-version = "0.1.0"
-dependencies = [
- "erark_core",
- "erark_macros",
- "num-bigint",
- "num-traits",
-]
-
-[[package]]
 name = "archery"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -40,24 +22,6 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
-
-[[package]]
-name = "character_activation_status"
-version = "0.1.0"
-dependencies = [
- "erark_core",
-]
-
-[[package]]
-name = "character_location"
-version = "0.1.0"
-dependencies = [
- "erark_core",
-]
-
-[[package]]
-name = "clock_timers"
-version = "0.1.0"
 
 [[package]]
 name = "condition_filter"
@@ -92,22 +56,14 @@ dependencies = [
 name = "erark_py"
 version = "0.1.0"
 dependencies = [
- "action_history",
- "action_state_deltas",
- "character_activation_status",
- "character_location",
- "clock_timers",
  "condition_filter",
  "erark_core",
  "expr",
  "graph",
- "interaction_target",
  "num-bigint",
- "player_context",
  "pyo3",
  "sampling",
  "seasonal_calendar",
- "walking_movement",
 ]
 
 [[package]]
@@ -140,14 +96,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a37b2691796cffeb8a8cd305ac66e65841559f147f4e63231d0eafa4db5384d1"
 dependencies = [
  "rustversion",
-]
-
-[[package]]
-name = "interaction_target"
-version = "0.1.0"
-dependencies = [
- "character_location",
- "erark_core",
 ]
 
 [[package]]
@@ -221,13 +169,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "player_context"
-version = "0.1.0"
-dependencies = [
- "erark_core",
-]
 
 [[package]]
 name = "portable-atomic"
@@ -433,13 +374,6 @@ name = "unindent"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7264e107f553ccae879d21fbea1d6724ac785e8c3bfc762137959b5802826ef3"
-
-[[package]]
-name = "walking_movement"
-version = "0.1.0"
-dependencies = [
- "graph",
-]
 
 [[package]]
 name = "zmij"

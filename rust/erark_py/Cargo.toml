@@ -9,19 +9,11 @@ crate-type = ["cdylib"]
 test = false
 
 [dependencies]
-action_history = { path = "../../plugins/action_history" }
-action_state_deltas = { path = "../../plugins/action_state_deltas" }
-character_activation_status = { path = "../../plugins/character_activation_status" }
-character_location = { path = "../../plugins/character_location" }
-clock_timers = { path = "../../plugins/clock_timers" }
 condition_filter = { path = "../../plugins/condition_filter" }
 erark_core = { path = "../erark_core" }
 expr = { path = "../../plugins/expr" }
 graph = { path = "../../plugins/graph" }
-interaction_target = { path = "../../plugins/interaction_target" }
 num-bigint = "0.4"
-player_context = { path = "../../plugins/player_context" }
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
 sampling = { path = "../../plugins/sampling" }
 seasonal_calendar = { path = "../../plugins/seasonal_calendar" }
-walking_movement = { path = "../../plugins/walking_movement" }

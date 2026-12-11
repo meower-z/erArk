@@ -1,8 +1,0 @@
-[package]
-name = "walking_movement"
-version.workspace = true
-edition.workspace = true
-publish = false
-
-[dependencies]
-graph = { path = "../graph" }
