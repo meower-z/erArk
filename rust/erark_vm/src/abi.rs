@@ -18,12 +18,16 @@ pub const COL_INLINE: u8 = 1;
 /// Tri-state column presence tag: value spilled to host side table (`DeoptSpill`).
 pub const COL_SPILLED: u8 = 2;
 
-/// Tri-state struct presence tag: struct table absent on this row.
+/// Binary struct presence tag: struct table absent on this row (matches `_world_store.py`).
 pub const STRUCT_ABSENT: u8 = 0;
-/// Tri-state struct presence tag: struct table present with inline fields only.
+/// Binary struct presence tag: struct table present on this row (matches `_world_store.py`).
 pub const STRUCT_PRESENT: u8 = 1;
-/// Tri-state struct presence tag: struct holds raw/extra fields requiring host fallback.
-pub const STRUCT_RAW_OR_EXTRA: u8 = 2;
+
+/// Return true iff `tag` is a valid binary struct presence byte (`STRUCT_ABSENT` or `STRUCT_PRESENT`).
+#[inline]
+pub const fn is_valid_struct_present(tag: u8) -> bool {
+    tag == STRUCT_ABSENT || tag == STRUCT_PRESENT
+}
 
 /// Journal change-feed scope codes matching `Script/Kernel/journal.py`.
 pub const SCOPE_GLOBAL: i64 = 0;
@@ -185,8 +189,8 @@ pub enum HostCallResult {
     Yield(YieldReason),
 }
 
-/// Borrowed zero-copy view over single-lane fixed-point columnar world buffers for one VM
-/// invocation.
+/// Immutable zero-copy view over single-lane fixed-point columnar world buffers for VM reads
+/// and memo synchronization.
 ///
 /// Follows the single-lane fixed-point world ABI:
 /// - Inline numeric (`NUM`) columns are stored as `i64` fixed-point values scaled by
@@ -194,9 +198,12 @@ pub enum HostCallResult {
 ///   denominator slice).
 /// - `char_col_present` / `global_col_present` use tri-state tags (`COL_ABSENT`, `COL_INLINE`,
 ///   `COL_SPILLED`).
-/// - `char_struct_present` / `global_struct_present` use tri-state tags (`STRUCT_ABSENT`,
-///   `STRUCT_PRESENT`, `STRUCT_RAW_OR_EXTRA`).
-pub struct WorldSlices<'a> {
+/// - `char_struct_present` / `global_struct_present` use binary tags (`STRUCT_ABSENT = 0`,
+///   `STRUCT_PRESENT = 1`) matching `Script/Kernel/_world_store.py`.
+/// - `char_col_to_struct` / `global_col_to_struct` map each column slot to `-1` (non-struct)
+///   or `0..*_struct_count` (owning struct index), or are empty when `*_struct_count == 0`.
+#[derive(Debug, Clone, Copy)]
+pub struct WorldView<'a> {
     pub abi_version: u32,
     pub layout_hash: u64,
     pub num_scale: i64,
@@ -213,19 +220,34 @@ pub struct WorldSlices<'a> {
     pub roster_epoch: u64,
     pub feed_generation: u64,
     pub read_only: bool,
+    pub char_cells: &'a [i64],
+    pub char_col_present: &'a [u8],
+    pub char_struct_present: &'a [u8],
+    pub char_col_to_struct: &'a [i32],
+    pub global_cells: &'a [i64],
+    pub global_col_present: &'a [u8],
+    pub global_struct_present: &'a [u8],
+    pub global_col_to_struct: &'a [i32],
+    pub rank: &'a [i64],
+    pub row_int_keys: &'a [i64],
+    pub journal_feed: &'a [i64],
+}
+
+/// Borrowed mutable view over writable columnar world buffers for VM store opcodes and rollback.
+///
+/// Returned by [`crate::vm::VmHost::world_slices_mut`] only when the host world is writable;
+/// read-only hosts return `None` without ever constructing `&mut` references over read-only memory.
+pub struct WorldSlicesMut<'a> {
     pub char_cells: &'a mut [i64],
     pub char_col_present: &'a mut [u8],
     pub char_struct_present: &'a mut [u8],
     pub global_cells: &'a mut [i64],
     pub global_col_present: &'a mut [u8],
     pub global_struct_present: &'a mut [u8],
-    pub rank: &'a [i64],
-    pub row_int_keys: &'a [i64],
-    pub journal_feed: &'a [i64],
 }
 
-impl<'a> WorldSlices<'a> {
-    /// Verify ABI version, scale, and exact buffer length invariants once per VM entry.
+impl<'a> WorldView<'a> {
+    /// Verify ABI version, scale, buffer length invariants, and column-to-struct mappings.
     pub fn validate(&self, expected_layout_hash: u64) -> Result<(), YieldReason> {
         if self.abi_version != ABI_VERSION || self.num_scale != NUM_SCALE {
             return Err(YieldReason::DeoptTrap);
@@ -256,6 +278,23 @@ impl<'a> WorldSlices<'a> {
         {
             return Err(YieldReason::DeoptTrap);
         }
+        let char_map_ok = self.char_col_to_struct.len() == self.char_stride
+            || (self.char_struct_count == 0 && self.char_col_to_struct.is_empty());
+        let global_map_ok = self.global_col_to_struct.len() == self.global_stride
+            || (self.global_struct_count == 0 && self.global_col_to_struct.is_empty());
+        if !char_map_ok || !global_map_ok {
+            return Err(YieldReason::DeoptTrap);
+        }
+        for &sid in self.char_col_to_struct {
+            if sid != -1 && (sid < 0 || (sid as usize) >= self.char_struct_count) {
+                return Err(YieldReason::DeoptTrap);
+            }
+        }
+        for &sid in self.global_col_to_struct {
+            if sid != -1 && (sid < 0 || (sid as usize) >= self.global_struct_count) {
+                return Err(YieldReason::DeoptTrap);
+            }
+        }
         Ok(())
     }
 
@@ -277,6 +316,30 @@ impl<'a> WorldSlices<'a> {
             .ok_or(YieldReason::DeoptTrap)
     }
 
+    /// Compute bounds-checked flat struct presence index `row * char_struct_count + sid` when
+    /// character column `slot` belongs to a struct table, or `Ok(None)` for non-struct columns.
+    #[inline]
+    pub fn char_struct_flat(&self, row: usize, slot: usize) -> Result<Option<usize>, YieldReason> {
+        if self.char_struct_count == 0 {
+            return Ok(None);
+        }
+        let sid = *self
+            .char_col_to_struct
+            .get(slot)
+            .ok_or(YieldReason::DeoptTrap)?;
+        if sid == -1 {
+            return Ok(None);
+        }
+        if sid < 0 || (sid as usize) >= self.char_struct_count {
+            return Err(YieldReason::DeoptTrap);
+        }
+        row.checked_mul(self.char_struct_count)
+            .and_then(|base| base.checked_add(sid as usize))
+            .filter(|&flat| flat < self.char_struct_present.len())
+            .map(Some)
+            .ok_or(YieldReason::DeoptTrap)
+    }
+
     /// Validate a global column slot index.
     #[inline]
     pub fn global_flat(&self, slot: usize) -> Result<usize, YieldReason> {
@@ -284,5 +347,29 @@ impl<'a> WorldSlices<'a> {
             return Err(YieldReason::DeoptTrap);
         }
         Ok(slot)
+    }
+
+    /// Return the owning global struct presence index when global column `slot` belongs to a
+    /// struct table, or `Ok(None)` for non-struct columns.
+    #[inline]
+    pub fn global_struct_slot(&self, slot: usize) -> Result<Option<usize>, YieldReason> {
+        if self.global_struct_count == 0 {
+            return Ok(None);
+        }
+        let sid = *self
+            .global_col_to_struct
+            .get(slot)
+            .ok_or(YieldReason::DeoptTrap)?;
+        if sid == -1 {
+            return Ok(None);
+        }
+        if sid < 0 || (sid as usize) >= self.global_struct_count {
+            return Err(YieldReason::DeoptTrap);
+        }
+        let sid = sid as usize;
+        if sid >= self.global_struct_present.len() {
+            return Err(YieldReason::DeoptTrap);
+        }
+        Ok(Some(sid))
     }
 }

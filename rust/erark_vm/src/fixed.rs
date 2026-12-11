@@ -105,22 +105,39 @@ pub fn fx_sub(a: i64, b: i64) -> Result<i64, YieldReason> {
     a.checked_sub(b).ok_or(YieldReason::DeoptOverflow)
 }
 
-/// Checked fixed-point multiplication via `i128`: `(a as i128 * b as i128) / 10_000`.
+/// Python floor division on `i128` (`num // den`), rounding toward negative infinity.
+///
+/// Caller must ensure `den != 0` and `(num, den) != (i128::MIN, -1)`.
+#[inline]
+fn floor_div_i128(num: i128, den: i128) -> i128 {
+    let q = num / den;
+    let r = num % den;
+    if r != 0 && (r < 0) != (den < 0) {
+        q - 1
+    } else {
+        q
+    }
+}
+
+/// Checked fixed-point multiplication via `i128` using floor division toward `-inf`:
+/// `(a as i128 * b as i128).div_euclid(10_000)` (matching `Script/Core/num.py::mul_fp`).
 #[inline]
 pub fn fx_mul(a: i64, b: i64) -> Result<i64, YieldReason> {
     let prod = (a as i128) * (b as i128);
-    let scaled = prod / (SCALE as i128);
+    // Since SCALE > 0, Euclidean division equals Python floor division toward -inf.
+    let scaled = prod.div_euclid(SCALE as i128);
     i64::try_from(scaled).map_err(|_| YieldReason::DeoptOverflow)
 }
 
-/// Checked fixed-point division via `i128`: `(a as i128 * 10_000) / b as i128`.
+/// Checked fixed-point division via `i128` using Python floor division toward `-inf`:
+/// `(a as i128 * 10_000) // (b as i128)`.
 #[inline]
 pub fn fx_div(a: i64, b: i64) -> Result<i64, YieldReason> {
     if b == 0 {
         return Err(YieldReason::DeoptTrap);
     }
     let num = (a as i128) * (SCALE as i128);
-    let quot = num / (b as i128);
+    let quot = floor_div_i128(num, b as i128);
     i64::try_from(quot).map_err(|_| YieldReason::DeoptOverflow)
 }
 

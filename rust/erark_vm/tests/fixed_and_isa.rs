@@ -1,9 +1,9 @@
 use std::cmp::Ordering;
 
 use erark_vm::abi::{
-    YieldReason, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_CLOCK, LANE_GLOBAL_CELL,
-    LANE_GLOBAL_STRUCT_PRESENT, LANE_SUB, SCOPE_ACTION, SCOPE_CHARACTER, SCOPE_CLOCK, SCOPE_GLOBAL,
-    SCOPE_ROSTER,
+    is_valid_struct_present, YieldReason, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_CLOCK,
+    LANE_GLOBAL_CELL, LANE_GLOBAL_STRUCT_PRESENT, LANE_SUB, SCOPE_ACTION, SCOPE_CHARACTER,
+    SCOPE_CLOCK, SCOPE_GLOBAL, SCOPE_ROSTER, STRUCT_ABSENT, STRUCT_PRESENT,
 };
 use erark_vm::fixed::{
     f64_to_i64_trunc, fx_add, fx_cmp_fx, fx_cmp_int, fx_div, fx_floor, fx_from_int, fx_mul,
@@ -106,6 +106,13 @@ fn fixed_point_ops_and_overflow_traps() {
 
     // 2.5 * 4.2 = 10.5
     assert_eq!(fx_mul(25_000, 42_000), Ok(105_000));
+    // Negative floor-division parity with Script/Core/num.py::mul_fp (`(a * b) // SCALE`)
+    assert_eq!(fx_mul(-1, 1), Ok(-1));
+    assert_eq!(fx_mul(1, -1), Ok(-1));
+    assert_eq!(fx_mul(-1, -1), Ok(0));
+    assert_eq!(fx_mul(-10_000, 1), Ok(-1));
+    assert_eq!(fx_mul(-10_001, 1), Ok(-2));
+    assert_eq!(fx_mul(-10_000, -1), Ok(1));
     // Large intermediate product fitting in i128 and narrowing cleanly back to i64
     let large = 10_000_000_000_000i64; // 1e9 in fixed-point
     assert_eq!(fx_mul(large, 2 * SCALE), Ok(2 * large));
@@ -114,6 +121,14 @@ fn fixed_point_ops_and_overflow_traps() {
 
     // 10.5 / 2.5 = 4.2
     assert_eq!(fx_div(105_000, 25_000), Ok(42_000));
+    // Negative floor-division semantics (`(a * SCALE) // b` toward -inf)
+    assert_eq!(fx_div(-1, 3), Ok(-3_334));
+    assert_eq!(fx_div(1, -3), Ok(-3_334));
+    assert_eq!(fx_div(-1, -3), Ok(3_333));
+    assert_eq!(fx_div(-1, 20_000), Ok(-1));
+    assert_eq!(fx_div(1, -20_000), Ok(-1));
+    assert_eq!(fx_div(-10_000, 10_000), Ok(-10_000));
+    assert_eq!(fx_div(i64::MIN, SCALE), Ok(i64::MIN));
     assert_eq!(fx_div(10_000, 0), Err(YieldReason::DeoptTrap));
     assert_eq!(fx_div(i64::MAX, 1), Err(YieldReason::DeoptOverflow));
     assert_eq!(fx_div(i64::MIN, -SCALE), Err(YieldReason::DeoptOverflow));
@@ -159,4 +174,10 @@ fn journal_abi_constants_match_python_journal_contract() {
     assert_eq!(LANE_GLOBAL_STRUCT_PRESENT, 4);
     assert_eq!(LANE_CLOCK, 5);
     assert_eq!(LANE_SUB, 6);
+
+    assert_eq!(STRUCT_ABSENT, 0);
+    assert_eq!(STRUCT_PRESENT, 1);
+    assert!(is_valid_struct_present(STRUCT_ABSENT));
+    assert!(is_valid_struct_present(STRUCT_PRESENT));
+    assert!(!is_valid_struct_present(2));
 }

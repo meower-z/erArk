@@ -13,11 +13,11 @@ pub mod stats;
 pub mod vm;
 
 pub use abi::{
-    EmittedEvent, FeedEvent, HostCallResult, ScalarUndo, WorldSlices, YieldReason, ABI_VERSION,
-    COL_ABSENT, COL_INLINE, COL_SPILLED, I64_MISSING_KEY, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT,
-    LANE_CLOCK, LANE_GLOBAL_CELL, LANE_GLOBAL_STRUCT_PRESENT, LANE_SUB, NUM_SCALE, SCOPE_ACTION,
-    SCOPE_CHARACTER, SCOPE_CLOCK, SCOPE_GLOBAL, SCOPE_ROSTER, STRUCT_ABSENT, STRUCT_PRESENT,
-    STRUCT_RAW_OR_EXTRA,
+    is_valid_struct_present, EmittedEvent, FeedEvent, HostCallResult, ScalarUndo, WorldSlicesMut,
+    WorldView, YieldReason, ABI_VERSION, COL_ABSENT, COL_INLINE, COL_SPILLED, I64_MISSING_KEY,
+    LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_CLOCK, LANE_GLOBAL_CELL,
+    LANE_GLOBAL_STRUCT_PRESENT, LANE_SUB, NUM_SCALE, SCOPE_ACTION, SCOPE_CHARACTER, SCOPE_CLOCK,
+    SCOPE_GLOBAL, SCOPE_ROSTER, STRUCT_ABSENT, STRUCT_PRESENT,
 };
 pub use isa::{CmpOp, Instr, Opcode};
 pub use memo::{DepClass, MemoInvalidationTables, PremiseMask, PremiseMemo, MAX_MEMO_PREMISES};
@@ -27,4 +27,7 @@ pub use program::{
     PROGRAM_FORMAT_VERSION, PROGRAM_MAGIC,
 };
 pub use stats::VmStats;
-pub use vm::{EvalOutcome, HostCallback, NoopHost, VmEngine, MAX_CALL_DEPTH, MAX_REGS};
+pub use vm::{
+    noop_call_py, EvalOutcome, ReadOnlyWorldHost, SliceWorldHost, VmEngine, VmHost, MAX_CALL_DEPTH,
+    MAX_REGS,
+};

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use crate::abi::{
-    FeedEvent, WorldSlices, COL_ABSENT, COL_INLINE, I64_MISSING_KEY, SCOPE_ACTION, SCOPE_CHARACTER,
+    FeedEvent, WorldView, COL_ABSENT, COL_INLINE, I64_MISSING_KEY, SCOPE_ACTION, SCOPE_CHARACTER,
     SCOPE_CLOCK, SCOPE_GLOBAL, SCOPE_ROSTER,
 };
 
@@ -66,6 +66,16 @@ pub const fn mask_is_nonzero(mask: &PremiseMask) -> bool {
         i += 1;
     }
     acc != 0
+}
+
+/// Return the bitwise union of all masks in `masks`.
+#[inline]
+fn union_masks(masks: &[PremiseMask]) -> PremiseMask {
+    let mut acc = EMPTY_MASK;
+    for m in masks {
+        mask_or(&mut acc, m);
+    }
+    acc
 }
 
 /// Static dependency class assigned by the compiler for each premise/rule.
@@ -340,7 +350,7 @@ impl PremiseMemo {
     /// Synchronize key lookup indices, pair/room graphs, and memo validity with `world`.
     pub fn sync_with_world(
         &mut self,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) {
@@ -366,7 +376,7 @@ impl PremiseMemo {
     /// Incrementally invalidate cached premise bits from `world.journal_feed`.
     pub fn invalidate_from_feed(
         &mut self,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) {
@@ -424,7 +434,7 @@ impl PremiseMemo {
     pub fn apply_local_feed_event(
         &mut self,
         event: FeedEvent,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) {
@@ -444,7 +454,7 @@ impl PremiseMemo {
 
     fn apply_clock_invalidation(
         &mut self,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         saw_clock_event: bool,
     ) {
@@ -474,7 +484,7 @@ impl PremiseMemo {
     fn apply_single_event(
         &mut self,
         event: FeedEvent,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) {
@@ -510,29 +520,53 @@ impl PremiseMemo {
                     self.valid[row] = EMPTY_MASK;
                     self.truthy[row] = EMPTY_MASK;
                     if self.primary_row == Some(row) {
-                        let mut pmask = EMPTY_MASK;
-                        for m in &tables.char_player_mask {
-                            mask_or(&mut pmask, m);
-                        }
+                        let pmask = union_masks(&tables.char_player_mask);
                         self.invalidate_all_active(world.row_limit, world.rank, &pmask);
                     }
-                    self.invalidate_referrers(row, &tables.all_ref_mask);
+                    let mut ref_mask = tables.all_ref_mask;
+                    mask_or(&mut ref_mask, &union_masks(&tables.char_ref_mask));
+                    self.invalidate_referrers(row, &ref_mask);
                     self.update_target_edge(row, world, tables, char_col_defaults);
                     self.update_room_edge_and_invalidate(row, world, tables, char_col_defaults);
                     return;
                 }
 
                 let slot = event.slot_id as usize;
+                let out_of_range = slot >= world.char_stride
+                    && slot >= tables.char_self_mask.len()
+                    && slot >= tables.char_player_mask.len()
+                    && slot >= tables.char_ref_mask.len();
+                if out_of_range {
+                    // Character cold-slot (family/bag) write beyond per-column mask tables:
+                    // conservatively invalidate all character-dependent masks for `row`.
+                    self.valid[row] = EMPTY_MASK;
+                    self.truthy[row] = EMPTY_MASK;
+                    if self.primary_row == Some(row) {
+                        let pmask = union_masks(&tables.char_player_mask);
+                        self.invalidate_all_active(world.row_limit, world.rank, &pmask);
+                    }
+                    let mut ref_mask = tables.all_ref_mask;
+                    mask_or(&mut ref_mask, &union_masks(&tables.char_ref_mask));
+                    self.invalidate_referrers(row, &ref_mask);
+                    self.invalidate_room_of_row(row, &tables.room_dep_mask);
+                    return;
+                }
 
                 // 1. SELF invalidation (O(1))
                 if let Some(mask) = tables.char_self_mask.get(slot) {
                     self.invalidate_row(row, mask);
+                } else if !tables.char_self_mask.is_empty() {
+                    let all_self = union_masks(&tables.char_self_mask);
+                    self.invalidate_row(row, &all_self);
                 }
 
                 // 2. PAIR (pinned primary row) invalidation
                 if self.primary_row == Some(row) {
                     if let Some(mask) = tables.char_player_mask.get(slot) {
                         self.invalidate_all_active(world.row_limit, world.rank, mask);
+                    } else if !tables.char_player_mask.is_empty() {
+                        let all_player = union_masks(&tables.char_player_mask);
+                        self.invalidate_all_active(world.row_limit, world.rank, &all_player);
                     }
                 }
 
@@ -541,6 +575,10 @@ impl PremiseMemo {
                     if mask_is_nonzero(mask) {
                         self.invalidate_referrers(row, mask);
                     }
+                } else if !tables.char_ref_mask.is_empty() {
+                    let mut ref_mask = tables.all_ref_mask;
+                    mask_or(&mut ref_mask, &union_masks(&tables.char_ref_mask));
+                    self.invalidate_referrers(row, &ref_mask);
                 }
 
                 // 4. PAIR (target pointer column changed on `row`)
@@ -610,7 +648,7 @@ impl PremiseMemo {
 
     fn rebuild_all_indices(
         &mut self,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) {
@@ -637,7 +675,7 @@ impl PremiseMemo {
     /// Rebuild `row_target`/`targeted_by` and `row_room`/`room_members` graphs from `world`.
     pub fn rebuild_dynamic_edges(
         &mut self,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) {
@@ -674,7 +712,7 @@ impl PremiseMemo {
     fn read_target_row(
         &self,
         row: usize,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) -> Option<usize> {
@@ -702,7 +740,7 @@ impl PremiseMemo {
     fn read_room_id(
         &self,
         row: usize,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) -> Option<i64> {
@@ -721,7 +759,7 @@ impl PremiseMemo {
     fn update_target_edge(
         &mut self,
         row: usize,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) {
@@ -753,7 +791,7 @@ impl PremiseMemo {
     fn update_room_edge_and_invalidate(
         &mut self,
         row: usize,
-        world: &WorldSlices<'_>,
+        world: &WorldView<'_>,
         tables: &MemoInvalidationTables,
         char_col_defaults: &[i64],
     ) {

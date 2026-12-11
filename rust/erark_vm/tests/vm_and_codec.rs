@@ -1,41 +1,29 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use erark_vm::abi::{
-    HostCallResult, WorldSlices, YieldReason, ABI_VERSION, COL_ABSENT, COL_INLINE, COL_SPILLED,
-    I64_MISSING_KEY, NUM_SCALE, SCOPE_CHARACTER,
+    HostCallResult, WorldSlicesMut, WorldView, YieldReason, ABI_VERSION, COL_ABSENT, COL_INLINE,
+    COL_SPILLED, I64_MISSING_KEY, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_GLOBAL_CELL,
+    LANE_GLOBAL_STRUCT_PRESENT, NUM_SCALE, SCOPE_CHARACTER, STRUCT_ABSENT, STRUCT_PRESENT,
 };
 use erark_vm::isa::{CmpOp, Instr, Opcode};
 use erark_vm::memo::{mask_set, DepClass, MemoInvalidationTables, EMPTY_MASK};
+use erark_vm::mt19937::Mt19937;
 use erark_vm::program::{
     CalendarConfig, ConstPool, DecodeError, FuncDesc, PremiseDesc, TargetDesc, TierDesc, VmProgram,
     NO_COMPILED_FN,
 };
-use erark_vm::vm::{HostCallback, NoopHost, VmEngine, MAX_CALL_DEPTH};
-
-struct TestHost {
-    calls: Vec<(u32, Vec<i64>)>,
-    responder: Box<dyn FnMut(u32, &[i64]) -> HostCallResult>,
-}
-
-impl TestHost {
-    fn new(f: impl FnMut(u32, &[i64]) -> HostCallResult + 'static) -> Self {
-        Self {
-            calls: Vec::new(),
-            responder: Box::new(f),
-        }
-    }
-}
-
-impl HostCallback for TestHost {
-    fn call_py(&mut self, py_fn_id: u32, args: &[i64]) -> HostCallResult {
-        self.calls.push((py_fn_id, args.to_vec()));
-        (self.responder)(py_fn_id, args)
-    }
-}
+use erark_vm::vm::{
+    noop_call_py, ReadOnlyWorldHost, SliceWorldHost, VmEngine, VmHost, MAX_CALL_DEPTH,
+};
 
 struct MiniWorld {
     capacity: usize,
     row_limit: usize,
     char_stride: usize,
+    char_struct_count: usize,
     global_stride: usize,
+    global_struct_count: usize,
     clock: i64,
     read_only: bool,
     roster_epoch: u64,
@@ -43,9 +31,11 @@ struct MiniWorld {
     char_cells: Vec<i64>,
     char_col_present: Vec<u8>,
     char_struct_present: Vec<u8>,
+    char_col_to_struct: Vec<i32>,
     global_cells: Vec<i64>,
     global_col_present: Vec<u8>,
     global_struct_present: Vec<u8>,
+    global_col_to_struct: Vec<i32>,
     rank: Vec<i64>,
     row_int_keys: Vec<i64>,
     journal_feed: Vec<i64>,
@@ -63,7 +53,9 @@ impl MiniWorld {
             capacity,
             row_limit: capacity,
             char_stride,
+            char_struct_count: 0,
             global_stride,
+            global_struct_count: 0,
             clock: 1505, // day 1, hour 1, minute 5
             read_only: false,
             roster_epoch: 1,
@@ -71,24 +63,65 @@ impl MiniWorld {
             char_cells: vec![0; capacity * char_stride],
             char_col_present: vec![COL_ABSENT; capacity * char_stride],
             char_struct_present: Vec::new(),
+            char_col_to_struct: Vec::new(),
             global_cells: vec![0; global_stride],
             global_col_present: vec![COL_ABSENT; global_stride],
             global_struct_present: Vec::new(),
+            global_col_to_struct: Vec::new(),
             rank,
             row_int_keys,
             journal_feed: Vec::new(),
         }
     }
 
-    fn slices(&mut self) -> WorldSlices<'_> {
-        WorldSlices {
+    fn view(&self) -> WorldView<'_> {
+        WorldView {
             abi_version: ABI_VERSION,
             layout_hash: 0xDEAD_BEEF_CAFE_0001,
             num_scale: NUM_SCALE,
             char_stride: self.char_stride,
-            char_struct_count: 0,
+            char_struct_count: self.char_struct_count,
             global_stride: self.global_stride,
-            global_struct_count: 0,
+            global_struct_count: self.global_struct_count,
+            row_count: self.row_limit,
+            row_limit: self.row_limit,
+            capacity: self.capacity,
+            clock: self.clock,
+            sub: 0,
+            epoch: 0,
+            roster_epoch: self.roster_epoch,
+            feed_generation: self.feed_generation,
+            read_only: self.read_only,
+            char_cells: &self.char_cells,
+            char_col_present: &self.char_col_present,
+            char_struct_present: &self.char_struct_present,
+            char_col_to_struct: &self.char_col_to_struct,
+            global_cells: &self.global_cells,
+            global_col_present: &self.global_col_present,
+            global_struct_present: &self.global_struct_present,
+            global_col_to_struct: &self.global_col_to_struct,
+            rank: &self.rank,
+            row_int_keys: &self.row_int_keys,
+            journal_feed: &self.journal_feed,
+        }
+    }
+
+    fn host(&mut self) -> SliceWorldHost<'_> {
+        self.host_with(noop_call_py)
+    }
+
+    fn host_with<F>(&mut self, on_call_py: F) -> SliceWorldHost<'_, F>
+    where
+        F: FnMut(u32, &[i64], &mut Mt19937) -> HostCallResult,
+    {
+        SliceWorldHost {
+            abi_version: ABI_VERSION,
+            layout_hash: 0xDEAD_BEEF_CAFE_0001,
+            num_scale: NUM_SCALE,
+            char_stride: self.char_stride,
+            char_struct_count: self.char_struct_count,
+            global_stride: self.global_stride,
+            global_struct_count: self.global_struct_count,
             row_count: self.row_limit,
             row_limit: self.row_limit,
             capacity: self.capacity,
@@ -101,12 +134,15 @@ impl MiniWorld {
             char_cells: &mut self.char_cells,
             char_col_present: &mut self.char_col_present,
             char_struct_present: &mut self.char_struct_present,
+            char_col_to_struct: &self.char_col_to_struct,
             global_cells: &mut self.global_cells,
             global_col_present: &mut self.global_col_present,
             global_struct_present: &mut self.global_struct_present,
+            global_col_to_struct: &self.global_col_to_struct,
             rank: &self.rank,
             row_int_keys: &self.row_int_keys,
             journal_feed: &self.journal_feed,
+            on_call_py,
         }
     }
 }
@@ -268,20 +304,22 @@ fn vm_arithmetic_fixed_float_control_world_and_rng_opcodes() {
 
     let mut world = MiniWorld::new(4, 2, 1);
     let mut engine = VmEngine::for_program(&decoded, 101);
-    let mut host = TestHost::new(|fn_id, args| {
-        assert_eq!(fn_id, 7);
-        HostCallResult::Int(args[0] * 2)
-    });
-
-    let mut slices = world.slices();
-    let outcome = engine.exec_func(&decoded, &mut slices, &mut host, 0, &[0]);
+    let mut calls: Vec<(u32, Vec<i64>)> = Vec::new();
+    let outcome = {
+        let mut host = world.host_with(|fn_id, args, _rng| {
+            calls.push((fn_id, args.to_vec()));
+            assert_eq!(fn_id, 7);
+            HostCallResult::Int(args[0] * 2)
+        });
+        engine.exec_func(&decoded, &mut host, 0, &[0])
+    };
     assert_eq!(outcome.reason, YieldReason::Completed);
     assert_eq!(outcome.value, 1420);
     assert!(outcome.ops_executed > 70);
     assert_eq!(engine.outbox.len(), 1);
     assert_eq!(engine.outbox[0].sink_id, 99);
     assert_eq!(engine.outbox[0].args, vec![301]);
-    assert_eq!(host.calls, vec![(7, vec![301])]);
+    assert_eq!(calls, vec![(7, vec![301])]);
     assert_eq!(engine.stats.host_calls, 1);
     assert_eq!(engine.stats.emits, 1);
 }
@@ -338,12 +376,11 @@ fn vm_writes_and_full_rollback_on_trap_or_spill() {
     world.global_col_present[0] = COL_INLINE;
 
     let mut engine = VmEngine::for_program(&prog, 1);
-    let mut host = NoopHost;
 
     // 1. Trapping write rolls back every mutation, undo/feed scratch, and outbox
     {
-        let mut slices = world.slices();
-        let out = engine.exec_func(&prog, &mut slices, &mut host, 0, &[0]);
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[0]);
         assert_eq!(out.reason, YieldReason::DeoptTrap);
     }
     assert_eq!(world.char_cells[0], 111);
@@ -360,8 +397,8 @@ fn vm_writes_and_full_rollback_on_trap_or_spill() {
     // 2. Read-only mode forbids StChar
     world.read_only = true;
     {
-        let mut slices = world.slices();
-        let out = engine.exec_func(&prog, &mut slices, &mut host, 0, &[0]);
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[0]);
         assert_eq!(out.reason, YieldReason::DeoptTrap);
     }
     world.read_only = false;
@@ -369,16 +406,16 @@ fn vm_writes_and_full_rollback_on_trap_or_spill() {
     // 3. Spilled cell triggers DeoptSpill cleanly
     world.char_col_present[0] = COL_SPILLED;
     {
-        let mut slices = world.slices();
-        let out = engine.exec_func(&prog, &mut slices, &mut host, 1, &[0]);
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 1, &[0]);
         assert_eq!(out.reason, YieldReason::DeoptSpill);
     }
     assert_eq!(engine.stats.yield_count(YieldReason::DeoptSpill), 1);
 
     // 4. Recursion past MAX_CALL_DEPTH traps cleanly
     {
-        let mut slices = world.slices();
-        let out = engine.exec_func(&prog, &mut slices, &mut host, 2, &[0]);
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 2, &[0]);
         assert_eq!(out.reason, YieldReason::DeoptTrap);
         assert!(out.ops_executed <= MAX_CALL_DEPTH as u64 + 1);
     }
@@ -521,23 +558,23 @@ fn vm_scan_tier_memo_known_false_overrides_and_rng_parity() {
     let mut world = MiniWorld::new(2, 2, 0);
     // Start with col 0 = 0 (prem 0 false) -> all 3 targets fail!
     let mut engine = VmEngine::for_program(&prog, 101);
-    let mut host = TestHost::new(|py_id, _| {
+    let host_cb = |py_id: u32, _args: &[i64], _rng: &mut Mt19937| {
         if py_id == 100 {
             HostCallResult::Float(10.0)
         } else {
             HostCallResult::Float(3.0)
         }
-    });
+    };
 
     {
-        let mut s = world.slices();
-        let res = engine.exec_func(&prog, &mut s, &mut host, 2, &[0]);
+        let mut host = world.host_with(host_cb);
+        let res = engine.exec_func(&prog, &mut host, 2, &[0]);
         assert_eq!(res.reason, YieldReason::Completed);
         assert_eq!(res.value, -1); // no target matched
         // Target 0 evaluated prem 0 (false); Targets 1 & 2 were skipped via known_false!
         assert_eq!(engine.stats.known_false_skips, 2);
 
-        let kf = engine.exec_func(&prog, &mut s, &mut host, 3, &[0]);
+        let kf = engine.exec_func(&prog, &mut host, 3, &[0]);
         assert_eq!(kf.value, 1);
     }
 
@@ -564,8 +601,8 @@ fn vm_scan_tier_memo_known_false_overrides_and_rng_parity() {
     };
 
     {
-        let mut s = world.slices();
-        let res = engine.exec_func(&prog, &mut s, &mut host, 2, &[0]);
+        let mut host = world.host_with(host_cb);
+        let res = engine.exec_func(&prog, &mut host, 2, &[0]);
         assert_eq!(res.reason, YieldReason::Completed);
         assert_eq!(res.value, expected_outcome);
     }
@@ -578,8 +615,8 @@ fn vm_scan_tier_memo_known_false_overrides_and_rng_parity() {
     world.journal_feed.extend_from_slice(&[SCOPE_CHARACTER, 0, 1]);
     let rng_before = engine.rng.getstate();
     {
-        let mut s = world.slices();
-        let res = engine.exec_func(&prog, &mut s, &mut host, 2, &[0]);
+        let mut host = world.host_with(host_cb);
+        let res = engine.exec_func(&prog, &mut host, 2, &[0]);
         assert_eq!(res.value, 1001);
     }
     assert_eq!(engine.rng.getstate(), rng_before);
@@ -589,27 +626,27 @@ fn vm_scan_tier_memo_known_false_overrides_and_rng_parity() {
     world.journal_feed.extend_from_slice(&[SCOPE_CHARACTER, 0, 1]);
     let rng_before2 = engine.rng.getstate();
     {
-        let mut s = world.slices();
+        let mut host = world.host_with(host_cb);
         let res = engine
-            .eval_scan_tier(&prog, &mut s, &mut host, 0, 0, true)
+            .eval_scan_tier(&prog, &mut host, 0, 0, true)
             .unwrap();
         assert_eq!(res, 1001);
     }
     assert_eq!(engine.rng.getstate(), rng_before2);
 
-    // Mod override routes prem 0 through HostCallback (returning 10.0) & records ModPatched
+    // Mod override routes prem 0 through VmHost::call_py (returning 10.0) & records ModPatched
     engine.set_fn_override(0, true);
     {
-        let mut s = world.slices();
-        let w = engine.eval_premise(&prog, &mut s, &mut host, 0, 0).unwrap();
+        let mut host = world.host_with(host_cb);
+        let w = engine.eval_premise(&prog, &mut host, 0, 0).unwrap();
         assert_eq!(w, 10.0);
     }
     assert_eq!(engine.stats.yield_count(YieldReason::ModPatched), 1);
 
-    // Cold uncompiled premise (prem 2) routes via HostCallback and records ColdCallPy
+    // Cold uncompiled premise (prem 2) routes via VmHost::call_py and records ColdCallPy
     {
-        let mut s = world.slices();
-        let w = engine.eval_premise(&prog, &mut s, &mut host, 0, 2).unwrap();
+        let mut host = world.host_with(host_cb);
+        let w = engine.eval_premise(&prog, &mut host, 0, 2).unwrap();
         assert_eq!(w, 3.0);
     }
     assert_eq!(engine.stats.yield_count(YieldReason::ColdCallPy), 1);
@@ -618,18 +655,18 @@ fn vm_scan_tier_memo_known_false_overrides_and_rng_parity() {
     engine.set_fn_override(0, false);
     engine.audit_memo = true;
     {
-        let mut s = world.slices();
+        let mut host = world.host_with(host_cb);
         // Prime memo with col 0 = 1 -> 2.0
-        assert_eq!(engine.eval_premise(&prog, &mut s, &mut host, 0, 0), Ok(2.0));
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 0), Ok(2.0));
         // Second call hits memo and passes audit
-        assert_eq!(engine.eval_premise(&prog, &mut s, &mut host, 0, 0), Ok(2.0));
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 0), Ok(2.0));
     }
     // Mutate col 0 WITHOUT recording feed event -> audit mode MUST catch mismatch!
     world.char_cells[0] = 0;
     {
-        let mut s = world.slices();
+        let mut host = world.host_with(host_cb);
         assert_eq!(
-            engine.eval_premise(&prog, &mut s, &mut host, 0, 0),
+            engine.eval_premise(&prog, &mut host, 0, 0),
             Err(YieldReason::DeoptTrap)
         );
     }
@@ -739,15 +776,14 @@ fn py_fallback_premise_converts_int_result_as_f64_not_raw_bits() {
 
     let mut world = MiniWorld::new(2, 1, 0);
     let mut engine = VmEngine::for_program(&prog, 1);
-    let mut host = TestHost::new(|fn_id, args| {
+    let mut host = world.host_with(|fn_id, args, _rng| {
         assert_eq!(fn_id, 77);
         assert_eq!(args, &[0]);
         HostCallResult::Int(1)
     });
 
-    let mut slices = world.slices();
     let w = engine
-        .eval_premise(&prog, &mut slices, &mut host, 0, 0)
+        .eval_premise(&prog, &mut host, 0, 0)
         .expect("py_fallback premise should succeed");
     assert_eq!(w, 1.0);
     assert_eq!(engine.stats.yield_count(YieldReason::ColdCallPy), 1);
@@ -832,53 +868,51 @@ fn host_yield_counts_recorded_exactly_once_for_cold_and_mod_patched() {
     ];
 
     let mut world = MiniWorld::new(2, 1, 0);
-    let mut noop = NoopHost;
 
-    // 1. Opcode::CallPy with NoopHost -> exact 1 ColdCallPy
+    // 1. Opcode::CallPy with noop_call_py -> exact 1 ColdCallPy
     let mut engine = VmEngine::for_program(&prog, 1);
     {
-        let mut s = world.slices();
-        let out = engine.exec_func(&prog, &mut s, &mut noop, 0, &[0]);
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[0]);
         assert_eq!(out.reason, YieldReason::ColdCallPy);
     }
     assert_eq!(engine.stats.yield_count(YieldReason::ColdCallPy), 1);
 
-    // 2. is_py_fallback function via exec_func with NoopHost -> exact 1 ColdCallPy
+    // 2. is_py_fallback function via exec_func with noop_call_py -> exact 1 ColdCallPy
     engine.stats.reset();
     {
-        let mut s = world.slices();
-        let out = engine.exec_func(&prog, &mut s, &mut noop, 1, &[0]);
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 1, &[0]);
         assert_eq!(out.reason, YieldReason::ColdCallPy);
     }
     assert_eq!(engine.stats.yield_count(YieldReason::ColdCallPy), 1);
 
-    // 3. NO_COMPILED_FN premise with NoopHost -> exact 1 ColdCallPy
+    // 3. NO_COMPILED_FN premise with noop_call_py -> exact 1 ColdCallPy
     engine.stats.reset();
     {
-        let mut s = world.slices();
+        let mut host = world.host();
         assert_eq!(
-            engine.eval_premise(&prog, &mut s, &mut noop, 0, 0),
+            engine.eval_premise(&prog, &mut host, 0, 0),
             Err(YieldReason::ColdCallPy)
         );
     }
     assert_eq!(engine.stats.yield_count(YieldReason::ColdCallPy), 1);
 
     // 4. Overridden function / premise yielding ModPatched -> exact 1 ModPatched
-    let mut mod_yield_host = TestHost::new(|_, _| HostCallResult::Yield(YieldReason::ModPatched));
     engine.set_fn_override(2, true);
     engine.stats.reset();
     {
-        let mut s = world.slices();
-        let out = engine.exec_func(&prog, &mut s, &mut mod_yield_host, 2, &[0]);
+        let mut host = world.host_with(|_, _, _| HostCallResult::Yield(YieldReason::ModPatched));
+        let out = engine.exec_func(&prog, &mut host, 2, &[0]);
         assert_eq!(out.reason, YieldReason::ModPatched);
     }
     assert_eq!(engine.stats.yield_count(YieldReason::ModPatched), 1);
 
     engine.stats.reset();
     {
-        let mut s = world.slices();
+        let mut host = world.host_with(|_, _, _| HostCallResult::Yield(YieldReason::ModPatched));
         assert_eq!(
-            engine.eval_premise(&prog, &mut s, &mut mod_yield_host, 0, 1),
+            engine.eval_premise(&prog, &mut host, 0, 1),
             Err(YieldReason::ModPatched)
         );
     }
@@ -981,17 +1015,16 @@ fn scan_tier_empty_premise_target_does_not_short_circuit_first_only_or_threshold
 
     let mut world = MiniWorld::new(2, 1, 0);
     let mut engine = VmEngine::for_program(&prog, 42);
-    let mut host = NoopHost;
 
     {
-        let mut s = world.slices();
+        let mut host = world.host();
         let res_first = engine
-            .eval_scan_tier(&prog, &mut s, &mut host, 0, 0, true)
+            .eval_scan_tier(&prog, &mut host, 0, 0, true)
             .unwrap();
         assert_eq!(res_first, 9002);
 
         let res_thresh = engine
-            .eval_scan_tier(&prog, &mut s, &mut host, 0, 1, false)
+            .eval_scan_tier(&prog, &mut host, 0, 1, false)
             .unwrap();
         assert_eq!(res_thresh, 9003);
     }
@@ -1084,20 +1117,19 @@ fn rollback_rebuilds_memo_pair_and_room_edges_after_speculative_writes() {
     set_inline(&mut world, 1, 3, 7);  // row 1 room_watched_col = 7
 
     let mut engine = VmEngine::for_program(&prog, 1);
-    let mut host = NoopHost;
 
     // Sync initial edges and execute speculative writes + rollback.
     {
-        let mut s = world.slices();
-        assert_eq!(engine.eval_premise(&prog, &mut s, &mut host, 0, 0), Ok(5.0));
-        assert_eq!(engine.eval_premise(&prog, &mut s, &mut host, 0, 1), Ok(7.0));
+        let mut host = world.host();
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 0), Ok(5.0));
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 1), Ok(7.0));
 
-        let out = engine.exec_func(&prog, &mut s, &mut host, 0, &[0]);
+        let out = engine.exec_func(&prog, &mut host, 0, &[0]);
         assert_eq!(out.reason, YieldReason::DeoptTrap);
 
         // Cache premises again against the restored world state.
-        assert_eq!(engine.eval_premise(&prog, &mut s, &mut host, 0, 0), Ok(5.0));
-        assert_eq!(engine.eval_premise(&prog, &mut s, &mut host, 0, 1), Ok(7.0));
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 0), Ok(5.0));
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 1), Ok(7.0));
     }
 
     // Now host mutates row 1's ref_col (slot 0) and room_watched_col (slot 3) with feed events.
@@ -1109,9 +1141,9 @@ fn rollback_rebuilds_memo_pair_and_room_edges_after_speculative_writes() {
         .extend_from_slice(&[SCOPE_CHARACTER, 1, 0, SCOPE_CHARACTER, 1, 3]);
 
     {
-        let mut s = world.slices();
-        assert_eq!(engine.eval_premise(&prog, &mut s, &mut host, 0, 0), Ok(12.0));
-        assert_eq!(engine.eval_premise(&prog, &mut s, &mut host, 0, 1), Ok(19.0));
+        let mut host = world.host();
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 0), Ok(12.0));
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 1), Ok(19.0));
     }
 }
 
@@ -1135,7 +1167,6 @@ fn rollback_restores_rng_state_after_speculative_draws() {
 
     let mut world = MiniWorld::new(2, 1, 0);
     let mut engine = VmEngine::for_program(&prog, 12345);
-    let mut host = NoopHost;
 
     let rng_before = engine.rng.getstate();
     let expected_next = {
@@ -1144,8 +1175,8 @@ fn rollback_restores_rng_state_after_speculative_draws() {
     };
 
     {
-        let mut s = world.slices();
-        let out = engine.exec_func(&prog, &mut s, &mut host, 0, &[]);
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[]);
         assert_eq!(out.reason, YieldReason::DeoptTrap);
     }
 
@@ -1183,18 +1214,17 @@ fn deopt_rejects_completed_and_out_of_range_immediates_without_truncation() {
     world.char_cells[0] = 55;
     world.char_col_present[0] = COL_INLINE;
     let mut engine = VmEngine::for_program(&prog, 1);
-    let mut host = NoopHost;
 
     {
-        let mut s = world.slices();
-        let out0 = engine.exec_func(&prog, &mut s, &mut host, 0, &[0]);
+        let mut host = world.host();
+        let out0 = engine.exec_func(&prog, &mut host, 0, &[0]);
         assert_eq!(out0.reason, YieldReason::DeoptTrap);
     }
     assert_eq!(world.char_cells[0], 55);
 
     {
-        let mut s = world.slices();
-        let out1 = engine.exec_func(&prog, &mut s, &mut host, 1, &[0]);
+        let mut host = world.host();
+        let out1 = engine.exec_func(&prog, &mut host, 1, &[0]);
         assert_eq!(out1.reason, YieldReason::DeoptTrap);
     }
     assert_eq!(world.char_cells[0], 55);
@@ -1203,7 +1233,6 @@ fn deopt_rejects_completed_and_out_of_range_immediates_without_truncation() {
 #[test]
 fn unvalidated_in_memory_program_out_of_bounds_reg_and_zero_calendar_trap_without_panic() {
     let mut world = MiniWorld::new(2, 1, 0);
-    let mut host = NoopHost;
 
     // 1. Out-of-bounds register byte >= 64 in hand-built VmProgram returns DeoptTrap
     let mut bad_reg_prog = VmProgram {
@@ -1222,8 +1251,8 @@ fn unvalidated_in_memory_program_out_of_bounds_reg_and_zero_calendar_trap_withou
 
     let mut engine = VmEngine::for_program(&bad_reg_prog, 1);
     {
-        let mut s = world.slices();
-        let out = engine.exec_func(&bad_reg_prog, &mut s, &mut host, 0, &[]);
+        let mut host = world.host();
+        let out = engine.exec_func(&bad_reg_prog, &mut host, 0, &[]);
         assert_eq!(out.reason, YieldReason::DeoptTrap);
     }
 
@@ -1255,19 +1284,17 @@ fn unvalidated_in_memory_program_out_of_bounds_reg_and_zero_calendar_trap_withou
     });
 
     {
-        let mut s = world.slices();
+        let mut host = world.host();
         assert_eq!(
-            engine
-                .exec_func(&zero_cal_prog, &mut s, &mut host, 0, &[0])
-                .reason,
+            engine.exec_func(&zero_cal_prog, &mut host, 0, &[0]).reason,
             YieldReason::DeoptTrap
         );
         assert_eq!(
-            engine.eval_premise(&zero_cal_prog, &mut s, &mut host, 0, 0),
+            engine.eval_premise(&zero_cal_prog, &mut host, 0, 0),
             Err(YieldReason::DeoptTrap)
         );
         assert_eq!(
-            engine.eval_scan_tier(&zero_cal_prog, &mut s, &mut host, 0, 0, false),
+            engine.eval_scan_tier(&zero_cal_prog, &mut host, 0, 0, false),
             Err(YieldReason::DeoptTrap)
         );
     }
@@ -1368,18 +1395,17 @@ fn inactive_rows_rejected_by_reads_writes_cid_probe_and_scan_tier() {
     world.char_col_present[1] = COL_ABSENT;
 
     let mut engine = VmEngine::for_program(&prog, 1);
-    let mut host = NoopHost;
 
     {
-        let mut s = world.slices();
+        let mut host = world.host();
         // Active row 0 succeeds
         assert_eq!(
-            engine.exec_func(&prog, &mut s, &mut host, 0, &[0]).reason,
+            engine.exec_func(&prog, &mut host, 0, &[0]).reason,
             YieldReason::Completed
         );
         // Inactive row 1 fails with DeoptTrap on LdChar, StChar, DelChar, LdCidOfRow, TargetKnownFalse
         for fn_id in [0u32, 1, 2, 3, 5] {
-            let out = engine.exec_func(&prog, &mut s, &mut host, fn_id, &[1]);
+            let out = engine.exec_func(&prog, &mut host, fn_id, &[1]);
             assert_eq!(
                 out.reason,
                 YieldReason::DeoptTrap,
@@ -1387,15 +1413,445 @@ fn inactive_rows_rejected_by_reads_writes_cid_probe_and_scan_tier() {
             );
         }
         assert_eq!(
-            engine.eval_premise(&prog, &mut s, &mut host, 1, 0),
+            engine.eval_premise(&prog, &mut host, 1, 0),
             Err(YieldReason::DeoptTrap)
         );
         assert_eq!(
-            engine.eval_scan_tier(&prog, &mut s, &mut host, 1, 0, false),
+            engine.eval_scan_tier(&prog, &mut host, 1, 0, false),
             Err(YieldReason::DeoptTrap)
         );
     }
     // Verify freed row 1 stayed completely untouched
     assert_eq!(world.char_cells[1], 0);
     assert_eq!(world.char_col_present[1], COL_ABSENT);
+}
+
+#[test]
+fn st_char_and_st_global_update_struct_present_and_rollback_restores_zero() {
+    let mut prog = VmProgram {
+        layout_hash: 0xDEAD_BEEF_CAFE_0001,
+        char_col_defaults: vec![0, 0, 0],
+        global_col_defaults: vec![0, 0],
+        ..VmProgram::default()
+    };
+
+    // fn 0: StChar(row=r0, slot=1 [struct 0], val=42), StGlobal(slot=1 [struct 0], val=99), Ret 1
+    let fn0 = vec![
+        Instr::new(Opcode::Ldi, 1, 0, 0, 42),
+        Instr::new(Opcode::StChar, 0, 0, 1, 1),
+        Instr::new(Opcode::Ldi, 2, 0, 0, 99),
+        Instr::new(Opcode::StGlobal, 0, 2, 0, 1),
+        Instr::new(Opcode::Ldi, 3, 0, 0, 1),
+        Instr::new(Opcode::Ret, 0, 3, 0, 0),
+    ];
+    // fn 1: writes struct columns char(r0, slot 1 -> struct 0), char(r0, slot 2 -> struct 1),
+    // global(slot 1 -> struct 0), then traps -> must roll back struct_present cleanly!
+    let fn1 = vec![
+        Instr::new(Opcode::Ldi, 1, 0, 0, 77),
+        Instr::new(Opcode::StChar, 0, 0, 1, 1),
+        Instr::new(Opcode::StChar, 0, 0, 1, 2),
+        Instr::new(Opcode::StGlobal, 0, 1, 0, 1),
+        Instr::new(Opcode::Deopt, 0, 0, 0, YieldReason::DeoptTrap as i32),
+    ];
+    // fn 2: writes non-struct columns char(r0, slot 0) and global(slot 0)
+    let fn2 = vec![
+        Instr::new(Opcode::Ldi, 1, 0, 0, 55),
+        Instr::new(Opcode::StChar, 0, 0, 1, 0),
+        Instr::new(Opcode::StGlobal, 0, 1, 0, 0),
+        Instr::new(Opcode::Ret, 0, 1, 0, 0),
+    ];
+
+    let o1 = fn0.len();
+    let o2 = o1 + fn1.len();
+    prog.code.extend(fn0);
+    prog.code.extend(fn1);
+    prog.code.extend(fn2);
+    prog.functions.push(make_func(0, "st_ok", 1, 4, 0, o1));
+    prog.functions
+        .push(make_func(1, "st_trap", 1, 4, o1, o2 - o1));
+    prog.functions
+        .push(make_func(2, "st_non_struct", 1, 4, o2, prog.code.len() - o2));
+
+    let mut world = MiniWorld::new(2, 3, 2);
+    world.char_struct_count = 2;
+    world.char_struct_present = vec![STRUCT_ABSENT; 2 * 2];
+    world.char_col_to_struct = vec![-1, 0, 1];
+    world.global_struct_count = 1;
+    world.global_struct_present = vec![STRUCT_ABSENT; 1];
+    world.global_col_to_struct = vec![-1, 0];
+
+    let mut engine = VmEngine::for_program(&prog, 1);
+
+    // 1. Non-struct writes leave struct_present untouched (all 0)
+    {
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 2, &[1]);
+        assert_eq!(out.reason, YieldReason::Completed);
+    }
+    assert!(world.char_struct_present.iter().all(|&b| b == STRUCT_ABSENT));
+    assert_eq!(world.global_struct_present, vec![STRUCT_ABSENT]);
+    engine.clear_scratch();
+
+    // 2. Struct-column writes flip struct_present 0 -> 1 and push exact undo records
+    {
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[1]);
+        assert_eq!(out.reason, YieldReason::Completed);
+    }
+    // Row 1 struct 0 -> flat index 1 * 2 + 0 = 2
+    assert_eq!(world.char_struct_present[2], STRUCT_PRESENT);
+    assert_eq!(world.char_struct_present[3], STRUCT_ABSENT);
+    assert_eq!(world.global_struct_present[0], STRUCT_PRESENT);
+    assert_eq!(engine.undo_log.len(), 4);
+    assert_eq!(engine.undo_log[0].lane_tag, LANE_CHAR_STRUCT_PRESENT);
+    assert_eq!(engine.undo_log[0].flat_index, 2);
+    assert_eq!(engine.undo_log[0].old_cell, 0);
+    assert_eq!(engine.undo_log[0].old_present, STRUCT_ABSENT as i64);
+    assert_eq!(engine.undo_log[1].lane_tag, LANE_CHAR_CELL);
+    assert_eq!(engine.undo_log[2].lane_tag, LANE_GLOBAL_STRUCT_PRESENT);
+    assert_eq!(engine.undo_log[2].flat_index, 0);
+    assert_eq!(engine.undo_log[2].old_cell, 0);
+    assert_eq!(engine.undo_log[2].old_present, STRUCT_ABSENT as i64);
+    assert_eq!(engine.undo_log[3].lane_tag, LANE_GLOBAL_CELL);
+
+    // Second write when already STRUCT_PRESENT does NOT emit duplicate struct_present undo
+    engine.clear_scratch();
+    {
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[1]);
+        assert_eq!(out.reason, YieldReason::Completed);
+    }
+    assert_eq!(engine.undo_log.len(), 2);
+    assert_eq!(engine.undo_log[0].lane_tag, LANE_CHAR_CELL);
+    assert_eq!(engine.undo_log[1].lane_tag, LANE_GLOBAL_CELL);
+
+    // 3. Deopt rollback restores 0 -> 1 transitions back to 0 while keeping pre-existing 1 intact
+    engine.clear_scratch();
+    world.global_struct_present[0] = STRUCT_ABSENT;
+    world.char_struct_present[0] = STRUCT_PRESENT; // row 0 struct 0 starts present
+    world.char_struct_present[1] = STRUCT_ABSENT; // row 0 struct 1 starts absent
+    {
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 1, &[0]);
+        assert_eq!(out.reason, YieldReason::DeoptTrap);
+    }
+    assert_eq!(world.char_struct_present[0], STRUCT_PRESENT);
+    assert_eq!(world.char_struct_present[1], STRUCT_ABSENT);
+    assert_eq!(world.global_struct_present[0], STRUCT_ABSENT);
+    assert!(engine.undo_log.is_empty());
+
+    // 4. Corrupt non-binary struct_present tag (e.g. 2) traps cleanly without mutating cells
+    world.char_struct_present[2] = 2;
+    world.char_cells[1 * 3 + 1] = 123;
+    {
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[1]);
+        assert_eq!(out.reason, YieldReason::DeoptTrap);
+    }
+    assert_eq!(world.char_cells[1 * 3 + 1], 123);
+    world.char_struct_present[2] = STRUCT_ABSENT;
+
+    // 5. Invalid col_to_struct length or out-of-range struct index fails validate()
+    world.char_col_to_struct = vec![-1, 2, 0]; // 2 >= char_struct_count (2)
+    assert_eq!(world.view().validate(prog.layout_hash), Err(YieldReason::DeoptTrap));
+    world.char_col_to_struct = vec![-2, 0, 1]; // -2 invalid
+    assert_eq!(world.view().validate(prog.layout_hash), Err(YieldReason::DeoptTrap));
+    world.char_col_to_struct = vec![]; // empty disallowed when char_struct_count > 0
+    assert_eq!(world.view().validate(prog.layout_hash), Err(YieldReason::DeoptTrap));
+}
+
+#[test]
+fn set_fn_override_invalidates_known_false_and_transitive_call_rule_bypass() {
+    let mut tables = MemoInvalidationTables {
+        premise_count: 4,
+        char_self_mask: vec![EMPTY_MASK; 1],
+        ..MemoInvalidationTables::default()
+    };
+    mask_set(&mut tables.char_self_mask[0], 0);
+    mask_set(&mut tables.char_self_mask[0], 1);
+
+    let mut prog = VmProgram {
+        layout_hash: 0xDEAD_BEEF_CAFE_0001,
+        char_col_defaults: vec![0],
+        consts: ConstPool {
+            floats: vec![0.0, 2.0],
+            ..ConstPool::default()
+        },
+        memo_tables: tables,
+        ..VmProgram::default()
+    };
+
+    // fn 0 (prem 0): returns 0.0 (always falsy when compiled)
+    let fn0 = vec![
+        Instr::new(Opcode::Ldf64, 1, 0, 0, 0),
+        Instr::new(Opcode::Ret, 0, 1, 0, 0),
+    ];
+    // fn 1 (helper): returns integer 3 when compiled
+    let fn1 = vec![
+        Instr::new(Opcode::Ldi, 1, 0, 0, 3),
+        Instr::new(Opcode::Ret, 0, 1, 0, 0),
+    ];
+    // fn 2 (prem 1): calls helper fn 1 via CallRule, converts result to f64, returns it
+    let fn2 = vec![
+        Instr::new(Opcode::CallRule, 1, 0, 1, 1),
+        Instr::new(Opcode::I2F, 2, 1, 0, 0),
+        Instr::new(Opcode::Ret, 0, 2, 0, 0),
+    ];
+    // fn 3: wrapper for TargetKnownFalse(row=r0, target=0)
+    let fn3 = vec![
+        Instr::new(Opcode::TargetKnownFalse, 1, 0, 0, 0),
+        Instr::new(Opcode::Ret, 0, 1, 0, 0),
+    ];
+
+    let mut off = 0;
+    for (id, (name, code, py_id)) in [
+        ("prem0", fn0, 200u32),
+        ("helper", fn1, 201u32),
+        ("prem1_calls_helper", fn2, 202u32),
+        ("tkf", fn3, 203u32),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let len = code.len();
+        prog.code.extend(code);
+        let mut f = make_func(id as u32, name, 1, 4, off, len);
+        f.py_fn_id = py_id;
+        prog.functions.push(f);
+        off += len;
+    }
+
+    prog.premises = vec![
+        PremiseDesc {
+            prem_id: 0,
+            fn_id: 0,
+            py_fn_id: 200,
+            dep_class: DepClass::SelfRow,
+        },
+        PremiseDesc {
+            prem_id: 1,
+            fn_id: 2,
+            py_fn_id: 202,
+            dep_class: DepClass::SelfRow,
+        },
+    ];
+
+    let mut req0 = EMPTY_MASK;
+    mask_set(&mut req0, 0);
+    prog.targets = vec![TargetDesc {
+        target_id: 0,
+        outcome_id: 500,
+        sort_rank: 0,
+        req_mask: req0,
+        premise_ids: vec![0],
+        base_weight: 1.0,
+        priority_threshold: 0.0,
+    }];
+    prog.tiers = vec![TierDesc {
+        tier_id: 0,
+        target_indices: vec![0],
+        priority_threshold: 0.0,
+    }];
+
+    let mut world = MiniWorld::new(2, 1, 0);
+    let mut engine = VmEngine::for_program(&prog, 1);
+
+    // --- Part (a): caching prem 0 as falsy, then set_fn_override(0, true) invalidates known_false ---
+    {
+        let mut host = world.host();
+        // Scan tier caches prem 0 as falsy -> returns -1 and marks target 0 known_false.
+        assert_eq!(engine.eval_scan_tier(&prog, &mut host, 0, 0, false), Ok(-1));
+        assert_eq!(engine.exec_func(&prog, &mut host, 3, &[0]).value, 1);
+    }
+
+    // Override prem 0 (fn 0) -> must clear known_false so scan_tier & TargetKnownFalse do NOT prune!
+    engine.set_fn_override(0, true);
+    {
+        let mut host = world.host_with(|py_id, _args, _rng| {
+            assert_eq!(py_id, 200);
+            HostCallResult::Float(7.5)
+        });
+        assert_eq!(engine.exec_func(&prog, &mut host, 3, &[0]).value, 0);
+        assert_eq!(engine.eval_scan_tier(&prog, &mut host, 0, 0, false), Ok(500));
+    }
+    // Overridden result must not be cached in memo.
+    assert_eq!(engine.memo.probe(0, 0), None);
+
+    // clear_fn_overrides restores compiled behavior and invalidates memo.
+    engine.clear_fn_overrides();
+    {
+        let mut host = world.host();
+        assert_eq!(engine.eval_scan_tier(&prog, &mut host, 0, 0, false), Ok(-1));
+        assert_eq!(engine.exec_func(&prog, &mut host, 3, &[0]).value, 1);
+    }
+
+    // --- Part (b): overriding helper fn 1 called by compiled premise prem 1 via CallRule ---
+    // First cache prem 1's compiled value (3.0).
+    {
+        let mut host = world.host();
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 1), Ok(3.0));
+        assert_eq!(engine.memo.probe(0, 1), Some(3.0));
+    }
+
+    // Override helper fn 1 -> invalidates prem 1 cache, returns overridden value, and NEVER caches it!
+    engine.set_fn_override(1, true);
+    assert_eq!(engine.memo.probe(0, 1), None);
+
+    let override_val = Rc::new(RefCell::new(11i64));
+    let helper_calls = Rc::new(RefCell::new(0u32));
+    {
+        let ov = Rc::clone(&override_val);
+        let hc = Rc::clone(&helper_calls);
+        let mut host = world.host_with(move |py_id, _args, _rng| {
+            assert_eq!(py_id, 201);
+            *hc.borrow_mut() += 1;
+            HostCallResult::Int(*ov.borrow())
+        });
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 1), Ok(11.0));
+        assert_eq!(engine.memo.probe(0, 1), None);
+
+        // Update host return value; second call MUST invoke helper again (not return stale 11.0)!
+        *override_val.borrow_mut() = 19;
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 1), Ok(19.0));
+        assert_eq!(engine.memo.probe(0, 1), None);
+    }
+    assert_eq!(*helper_calls.borrow(), 2);
+
+    // Clearing overrides restores compiled execution and caching.
+    engine.clear_fn_overrides();
+    {
+        let mut host = world.host();
+        assert_eq!(engine.eval_premise(&prog, &mut host, 0, 1), Ok(3.0));
+        assert_eq!(engine.memo.probe(0, 1), Some(3.0));
+    }
+}
+
+#[test]
+fn read_only_world_host_and_call_py_rng_and_revalidation() {
+    let mut tables = MemoInvalidationTables {
+        premise_count: 2,
+        char_self_mask: vec![EMPTY_MASK; 1],
+        ..MemoInvalidationTables::default()
+    };
+    mask_set(&mut tables.char_self_mask[0], 0);
+
+    let mut prog = VmProgram {
+        layout_hash: 0xDEAD_BEEF_CAFE_0001,
+        char_col_defaults: vec![10],
+        memo_tables: tables,
+        ..VmProgram::default()
+    };
+
+    // fn 0: reads char(r0, 0), returns it
+    let fn0 = vec![
+        Instr::new(Opcode::LdChar, 1, 0, 0, 0),
+        Instr::new(Opcode::Ret, 0, 1, 0, 0),
+    ];
+    // fn 1: writes char(r0, 0) = 99
+    let fn1 = vec![
+        Instr::new(Opcode::Ldi, 1, 0, 0, 99),
+        Instr::new(Opcode::StChar, 0, 0, 1, 0),
+        Instr::new(Opcode::Ret, 0, 1, 0, 0),
+    ];
+    // fn 2: calls py_fn 50 (which draws RNG and optionally mutates/corrupts world), then traps if r1 == 1
+    let fn2 = vec![
+        Instr::new(Opcode::CallPy, 2, 0, 1, 50),
+        Instr::new(Opcode::Jz, 0, 1, 0, 1),
+        Instr::new(Opcode::Deopt, 0, 0, 0, YieldReason::DeoptTrap as i32),
+        Instr::new(Opcode::Ret, 0, 2, 0, 0),
+    ];
+
+    let mut off = 0;
+    for (id, (name, args, code)) in [
+        ("ld", 1u8, fn0),
+        ("st", 1u8, fn1),
+        ("callpy_rng", 2u8, fn2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let len = code.len();
+        prog.code.extend(code);
+        prog.functions
+            .push(make_func(id as u32, name, args, 4, off, len));
+        off += len;
+    }
+
+    // 1. ReadOnlyWorldHost with purely immutable WorldView runs reads and rejects writes
+    let world = MiniWorld::new(2, 1, 0);
+    let mut engine = VmEngine::for_program(&prog, 77);
+    {
+        let mut ro_host = ReadOnlyWorldHost {
+            view: world.view(),
+            on_call_py: noop_call_py,
+        };
+        let out = engine.exec_func(&prog, &mut ro_host, 0, &[0]);
+        assert_eq!(out.reason, YieldReason::Completed);
+        assert_eq!(out.value, 10);
+
+        let write_out = engine.exec_func(&prog, &mut ro_host, 1, &[0]);
+        assert_eq!(write_out.reason, YieldReason::DeoptTrap);
+    }
+
+    // 2. Custom VmHost proves call_py receives &mut Mt19937, rollback restores call_py RNG draws,
+    //    and corrupting buffers inside call_py traps via post-call_py WorldView::validate().
+    struct DynamicHost {
+        world: MiniWorld,
+        corrupt_on_call: bool,
+    }
+
+    impl VmHost for DynamicHost {
+        fn world_view(&self) -> WorldView<'_> {
+            self.world.view()
+        }
+
+        fn world_slices_mut(&mut self) -> Option<WorldSlicesMut<'_>> {
+            if self.world.read_only {
+                return None;
+            }
+            Some(WorldSlicesMut {
+                char_cells: &mut self.world.char_cells,
+                char_col_present: &mut self.world.char_col_present,
+                char_struct_present: &mut self.world.char_struct_present,
+                global_cells: &mut self.world.global_cells,
+                global_col_present: &mut self.world.global_col_present,
+                global_struct_present: &mut self.world.global_struct_present,
+            })
+        }
+
+        fn call_py(&mut self, py_fn_id: u32, _args: &[i64], rng: &mut Mt19937) -> HostCallResult {
+            assert_eq!(py_fn_id, 50);
+            if self.corrupt_on_call {
+                // Corrupt buffer length invariant during callback.
+                self.world.char_cells.pop();
+            }
+            let drawn = rng.randbelow(1000).unwrap() as i64;
+            HostCallResult::Int(drawn)
+        }
+    }
+
+    let mut dyn_host = DynamicHost {
+        world: MiniWorld::new(2, 1, 0),
+        corrupt_on_call: false,
+    };
+    let rng_before = engine.rng.getstate();
+    let expected_draw = {
+        let mut clone = engine.rng.clone();
+        clone.randbelow(1000).unwrap() as i64
+    };
+
+    // Calling with trap flag = 1 rolls back the RNG draw performed inside call_py!
+    let trap_out = engine.exec_func(&prog, &mut dyn_host, 2, &[0, 1]);
+    assert_eq!(trap_out.reason, YieldReason::DeoptTrap);
+    assert_eq!(engine.rng.getstate(), rng_before);
+
+    // Calling with trap flag = 0 completes with exact expected RNG draw.
+    let ok_out = engine.exec_func(&prog, &mut dyn_host, 2, &[0, 0]);
+    assert_eq!(ok_out.reason, YieldReason::Completed);
+    assert_eq!(ok_out.value, expected_draw);
+
+    // Corrupting world buffer length inside call_py traps cleanly on post-call_py re-validation.
+    dyn_host.corrupt_on_call = true;
+    let corrupt_out = engine.exec_func(&prog, &mut dyn_host, 2, &[0, 0]);
+    assert_eq!(corrupt_out.reason, YieldReason::DeoptTrap);
 }

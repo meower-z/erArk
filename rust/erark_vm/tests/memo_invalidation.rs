@@ -1,5 +1,5 @@
 use erark_vm::abi::{
-    WorldSlices, ABI_VERSION, COL_INLINE, I64_MISSING_KEY, NUM_SCALE, SCOPE_CHARACTER, SCOPE_CLOCK,
+    WorldView, ABI_VERSION, COL_INLINE, I64_MISSING_KEY, NUM_SCALE, SCOPE_CHARACTER, SCOPE_CLOCK,
     SCOPE_GLOBAL, SCOPE_ROSTER,
 };
 use erark_vm::memo::{
@@ -73,8 +73,8 @@ impl TestWorld {
         self.journal_feed.extend_from_slice(&[SCOPE_CLOCK, -1, -1]);
     }
 
-    fn slices(&mut self) -> WorldSlices<'_> {
-        WorldSlices {
+    fn view(&self) -> WorldView<'_> {
+        WorldView {
             abi_version: ABI_VERSION,
             layout_hash: 0,
             num_scale: NUM_SCALE,
@@ -91,12 +91,14 @@ impl TestWorld {
             roster_epoch: self.roster_epoch,
             feed_generation: self.feed_generation,
             read_only: false,
-            char_cells: &mut self.char_cells,
-            char_col_present: &mut self.char_col_present,
-            char_struct_present: &mut self.char_struct_present,
-            global_cells: &mut self.global_cells,
-            global_col_present: &mut self.global_col_present,
-            global_struct_present: &mut self.global_struct_present,
+            char_cells: &self.char_cells,
+            char_col_present: &self.char_col_present,
+            char_struct_present: &self.char_struct_present,
+            char_col_to_struct: &[],
+            global_cells: &self.global_cells,
+            global_col_present: &self.global_col_present,
+            global_struct_present: &self.global_struct_present,
+            global_col_to_struct: &[],
             rank: &self.rank,
             row_int_keys: &self.row_int_keys,
             journal_feed: &self.journal_feed,
@@ -159,7 +161,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
 
     let mut memo = PremiseMemo::new(MAX_MEMO_PREMISES);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.row_of_int_key(0), Some(0));
@@ -178,7 +180,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_char(1, 0, 99);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 0), None);
@@ -191,7 +193,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_global(0, 1);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     for r in 0..5 {
@@ -203,7 +205,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_clock(1);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 65), None);
@@ -213,7 +215,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_clock(60);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 65), None);
@@ -223,7 +225,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_clock(1440);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 65), None);
@@ -234,13 +236,13 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_char(1, 4, 7);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(2, 128), Some(1.5));
     w.set_char(0, 4, 8);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     for r in 0..5 {
@@ -251,7 +253,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_char(3, 0, 55);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 129), None);
@@ -263,7 +265,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_char(1, 1, 5000);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 129), None);
@@ -272,7 +274,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_char(3, 0, 56);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 129), Some(1.5)); // no longer targeting row 3
@@ -281,7 +283,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_char(4, 0, 57);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(1, 129), None); // now targeting row 4
@@ -291,7 +293,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_char(1, 2, 20);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 192), None);
@@ -304,7 +306,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.set_char(1, 3, 1);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 192), Some(1.5));
@@ -335,7 +337,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     w.feed_generation += 1;
     w.journal_feed.clear();
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 0), None);
@@ -343,7 +345,7 @@ fn four_class_memo_invalidation_and_known_false_masks() {
     populate_all(&mut memo);
     w.journal_feed.extend_from_slice(&[SCOPE_ROSTER, -1, -1]);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &[]);
     }
     assert_eq!(memo.probe(0, 0), None);
@@ -380,7 +382,7 @@ fn pair_and_room_invalidation_uses_char_col_defaults_when_col_absent() {
 
     let mut memo = PremiseMemo::new(8);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &defaults);
     }
 
@@ -393,7 +395,7 @@ fn pair_and_room_invalidation_uses_char_col_defaults_when_col_absent() {
     // must have PAIR premise 1 invalidated, while row 3 (targeting key 0) stays cached.
     w.set_char(2, 0, 77);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &defaults);
     }
     assert_eq!(memo.probe(0, 1), None);
@@ -408,11 +410,102 @@ fn pair_and_room_invalidation_uses_char_col_defaults_when_col_absent() {
     }
     w.set_char(1, 3, 5);
     {
-        let s = w.slices();
+        let s = w.view();
         memo.sync_with_world(&s, &tables, &defaults);
     }
     assert_eq!(memo.probe(0, 2), None);
     assert_eq!(memo.probe(1, 2), None);
     assert_eq!(memo.probe(2, 2), None);
     assert_eq!(memo.probe(3, 2), Some(3.0));
+}
+
+#[test]
+fn scope_character_out_of_range_slot_invalidates_self_pair_and_room_premises() {
+    // 4 scalar columns: 0=self_col, 1=target_col, 2=room_col, 3=player_col
+    // Mask tables are sized to char_stride (4). Family/bag writes emit slot_id >= char_stride (4+).
+    let mut tables = MemoInvalidationTables {
+        premise_count: 16,
+        char_self_mask: vec![EMPTY_MASK; 4],
+        char_player_mask: vec![EMPTY_MASK; 4],
+        char_ref_mask: vec![EMPTY_MASK; 4],
+        target_col_slot: Some(1),
+        target_col_is_row_index: false,
+        room_col_slot: Some(2),
+        primary_int_key: Some(0),
+        mins_per_hour: 60,
+        mins_per_day: 1440,
+        ..MemoInvalidationTables::default()
+    };
+    // prem 0: SELF (col 0)
+    // prem 1: SELF host bag premise (not listed in any scalar column mask)
+    // prem 2: PAIR (primary row col 3)
+    // prem 3: PAIR (target ref col 0)
+    // prem 4: ROOM
+    mask_set(&mut tables.char_self_mask[0], 0);
+    mask_set(&mut tables.char_player_mask[3], 2);
+    mask_set(&mut tables.char_ref_mask[0], 3);
+    mask_set(&mut tables.all_ref_mask, 3);
+    mask_set(&mut tables.room_dep_mask, 4);
+
+    // 4 rows:
+    // - row 0 (primary) in room 10
+    // - row 1 in room 20, targets row 2
+    // - row 2 in room 20
+    // - row 3 in room 30 (isolated from row 2)
+    let mut w = TestWorld::new(4, 4, 0);
+    w.set_char(1, 1, 2); // row 1 targets row 2
+    w.set_char(0, 2, 10);
+    w.set_char(1, 2, 20);
+    w.set_char(2, 2, 20);
+    w.set_char(3, 2, 30);
+    w.journal_feed.clear();
+
+    let mut memo = PremiseMemo::new(16);
+    memo.sync_with_world(&w.view(), &tables, &[]);
+
+    let populate = |m: &mut PremiseMemo| {
+        for r in 0..4 {
+            for p in 0..5 {
+                m.store(r, p, 2.5, true);
+            }
+        }
+    };
+
+    // 1. Emit SCOPE_CHARACTER with slot_id == char_stride (4, family/bag write) on row 2.
+    populate(&mut memo);
+    w.journal_feed
+        .extend_from_slice(&[SCOPE_CHARACTER, 2, w.char_stride as i64]);
+    memo.sync_with_world(&w.view(), &tables, &[]);
+
+    // Row 2's own SELF (0), host-bag SELF (1), and ROOM (4) must be invalidated.
+    assert_eq!(memo.probe(2, 0), None);
+    assert_eq!(memo.probe(2, 1), None);
+    assert_eq!(memo.probe(2, 4), None);
+    // Row 1 targets row 2 -> PAIR-ref prem 3 on row 1 invalidated.
+    assert_eq!(memo.probe(1, 3), None);
+    // Row 1 shares room 20 with row 2 -> ROOM prem 4 on row 1 invalidated.
+    assert_eq!(memo.probe(1, 4), None);
+    // Unrelated rows keep their unaffected entries.
+    assert_eq!(memo.probe(1, 0), Some(2.5));
+    assert_eq!(memo.probe(3, 0), Some(2.5));
+    assert_eq!(memo.probe(3, 3), Some(2.5));
+    assert_eq!(memo.probe(3, 4), Some(2.5));
+    // Row 2 is not primary -> PAIR-player prem 2 on other rows stays cached.
+    assert_eq!(memo.probe(3, 2), Some(2.5));
+
+    // 2. Emit SCOPE_CHARACTER with slot_id == char_stride + 3 (bag write) on primary row 0.
+    populate(&mut memo);
+    w.journal_feed
+        .extend_from_slice(&[SCOPE_CHARACTER, 0, (w.char_stride + 3) as i64]);
+    memo.sync_with_world(&w.view(), &tables, &[]);
+
+    // Primary row write must invalidate PAIR-player prem 2 on ALL active rows.
+    for r in 0..4 {
+        assert_eq!(memo.probe(r, 2), None);
+    }
+    assert_eq!(memo.probe(0, 0), None);
+    assert_eq!(memo.probe(0, 1), None);
+    assert_eq!(memo.probe(0, 4), None);
+    assert_eq!(memo.probe(3, 0), Some(2.5));
+    assert_eq!(memo.probe(3, 4), Some(2.5));
 }

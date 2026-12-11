@@ -1,17 +1,20 @@
-//! Register VM executing `erark_vm` bytecode over borrowed `WorldSlices`.
+//! Register VM executing `erark_vm` bytecode over borrow-safe [`VmHost`] world views.
 //!
 //! Features:
 //! - 64 x `i64` registers per call frame (`f64` stored bit-cast), max call depth 32.
-//! - Zero-copy columnar reads with tri-state `COL_ABSENT` / `COL_INLINE` / `COL_SPILLED`.
+//! - Zero-copy immutable columnar reads (`WorldView`) with tri-state `COL_ABSENT` / `COL_INLINE` /
+//!   `COL_SPILLED`, and short-lived mutable slices (`WorldSlicesMut`) for writes and rollback.
 //! - Rust-owned `Vec<ScalarUndo>` + `Vec<FeedEvent>` scratch buffers with O(writes) rollback on
 //!   any trapping/deopt exit (`DeoptOverflow`, `DeoptSpill`, `DeoptTrap`, `StepFailed`).
-//! - `HostCallback` trait for read-only `CALLPY` escapes and runtime function override routing.
+//! - [`VmHost`] trait guaranteeing zero live world buffer references during `CALLPY` escapes and
+//!   runtime function override routing.
 //! - Built-in `MEMO_PROBE`, `TARGET_KNOWN_FALSE`, and weighted-bucket `SCAN_TIER` primitives.
 
 use crate::abi::{
-    EmittedEvent, FeedEvent, HostCallResult, ScalarUndo, WorldSlices, YieldReason, ABI_VERSION,
-    COL_ABSENT, COL_INLINE, COL_SPILLED, LANE_CHAR_CELL, LANE_GLOBAL_CELL, SCOPE_CHARACTER,
-    SCOPE_GLOBAL,
+    EmittedEvent, FeedEvent, HostCallResult, ScalarUndo, WorldSlicesMut, WorldView, YieldReason,
+    ABI_VERSION, COL_ABSENT, COL_INLINE, COL_SPILLED, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT,
+    LANE_GLOBAL_CELL, LANE_GLOBAL_STRUCT_PRESENT, SCOPE_CHARACTER, SCOPE_GLOBAL, STRUCT_ABSENT,
+    STRUCT_PRESENT,
 };
 use crate::fixed::{
     f64_to_i64_trunc, fx_add, fx_cmp_fx, fx_cmp_int, fx_div, fx_floor, fx_from_int, fx_mul,
@@ -32,19 +35,135 @@ pub const MAX_CALL_DEPTH: usize = 32;
 /// Default instruction budget per top-level invocation (guards against infinite loops).
 pub const DEFAULT_OP_LIMIT: u64 = 10_000_000;
 
-/// Host escape interface invoked by `CALLPY`, uncompiled premises, and overridden functions.
-pub trait HostCallback {
-    /// Invoke a host-registered read-only callable with `args`.
-    fn call_py(&mut self, py_fn_id: u32, args: &[i64]) -> HostCallResult;
+/// Borrow-safe host interface combining short-lived world buffer views with `CALLPY` escapes.
+///
+/// Every `world_view()` and `world_slices_mut()` borrow is dropped before `call_py` is invoked,
+/// statically guaranteeing zero live slice references into host memory while host callbacks run.
+pub trait VmHost {
+    /// Borrow an immutable zero-copy view over the current world buffers.
+    fn world_view(&self) -> WorldView<'_>;
+
+    /// Borrow mutable world data buffers for write opcodes and rollback, or `None` when read-only.
+    fn world_slices_mut(&mut self) -> Option<WorldSlicesMut<'_>>;
+
+    /// Invoke a host-registered callable with `args` and mutable access to the VM PRNG.
+    fn call_py(&mut self, py_fn_id: u32, args: &[i64], rng: &mut Mt19937) -> HostCallResult;
 }
 
-/// Default no-op host that yields `YieldReason::ColdCallPy` on any escape.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoopHost;
+/// Default `CALLPY` callback that always yields [`YieldReason::ColdCallPy`].
+pub fn noop_call_py(_py_fn_id: u32, _args: &[i64], _rng: &mut Mt19937) -> HostCallResult {
+    HostCallResult::Yield(YieldReason::ColdCallPy)
+}
 
-impl HostCallback for NoopHost {
-    fn call_py(&mut self, _py_fn_id: u32, _args: &[i64]) -> HostCallResult {
-        HostCallResult::Yield(YieldReason::ColdCallPy)
+/// Borrowed slice-backed [`VmHost`] adapter for pure-Rust callers and tests.
+pub struct SliceWorldHost<'a, F = fn(u32, &[i64], &mut Mt19937) -> HostCallResult> {
+    pub abi_version: u32,
+    pub layout_hash: u64,
+    pub num_scale: i64,
+    pub char_stride: usize,
+    pub char_struct_count: usize,
+    pub global_stride: usize,
+    pub global_struct_count: usize,
+    pub row_count: usize,
+    pub row_limit: usize,
+    pub capacity: usize,
+    pub clock: i64,
+    pub sub: i64,
+    pub epoch: i64,
+    pub roster_epoch: u64,
+    pub feed_generation: u64,
+    pub read_only: bool,
+    pub char_cells: &'a mut [i64],
+    pub char_col_present: &'a mut [u8],
+    pub char_struct_present: &'a mut [u8],
+    pub char_col_to_struct: &'a [i32],
+    pub global_cells: &'a mut [i64],
+    pub global_col_present: &'a mut [u8],
+    pub global_struct_present: &'a mut [u8],
+    pub global_col_to_struct: &'a [i32],
+    pub rank: &'a [i64],
+    pub row_int_keys: &'a [i64],
+    pub journal_feed: &'a [i64],
+    pub on_call_py: F,
+}
+
+impl<'a, F> VmHost for SliceWorldHost<'a, F>
+where
+    F: FnMut(u32, &[i64], &mut Mt19937) -> HostCallResult,
+{
+    fn world_view(&self) -> WorldView<'_> {
+        WorldView {
+            abi_version: self.abi_version,
+            layout_hash: self.layout_hash,
+            num_scale: self.num_scale,
+            char_stride: self.char_stride,
+            char_struct_count: self.char_struct_count,
+            global_stride: self.global_stride,
+            global_struct_count: self.global_struct_count,
+            row_count: self.row_count,
+            row_limit: self.row_limit,
+            capacity: self.capacity,
+            clock: self.clock,
+            sub: self.sub,
+            epoch: self.epoch,
+            roster_epoch: self.roster_epoch,
+            feed_generation: self.feed_generation,
+            read_only: self.read_only,
+            char_cells: self.char_cells,
+            char_col_present: self.char_col_present,
+            char_struct_present: self.char_struct_present,
+            char_col_to_struct: self.char_col_to_struct,
+            global_cells: self.global_cells,
+            global_col_present: self.global_col_present,
+            global_struct_present: self.global_struct_present,
+            global_col_to_struct: self.global_col_to_struct,
+            rank: self.rank,
+            row_int_keys: self.row_int_keys,
+            journal_feed: self.journal_feed,
+        }
+    }
+
+    fn world_slices_mut(&mut self) -> Option<WorldSlicesMut<'_>> {
+        if self.read_only {
+            return None;
+        }
+        Some(WorldSlicesMut {
+            char_cells: self.char_cells,
+            char_col_present: self.char_col_present,
+            char_struct_present: self.char_struct_present,
+            global_cells: self.global_cells,
+            global_col_present: self.global_col_present,
+            global_struct_present: self.global_struct_present,
+        })
+    }
+
+    fn call_py(&mut self, py_fn_id: u32, args: &[i64], rng: &mut Mt19937) -> HostCallResult {
+        (self.on_call_py)(py_fn_id, args, rng)
+    }
+}
+
+/// Read-only [`VmHost`] adapter wrapping an immutable [`WorldView`] with zero `&mut` slices.
+pub struct ReadOnlyWorldHost<'a, F = fn(u32, &[i64], &mut Mt19937) -> HostCallResult> {
+    pub view: WorldView<'a>,
+    pub on_call_py: F,
+}
+
+impl<'a, F> VmHost for ReadOnlyWorldHost<'a, F>
+where
+    F: FnMut(u32, &[i64], &mut Mt19937) -> HostCallResult,
+{
+    fn world_view(&self) -> WorldView<'_> {
+        let mut v = self.view;
+        v.read_only = true;
+        v
+    }
+
+    fn world_slices_mut(&mut self) -> Option<WorldSlicesMut<'_>> {
+        None
+    }
+
+    fn call_py(&mut self, py_fn_id: u32, args: &[i64], rng: &mut Mt19937) -> HostCallResult {
+        (self.on_call_py)(py_fn_id, args, rng)
     }
 }
 
@@ -67,12 +186,12 @@ impl EvalOutcome {
 }
 
 /// Internal execution context bundled across frame, premise, and tier-scan helpers.
-struct ExecCtx<'a, 'w> {
+struct ExecCtx<'a> {
     program: &'a VmProgram,
-    world: &'a mut WorldSlices<'w>,
-    host: &'a mut dyn HostCallback,
+    host: &'a mut dyn VmHost,
     depth: usize,
     remaining_ops: u64,
+    hit_override: bool,
 }
 
 /// Speculative execution checkpoint restored atomically on rollback-requiring exits.
@@ -131,13 +250,33 @@ impl VmEngine {
     /// Mark or clear runtime monkeypatch override status for compiled function `fn_id`.
     ///
     /// Overridden functions bypass compiled bytecode and memo caching, routing through
-    /// `HostCallback::call_py` and counting `YieldReason::ModPatched`.
+    /// [`VmHost::call_py`] and counting [`YieldReason::ModPatched`]. Any change invalidates
+    /// all cached memo entries so stale `known_false` masks cannot prune overridden calls.
     pub fn set_fn_override(&mut self, fn_id: u32, overridden: bool) {
         let idx = fn_id as usize;
+        let prev = self.fn_override_mask.get(idx).copied().unwrap_or(false);
+        if prev == overridden {
+            return;
+        }
         if idx >= self.fn_override_mask.len() {
             self.fn_override_mask.resize(idx + 1, false);
         }
         self.fn_override_mask[idx] = overridden;
+        self.memo.invalidate_all();
+    }
+
+    /// Clear all runtime function overrides, invalidating cached premise entries if any changed.
+    pub fn clear_fn_overrides(&mut self) {
+        let mut changed = false;
+        for flag in &mut self.fn_override_mask {
+            if *flag {
+                *flag = false;
+                changed = true;
+            }
+        }
+        if changed {
+            self.memo.invalidate_all();
+        }
     }
 
     /// Check whether `fn_id` is currently overridden by a runtime patch/mod.
@@ -165,7 +304,7 @@ impl VmEngine {
         }
     }
 
-    /// Execute compiled function `fn_id` with `args` over borrowed `world`.
+    /// Execute compiled function `fn_id` with `args` over `host`.
     ///
     /// If execution traps or deoptimizes (`reason.requires_rollback()`), all writes, PRNG draws,
     /// scratch logs, and memo dynamic edges performed during this invocation are rolled back
@@ -173,32 +312,33 @@ impl VmEngine {
     pub fn exec_func(
         &mut self,
         program: &VmProgram,
-        world: &mut WorldSlices<'_>,
-        host: &mut dyn HostCallback,
+        host: &mut dyn VmHost,
         fn_id: u32,
         args: &[i64],
     ) -> EvalOutcome {
         let ops_before = self.stats.ops_executed;
-        if let Err(reason) = validate_entry(program, world) {
-            self.stats.record_yield(reason);
-            return EvalOutcome {
-                reason,
-                value: 0,
-                ops_executed: 0,
-            };
+        {
+            let view = host.world_view();
+            if let Err(reason) = validate_entry(program, &view) {
+                self.stats.record_yield(reason);
+                return EvalOutcome {
+                    reason,
+                    value: 0,
+                    ops_executed: 0,
+                };
+            }
+            self.memo
+                .sync_with_world(&view, &program.memo_tables, &program.char_col_defaults);
         }
-
-        self.memo
-            .sync_with_world(world, &program.memo_tables, &program.char_col_defaults);
 
         let mark = self.checkpoint();
         let res = {
             let mut ctx = ExecCtx {
                 program,
-                world,
                 host,
                 depth: 0,
                 remaining_ops: self.op_limit,
+                hit_override: false,
             };
             self.exec_frame(&mut ctx, fn_id, args)
         };
@@ -215,7 +355,7 @@ impl VmEngine {
             }
             Err(reason) => {
                 if reason.requires_rollback() {
-                    self.rollback_to(program, world, mark);
+                    self.rollback_to(program, host, mark);
                 }
                 self.stats.record_yield(reason);
                 EvalOutcome {
@@ -231,31 +371,33 @@ impl VmEngine {
     pub fn eval_premise(
         &mut self,
         program: &VmProgram,
-        world: &mut WorldSlices<'_>,
-        host: &mut dyn HostCallback,
+        host: &mut dyn VmHost,
         row: usize,
         prem_id: u32,
     ) -> Result<f64, YieldReason> {
-        if let Err(reason) = validate_entry(program, world) {
-            self.stats.record_yield(reason);
-            return Err(reason);
+        {
+            let view = host.world_view();
+            if let Err(reason) = validate_entry(program, &view) {
+                self.stats.record_yield(reason);
+                return Err(reason);
+            }
+            self.memo
+                .sync_with_world(&view, &program.memo_tables, &program.char_col_defaults);
         }
-        self.memo
-            .sync_with_world(world, &program.memo_tables, &program.char_col_defaults);
         let mark = self.checkpoint();
         let res = {
             let mut ctx = ExecCtx {
                 program,
-                world,
                 host,
                 depth: 0,
                 remaining_ops: self.op_limit,
+                hit_override: false,
             };
             self.probe_premise(&mut ctx, row, prem_id)
         };
         if let Err(reason) = res {
             if reason.requires_rollback() {
-                self.rollback_to(program, world, mark);
+                self.rollback_to(program, host, mark);
             }
             self.stats.record_yield(reason);
         }
@@ -266,65 +408,81 @@ impl VmEngine {
     pub fn eval_scan_tier(
         &mut self,
         program: &VmProgram,
-        world: &mut WorldSlices<'_>,
-        host: &mut dyn HostCallback,
+        host: &mut dyn VmHost,
         row: usize,
         tier_idx: u32,
         first_only: bool,
     ) -> Result<i64, YieldReason> {
-        if let Err(reason) = validate_entry(program, world) {
-            self.stats.record_yield(reason);
-            return Err(reason);
+        {
+            let view = host.world_view();
+            if let Err(reason) = validate_entry(program, &view) {
+                self.stats.record_yield(reason);
+                return Err(reason);
+            }
+            self.memo
+                .sync_with_world(&view, &program.memo_tables, &program.char_col_defaults);
         }
-        self.memo
-            .sync_with_world(world, &program.memo_tables, &program.char_col_defaults);
         let mark = self.checkpoint();
         let res = {
             let mut ctx = ExecCtx {
                 program,
-                world,
                 host,
                 depth: 0,
                 remaining_ops: self.op_limit,
+                hit_override: false,
             };
             self.scan_tier(&mut ctx, row, tier_idx, first_only)
         };
         if let Err(reason) = res {
             if reason.requires_rollback() {
-                self.rollback_to(program, world, mark);
+                self.rollback_to(program, host, mark);
             }
             self.stats.record_yield(reason);
         }
         res
     }
 
-    fn rollback_to(
-        &mut self,
-        program: &VmProgram,
-        world: &mut WorldSlices<'_>,
-        mark: RollbackMark,
-    ) {
+    fn rollback_to(&mut self, program: &VmProgram, host: &mut dyn VmHost, mark: RollbackMark) {
         let had_writes = self.undo_log.len() > mark.undo_mark;
-        while self.undo_log.len() > mark.undo_mark {
-            if let Some(rec) = self.undo_log.pop() {
-                let flat = rec.flat_index as usize;
-                let old_present = rec.old_present as u8;
-                match rec.lane_tag {
-                    LANE_CHAR_CELL => {
-                        if flat < world.char_cells.len() && flat < world.char_col_present.len() {
-                            world.char_cells[flat] = rec.old_cell;
-                            world.char_col_present[flat] = old_present;
+        if had_writes {
+            if let Some(slices) = host.world_slices_mut() {
+                while self.undo_log.len() > mark.undo_mark {
+                    if let Some(rec) = self.undo_log.pop() {
+                        let flat = rec.flat_index as usize;
+                        let old_present = rec.old_present as u8;
+                        match rec.lane_tag {
+                            LANE_CHAR_CELL => {
+                                if flat < slices.char_cells.len()
+                                    && flat < slices.char_col_present.len()
+                                {
+                                    slices.char_cells[flat] = rec.old_cell;
+                                    slices.char_col_present[flat] = old_present;
+                                }
+                            }
+                            LANE_GLOBAL_CELL => {
+                                if flat < slices.global_cells.len()
+                                    && flat < slices.global_col_present.len()
+                                {
+                                    slices.global_cells[flat] = rec.old_cell;
+                                    slices.global_col_present[flat] = old_present;
+                                }
+                            }
+                            LANE_CHAR_STRUCT_PRESENT => {
+                                if flat < slices.char_struct_present.len() {
+                                    slices.char_struct_present[flat] = old_present;
+                                }
+                            }
+                            LANE_GLOBAL_STRUCT_PRESENT => {
+                                if flat < slices.global_struct_present.len() {
+                                    slices.global_struct_present[flat] = old_present;
+                                }
+                            }
+                            _ => {}
                         }
                     }
-                    LANE_GLOBAL_CELL => {
-                        if flat < world.global_cells.len() && flat < world.global_col_present.len()
-                        {
-                            world.global_cells[flat] = rec.old_cell;
-                            world.global_col_present[flat] = old_present;
-                        }
-                    }
-                    _ => {}
                 }
+            } else {
+                self.undo_log.truncate(mark.undo_mark);
             }
         }
         self.feed_log.truncate(mark.feed_mark);
@@ -332,18 +490,34 @@ impl VmEngine {
         let _ = self.rng.setstate(mark.rng_state);
         if had_writes {
             self.memo.invalidate_all();
-            self.memo.rebuild_dynamic_edges(
-                world,
-                &program.memo_tables,
-                &program.char_col_defaults,
-            );
+            let view = host.world_view();
+            if view.validate(program.layout_hash).is_ok() {
+                self.memo.rebuild_dynamic_edges(
+                    &view,
+                    &program.memo_tables,
+                    &program.char_col_defaults,
+                );
+            } else {
+                self.memo.reset_for_program(self.memo.premise_count());
+            }
         }
         self.stats.rollbacks += 1;
     }
 
+    fn post_call_py_sync(&mut self, ctx: &ExecCtx<'_>) -> Result<(), YieldReason> {
+        let view = ctx.host.world_view();
+        view.validate(ctx.program.layout_hash)?;
+        self.memo.sync_with_world(
+            &view,
+            &ctx.program.memo_tables,
+            &ctx.program.char_col_defaults,
+        );
+        Ok(())
+    }
+
     fn exec_frame(
         &mut self,
-        ctx: &mut ExecCtx<'_, '_>,
+        ctx: &mut ExecCtx<'_>,
         fn_id: u32,
         args: &[i64],
     ) -> Result<i64, YieldReason> {
@@ -357,10 +531,11 @@ impl VmEngine {
             .ok_or(YieldReason::DeoptTrap)?;
 
         if self.is_fn_overridden(fn_id) {
-            return self.invoke_host_raw(ctx.host, func.py_fn_id, args, YieldReason::ModPatched);
+            ctx.hit_override = true;
+            return self.invoke_host_raw(ctx, func.py_fn_id, args, YieldReason::ModPatched);
         }
         if func.is_py_fallback {
-            return self.invoke_host_raw(ctx.host, func.py_fn_id, args, YieldReason::ColdCallPy);
+            return self.invoke_host_raw(ctx, func.py_fn_id, args, YieldReason::ColdCallPy);
         }
         if args.len() != func.arg_count as usize || args.len() > MAX_REGS {
             return Err(YieldReason::DeoptTrap);
@@ -651,31 +826,37 @@ impl VmEngine {
                     let row =
                         usize::try_from(reg_get(&regs, a)?).map_err(|_| YieldReason::DeoptTrap)?;
                     let slot = instr.imm_u32() as usize;
-                    let flat = ctx.world.char_flat(row, slot)?;
-                    let v = match ctx.world.char_col_present[flat] {
-                        COL_ABSENT => *ctx
-                            .program
-                            .char_col_defaults
-                            .get(slot)
-                            .ok_or(YieldReason::DeoptTrap)?,
-                        COL_INLINE => ctx.world.char_cells[flat],
-                        COL_SPILLED => return Err(YieldReason::DeoptSpill),
-                        _ => return Err(YieldReason::DeoptTrap),
+                    let v = {
+                        let view = ctx.host.world_view();
+                        let flat = view.char_flat(row, slot)?;
+                        match view.char_col_present[flat] {
+                            COL_ABSENT => *ctx
+                                .program
+                                .char_col_defaults
+                                .get(slot)
+                                .ok_or(YieldReason::DeoptTrap)?,
+                            COL_INLINE => view.char_cells[flat],
+                            COL_SPILLED => return Err(YieldReason::DeoptSpill),
+                            _ => return Err(YieldReason::DeoptTrap),
+                        }
                     };
                     reg_set(&mut regs, dst, v)?;
                 }
                 Opcode::LdGlobal => {
                     let slot = instr.imm_u32() as usize;
-                    let flat = ctx.world.global_flat(slot)?;
-                    let v = match ctx.world.global_col_present[flat] {
-                        COL_ABSENT => *ctx
-                            .program
-                            .global_col_defaults
-                            .get(slot)
-                            .ok_or(YieldReason::DeoptTrap)?,
-                        COL_INLINE => ctx.world.global_cells[flat],
-                        COL_SPILLED => return Err(YieldReason::DeoptSpill),
-                        _ => return Err(YieldReason::DeoptTrap),
+                    let v = {
+                        let view = ctx.host.world_view();
+                        let flat = view.global_flat(slot)?;
+                        match view.global_col_present[flat] {
+                            COL_ABSENT => *ctx
+                                .program
+                                .global_col_defaults
+                                .get(slot)
+                                .ok_or(YieldReason::DeoptTrap)?,
+                            COL_INLINE => view.global_cells[flat],
+                            COL_SPILLED => return Err(YieldReason::DeoptSpill),
+                            _ => return Err(YieldReason::DeoptTrap),
+                        }
                     };
                     reg_set(&mut regs, dst, v)?;
                 }
@@ -690,13 +871,18 @@ impl VmEngine {
                 Opcode::LdCidOfRow => {
                     let row =
                         usize::try_from(reg_get(&regs, a)?).map_err(|_| YieldReason::DeoptTrap)?;
-                    if !ctx.world.is_row_active(row) {
-                        return Err(YieldReason::DeoptTrap);
-                    }
-                    reg_set(&mut regs, dst, ctx.world.row_int_keys[row])?;
+                    let cid = {
+                        let view = ctx.host.world_view();
+                        if !view.is_row_active(row) {
+                            return Err(YieldReason::DeoptTrap);
+                        }
+                        view.row_int_keys[row]
+                    };
+                    reg_set(&mut regs, dst, cid)?;
                 }
                 Opcode::LdClock => {
-                    reg_set(&mut regs, dst, ctx.world.clock)?;
+                    let clock = ctx.host.world_view().clock;
+                    reg_set(&mut regs, dst, clock)?;
                 }
                 Opcode::LdHour => {
                     let cal = &ctx.program.calendar;
@@ -729,97 +915,185 @@ impl VmEngine {
 
                 // --- World Writes ---
                 Opcode::StChar => {
-                    if ctx.world.read_only {
-                        return Err(YieldReason::DeoptTrap);
-                    }
                     let row =
                         usize::try_from(reg_get(&regs, a)?).map_err(|_| YieldReason::DeoptTrap)?;
                     let val = reg_get(&regs, b)?;
                     let slot = instr.imm_u32() as usize;
-                    let flat = ctx.world.char_flat(row, slot)?;
-                    if ctx.world.char_col_present[flat] == COL_SPILLED {
-                        return Err(YieldReason::DeoptSpill);
+                    let (flat, flat_sid) = {
+                        let view = ctx.host.world_view();
+                        if view.read_only {
+                            return Err(YieldReason::DeoptTrap);
+                        }
+                        (view.char_flat(row, slot)?, view.char_struct_flat(row, slot)?)
+                    };
+                    {
+                        let slices =
+                            ctx.host.world_slices_mut().ok_or(YieldReason::DeoptTrap)?;
+                        if flat >= slices.char_cells.len() || flat >= slices.char_col_present.len() {
+                            return Err(YieldReason::DeoptTrap);
+                        }
+                        let old_present = slices.char_col_present[flat];
+                        match old_present {
+                            COL_ABSENT | COL_INLINE => {}
+                            COL_SPILLED => return Err(YieldReason::DeoptSpill),
+                            _ => return Err(YieldReason::DeoptTrap),
+                        }
+                        let mark_struct = if let Some(fsid) = flat_sid {
+                            let cur = *slices
+                                .char_struct_present
+                                .get(fsid)
+                                .ok_or(YieldReason::DeoptTrap)?;
+                            match cur {
+                                STRUCT_ABSENT => Some(fsid),
+                                STRUCT_PRESENT => None,
+                                _ => return Err(YieldReason::DeoptTrap),
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(fsid) = mark_struct {
+                            self.undo_log.push(ScalarUndo {
+                                lane_tag: LANE_CHAR_STRUCT_PRESENT,
+                                flat_index: fsid as i64,
+                                old_cell: 0,
+                                old_present: STRUCT_ABSENT as i64,
+                            });
+                            slices.char_struct_present[fsid] = STRUCT_PRESENT;
+                        }
+                        self.undo_log.push(ScalarUndo {
+                            lane_tag: LANE_CHAR_CELL,
+                            flat_index: flat as i64,
+                            old_cell: slices.char_cells[flat],
+                            old_present: old_present as i64,
+                        });
+                        slices.char_cells[flat] = val;
+                        slices.char_col_present[flat] = COL_INLINE;
                     }
-                    self.undo_log.push(ScalarUndo {
-                        lane_tag: LANE_CHAR_CELL,
-                        flat_index: flat as i64,
-                        old_cell: ctx.world.char_cells[flat],
-                        old_present: ctx.world.char_col_present[flat] as i64,
-                    });
-                    ctx.world.char_cells[flat] = val;
-                    ctx.world.char_col_present[flat] = COL_INLINE;
                     let ev = FeedEvent {
                         scope_code: SCOPE_CHARACTER,
                         row_id: row as i64,
                         slot_id: slot as i64,
                     };
                     self.feed_log.push(ev);
+                    let view = ctx.host.world_view();
                     self.memo.apply_local_feed_event(
                         ev,
-                        ctx.world,
+                        &view,
                         &ctx.program.memo_tables,
                         &ctx.program.char_col_defaults,
                     );
                 }
                 Opcode::StGlobal => {
-                    if ctx.world.read_only {
-                        return Err(YieldReason::DeoptTrap);
-                    }
                     let val = reg_get(&regs, a)?;
                     let slot = instr.imm_u32() as usize;
-                    let flat = ctx.world.global_flat(slot)?;
-                    if ctx.world.global_col_present[flat] == COL_SPILLED {
-                        return Err(YieldReason::DeoptSpill);
+                    let (flat, flat_sid) = {
+                        let view = ctx.host.world_view();
+                        if view.read_only {
+                            return Err(YieldReason::DeoptTrap);
+                        }
+                        (view.global_flat(slot)?, view.global_struct_slot(slot)?)
+                    };
+                    {
+                        let slices =
+                            ctx.host.world_slices_mut().ok_or(YieldReason::DeoptTrap)?;
+                        if flat >= slices.global_cells.len()
+                            || flat >= slices.global_col_present.len()
+                        {
+                            return Err(YieldReason::DeoptTrap);
+                        }
+                        let old_present = slices.global_col_present[flat];
+                        match old_present {
+                            COL_ABSENT | COL_INLINE => {}
+                            COL_SPILLED => return Err(YieldReason::DeoptSpill),
+                            _ => return Err(YieldReason::DeoptTrap),
+                        }
+                        let mark_struct = if let Some(fsid) = flat_sid {
+                            let cur = *slices
+                                .global_struct_present
+                                .get(fsid)
+                                .ok_or(YieldReason::DeoptTrap)?;
+                            match cur {
+                                STRUCT_ABSENT => Some(fsid),
+                                STRUCT_PRESENT => None,
+                                _ => return Err(YieldReason::DeoptTrap),
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(fsid) = mark_struct {
+                            self.undo_log.push(ScalarUndo {
+                                lane_tag: LANE_GLOBAL_STRUCT_PRESENT,
+                                flat_index: fsid as i64,
+                                old_cell: 0,
+                                old_present: STRUCT_ABSENT as i64,
+                            });
+                            slices.global_struct_present[fsid] = STRUCT_PRESENT;
+                        }
+                        self.undo_log.push(ScalarUndo {
+                            lane_tag: LANE_GLOBAL_CELL,
+                            flat_index: flat as i64,
+                            old_cell: slices.global_cells[flat],
+                            old_present: old_present as i64,
+                        });
+                        slices.global_cells[flat] = val;
+                        slices.global_col_present[flat] = COL_INLINE;
                     }
-                    self.undo_log.push(ScalarUndo {
-                        lane_tag: LANE_GLOBAL_CELL,
-                        flat_index: flat as i64,
-                        old_cell: ctx.world.global_cells[flat],
-                        old_present: ctx.world.global_col_present[flat] as i64,
-                    });
-                    ctx.world.global_cells[flat] = val;
-                    ctx.world.global_col_present[flat] = COL_INLINE;
                     let ev = FeedEvent {
                         scope_code: SCOPE_GLOBAL,
                         row_id: 0,
                         slot_id: slot as i64,
                     };
                     self.feed_log.push(ev);
+                    let view = ctx.host.world_view();
                     self.memo.apply_local_feed_event(
                         ev,
-                        ctx.world,
+                        &view,
                         &ctx.program.memo_tables,
                         &ctx.program.char_col_defaults,
                     );
                 }
                 Opcode::DelChar => {
-                    if ctx.world.read_only {
-                        return Err(YieldReason::DeoptTrap);
-                    }
                     let row =
                         usize::try_from(reg_get(&regs, a)?).map_err(|_| YieldReason::DeoptTrap)?;
                     let slot = instr.imm_u32() as usize;
-                    let flat = ctx.world.char_flat(row, slot)?;
-                    if ctx.world.char_col_present[flat] == COL_SPILLED {
-                        return Err(YieldReason::DeoptSpill);
+                    let flat = {
+                        let view = ctx.host.world_view();
+                        if view.read_only {
+                            return Err(YieldReason::DeoptTrap);
+                        }
+                        view.char_flat(row, slot)?
+                    };
+                    {
+                        let slices =
+                            ctx.host.world_slices_mut().ok_or(YieldReason::DeoptTrap)?;
+                        if flat >= slices.char_cells.len() || flat >= slices.char_col_present.len() {
+                            return Err(YieldReason::DeoptTrap);
+                        }
+                        let old_present = slices.char_col_present[flat];
+                        match old_present {
+                            COL_ABSENT | COL_INLINE => {}
+                            COL_SPILLED => return Err(YieldReason::DeoptSpill),
+                            _ => return Err(YieldReason::DeoptTrap),
+                        }
+                        self.undo_log.push(ScalarUndo {
+                            lane_tag: LANE_CHAR_CELL,
+                            flat_index: flat as i64,
+                            old_cell: slices.char_cells[flat],
+                            old_present: old_present as i64,
+                        });
+                        slices.char_cells[flat] = 0;
+                        slices.char_col_present[flat] = COL_ABSENT;
                     }
-                    self.undo_log.push(ScalarUndo {
-                        lane_tag: LANE_CHAR_CELL,
-                        flat_index: flat as i64,
-                        old_cell: ctx.world.char_cells[flat],
-                        old_present: ctx.world.char_col_present[flat] as i64,
-                    });
-                    ctx.world.char_cells[flat] = 0;
-                    ctx.world.char_col_present[flat] = COL_ABSENT;
                     let ev = FeedEvent {
                         scope_code: SCOPE_CHARACTER,
                         row_id: row as i64,
                         slot_id: slot as i64,
                     };
                     self.feed_log.push(ev);
+                    let view = ctx.host.world_view();
                     self.memo.apply_local_feed_event(
                         ev,
-                        ctx.world,
+                        &view,
                         &ctx.program.memo_tables,
                         &ctx.program.char_col_defaults,
                     );
@@ -841,7 +1115,7 @@ impl VmEngine {
                 Opcode::TargetKnownFalse => {
                     let row =
                         usize::try_from(reg_get(&regs, a)?).map_err(|_| YieldReason::DeoptTrap)?;
-                    if !ctx.world.is_row_active(row) {
+                    if !ctx.host.world_view().is_row_active(row) {
                         return Err(YieldReason::DeoptTrap);
                     }
                     let target = ctx
@@ -920,7 +1194,7 @@ impl VmEngine {
                         return Err(YieldReason::DeoptTrap);
                     }
                     regs[dst] = self.invoke_host_raw(
-                        ctx.host,
+                        ctx,
                         instr.imm_u32(),
                         &regs[a..arg_end],
                         YieldReason::ColdCallPy,
@@ -953,18 +1227,21 @@ impl VmEngine {
 
     fn invoke_host_raw(
         &mut self,
-        host: &mut dyn HostCallback,
+        ctx: &mut ExecCtx<'_>,
         py_fn_id: u32,
         args: &[i64],
         escape_reason: YieldReason,
     ) -> Result<i64, YieldReason> {
         self.stats.host_calls += 1;
-        match host.call_py(py_fn_id, args) {
+        let res = ctx.host.call_py(py_fn_id, args, &mut self.rng);
+        match res {
             HostCallResult::Int(v) => {
+                self.post_call_py_sync(ctx)?;
                 self.stats.record_yield(escape_reason);
                 Ok(v)
             }
             HostCallResult::Float(f) => {
+                self.post_call_py_sync(ctx)?;
                 self.stats.record_yield(escape_reason);
                 Ok(f.to_bits() as i64)
             }
@@ -974,18 +1251,21 @@ impl VmEngine {
 
     fn invoke_host_f64(
         &mut self,
-        host: &mut dyn HostCallback,
+        ctx: &mut ExecCtx<'_>,
         py_fn_id: u32,
         args: &[i64],
         escape_reason: YieldReason,
     ) -> Result<f64, YieldReason> {
         self.stats.host_calls += 1;
-        match host.call_py(py_fn_id, args) {
+        let res = ctx.host.call_py(py_fn_id, args, &mut self.rng);
+        match res {
             HostCallResult::Float(f) => {
+                self.post_call_py_sync(ctx)?;
                 self.stats.record_yield(escape_reason);
                 Ok(f)
             }
             HostCallResult::Int(v) => {
+                self.post_call_py_sync(ctx)?;
                 self.stats.record_yield(escape_reason);
                 Ok(v as f64)
             }
@@ -995,11 +1275,11 @@ impl VmEngine {
 
     fn probe_premise(
         &mut self,
-        ctx: &mut ExecCtx<'_, '_>,
+        ctx: &mut ExecCtx<'_>,
         row: usize,
         prem_id: u32,
     ) -> Result<f64, YieldReason> {
-        if !ctx.world.is_row_active(row) {
+        if !ctx.host.world_view().is_row_active(row) {
             return Err(YieldReason::DeoptTrap);
         }
         let prem = ctx
@@ -1016,8 +1296,12 @@ impl VmEngine {
             if let Some(cached) = self.memo.probe(row, prem.prem_id as usize) {
                 self.stats.memo_hits += 1;
                 if self.audit_memo {
+                    let saved_override = ctx.hit_override;
+                    ctx.hit_override = false;
                     let live =
-                        self.eval_premise_uncached(ctx, row, prem.fn_id, prem.py_fn_id, false)?;
+                        self.eval_premise_uncached(ctx, row, prem.fn_id, prem.py_fn_id, false);
+                    ctx.hit_override = saved_override;
+                    let live = live?;
                     let live_clamped = if live > 0.0 { live } else { 0.0 };
                     if live_clamped.to_bits() != cached.to_bits() {
                         return Err(YieldReason::DeoptTrap);
@@ -1028,36 +1312,35 @@ impl VmEngine {
         }
 
         self.stats.memo_misses += 1;
-        let raw = self.eval_premise_uncached(ctx, row, prem.fn_id, prem.py_fn_id, overridden)?;
+        let outer_hit_override = ctx.hit_override;
+        ctx.hit_override = overridden;
+        let eval_res = self.eval_premise_uncached(ctx, row, prem.fn_id, prem.py_fn_id, overridden);
+        let premise_hit_override = ctx.hit_override;
+        ctx.hit_override = outer_hit_override || premise_hit_override;
+        let raw = eval_res?;
         let clamped = if raw > 0.0 { raw } else { 0.0 };
-        self.memo
-            .store(row, prem.prem_id as usize, clamped, cacheable);
+        self.memo.store(
+            row,
+            prem.prem_id as usize,
+            clamped,
+            cacheable && !premise_hit_override,
+        );
         Ok(clamped)
     }
 
     fn eval_premise_uncached(
         &mut self,
-        ctx: &mut ExecCtx<'_, '_>,
+        ctx: &mut ExecCtx<'_>,
         row: usize,
         fn_id: u32,
         py_fn_id: u32,
         overridden: bool,
     ) -> Result<f64, YieldReason> {
         if overridden {
-            return self.invoke_host_f64(
-                ctx.host,
-                py_fn_id,
-                &[row as i64],
-                YieldReason::ModPatched,
-            );
+            return self.invoke_host_f64(ctx, py_fn_id, &[row as i64], YieldReason::ModPatched);
         }
         if fn_id == NO_COMPILED_FN {
-            return self.invoke_host_f64(
-                ctx.host,
-                py_fn_id,
-                &[row as i64],
-                YieldReason::ColdCallPy,
-            );
+            return self.invoke_host_f64(ctx, py_fn_id, &[row as i64], YieldReason::ColdCallPy);
         }
         let func = ctx
             .program
@@ -1066,7 +1349,7 @@ impl VmEngine {
             .ok_or(YieldReason::DeoptTrap)?;
         if func.is_py_fallback {
             return self.invoke_host_f64(
-                ctx.host,
+                ctx,
                 func.py_fn_id,
                 &[row as i64],
                 YieldReason::ColdCallPy,
@@ -1088,12 +1371,12 @@ impl VmEngine {
     /// - Returns `-1` when no target in the tier passes.
     fn scan_tier(
         &mut self,
-        ctx: &mut ExecCtx<'_, '_>,
+        ctx: &mut ExecCtx<'_>,
         row: usize,
         tier_idx: u32,
         first_only: bool,
     ) -> Result<i64, YieldReason> {
-        if !ctx.world.is_row_active(row) {
+        if !ctx.host.world_view().is_row_active(row) {
             return Err(YieldReason::DeoptTrap);
         }
         self.stats.tier_scans += 1;
@@ -1176,7 +1459,7 @@ impl VmEngine {
 }
 
 #[inline]
-fn validate_entry(program: &VmProgram, world: &WorldSlices<'_>) -> Result<(), YieldReason> {
+fn validate_entry(program: &VmProgram, world: &WorldView<'_>) -> Result<(), YieldReason> {
     world.validate(program.layout_hash)?;
     if program.format_version != PROGRAM_FORMAT_VERSION
         || program.abi_version != ABI_VERSION
