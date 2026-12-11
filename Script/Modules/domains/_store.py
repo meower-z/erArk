@@ -76,7 +76,7 @@ def reader(game: StateView | None = None) -> StateView:
 def default_for(key: str) -> core.JSON:
     """查询 Schema 中已声明表的默认值，未声明表返回 None"""
     reg = schema.default_schema()
-    return cast(core.JSON, reg.table(key).default) if reg.has(key) else None
+    return reg.table(key).default if reg.has(key) else None
 
 
 def has_character(who: str, game: StateView | None = None) -> bool:
