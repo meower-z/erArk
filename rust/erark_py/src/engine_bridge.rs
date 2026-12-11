@@ -145,33 +145,8 @@ pub(crate) struct NativeCallbackRegistry {
 }
 
 impl NativeCallbackRegistry {
-    pub(crate) fn register_output_hook(
-        &mut self,
-        native_id: impl Into<String>,
-        callback: NativeOutputFn,
-    ) {
-        self.output_hooks.insert(native_id.into(), callback);
-    }
-
     pub(crate) fn register_body(&mut self, hook_name: impl Into<String>, callback: NativeBodyFn) {
         self.bodies.insert(hook_name.into(), callback);
-    }
-
-    pub(crate) fn register_batch_rule(
-        &mut self,
-        native_id: impl Into<String>,
-        callback: NativeBatchRuleFn,
-    ) {
-        self.batch_rules.insert(native_id.into(), callback);
-    }
-
-    pub(crate) fn unregister_batch_rule(&mut self, native_id: &str) -> bool {
-        self.batch_rules.remove(native_id).is_some()
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn unregister_output_hook(&mut self, native_id: &str) -> bool {
-        self.output_hooks.remove(native_id).is_some()
     }
 
     fn get_input_hook(&self, native_id: &str) -> Option<NativeInputFn> {
@@ -1060,14 +1035,6 @@ impl KernelBindings {
         self.core_module.bind(py).getattr(intern!(py, "_event_specs"))
     }
 
-    pub(crate) fn effect_classes(&self) -> Arc<EffectClasses> {
-        Arc::clone(&self.effect_classes)
-    }
-
-    pub(crate) fn notice_cls<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
-        self.notice_cls.bind(py)
-    }
-
     pub(crate) fn mapping_abc<'py>(&self, py: Python<'py>) -> &Bound<'py, PyAny> {
         self.mapping_abc.bind(py)
     }
@@ -1468,30 +1435,6 @@ impl PyKernelEngine {
 
     pub(crate) fn has_hooks(&self, py: Python<'_>, name: &str) -> bool {
         self.state_ref(py).cached_chains.contains_key(name)
-    }
-
-    pub(crate) fn read_boundary<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        if let Some(rc) = self.bindings.rust_ctx() {
-            let (read_view, boundary) = {
-                let d = rc.get().data_ref(py);
-                let rv = if d.read_view.is_none(py) {
-                    None
-                } else {
-                    Some(d.read_view.clone_ref(py))
-                };
-                (rv, d.boundary.clone_ref(py))
-            };
-            if let Some(rv) = read_view {
-                rv.bind(py).call_method0(intern!(py, "mark_untracked"))?;
-            }
-            return Ok(boundary.into_bound(py));
-        }
-        let ctx = self.bindings.context(py);
-        let read_view = ctx.getattr(intern!(py, "read_view"))?;
-        if !read_view.is_none() {
-            read_view.call_method0(intern!(py, "mark_untracked"))?;
-        }
-        ctx.getattr(intern!(py, "boundary"))
     }
 
     fn is_effect_obj(&self, py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<bool> {

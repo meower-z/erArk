@@ -339,7 +339,6 @@ class PluginManifestTest(FastTestCase):
             set(ids),
             {
                 "condition_filter",
-                "expr",
                 "seasonal_calendar",
                 "graph",
                 "sampling",
@@ -348,15 +347,11 @@ class PluginManifestTest(FastTestCase):
                 "rulec",
             },
         )
-        for dep, child in (
-            ("condition_filter", "expr"),
-            ("working_buffer", "game_state_invariant_check"),
-        ):
+        for dep, child in (("working_buffer", "game_state_invariant_check"),):
             self.assertLess(ids.index(dep), ids.index(child))
         by_id = {m.id: m for m in discovered}
         for plugin_id in (
             "condition_filter",
-            "expr",
             "seasonal_calendar",
             "graph",
             "sampling",

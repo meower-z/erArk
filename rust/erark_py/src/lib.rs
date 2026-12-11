@@ -1,7 +1,6 @@
 mod commit_batch;
 mod condition_filter_bridge;
 mod engine_bridge;
-mod expr_bridge;
 mod graph_bridge;
 mod rng_bridge;
 mod runtime_bridge;
@@ -29,11 +28,6 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PySet, PyString, PyTup
 use crate::commit_batch::PyNativeEffectBatch;
 use crate::condition_filter_bridge::PyRustConditionFilter;
 use crate::engine_bridge::{PyKernelEngine, PyRunContext};
-use crate::expr_bridge::{
-    PyRustBoolExpr, PyRustCharacterPredicate, PyRustCompiledHook, PyRustFormulaExpr,
-    PyRustMapPatchRule, PyRustSymbolEngine, PyRustSymbolQuery, expr_register_action_end_hook,
-    expr_register_map_patch_rule, expr_register_time_elapse_hook,
-};
 use crate::graph_bridge::dijkstra_shortest_paths;
 use crate::rng_bridge::PyMt19937Rng;
 use crate::runtime_bridge::{
@@ -49,7 +43,7 @@ use crate::state_bridge::{
 };
 use crate::vm_bridge::{PyVmEngine, PyVmProgram};
 
-const ABI_VERSION: (u32, u32, u32) = (0, 27, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 28, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 struct PyRefs {
@@ -60,7 +54,6 @@ struct PyRefs {
     enum_cls: Py<PyType>,
     builtins_int: Py<PyAny>,
     int_dunder: Py<PyAny>,
-    str_dunder: Py<PyAny>,
     immutables_map: Option<Py<PyType>>,
     missing: Py<PyAny>,
     empty_map: Py<PyPersistentMap>,
@@ -75,7 +68,6 @@ fn py_refs(py: Python<'_>) -> PyResult<&'static PyRefs> {
         let abc = py.import("collections.abc")?;
         let fraction = py.import("fractions")?.getattr("Fraction")?.downcast_into::<PyType>()?;
         let int_cls = builtins.getattr("int")?;
-        let str_cls = builtins.getattr("str")?;
         Ok(PyRefs {
             fraction_from_coprime: fraction
                 .getattr("_from_coprime_ints")
@@ -87,7 +79,6 @@ fn py_refs(py: Python<'_>) -> PyResult<&'static PyRefs> {
             enum_cls: py.import("enum")?.getattr("Enum")?.downcast_into::<PyType>()?.unbind(),
             int_dunder: int_cls.getattr("__int__")?.unbind(),
             builtins_int: int_cls.unbind(),
-            str_dunder: str_cls.getattr("__str__")?.unbind(),
             immutables_map: py
                 .import("immutables")
                 .ok()
@@ -109,7 +100,6 @@ pub(crate) fn immutables_map_type(py: Python<'_>) -> PyResult<Option<&Bound<'_, 
 }
 pub(crate) fn builtins_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> { Ok(py_refs(py)?.builtins_int.bind(py)) }
 pub(crate) fn int_dunder_int(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> { Ok(py_refs(py)?.int_dunder.bind(py)) }
-pub(crate) fn str_dunder_str(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> { Ok(py_refs(py)?.str_dunder.bind(py)) }
 pub(crate) fn missing_sentinel(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> { Ok(py_refs(py)?.missing.bind(py)) }
 
 pub(crate) fn wrap_persistent_map(py: Python<'_>, map: PersistentMap) -> PyResult<PyObject> {
@@ -1156,16 +1146,6 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRunContext>()?;
     m.add_class::<PyNativeEffectBatch>()?;
     m.add_class::<PyRustConditionFilter>()?;
-    m.add_class::<PyRustBoolExpr>()?;
-    m.add_class::<PyRustFormulaExpr>()?;
-    m.add_class::<PyRustCompiledHook>()?;
-    m.add_class::<PyRustMapPatchRule>()?;
-    m.add_class::<PyRustCharacterPredicate>()?;
-    m.add_class::<PyRustSymbolEngine>()?;
-    m.add_class::<PyRustSymbolQuery>()?;
-    m.add_function(wrap_pyfunction!(expr_register_action_end_hook, m)?)?;
-    m.add_function(wrap_pyfunction!(expr_register_time_elapse_hook, m)?)?;
-    m.add_function(wrap_pyfunction!(expr_register_map_patch_rule, m)?)?;
     m.add_class::<PyRustSamplingRng>()?;
     m.add_class::<PyRustWeightedDistribution>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;
