@@ -4,6 +4,7 @@ import ast
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+import math
 
 from plugins.rulec._frontend_validate import (
     BlockerDiagnostic,
@@ -63,6 +64,10 @@ class CompiledProgram:
         return encode_program_json(self.artifact)
 
 
+_I64_MIN = -(1 << 63)
+_I64_MAX = (1 << 63) - 1
+
+
 def _encode_col_default(meta: ColumnMeta, pool: ConstPoolBuilder) -> int:
     """将列元数据默认值编码为虚拟机列存使用的 64 位整数。"""
     val = meta.default
@@ -81,7 +86,20 @@ def _encode_col_default(meta: ColumnMeta, pool: ConstPoolBuilder) -> int:
                 return round(val * NUM_SCALE)
             return 0
         if meta.scale == 1:
-            return val if type(val) is int else 0
+            if type(val) is int and _I64_MIN <= val <= _I64_MAX:
+                return val
+            if (
+                isinstance(val, float)
+                and math.isfinite(val)
+                and val.is_integer()
+            ):
+                iv = int(val)
+                if _I64_MIN <= iv <= _I64_MAX:
+                    return iv
+            if isinstance(val, Fraction) and val.denominator == 1:
+                if _I64_MIN <= val.numerator <= _I64_MAX:
+                    return val.numerator
+            return 0
         raise ValueError(f"unsupported num column scale {meta.scale!r}")
     if kind == "enum" and isinstance(val, str):
         return pool.resolve_enum(val)
@@ -121,19 +139,23 @@ def _direct_rule_callees(
             elif path in env.accessors:
                 pat = env.accessors[path]
                 if pat.kind is AccessorKind.RULE_TABLE:
-                    fidx = (
-                        0
-                        if pat.field_arg_index is None
-                        else pat.field_arg_index
-                    )
-                    if fidx < len(node.args):
-                        knode = node.args[fidx]
-                        if (
-                            isinstance(knode, ast.Constant)
-                            and type(knode.value) is str
-                            and knode.value not in env.premise_ids
-                        ):
-                            rname = knode.value
+                    if pat.field is not None:
+                        if pat.field not in env.premise_ids:
+                            rname = pat.field
+                    else:
+                        fidx = (
+                            0
+                            if pat.field_arg_index is None
+                            else pat.field_arg_index
+                        )
+                        if fidx < len(node.args):
+                            knode = node.args[fidx]
+                            if (
+                                isinstance(knode, ast.Constant)
+                                and type(knode.value) is str
+                                and knode.value not in env.premise_ids
+                            ):
+                                rname = knode.value
             elif path in env.rule_names:
                 rname = path
             if rname is not None and rname in env.rule_names:

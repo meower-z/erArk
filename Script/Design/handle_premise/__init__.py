@@ -1,7 +1,7 @@
 """前提系统入口：汇总各前提模块，按前提id调用处理函数、计算前提权重，并含综合数值前提等前提处理函数"""
 
-from types import FunctionType
-from collections.abc import Callable, Collection, Iterable
+from types import FunctionType, MappingProxyType
+from collections.abc import Callable, Collection, Iterable, Mapping
 from Script.Core import constant, constant_promise, get_text, num
 from Script.Design import attr_calculation, character, instuct_judege
 from Script.Config import game_config
@@ -43,58 +43,20 @@ from Script.Modules.domains import identity
 _: FunctionType = get_text._
 """ 翻译api """
 
-_NORMAL_HANDLERS: dict[int, Callable[[int], int]] = {}
-
-
-def _get_normal_handlers() -> dict[int, Callable[[int], int]]:
-    """
-    延迟构建异常位1~7与其判定函数的映射
-    Return arguments:
-    dict[int, Callable[[int], int]] -- 异常位索引:判定函数（返回1为正常）
-    """
-    if not _NORMAL_HANDLERS:
-        _NORMAL_HANDLERS.update(
-            {
-                1: handle_normal_1,
-                2: handle_normal_2,
-                3: handle_normal_3,
-                4: handle_normal_4,
-                5: handle_normal_5,
-                6: handle_normal_6,
-                7: handle_normal_7,
-            }
-        )
-    return _NORMAL_HANDLERS
-
 
 def _check_normal_combo(character_id: int, indexes: Iterable[int]) -> int:
-    """
-    判定指定多异常组合是否均为正常状态，按顺序现算，遇到第一个异常即停
-    Keyword arguments:
-    character_id -- 角色id
-    indexes -- 异常位索引
-    Return arguments:
-    int -- 均正常为1，否则为0
-    """
+    """判定指定多异常组合是否均正常，按顺序现算，遇首个异常即停。"""
     # 玩家直接反馈正常
     if character_id == 0:
         return 1
-    handlers = _get_normal_handlers()
     for index in indexes:
-        if not handlers[index](character_id):
+        if not _NORMAL_HANDLERS[index](character_id):
             return 0
     return 1
 
 
 def _check_unnormal_combo(character_id: int, indexes: Iterable[int]) -> int:
-    """
-    判定指定多异常组合是否存在任意异常
-    Keyword arguments:
-    character_id -- 角色id
-    indexes -- 异常位索引
-    Return arguments:
-    int -- 存在异常为1，否则为0
-    """
+    """判定指定多异常组合是否存在任意异常（存在异常为1，否则为0）。"""
     # 玩家直接反馈无异常
     if character_id == 0:
         return 0
@@ -1318,6 +1280,20 @@ def handle_normal_7(character_id: int) -> int:
     ):
         return 0
     return 1
+
+
+_NORMAL_HANDLERS: Mapping[int, Callable[[int], int]] = MappingProxyType(
+    {
+        1: handle_normal_1,
+        2: handle_normal_2,
+        3: handle_normal_3,
+        4: handle_normal_4,
+        5: handle_normal_5,
+        6: handle_normal_6,
+        7: handle_normal_7,
+    }
+)
+"""异常位 1~7 到对应判定函数的不可变常量映射。"""
 
 
 @add_premise(constant_promise.Premise.T_NORMAL_7)

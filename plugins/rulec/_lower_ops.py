@@ -11,6 +11,7 @@ from plugins.rulec._lower_coerce import (
     emit_inplace_coerce,
     emit_int_trunc,
     needs_coerce,
+    row_to_cid,
     unify_origin,
     unify_vtype,
 )
@@ -39,6 +40,7 @@ __all__ = [
     "emit_inplace_coerce",
     "emit_int_trunc",
     "needs_coerce",
+    "row_to_cid",
     "unify_origin",
     "unify_vtype",
 ]
@@ -89,6 +91,8 @@ def emit_binop(
     lineno: int,
 ) -> RegState:
     """按操作数静态类型生成整数、定点数或双精度浮点二元运算指令。"""
+    lhs = row_to_cid(code, alloc, lhs)
+    rhs = row_to_cid(code, alloc, rhs)
     if lhs.vtype is ValType.F64 or rhs.vtype is ValType.F64:
         lf = coerce(code, alloc, lhs, ValType.F64, fn_name, lineno)
         rf = coerce(code, alloc, rhs, ValType.F64, fn_name, lineno)
@@ -164,6 +168,8 @@ def emit_cmp(
     cmp_code = CMP_MAP.get(type(op))
     if cmp_code is None:
         raise blocker_err(fn_name, "UNSUPPORTED_CMP", type(op).__name__, lineno)
+    lhs = row_to_cid(code, alloc, lhs)
+    rhs = row_to_cid(code, alloc, rhs)
     dst = alloc.alloc_temp(ValType.BOOL)
     if lhs.vtype is ValType.F64 or rhs.vtype is ValType.F64:
         lf = coerce(code, alloc, lhs, ValType.F64, fn_name, lineno)

@@ -173,6 +173,8 @@ def resolve_const_expr(
                 val, (tuple, frozenset, Mapping)
             ):
                 return (True, val)
+            if callable(val) and (path is None or path not in env.accessors):
+                return (True, wrap_callable(val))
         return (False, None)
     if isinstance(node, ast.Tuple):
         items: list[object] = []

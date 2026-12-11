@@ -1,6 +1,5 @@
 """时间相关的前提处理函数"""
 
-import datetime
 from types import FunctionType
 from Script.Core import constant_promise, get_text, num
 from Script.Design import game_time
@@ -22,8 +21,8 @@ def handle_time_day(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
-    if now_time.hour >= 6 and now_time.hour <= 17:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 6 <= now_hour <= 17:
         return 1
     return 0
 
@@ -37,8 +36,8 @@ def handle_time_night(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
-    if now_time.hour <= 5 or now_time.hour >= 18:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if now_hour <= 5 or now_hour >= 18:
         return 1
     return 0
 
@@ -52,8 +51,8 @@ def handle_time_midnight(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
-    if now_time.hour <= 1 or now_time.hour >= 22:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if now_hour <= 1 or now_hour >= 22:
         return 1
     return 0
 
@@ -67,8 +66,8 @@ def handle_time_morning(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
-    if now_time.hour >= 4 and now_time.hour <= 7:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 4 <= now_hour <= 7:
         return 1
     return 0
 
@@ -82,8 +81,8 @@ def handle_time_moon(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
-    if now_time.hour >= 10 and now_time.hour <= 13:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 10 <= now_hour <= 13:
         return 1
     return 0
 
@@ -97,8 +96,8 @@ def handle_time_aftermoon(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
-    if now_time.hour >= 15 and now_time.hour <= 17:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 15 <= now_hour <= 17:
         return 1
     return 0
 
@@ -112,8 +111,8 @@ def handle_time_0_to_9(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
-    if now_time.hour >= 0 and now_time.hour <= 9:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 0 <= now_hour <= 9:
         return 1
     return 0
 
@@ -127,8 +126,8 @@ def handle_time_18_to_23(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
-    if now_time.hour >= 18 and now_time.hour <= 23:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 18 <= now_hour <= 23:
         return 1
     return 0
 
@@ -142,14 +141,8 @@ def handle_eat_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).start_time.hour in {
-        7,
-        8,
-        12,
-        13,
-        18,
-        19,
-    }:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if hour in (7, 8, 12, 13, 18, 19):
         return 1
     return 0
 
@@ -163,7 +156,8 @@ def handle_breakfast_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).start_time.hour in {7, 8}:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if hour in (7, 8):
         return 1
     return 0
 
@@ -177,7 +171,8 @@ def handle_launch_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).start_time.hour in {12, 13}:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if hour in (12, 13):
         return 1
     return 0
 
@@ -191,7 +186,8 @@ def handle_dinner_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).start_time.hour in {18, 19}:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if hour in (18, 19):
         return 1
     return 0
 
@@ -205,8 +201,8 @@ def handle_shower_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_hour = activity.behavior(character_id).start_time.hour
-    if now_hour in {20, 21, 22, 23}:
+    now_hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if now_hour in (20, 21, 22, 23):
         return (now_hour - 19) * 200
     return 0
 
@@ -220,7 +216,8 @@ def handle_not_shower_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).start_time.hour in {20, 21, 22, 23}:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if hour in (20, 21, 22, 23):
         return 0
     return 1
 
@@ -234,8 +231,8 @@ def handle_sleep_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    hour = activity.behavior(character_id).start_time.hour
-    if hour in {0, 1, 2, 3, 4, 5, 22, 23}:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if hour in (0, 1, 2, 3, 4, 5, 22, 23):
         now_hour = hour if hour > 21 else hour + 24
         return (now_hour - 21) * 100
     return 0
@@ -250,16 +247,8 @@ def handle_not_sleep_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).start_time.hour in {
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        22,
-        23,
-    }:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if hour in (0, 1, 2, 3, 4, 5, 22, 23):
         return 0
     return 1
 
@@ -273,8 +262,8 @@ def handle_game_time_is_sleep_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_hour = game_time.now().hour
-    if now_hour in {0, 1, 2, 3, 4, 5, 22, 23}:
+    now_hour = game_time.clock_hour()
+    if now_hour in (0, 1, 2, 3, 4, 5, 22, 23):
         return 1
     return 0
 
@@ -288,10 +277,10 @@ def handle_tired_ge_75_or_sleep_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    start_time = activity.behavior(character_id).start_time
-    if start_time.year > 1:
-        hour = start_time.hour
-        if hour in {0, 1, 2, 3, 4, 5, 22, 23}:
+    start_min = activity.behavior_start_time(character_id)
+    if start_min >= 2 * game_time.YEAR_DAY * game_time.MINUTES_PER_DAY:
+        hour = game_time.clock_hour(start_min)
+        if hour in (0, 1, 2, 3, 4, 5, 22, 23):
             now_hour = hour if hour > 20 else hour + 24
             return (now_hour - 21) * 100
     if needs.of(character_id)["tired"] > 160 * 7400:
@@ -325,9 +314,10 @@ def handle_to_work_time(character_id: int) -> int:
     int -- 权重
     """
     if state_views.global_work_today_0():
-        start_time = activity.behavior(character_id).start_time
-        if (start_time.hour == 8 or start_time.hour == 13) and (
-            start_time.minute >= 40
+        start_min = activity.behavior_start_time(character_id)
+        hour = game_time.clock_hour(start_min)
+        if (hour == 8 or hour == 13) and (
+            game_time.clock_minute(start_min) >= 40
         ):
             return 50
     return 0
@@ -343,7 +333,7 @@ def handle_work_time(character_id: int) -> int:
     int -- 权重
     """
     if state_views.global_work_today_0():
-        hour = activity.behavior(character_id).start_time.hour
+        hour = game_time.clock_hour(activity.behavior_start_time(character_id))
         if 9 <= hour < 12 or 14 <= hour < 18:
             return 50
     return 0
@@ -359,10 +349,13 @@ def handle_to_work_time_or_work_time(character_id: int) -> int:
     int -- 权重
     """
     if state_views.global_work_today_0():
-        start_time = activity.behavior(character_id).start_time
-        hour = start_time.hour
+        start_min = activity.behavior_start_time(character_id)
+        hour = game_time.clock_hour(start_min)
         if (
-            ((hour == 8 or hour == 13) and start_time.minute >= 40)
+            (
+                (hour == 8 or hour == 13)
+                and game_time.clock_minute(start_min) >= 40
+            )
             or 9 <= hour < 12
             or 14 <= hour < 18
         ):
@@ -401,7 +394,7 @@ def handle_all_entertainment_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    hour = activity.behavior(character_id).start_time.hour
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
     if _judge_free_daytime(character_id):
         if 9 <= hour < 12 or 14 <= hour < 18 or 19 <= hour < 22:
             return 50
@@ -419,7 +412,7 @@ def handle_not_all_entertainment_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    hour = activity.behavior(character_id).start_time.hour
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
     if _judge_free_daytime(character_id):
         if 9 <= hour < 12 or 14 <= hour < 22:
             return 0
@@ -437,7 +430,8 @@ def handle_morning_entertainment_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if 9 <= activity.behavior(character_id).start_time.hour < 12:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 9 <= hour < 12:
         return 50
     return 0
 
@@ -451,9 +445,8 @@ def handle_afternoon_entertainment_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
-    # return (now_time == 4) * 100
-    if 14 <= activity.behavior(character_id).start_time.hour < 18:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 14 <= hour < 18:
         return 50
     return 0
 
@@ -467,9 +460,8 @@ def handle_evening_entertainment_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    game_time.get_sun_time(activity.behavior(character_id).start_time)
-    # return (now_time == 4) * 100
-    if 19 <= activity.behavior(character_id).start_time.hour < 22:
+    hour = game_time.clock_hour(activity.behavior_start_time(character_id))
+    if 19 <= hour < 22:
         return 50
     return 0
 
@@ -516,7 +508,7 @@ def handle_today_is_healty_check_day(character_id: int) -> int:
             return 1
     # 否则手动检查当前星期
     else:
-        now_week_day = game_time.now().weekday()
+        now_week_day = game_time.clock_day_of_week()
         if now_week_day in physical_exam.week_days():
             return 1
     return 0
@@ -531,8 +523,9 @@ def handle_morning_salutation_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time = activity.behavior(character_id).start_time
-    now_time_hour, now_time_minute = now_time.hour, now_time.minute
+    start_min = activity.behavior_start_time(character_id)
+    now_time_hour = game_time.clock_hour(start_min)
+    now_time_minute = game_time.clock_minute(start_min)
     # 中午12点后不再进行早安问候
     if now_time_hour >= 12:
         return 0
@@ -566,8 +559,9 @@ def handle_not_morning_salutation_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time = activity.behavior(character_id).start_time
-    now_time_hour, now_time_minute = now_time.hour, now_time.minute
+    start_min = activity.behavior_start_time(character_id)
+    now_time_hour = game_time.clock_hour(start_min)
+    now_time_minute = game_time.clock_minute(start_min)
     plan_to_wake_time = action_info.get(0, "plan_to_wake_time")
     wake_time_hour, wake_time_minute = (
         plan_to_wake_time[0],
@@ -590,8 +584,9 @@ def handle_before_morning_salutation_time(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time = activity.behavior(character_id).start_time
-    now_time_hour, now_time_minute = now_time.hour, now_time.minute
+    start_min = activity.behavior_start_time(character_id)
+    now_time_hour = game_time.clock_hour(start_min)
+    now_time_minute = game_time.clock_minute(start_min)
     # 中午12点后不再进行早安问候
     if now_time_hour >= 12:
         return 0
@@ -618,8 +613,9 @@ def handle_night_salutation_time(character_id: int) -> int:
     int -- 权重
     """
     # 当前角色的行为时间
-    now_time = activity.behavior(character_id).start_time
-    now_time_hour, now_time_minute = now_time.hour, now_time.minute
+    start_min = activity.behavior_start_time(character_id)
+    now_time_hour = game_time.clock_hour(start_min)
+    now_time_minute = game_time.clock_minute(start_min)
     # 玩家的睡觉时间
     plan_to_sleep_time = action_info.get(0, "plan_to_sleep_time")
     sleep_time_hour, sleep_time_minute = (
@@ -645,8 +641,9 @@ def handle_not_night_salutation_time(character_id: int) -> int:
     int -- 权重
     """
     # 当前角色的行为时间
-    now_time = activity.behavior(character_id).start_time
-    now_time_hour, now_time_minute = now_time.hour, now_time.minute
+    start_min = activity.behavior_start_time(character_id)
+    now_time_hour = game_time.clock_hour(start_min)
+    now_time_minute = game_time.clock_minute(start_min)
     # 玩家的睡觉时间
     plan_to_sleep_time = action_info.get(0, "plan_to_sleep_time")
     sleep_time_hour, sleep_time_minute = (

@@ -115,6 +115,16 @@ def emit_const(
     return dst
 
 
+def row_to_cid(code: list[Instr], alloc: RegAlloc, src: RegState) -> RegState:
+    """当源寄存器为 ROW 时发射 LD_CID_OF_ROW 转为真实角色 INT 标识。"""
+    if src.vtype is not ValType.ROW:
+        return src
+    dst = alloc.alloc_temp(ValType.INT)
+    code.append(Instr(Opcode.LD_CID_OF_ROW, dst.reg, src.reg))
+    alloc.free_temp(src.reg)
+    return dst
+
+
 def coerce(
     code: list[Instr],
     alloc: RegAlloc,
@@ -126,6 +136,15 @@ def coerce(
     """将源寄存器转换为目标值类型，不支持的组合抛出编译阻断异常。"""
     if src.vtype is target:
         return src
+    if src.vtype is ValType.ROW and target in (
+        ValType.INT,
+        ValType.NUM,
+        ValType.F64,
+        ValType.BOOL,
+    ):
+        src = row_to_cid(code, alloc, src)
+        if src.vtype is target:
+            return src
     if target is ValType.F64:
         if src.vtype is ValType.NUM:
             op = Opcode.FX_TO_F64
@@ -195,6 +214,12 @@ def coerce_store(
     lineno: int,
 ) -> RegState:
     """在写入状态列前将值寄存器安全转换为目标列类型，拒绝隐式损精度写入。"""
+    if src.vtype is ValType.ROW and target in (
+        ValType.INT,
+        ValType.NUM,
+        ValType.BOOL,
+    ):
+        src = row_to_cid(code, alloc, src)
     if src.vtype is target:
         return src
     if target is ValType.NUM and src.vtype in (ValType.INT, ValType.BOOL):
@@ -229,6 +254,8 @@ def emit_int_trunc(
     lineno: int,
 ) -> RegState:
     """按 Python int() 向零截断语义将数值寄存器转为 INT。"""
+    if src.vtype is ValType.ROW:
+        return row_to_cid(code, alloc, src)
     if src.vtype is ValType.INT:
         return src
     if src.vtype in (ValType.BOOL, ValType.F64):
@@ -273,6 +300,8 @@ def emit_floor(
     lineno: int,
 ) -> RegState:
     """按 Python math.floor() 向负无穷取整语义将数值寄存器转为 INT。"""
+    if src.vtype is ValType.ROW:
+        return row_to_cid(code, alloc, src)
     if src.vtype is ValType.INT:
         return src
     if src.vtype in (ValType.BOOL, ValType.NUM):

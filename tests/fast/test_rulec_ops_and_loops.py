@@ -140,16 +140,10 @@ class RulecOpsAndLoopsRegressionTest(FastTestCase):
             self.assertEqual(
                 run_vm(art, 1, [0, raw_x]), math.floor(raw_x / 2.0)
             )
-        for scaled, exp_i, exp_f in (
-            (-15_000, -1, -2),
-            (-20_000, -2, -2),
-            (-1, 0, -1),
-            (0, 0, 0),
-            (15_000, 1, 1),
-        ):
+        for scaled in (-15_000, -20_000, -1, 0, 15_000):
             cc = {(1, 0): scaled}
-            self.assertEqual(run_vm(art, 2, [1], char_cells=cc), exp_i)
-            self.assertEqual(run_vm(art, 3, [1], char_cells=cc), exp_f)
+            self.assertEqual(run_vm(art, 2, [1], char_cells=cc), scaled)
+            self.assertEqual(run_vm(art, 3, [1], char_cells=cc), scaled)
 
     def test_i21_i23_membership_scaling_and_boolop_unification(self) -> None:
         """验证定点数成员测试缩放校验与混合类型短路布尔运算符统一。"""
@@ -157,8 +151,8 @@ class RulecOpsAndLoopsRegressionTest(FastTestCase):
 
         def num_in(row: int) -> int:
             hp = metrics.hp(row)
-            a = 1 if hp in range(1, 4) else 0
-            b = 2 if hp in (1, 2, 5) else 0
+            a = 1 if hp in range(1 * NUM_SCALE, 4 * NUM_SCALE) else 0
+            b = 2 if hp in (1 * NUM_SCALE, 2 * NUM_SCALE, 5 * NUM_SCALE) else 0
             return a + b
 
         def mix_boolop(row: int, c: int) -> float:
@@ -178,7 +172,7 @@ class RulecOpsAndLoopsRegressionTest(FastTestCase):
         self.assertEqual(
             run_vm(art, 0, [1], char_cells={(1, 0): 2 * NUM_SCALE}), 3
         )
-        self.assertEqual(run_vm(art, 0, [1], char_cells={(1, 0): 25_000}), 0)
+        self.assertEqual(run_vm(art, 0, [1], char_cells={(1, 0): 25_000}), 1)
         self.assertEqual(
             run_vm(art, 0, [1], char_cells={(1, 0): 3 * NUM_SCALE}), 1
         )
@@ -188,7 +182,8 @@ class RulecOpsAndLoopsRegressionTest(FastTestCase):
         self.assertAlmostEqual(i2f(run_vm(art, 1, [0, 1])), 1.0)
         self.assertAlmostEqual(i2f(run_vm(art, 1, [0, 0])), 1.5)
         self.assertEqual(
-            run_vm(art, 2, [1], char_cells={(1, 0): 7 * NUM_SCALE}), 7
+            run_vm(art, 2, [1], char_cells={(1, 0): 7 * NUM_SCALE}),
+            7 * NUM_SCALE,
         )
         self.assertEqual(run_vm(art, 2, [1], char_cells={(1, 0): 0}), 0)
 

@@ -81,14 +81,7 @@ def _get(cid: int, key: str, game: working.StateView | None) -> Any:
 
 
 def state(cid: int, game: core.GameState | None = None) -> int | str:
-    """
-    角色当前状态
-    Keyword arguments:
-    cid -- 角色id
-    game -- 给出时只读这个 GameState，没有时读当前缓冲区，含还没套用的写入
-    Return arguments:
-    int | str -- 状态
-    """
+    """角色当前状态；game 给出时只读该 GameState，否则读当前缓冲区。"""
     return cast(int | str, _get(cid, STATE, game))
 
 
@@ -108,14 +101,7 @@ def set_last_behaviors(cid: int, values: Iterable[Any]) -> None:
 
 
 def behavior(cid: int, game: working.StateView | None = None) -> Behavior:
-    """
-    角色当前行为
-    Keyword arguments:
-    cid -- 角色id
-    game -- 给出时只读这个 GameState，没有时读当前缓冲区，含还没套用的写入
-    Return arguments:
-    Behavior -- 只读的行为，属性同 game_type.Behavior
-    """
+    """角色当前只读行为；game 给出时只读该视图，否则读当前缓冲区。"""
     return Behavior(_get(cid, BEHAVIOR, game))
 
 
@@ -127,6 +113,12 @@ def behavior_id(cid: int, game: working.StateView | None = None) -> str:
             str(cid), BEHAVIOR, "behavior_id", "share_blankly", game
         ),
     )
+
+
+def behavior_start_time(cid: int, game: working.StateView | None = None) -> int:
+    """读取角色当前行为开始时刻的内核时钟分钟数；未设置时返回 0"""
+    raw = working.get_field(str(cid), BEHAVIOR, "start_time", 0, game)
+    return raw if type(raw) is int else 0
 
 
 def update_behavior(cid: int, **fields: object) -> None:
