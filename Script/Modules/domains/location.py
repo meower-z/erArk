@@ -20,28 +20,35 @@ KEY = "base.location"
 START = 17
 """ 新游戏时罗德岛所在的国家id """
 
-working.register(KEY, {"country": START, "move": None})
+_DEFAULTS: Mapping[str, core.JSON] = {"country": START, "move": None}
+
+working.register(KEY, cast(core.JSON, _DEFAULTS))
 schema.declare_struct(
     KEY,
     "global",
     {"country": schema.Int(START), "move": schema.Bag(None)},
-    default={"country": START, "move": None},
+    default=cast(core.JSON, _DEFAULTS),
     sparse=False,
 )
 
 
-def _stored(game: core.GameState | None = None) -> Mapping[str, Any]:
+def _stored(game: working.StateView | None = None) -> Mapping[str, Any]:
     return cast(Mapping[str, Any], working.get(None, KEY, game))
 
 
 def _put(**parts: core.JSON) -> None:
+    if all(
+        working.same(val, working.get_field(None, KEY, name, _DEFAULTS[name]))
+        for name, val in parts.items()
+    ):
+        return
     old = _stored()
     new = {**old, **parts}
     if not working.same(new, old):
         working.put(None, KEY, new)
 
 
-def country(game: core.GameState | None = None) -> int:
+def country(game: working.StateView | None = None) -> int:
     """
     罗德岛所在的国家
     Keyword arguments:
@@ -49,11 +56,11 @@ def country(game: core.GameState | None = None) -> int:
     Return arguments:
     int -- 国家id
     """
-    return cast(int, _stored(game)["country"])
+    return cast(int, working.get_field(None, KEY, "country", START, game))
 
 
 def move(
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> tuple[int, datetime.datetime] | None:
     """
     罗德岛正在进行的移动
@@ -62,7 +69,10 @@ def move(
     Return arguments:
     tuple | None -- (目标国家id, 抵达时刻)，停着时为 None
     """
-    going = _stored(game)["move"]
+    going = cast(
+        Mapping[str, Any] | None,
+        working.get_field(None, KEY, "move", None, game),
+    )
     if going is None:
         return None
     return going["to"], game_time.at(going["at"])
@@ -80,7 +90,8 @@ def set_move(to: int, at: datetime.datetime) -> None:
 
 def arrive() -> None:
     """罗德岛抵达移动的目标，写进当前缓冲区。所在国家换成目标，移动清掉。停着时报 TypeError"""
-    _put(country=_stored()["move"]["to"], move=None)
+    going = cast(Any, working.get_field(None, KEY, "move", None))
+    _put(country=going["to"], move=None)
 
 
 PICKLED_TYPES = {"current_location": list, "move_target_and_time": list}

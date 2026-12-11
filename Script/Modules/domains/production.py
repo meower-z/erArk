@@ -54,18 +54,31 @@ schema.declare_struct(
 )
 
 
-def _table(game: core.GameState | None = None) -> Mapping[str, Mapping]:
+def _table(game: working.StateView | None = None) -> Mapping[str, Mapping]:
     return cast(Mapping[str, Mapping], working.get(None, KEY, game))
 
 
+def _kind_field(
+    kind: str, game: working.StateView | None = None
+) -> Mapping[str, Any]:
+    return cast(
+        Mapping[str, Any],
+        working.get_field(
+            None, KEY, kind, cast(core.JSON, DEFAULT[kind]), game
+        ),
+    )
+
+
 def _put_kind(kind: str, **part: object) -> None:
+    old_kind = _kind_field(kind)
+    new_kind = {**old_kind, **part}
+    if working.same(new_kind, old_kind):
+        return
     table = _table()
-    new = {**table, kind: {**table[kind], **part}}
-    if not working.same(new, table):
-        working.put(None, KEY, cast(core.JSON, new))
+    working.put(None, KEY, cast(core.JSON, {**table, kind: new_kind}))
 
 
-def lines(kind: str, game: core.GameState | None = None) -> dict[int, Line]:
+def lines(kind: str, game: working.StateView | None = None) -> dict[int, Line]:
     """
     一类生产线
     Keyword arguments:
@@ -74,7 +87,7 @@ def lines(kind: str, game: core.GameState | None = None) -> dict[int, Line]:
     Return arguments:
     dict -- 线id（int）到生产线，按线id升序排列
     """
-    stored = cast(Mapping[str, Line], _table(game)[kind]["lines"])
+    stored = cast(Mapping[str, Line], _kind_field(kind, game)["lines"])
     return {
         int(line_id): cast(Line, dict(stored[line_id]))
         for line_id in sorted(stored, key=int)

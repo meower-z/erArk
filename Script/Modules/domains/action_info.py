@@ -220,26 +220,26 @@ def _decode_field(name: str, raw: core.JSON) -> Any:
 
 
 def _raw(
-    cid: int, game: core.GameState | None = None
+    cid: int, game: working.StateView | None = None
 ) -> Mapping[str, core.JSON]:
     return cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
 
 
 @overload
 def get(
-    cid: int, name: TimeField, game: core.GameState | None = None
+    cid: int, name: TimeField, game: working.StateView | None = None
 ) -> datetime.datetime: ...
 
 
 @overload
 def get(
-    cid: int, name: IntField, game: core.GameState | None = None
+    cid: int, name: IntField, game: working.StateView | None = None
 ) -> int: ...
 
 
 @overload
 def get(
-    cid: int, name: BoolField, game: core.GameState | None = None
+    cid: int, name: BoolField, game: working.StateView | None = None
 ) -> bool: ...
 
 
@@ -251,7 +251,7 @@ def get(
         "plan_to_sleep_time",
         "ask_group_sex_refuse_chara_id_list",
     ],
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> list[int]: ...
 
 
@@ -259,7 +259,7 @@ def get(
 def get(
     cid: int,
     name: Literal["find_another_toilet"],
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> list[str]: ...
 
 
@@ -267,7 +267,7 @@ def get(
 def get(
     cid: int,
     name: Literal["past_move_position_list"],
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> list[list[str]]: ...
 
 
@@ -275,7 +275,7 @@ def get(
 def get(
     cid: int,
     name: Literal["interacting_character_end_info"],
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> list[Any]: ...
 
 
@@ -285,18 +285,20 @@ def get(
     name: Literal[
         "social_contact_last_time", "social_contact_last_cut_down_time"
     ],
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> dict[int, datetime.datetime]: ...
 
 
 @overload
-def get(cid: int, name: str, game: core.GameState | None = None) -> Any: ...
+def get(cid: int, name: str, game: working.StateView | None = None) -> Any: ...
 
 
-def get(cid: int, name: str, game: core.GameState | None = None) -> Any:
+def get(cid: int, name: str, game: working.StateView | None = None) -> Any:
     """读角色行动记录的一项，容器交回新副本"""
     default = _DEFAULTS[name]
-    return _decode_field(name, _raw(cid, game).get(name, default))
+    return _decode_field(
+        name, working.get_field(str(cid), KEY, name, default, game)
+    )
 
 
 def _same(a: core.JSON, b: core.JSON) -> bool:
@@ -315,22 +317,24 @@ def update(cid: int, **values: Any) -> None:
     """更新角色行动记录的一项或多项，写进当前缓冲区。值未变时不写"""
     if not values:
         return
-    old = _raw(cid)
-    new = dict(old)
-    changed = False
+    who = str(cid)
+    changed: list[tuple[str, core.JSON, core.JSON]] = []
     for name, val in values.items():
         encoded = _encode_field(name, val)
         default = _DEFAULTS[name]
-        cur = old.get(name, default)
+        cur = working.get_field(who, KEY, name, default)
         if _same(cur, encoded):
             continue
-        changed = True
+        changed.append((name, encoded, default))
+    if not changed:
+        return
+    new = dict(_raw(cid))
+    for name, encoded, default in changed:
         if _same(encoded, default):
             new.pop(name, None)
         else:
             new[name] = encoded
-    if changed:
-        working.put(str(cid), KEY, cast(core.JSON, new))
+    working.put(who, KEY, cast(core.JSON, new))
 
 
 def set(cid: int, name: str, value: Any) -> None:

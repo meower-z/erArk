@@ -165,15 +165,16 @@ def _decode(name: str, raw: core.JSON) -> Any:
 
 
 def _raw(
-    cid: int = 0, game: core.GameState | None = None
+    cid: int = 0, game: working.StateView | None = None
 ) -> Mapping[str, core.JSON]:
     return cast(Mapping[str, core.JSON], working.get(str(cid), KEY, game))
 
 
-def get(name: str, cid: int = 0, game: core.GameState | None = None) -> Any:
+def get(name: str, cid: int = 0, game: working.StateView | None = None) -> Any:
     """读收藏品的一项，容器返回新副本"""
-    default = _DEFAULTS[name]
-    return _decode(name, _raw(cid, game).get(name, default))
+    return _decode(
+        name, working.get_field(str(cid), KEY, name, _DEFAULTS[name], game)
+    )
 
 
 def _same(a: core.JSON, b: core.JSON) -> bool:
@@ -192,22 +193,22 @@ def update(cid: int = 0, **values: Any) -> None:
     """更新收藏品的一项或多项，写进当前缓冲区。值未变时不写"""
     if not values:
         return
-    old = _raw(cid)
-    new = dict(old)
-    changed = False
+    who = str(cid)
+    changed: list[tuple[str, core.JSON, core.JSON]] = []
     for name, val in values.items():
         encoded = _encode(name, val)
         default = _DEFAULTS[name]
-        cur = old.get(name, default)
-        if _same(cur, encoded):
-            continue
-        changed = True
+        if not _same(working.get_field(who, KEY, name, default), encoded):
+            changed.append((name, encoded, default))
+    if not changed:
+        return
+    new = dict(_raw(cid))
+    for name, encoded, default in changed:
         if _same(encoded, default):
             new.pop(name, None)
         else:
             new[name] = encoded
-    if changed:
-        working.put(str(cid), KEY, cast(core.JSON, new))
+    working.put(who, KEY, cast(core.JSON, new))
 
 
 def put(name: str, value: Any, cid: int = 0) -> None:
@@ -217,8 +218,8 @@ def put(name: str, value: Any, cid: int = 0) -> None:
 
 def bonus(bonus_id: int, cid: int = 0) -> bool:
     """一项收集解锁奖励是否已获得"""
-    raw = cast(Mapping[str, bool], _raw(cid).get("collection_bonus", {}))
-    return bool(raw.get(str(bonus_id), False))
+    raw = working.get_field(str(cid), KEY, "collection_bonus", core.EMPTY_DATA)
+    return bool(cast(Mapping[str, bool], raw).get(str(bonus_id), False))
 
 
 def set_bonus(bonus_id: int, value: bool = True, cid: int = 0) -> None:
@@ -230,7 +231,7 @@ def set_bonus(bonus_id: int, value: bool = True, cid: int = 0) -> None:
 
 def has_soft_eggs(cid: int = 0) -> bool:
     """当前是否存在体外无壳卵"""
-    return bool(_raw(cid).get("soft_eggs"))
+    return bool(working.get_field(str(cid), KEY, "soft_eggs", core.EMPTY_DATA))
 
 
 def init_zero(cid: int = 0) -> None:
@@ -256,7 +257,7 @@ def init_zero(cid: int = 0) -> None:
 
 def ensure_npc(npc_id: int, cid: int = 0) -> bool:
     """确认 npc_id 已在四张干员藏品表里；缺失时补空条目并返回 True"""
-    raw_tokens = _raw(cid).get("token_list")
+    raw_tokens = working.get_field(str(cid), KEY, "token_list", core.EMPTY_DATA)
     if isinstance(raw_tokens, Mapping) and str(npc_id) in raw_tokens:
         return False
     set_npc_entries(npc_id, cid)
@@ -394,16 +395,15 @@ def remove_soft_egg(egg_id: int, cid: int = 0) -> None:
         put("soft_eggs", eggs, cid)
 
 
-def carry_for_new_round(game: core.GameState) -> dict[str, core.JSON]:
+def carry_for_new_round(game: working.StateView) -> dict[str, core.JSON]:
     """读出新周目继承所需的玩家内裤与袜子收藏（已编码为 JSON）"""
-    stored = _raw(0, game)
     return {
-        "npc_panties": stored.get("npc_panties", {}),
-        "npc_socks": stored.get("npc_socks", {}),
+        "npc_panties": working.get_field("0", KEY, "npc_panties", {}, game),
+        "npc_socks": working.get_field("0", KEY, "npc_socks", {}, game),
     }
 
 
-def snapshot(cid: int, game: core.GameState | None = None) -> dict[str, Any]:
+def snapshot(cid: int, game: working.StateView | None = None) -> dict[str, Any]:
     """全部 15 项收藏品的完整字典，供快照投影使用"""
     stored = _raw(cid, game)
     return {

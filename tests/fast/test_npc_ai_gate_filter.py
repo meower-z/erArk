@@ -416,12 +416,21 @@ class NpcAiGateFilterTest(FastTestCase):
         self.assertEqual(len(called_preds), len(set(called_preds)))
 
         random.seed(77)
-        with mock.patch.object(flags, "of", wraps=flags.of) as spy_new_flags:
+        with (
+            mock.patch.object(flags, "of", wraps=flags.of) as spy_new_of,
+            mock.patch.object(flags, "get", wraps=flags.get) as spy_new_get,
+        ):
             handle_npc_ai.choose_state_machine(1)
         random.seed(77)
-        with mock.patch.object(flags, "of", wraps=flags.of) as spy_old_flags:
+        with (
+            mock.patch.object(flags, "of", wraps=flags.of) as spy_old_of,
+            mock.patch.object(flags, "get", wraps=flags.get) as spy_old_get,
+        ):
             _linear_choose_state_machine(1)
-        self.assertLess(spy_new_flags.call_count, spy_old_flags.call_count)
+        self.assertLess(
+            spy_new_of.call_count + spy_new_get.call_count,
+            spy_old_of.call_count + spy_old_get.call_count,
+        )
 
         custom_id = "test_gate_filter_custom_target"
         custom_target = config_def.Target()

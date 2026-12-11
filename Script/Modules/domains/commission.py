@@ -51,7 +51,7 @@ class Ongoing(NamedTuple):
     """ 派出的载具id，派出几辆就有几项 """
 
 
-def _stored(game: core.GameState | None = None) -> Mapping[str, Any]:
+def _stored(game: working.StateView | None = None) -> Mapping[str, Any]:
     return cast(Mapping[str, Any], working.get(None, KEY, game))
 
 
@@ -68,13 +68,18 @@ def _ongoing_entries(
 
 
 def _put(**parts: core.JSON) -> None:
+    if all(
+        working.same(val, working.get_field(None, KEY, name, ()))
+        for name, val in parts.items()
+    ):
+        return
     old = _stored()
     new = {**old, **parts}
     if not working.same(new, old):
         working.put(None, KEY, new)
 
 
-def ongoing(game: core.GameState | None = None) -> dict[int, Ongoing]:
+def ongoing(game: working.StateView | None = None) -> dict[int, Ongoing]:
     """
     进行中的委托
     Keyword arguments:
@@ -82,7 +87,9 @@ def ongoing(game: core.GameState | None = None) -> dict[int, Ongoing]:
     Return arguments:
     dict -- 委托id到 Ongoing，按显式记录的派出先后顺序排列
     """
-    entries = _ongoing_entries(_stored(game)["ongoing"])
+    entries = _ongoing_entries(
+        working.get_field(None, KEY, "ongoing", (), game)
+    )
     return {
         int(cid): Ongoing(
             tuple(one["team"]),
@@ -94,7 +101,7 @@ def ongoing(game: core.GameState | None = None) -> dict[int, Ongoing]:
 
 
 def next_end_after(
-    start: int, game: core.GameState | None = None
+    start: int, game: working.StateView | None = None
 ) -> int | None:
     """
     进行中的委托里严格晚于 start 的最早返回分钟；没有符合条件的委托时返回 None
@@ -104,7 +111,7 @@ def next_end_after(
     Return arguments:
     int | None -- 最早返回分钟，或 None
     """
-    raw = _stored(game)["ongoing"]
+    raw = working.get_field(None, KEY, "ongoing", (), game)
     if not raw:
         return None
     earliest: int | None = None
@@ -136,7 +143,9 @@ def start(
     """
     key = str(cid)
     entry = _entry(team, game_time.minutes(end), vehicles)
-    entries = list(_ongoing_entries(_stored()["ongoing"]))
+    entries = list(
+        _ongoing_entries(working.get_field(None, KEY, "ongoing", ()))
+    )
     for idx, (existing, _) in enumerate(entries):
         if existing == key:
             entries[idx] = (key, cast(Mapping[str, Any], entry))
@@ -154,7 +163,9 @@ def set_team(cid: int, team: Iterable[int]) -> None:
     team -- 新队伍的角色id，第一人是队长
     """
     key = str(cid)
-    entries = list(_ongoing_entries(_stored()["ongoing"]))
+    entries = list(
+        _ongoing_entries(working.get_field(None, KEY, "ongoing", ()))
+    )
     for idx, (existing, one) in enumerate(entries):
         if existing == key:
             entries[idx] = (
@@ -176,14 +187,14 @@ def finish(cid: int) -> None:
     cid -- 委托id
     """
     key = str(cid)
-    entries = _ongoing_entries(_stored()["ongoing"])
+    entries = _ongoing_entries(working.get_field(None, KEY, "ongoing", ()))
     kept = tuple((k, v) for k, v in entries if k != key)
     if len(kept) == len(entries):
         raise KeyError(cid)
     _put(ongoing=cast(core.JSON, kept))
 
 
-def finished(game: core.GameState | None = None) -> frozenset[int]:
+def finished(game: working.StateView | None = None) -> frozenset[int]:
     """
     已完成的委托
     Keyword arguments:
@@ -191,10 +202,12 @@ def finished(game: core.GameState | None = None) -> frozenset[int]:
     Return arguments:
     frozenset -- 委托id
     """
-    return frozenset(_stored(game)["finished"])
+    return frozenset(
+        cast(Iterable[int], working.get_field(None, KEY, "finished", (), game))
+    )
 
 
-def shut_down(game: core.GameState | None = None) -> frozenset[int]:
+def shut_down(game: working.StateView | None = None) -> frozenset[int]:
     """
     不可进行的委托
     Keyword arguments:
@@ -202,7 +215,9 @@ def shut_down(game: core.GameState | None = None) -> frozenset[int]:
     Return arguments:
     frozenset -- 委托id
     """
-    return frozenset(_stored(game)["shut_down"])
+    return frozenset(
+        cast(Iterable[int], working.get_field(None, KEY, "shut_down", (), game))
+    )
 
 
 def mark(cid: int, state: float) -> None:

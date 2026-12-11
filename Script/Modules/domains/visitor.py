@@ -26,10 +26,17 @@ from Script.Modules.save_load import kernel_state
 KEY = "base.visitor"
 """ 访客在全局数据里的键 """
 
+_DEFAULT_INVITE: core.JSON = {"target": 0, "progress": 0}
+_DEFAULT_FIELDS: Mapping[str, core.JSON] = {
+    "visitors": core.EMPTY_DATA,
+    "last_arrival": None,
+    "invite": _DEFAULT_INVITE,
+    "moved": False,
+}
 _DEFAULT_VISITOR: core.JSON = {
     "visitors": {},
     "last_arrival": None,
-    "invite": {"target": 0, "progress": 0},
+    "invite": _DEFAULT_INVITE,
     "moved": False,
 }
 working.register(KEY, _DEFAULT_VISITOR)
@@ -39,7 +46,7 @@ schema.declare_struct(
     {
         "visitors": schema.Bag(core.EMPTY_DATA),
         "last_arrival": schema.Time(None),
-        "invite": schema.Bag({"target": 0, "progress": 0}),
+        "invite": schema.Bag(_DEFAULT_INVITE),
         "moved": schema.Bool(False),
     },
     default=_DEFAULT_VISITOR,
@@ -47,11 +54,18 @@ schema.declare_struct(
 )
 
 
-def _stored(game: core.GameState | None = None) -> Mapping[str, Any]:
+def _stored(game: working.StateView | None = None) -> Mapping[str, Any]:
     return cast(Mapping[str, Any], working.get(None, KEY, game))
 
 
 def _put(**parts: core.JSON) -> None:
+    if all(
+        working.same(
+            val, working.get_field(None, KEY, name, _DEFAULT_FIELDS[name])
+        )
+        for name, val in parts.items()
+    ):
+        return
     old = _stored()
     new = {**old, **parts}
     if not working.same(new, old):
@@ -59,7 +73,7 @@ def _put(**parts: core.JSON) -> None:
 
 
 def visitors(
-    game: core.GameState | None = None,
+    game: working.StateView | None = None,
 ) -> dict[int, datetime.datetime]:
     """
     在罗德岛的访客
@@ -68,13 +82,16 @@ def visitors(
     Return arguments:
     dict -- 角色id到离开时刻，按角色id升序排列
     """
-    stored = _stored(game)["visitors"]
+    stored = cast(
+        Mapping[str, int],
+        working.get_field(None, KEY, "visitors", core.EMPTY_DATA, game),
+    )
     return {
         int(cid): game_time.at(stored[cid]) for cid in sorted(stored, key=int)
     }
 
 
-def is_visitor(cid: int, game: core.GameState | None = None) -> bool:
+def is_visitor(cid: int, game: working.StateView | None = None) -> bool:
     """
     角色是不是在罗德岛的访客
     Keyword arguments:
@@ -83,7 +100,11 @@ def is_visitor(cid: int, game: core.GameState | None = None) -> bool:
     Return arguments:
     bool -- 是访客时为 True
     """
-    return str(cid) in _stored(game)["visitors"]
+    stored = cast(
+        Mapping[str, int],
+        working.get_field(None, KEY, "visitors", core.EMPTY_DATA, game),
+    )
+    return str(cid) in stored
 
 
 def arrive(cid: int, leave: datetime.datetime) -> None:
@@ -93,7 +114,11 @@ def arrive(cid: int, leave: datetime.datetime) -> None:
     cid -- 角色id
     leave -- 离开时刻
     """
-    table = {**_stored()["visitors"], str(cid): game_time.minutes(leave)}
+    cur = cast(
+        Mapping[str, int],
+        working.get_field(None, KEY, "visitors", core.EMPTY_DATA),
+    )
+    table = {**cur, str(cid): game_time.minutes(leave)}
     _put(visitors=table)
 
 
@@ -103,12 +128,16 @@ def leave(cid: int) -> None:
     Keyword arguments:
     cid -- 角色id
     """
-    table = dict(_stored()["visitors"])
+    cur = cast(
+        Mapping[str, int],
+        working.get_field(None, KEY, "visitors", core.EMPTY_DATA),
+    )
+    table = dict(cur)
     del table[str(cid)]
     _put(visitors=table)
 
 
-def last_arrival(game: core.GameState | None = None) -> datetime.datetime:
+def last_arrival(game: working.StateView | None = None) -> datetime.datetime:
     """
     上次随机来访的时刻
     Keyword arguments:
@@ -116,7 +145,9 @@ def last_arrival(game: core.GameState | None = None) -> datetime.datetime:
     Return arguments:
     datetime.datetime -- 时刻。没有记下时为开局时刻（kernel_state.first_clock）
     """
-    stored = _stored(game)["last_arrival"]
+    stored = cast(
+        int | None, working.get_field(None, KEY, "last_arrival", None, game)
+    )
     if stored is None:
         return game_time.at(kernel_state.first_clock())
     return game_time.at(stored)
@@ -131,7 +162,7 @@ def set_last_arrival(at: datetime.datetime) -> None:
     _put(last_arrival=game_time.minutes(at))
 
 
-def invite(game: core.GameState | None = None) -> tuple[int, float]:
+def invite(game: working.StateView | None = None) -> tuple[int, float]:
     """
     邀请的目标与进度
     Keyword arguments:
@@ -139,7 +170,10 @@ def invite(game: core.GameState | None = None) -> tuple[int, float]:
     Return arguments:
     tuple -- (目标角色id, 进度)。目标为 0 时没有邀请
     """
-    stored = _stored(game)["invite"]
+    stored = cast(
+        Mapping[str, Any],
+        working.get_field(None, KEY, "invite", _DEFAULT_INVITE, game),
+    )
     return stored["target"], stored["progress"]
 
 
@@ -153,7 +187,7 @@ def set_invite(target: int, progress: float = 0) -> None:
     _put(invite={"target": target, "progress": progress})
 
 
-def moved(game: core.GameState | None = None) -> bool:
+def moved(game: working.StateView | None = None) -> bool:
     """
     罗德岛在上次结算访客之后是否抵达过别处
     Keyword arguments:
@@ -161,7 +195,7 @@ def moved(game: core.GameState | None = None) -> bool:
     Return arguments:
     bool -- 抵达过时为 True
     """
-    return cast(bool, _stored(game)["moved"])
+    return cast(bool, working.get_field(None, KEY, "moved", False, game))
 
 
 def set_moved(flag: bool) -> None:
@@ -197,7 +231,10 @@ def remap(old_to_new: Mapping[int, int]) -> None:
     old_to_new -- 旧id到新id，表里没有的id不变
     """
     table: dict[str, core.JSON] = {}
-    stored_visitors = _stored()["visitors"]
+    stored_visitors = cast(
+        Mapping[str, int],
+        working.get_field(None, KEY, "visitors", core.EMPTY_DATA),
+    )
     for oid in sorted(stored_visitors, key=int):
         table[str(old_to_new.get(int(oid), int(oid)))] = stored_visitors[oid]
     target, progress = invite()

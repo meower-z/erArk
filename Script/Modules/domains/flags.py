@@ -214,13 +214,9 @@ def get(
     bool | int -- 标记值
     """
     default = DEFAULTS[name]
-    if isinstance(game, core.WorldReader) or (
-        game is None and core.world_read_view() is not None
-    ):
-        return cast(
-            bool | int, working.get_field(str(cid), KEY, name, default, game)
-        )
-    return _raw(cid, game).get(name, default)
+    return cast(
+        bool | int, working.get_field(str(cid), KEY, name, default, game)
+    )
 
 
 def set(cid: int, **values: int) -> None:
@@ -232,22 +228,24 @@ def set(cid: int, **values: int) -> None:
     """
     if not values:
         return
-    old = _raw(cid)
-    batch: kernel_state.MapBatch | None = None
+    who = str(cid)
+    changed: list[tuple[str, bool | int, bool | int]] = []
     for name, raw_val in values.items():
         val = _coerce(name, raw_val)
         default = DEFAULTS[name]
-        cur = old.get(name, default)
+        cur = working.get_field(who, KEY, name, default)
         if type(cur) is type(val) and cur == val:
             continue
-        if batch is None:
-            batch = kernel_state.MapBatch(cast(Mapping[str, core.JSON], old))
+        changed.append((name, val, default))
+    if not changed:
+        return
+    batch = kernel_state.MapBatch(cast(Mapping[str, core.JSON], _raw(cid)))
+    for name, val, default in changed:
         if val == default:
             batch.pop(name, None)
         else:
             batch[name] = val
-    if batch is not None:
-        working.put(str(cid), KEY, batch.finish())
+    working.put(who, KEY, batch.finish())
 
 
 def reset(cid: int) -> None:
