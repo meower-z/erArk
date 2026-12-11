@@ -104,31 +104,20 @@ def calculation_instuct_judege(
 
     # 状态修正
     # 欲情和快乐为低正修正，恭顺和屈服为高正修正，羞耻和抑郁低小负修正，苦痛和恐怖和反感为高负修正
+    target_status = status.of(target_character_id)
     add_status_level_sum_s = attr_calculation.get_status_level(
-        num.whole(status.of(target_character_id)[12])
-    ) + attr_calculation.get_status_level(
-        num.whole(status.of(target_character_id)[13])
-    )
+        target_status[12]
+    ) + attr_calculation.get_status_level(target_status[13])
     add_status_level_sum_l = attr_calculation.get_status_level(
-        num.whole(status.of(target_character_id)[10])
-    ) + attr_calculation.get_status_level(
-        num.whole(status.of(target_character_id)[15])
-    )
+        target_status[10]
+    ) + attr_calculation.get_status_level(target_status[15])
     down_status_level_sum_s = attr_calculation.get_status_level(
-        num.whole(status.of(target_character_id)[16])
-    ) + attr_calculation.get_status_level(
-        num.whole(status.of(target_character_id)[19])
-    )
+        target_status[16]
+    ) + attr_calculation.get_status_level(target_status[19])
     down_status_level_sum_l = (
-        attr_calculation.get_status_level(
-            num.whole(status.of(target_character_id)[17])
-        )
-        + attr_calculation.get_status_level(
-            num.whole(status.of(target_character_id)[18])
-        )
-        + attr_calculation.get_status_level(
-            num.whole(status.of(target_character_id)[20])
-        )
+        attr_calculation.get_status_level(target_status[17])
+        + attr_calculation.get_status_level(target_status[18])
+        + attr_calculation.get_status_level(target_status[20])
     )
     judge_status = (
         add_status_level_sum_s * 5
@@ -498,15 +487,20 @@ def calculation_instuct_judege(
                 # 最后的总结算
                 # settle_hypnosis 为假时只判不扣（Plan 31 §3.3）：前提、面板、名单每刷新一次就求值一次，
                 #    在这里扣理智或解除催眠，同一个判定会越判越变，打开一次面板就改掉了存档数据
-                if sanity_point_cost <= needs.of(character_id)["sanity"]:
+                scaled_cost = num.from_int(sanity_point_cost)
+                if scaled_cost <= needs.of(character_id)["sanity"]:
                     judge += judge_hypnosis
                     if settle_hypnosis:
                         calculation_text += _("+催眠(+{0},消耗{1}理智)").format(
                             judge_hypnosis, sanity_point_cost
                         )
-                        needs.add(character_id, "sanity", -sanity_point_cost)
+                        needs.add(
+                            character_id,
+                            "sanity",
+                            num.from_int(-sanity_point_cost),
+                        )
                         player_ability.add_sanity_cost(
-                            character_id, sanity_point_cost
+                            character_id, scaled_cost
                         )
                     else:
                         calculation_text += _("+催眠(+{0},需{1}理智)").format(

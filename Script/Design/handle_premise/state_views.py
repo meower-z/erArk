@@ -9,7 +9,7 @@ import os
 from collections.abc import Callable
 
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
 from Script.Modules.domains import (
     abilities,
@@ -164,7 +164,7 @@ def room_has_exhausted_npc(room: str) -> bool:
                 continue
             chara_needs = needs.of(cid)
             if (
-                chara_needs["hit"] <= 1
+                chara_needs["hit"] <= num.SCALE
                 or flags.get(cid, "tired")
                 or attr_calculation.get_tired_level(chara_needs["tired"]) >= 2
             ):

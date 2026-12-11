@@ -3,7 +3,7 @@
 import datetime
 import random
 from types import FunctionType
-from Script.Core import constant, game_type, get_text
+from Script.Core import constant, game_type, get_text, num
 from Script.Design import (
     attr_calculation,
     map_handle,
@@ -340,7 +340,7 @@ def add_favorability(
     relations.ensure_favor(target_id, character_id)
     relations.ensure_favor(character_id, target_id)
     if target_change is not None:
-        target_change.status_data.setdefault(12, 0)
+        target_change.status_data.setdefault(12, num.from_int(0))
     # if 12 in target_data.status:
     #     disgust = target_data.status[12]
     #     if disgust:

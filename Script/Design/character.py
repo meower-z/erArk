@@ -3,7 +3,7 @@
 import random
 import datetime
 from types import FunctionType
-from Script.Core import get_text
+from Script.Core import get_text, num
 from Script.Design import (
     map_handle,
     attr_calculation,
@@ -80,13 +80,13 @@ def init_attr(character_id: int) -> None:
         needs.set(character_id, hit_max=1000, mana_max=1000)
         h_meters.set(
             character_id,
-            eja=0,
+            eja=num.from_int(0),
             eja_max=1000,
-            semen=100,
+            semen=num.from_int(100),
             semen_max=100,
         )
-        needs.set(character_id, sanity=100, sanity_max=100)
-        h_meters.set(character_id, semen=100, semen_max=100)
+        needs.set(character_id, sanity=num.from_int(100), sanity_max=100)
+        h_meters.set(character_id, semen=num.from_int(100), semen_max=100)
         player_ability.reset(0)
         player_collection.init_zero(0)
         wardrobe.put(character_id, attr_calculation.get_cloth_zero())
@@ -102,8 +102,10 @@ def init_attr(character_id: int) -> None:
     instuct_judege.init_character_behavior_start_time(
         character_id, game_time.now()
     )
-    needs.set(character_id, hit=needs.of(character_id)["hit_max"])
-    needs.set(character_id, mana=needs.of(character_id)["mana_max"])
+    needs.set(character_id, hit=num.from_int(needs.of(character_id)["hit_max"]))
+    needs.set(
+        character_id, mana=num.from_int(needs.of(character_id)["mana_max"])
+    )
     needs.set(character_id, angry=random.randrange(1, 35))
     if character_id:
         clothing.get_underwear(character_id)

@@ -333,14 +333,10 @@ def handle_settle_behavior(
                     seen_status[status_id]
                 )
                 # 获取新旧状态等级
-                new_state_level = attr_calculation.get_status_level(
-                    num.whole(status.of(now_character_data.cid)[status_id])
-                )
+                now_val = status.of(now_character_data.cid)[status_id]
+                new_state_level = attr_calculation.get_status_level(now_val)
                 old_state_level = attr_calculation.get_status_level(
-                    num.whole(
-                        status.of(now_character_data.cid)[status_id]
-                        - change_data.status_data[status_id]
-                    )
+                    now_val - change_data.status_data[status_id]
                 )
                 # 如果状态等级有变化则显示
                 if new_state_level != old_state_level:
@@ -518,14 +514,12 @@ def handle_settle_behavior(
                             )
                         )
                         # 获取新旧状态等级
+                        now_val = status.of(target_data.cid)[status_id]
                         new_state_level = attr_calculation.get_status_level(
-                            num.whole(status.of(target_data.cid)[status_id])
+                            now_val
                         )
                         old_state_level = attr_calculation.get_status_level(
-                            num.whole(
-                                status.of(target_data.cid)[status_id]
-                                - target_change.status_data[status_id]
-                            )
+                            now_val - target_change.status_data[status_id]
                         )
                         # 如果状态等级有变化则显示
                         if new_state_level != old_state_level:
@@ -1159,7 +1153,8 @@ def handle_comprehensive_value_effect(
             by = int(effect_all_value_list[3])
             if attribute_name == "status_data":
                 old = status.of(final_character_id)[type_son_id]
-                new = {"G": old + by, "L": old - by, "E": by}[operation]
+                s = num.from_int(by)
+                new = {"G": old + s, "L": old - s, "E": s}[operation]
                 status.set(final_character_id, type_son_id, new)
             elif attribute_name in abilities.PICKLED:
                 key = abilities.PICKLED[attribute_name]
@@ -1177,9 +1172,11 @@ def handle_comprehensive_value_effect(
                 )
                 # 如果attribute_name没有type_son_id则创建一个
                 change_data_attribute_value.setdefault(type_son_id, 0)
+                delta = (
+                    num.from_int(by) if attribute_name == "status_data" else by
+                )
                 change_data_attribute_value[type_son_id] = operation_func(
-                    change_data_attribute_value[type_son_id],
-                    int(effect_all_value_list[3]),
+                    change_data_attribute_value[type_son_id], delta
                 )
                 setattr(
                     final_change_data,

@@ -3,7 +3,7 @@
 import datetime
 from types import FunctionType
 from Script.Core import constant, constant_promise
-from Script.Core import get_text
+from Script.Core import get_text, num
 from Script.Design import map_handle, game_time, attr_calculation
 from Script.Design import child_stage_gate
 from Script.Config import normal_config, game_config
@@ -866,7 +866,7 @@ def handle_self_shy_ge_100000(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if status.of(character_id)[16] <= 100000:
+    if status.of(character_id)[16] <= num.from_int(100000):
         return 1
     return 0
 
@@ -2524,7 +2524,7 @@ def handle_t_lubrication_l_1(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if status.of(target_data.cid)[8] < 1:
+    if status.of(target_data.cid)[8] < num.SCALE:
         return 1
     return 0
 
@@ -2539,7 +2539,7 @@ def handle_t_lubrication_ge_3(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if status.of(target_data.cid)[8] >= 3:
+    if status.of(target_data.cid)[8] >= num.from_int(3):
         return 1
     return 0
 
@@ -2554,7 +2554,7 @@ def handle_t_lubrication_ge_1(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if status.of(target_data.cid)[8] >= 1:
+    if status.of(target_data.cid)[8] >= num.SCALE:
         return 1
     return 0
 
@@ -2569,7 +2569,7 @@ def handle_t_lubrication_ge_5(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if status.of(target_data.cid)[8] >= 5:
+    if status.of(target_data.cid)[8] >= num.from_int(5):
         return 1
     return 0
 
@@ -2584,7 +2584,7 @@ def handle_t_lubrication_ge_7(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if status.of(target_data.cid)[8] >= 7:
+    if status.of(target_data.cid)[8] >= num.from_int(7):
         return 1
     return 0
 
@@ -2599,7 +2599,7 @@ def handle_t_lubrication_l_3(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if status.of(target_data.cid)[8] < 3:
+    if status.of(target_data.cid)[8] < num.from_int(3):
         return 1
     return 0
 
@@ -2614,7 +2614,7 @@ def handle_t_lubrication_l_7(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if status.of(target_data.cid)[8] < 7:
+    if status.of(target_data.cid)[8] < num.from_int(7):
         return 1
     return 0
 

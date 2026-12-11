@@ -584,10 +584,10 @@ def get_now_state_all_value_and_text_from_mark_up_data(
             continue
         # 如果长度为2，说明有权重调整
         if len(need_state) == 2:
-            state_id = need_state[0]
-            adjust = need_state[1]
+            state_id, adjust = need_state
             # 计算当前状态值
-            now_state_value = int(character_status_data[state_id] * adjust)
+            raw = character_status_data[state_id]
+            now_state_value = int(num.to_float(raw) * adjust)
             mark_up_data_all_value += now_state_value
             mark_up_data_text += f" {game_config.config_character_state[state_id].name}*{adjust} = {now_state_value} "
         else:
@@ -662,7 +662,7 @@ def _mark_up_state_value(
         if not val:
             continue
         if len(need_state) == 2:
-            total += int(val * need_state[1])
+            total += int(num.to_float(val) * need_state[1])
         else:
             total += num.shown(val)
     return total
@@ -713,13 +713,12 @@ def mark_effect(
         pain_count = mark_up_fn(21, character_id)[0]
         terror_count = mark_up_fn(41, character_id)[0]
         hate_count = mark_up_fn(51, character_id)[0]
-    d17 = delta_status.get(17, 0)
-    d18 = delta_status.get(18, 0)
-    pain_count += d17 * 5
-    terror_count += d18 * 5 + d17
-    hate_count += (
-        delta_status.get(20, 0) * 5 + d18 + delta_status.get(19, 0) + d17
-    )
+    zero = num.from_int(0)
+    d17, d18 = (num.to_float(delta_status.get(k, zero)) for k in (17, 18))
+    d19, d20 = (num.to_float(delta_status.get(k, zero)) for k in (19, 20))
+    pain_count = pain_count + d17 * 5
+    terror_count = terror_count + d18 * 5 + d17
+    hate_count = hate_count + d20 * 5 + d18 + d19 + d17
 
     happy_ready = single_happy_count >= 2 or all_happy_count >= 5
     yield_ready = yield_count >= _min_mark_threshold(mark_cfg, 10, 11, 12)
