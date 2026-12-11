@@ -10,7 +10,7 @@ from typing import Any, cast
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import constant, constant_effect, game_type
+from Script.Core import constant, constant_effect, game_type, num
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, diplomacy, dirty, flags, h_state
@@ -54,7 +54,7 @@ OFF_LINE = {
 """ 角色离线后各观测字段的预期快照，含行动与事件重置为默认值。 """
 ON_LINE = {
     "roster": True,
-    "needs": [100, 100, 0, 0, 0, 0],
+    "needs": [num.from_int(100), num.from_int(100), 0, 0, 0, 0],
     "flags": [0, True, False, AEGIR],
     "behavior": [constant.Behavior.SHARE_BLANKLY, 0, True],
     "move_target": GATE,
@@ -118,10 +118,18 @@ def prepare(cid: int) -> None:
     relations.assistant_services.set(cid, {key: 1 for key in services})
     flags.set(cid, is_follow=1, imprisonment=True)
     for sid in FEEL_STATES:
-        status.set(cid, sid, 50)
+        status.set(cid, sid, num.from_int(50))
     dirty.set(cid, a_clean=2)
     h_state.set(cid, bondage=2)
-    needs.set(cid, hit=1, mana=1, hunger=30, tired=30, urine=30, sleep=30)
+    needs.set(
+        cid,
+        hit=num.from_int(1),
+        mana=num.from_int(1),
+        hunger=num.from_int(30),
+        tired=num.from_int(30),
+        urine=num.from_int(30),
+        sleep=num.from_int(30),
+    )
     activity.update_behavior(
         cid, behavior_id=constant.Behavior.WAIT, duration=30, move_target=GATE
     )

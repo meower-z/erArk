@@ -18,6 +18,8 @@ def update_semen_dirty(
     part_type: int,
     semen_count: int,
     update_shoot_position_flag: bool = True,
+    *,
+    scaled: bool = False,
 ) -> None:
     """
     更新部位的被射精污浊数据
@@ -25,8 +27,9 @@ def update_semen_dirty(
     character_id -- 角色id
     part_cid -- 部位cid
     part_type -- 部位类型，0为身体，1为穿着服装，2为浴场衣柜，3为宿舍衣柜
-    semen_count -- 精液量
+    semen_count -- 精液量（scaled=False 为未缩放 ml，scaled=True 为四位定点 Num）
     update_shoot_position_flag -- 是否更新射精部位
+    scaled -- semen_count 是否已按 num.SCALE 缩放
     """
     talent = abilities.talent(character_id)
 
@@ -66,14 +69,24 @@ def update_semen_dirty(
                     game_time.now(),
                     list(activity.position(character_id)),
                 ]
-        if part_type == 0:
-            now_semen_data[1] = max(
-                now_semen_data[1] + num.from_int(semen_count), num.from_int(0)
+        if scaled:
+            body_delta = num.Num(semen_count)
+            int_delta = (
+                num.whole(body_delta)
+                if semen_count >= 0
+                else -num.whole(num.Num(-semen_count))
             )
         else:
-            now_semen_data[1] = max(now_semen_data[1] + semen_count, 0)
-        if semen_count > 0:
-            now_semen_data[3] += semen_count
+            body_delta = num.from_int(semen_count)
+            int_delta = semen_count
+        if part_type == 0:
+            now_semen_data[1] = num.Num(
+                max(now_semen_data[1] + body_delta, num.Num(0))
+            )
+        else:
+            now_semen_data[1] = max(now_semen_data[1] + int_delta, 0)
+        if int_delta > 0:
+            now_semen_data[3] += int_delta
         now_semen_data[2] = attr_calculation.get_semen_now_level(
             now_semen_data[1], part_cid, part_type
         )

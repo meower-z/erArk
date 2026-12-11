@@ -10,7 +10,7 @@ import os
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from Script.Core import game_type, get_text
+from Script.Core import game_type, get_text, num
 from Script.Kernel import core
 from Script.Modules.domains import activity, fridge, h_state, identity, needs
 from Script.Modules.domains import player_collection, status
@@ -85,12 +85,12 @@ class SecondEffectNoticeTest(NoticeCase):
         """
         with self.fresh():
             h_state.set_body_item(CHARA, MILKER, True)
-            needs.set(CHARA, milk=50)
+            needs.set(CHARA, milk=num.from_int(50))
             activity.update_behavior(CHARA, duration=4, milk_ml=3)
             Second_effect.handle_milking_machine(CHARA, self.change)
             self.assertEqual(fridge.table(fridge.MILK), {CHARA: 20})
             self.assertEqual(player_collection.get("milk_total"), {CHARA: 20})
-            self.assertEqual(needs.of(CHARA)["milk"], 30)
+            self.assertEqual(needs.of(CHARA)["milk"], num.from_int(30))
             self.assertEqual(activity.behavior(CHARA).milk_ml, 23)
             self.assertEqual(self.world.stories, [notice(MILKED, 20)])
 
@@ -101,12 +101,12 @@ class SecondEffectNoticeTest(NoticeCase):
         """
         with self.fresh():
             h_state.set_body_item(CHARA, COLLECTOR, True)
-            needs.set(CHARA, urine=50)
+            needs.set(CHARA, urine=num.from_int(50))
             activity.update_behavior(CHARA, duration=4, urine_ml=3)
             Second_effect.handle_urine_collector(CHARA, self.change)
             self.assertEqual(fridge.table(fridge.URINE), {CHARA: 20})
             self.assertEqual(player_collection.get("urine_total"), {CHARA: 20})
-            self.assertEqual(needs.of(CHARA)["urine"], 30)
+            self.assertEqual(needs.of(CHARA)["urine"], num.from_int(30))
             self.assertEqual(activity.behavior(CHARA).urine_ml, 23)
             self.assertEqual(self.world.stories, [notice(COLLECTED, 20)])
 
@@ -116,9 +116,9 @@ class SecondEffectNoticeTest(NoticeCase):
             with self.subTest(kept=kept), self.fresh():
                 self.world.stories.clear()
                 h_state.set_body_item(CHARA, MILKER, kept)
-                needs.set(CHARA, milk=100)
+                needs.set(CHARA, milk=num.from_int(100))
                 Second_effect.handle_b_orgasm_to_milk(CHARA, self.change)
-                self.assertEqual(needs.of(CHARA)["milk"], 80)
+                self.assertEqual(needs.of(CHARA)["milk"], num.from_int(80))
                 self.assertEqual(activity.behavior(CHARA).milk_ml, 60)
                 stored = {CHARA: 60} if kept else {}
                 self.assertEqual(fridge.table(fridge.MILK), stored)
@@ -131,9 +131,9 @@ class SecondEffectNoticeTest(NoticeCase):
             with self.subTest(kept=kept), self.fresh():
                 self.world.stories.clear()
                 h_state.set_body_item(CHARA, COLLECTOR, kept)
-                needs.set(CHARA, urine=100)
+                needs.set(CHARA, urine=num.from_int(100))
                 Second_effect.handle_u_orgasm_to_pee(CHARA, self.change)
-                self.assertEqual(needs.of(CHARA)["urine"], 96)
+                self.assertEqual(needs.of(CHARA)["urine"], num.from_int(96))
                 stored = {CHARA: 52} if kept else {}
                 self.assertEqual(fridge.table(fridge.URINE), stored)
                 self.assertEqual(player_collection.get("urine_total"), stored)
@@ -163,7 +163,7 @@ class SecondEffectNoticeTest(NoticeCase):
             with self.subTest(handler=handler.__name__), self.fresh():
                 h_state.set_body_item(CHARA, MILKER, True)
                 h_state.set_body_item(CHARA, COLLECTOR, True)
-                needs.set(CHARA, milk=0, urine=0)
+                needs.set(CHARA, milk=num.Num(0), urine=num.Num(0))
                 activity.update_behavior(CHARA, duration=4)
                 handler(CHARA, self.change)
         self.assertEqual(self.world.stories, [])

@@ -406,7 +406,10 @@ class KernelWorldTest(FastTestCase):
             c_cells.release()
             g_cells.release()
         with w.transaction(), w.vm_buffer_export() as e:
-            eq((e.abi_version, e.num_scale, kworld.NUM_SCALE), (1, 1, 10_000))
+            eq(
+                (e.abi_version, e.num_scale, kworld.NUM_SCALE),
+                (1, 10_000, 10_000),
+            )
             eq((e.row_count, e.capacity), (2, 2))
             eq(e.layout_hash, kworld.World(reg)._layout_hash)
             eq(e.roster_epoch, w.roster_epoch)

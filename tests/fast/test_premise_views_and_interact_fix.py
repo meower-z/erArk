@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import constant, constant_promise
+from Script.Core import constant, constant_promise, num
 from Script.Design import game_time, handle_npc_ai, handle_premise
 from Script.Design.handle_premise import (
     handle_premise_H,
@@ -242,7 +242,7 @@ class StateViewsCacheTest(FastTestCase):
             handle_premise_place.handle_scene_others_conscious(1), 1
         )
         with working.based_on(core.state()):
-            needs.set(2, tired=50)
+            needs.set(2, tired=num.from_int(50))
             self.assertEqual(
                 set(state_views.room_conscious_awake_npcs(ROOM_PATH)), {1, 2}
             )

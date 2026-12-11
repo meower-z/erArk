@@ -17,7 +17,7 @@ from dataclasses import replace
 from typing import cast
 from unittest import mock
 
-from Script.Core import constant, get_text
+from Script.Core import constant, get_text, num
 from Script.Design import handle_premise, instuct_judege, update
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import (
@@ -52,7 +52,7 @@ BEEN_DEEP_HYPNOSIS = 72
 """ 被深层催眠素质 """
 IN_HYPNOSIS = 4
 """ unconscious_h 的催眠中 """
-SANITY = 1000
+SANITY = num.from_int(1000)
 """ 玩家开始时的理智 """
 _ = get_text._
 
@@ -66,7 +66,9 @@ class InstructJudgeAtStartTest(FastTestCase):
         self.player = self.world.chara(0, "博士")
         self.npc = self.world.chara(NPC, "干员")
         aim(self.player.cid, NPC)
-        kernel_data.set_needs(self.player.cid, sanity=SANITY, sanity_max=SANITY)
+        kernel_data.set_needs(
+            self.player.cid, sanity=SANITY, sanity_max=num.whole(SANITY)
+        )
         kernel_data.put(flags.set, self.npc.cid, unconscious_h=IN_HYPNOSIS)
         core.reset_state(kernel_data.reprojected(core.state()))
 
@@ -203,7 +205,7 @@ class InstructJudgeAtStartTest(FastTestCase):
         """理智不够催眠的代价：模板编辑里邀请她，她不被邀请"""
         self.deep_hypnosis()
         self.passes_by_hypnosis_only(_("群交"))
-        kernel_data.set_needs(self.player.cid, sanity=0)
+        kernel_data.set_needs(self.player.cid, sanity=num.Num(0))
         self.invite_from_editor()
         self.assertFalse(flags.get(self.npc.cid, "go_to_join_group_sex"))
 
@@ -219,7 +221,7 @@ class InstructJudgeAtStartTest(FastTestCase):
             instuct_judege.calculation_instuct_judege(
                 0, NPC, _("群交"), not_draw_flag=True
             )
-        one_member_cost = (
+        one_member_cost = num.Num(
             SANITY - kernel_data.needs_of(self.player.cid)["sanity"]
         )
         self.assertGreater(one_member_cost, 0)

@@ -336,7 +336,12 @@ def base_chara_state_common_settle(
             final_value + min(num.Num(3 * final_value), tenths_value)
         )
     if not exact:
-        final_value = num.from_int(num.whole(final_value))
+        whole_val = (
+            num.whole(final_value)
+            if final_value >= 0
+            else -num.whole(num.Num(-final_value))
+        )
+        final_value = num.from_int(whole_val)
 
     # 心控-苦痛快感化，将苦痛状态转化为快感状态
     if (

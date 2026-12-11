@@ -356,7 +356,7 @@ def get_juel(value: Num) -> int:
     return round(rate * num.to_float(value))
 
 
-def get_pain_adjust(value: int, level_flag: bool = False) -> float:
+def get_pain_adjust(value: Num | int, level_flag: bool = False) -> float:
     """
     按润滑程度修正苦痛值比例
     Keyword arguments:
@@ -366,9 +366,9 @@ def get_pain_adjust(value: int, level_flag: bool = False) -> float:
     just -- 调整比例
     """
     if level_flag:
-        level = value
+        level = int(value)
     else:
-        level = get_status_level(num.from_int(value))
+        level = get_status_level(num.Num(value))
     if level <= -4:
         just: float = 50
     elif level == -3:
@@ -460,7 +460,7 @@ def get_semen_now_level(value: Num | int, part_cid: int, part_type: int) -> int:
             max_volume = 12000
         else:
             max_volume = game_config.config_body_part[part_cid].max_volume
-        volume: float = num.to_float(value)
+        volume: float = num.to_float(num.Num(value))
     else:
         max_volume = game_config.config_clothing_type[part_cid].max_volume
         volume = value

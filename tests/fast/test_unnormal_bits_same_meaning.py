@@ -12,7 +12,7 @@ handle_normal_3~6 为了现算便宜先查便宜的条件，判定结果必须�
 import datetime
 
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import handle_premise as HP
 from Script.Modules.domains import (
     action_info,
@@ -153,6 +153,10 @@ class UnnormalBitsSameMeaningTest(FastTestCase):
                 1, "health_check_today", state["health_check_today"]
             )
             (exam.add if state["waiting"] else exam.discard)(exam.WAITING, 1)
-            kernel_data.set_needs(1, sleep=state["sleep"], drunk=state["drunk"])
+            kernel_data.set_needs(
+                1,
+                sleep=num.from_int(state["sleep"]),
+                drunk=num.from_int(state["drunk"]),
+            )
             modes.set_time_stop(state["time_stop"])
             wardrobe.set(1, "cloth_wear", worn)

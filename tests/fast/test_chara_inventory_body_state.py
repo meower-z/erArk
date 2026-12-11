@@ -34,7 +34,7 @@ from Script.Config import game_config
 from Script.Design import attr_calculation, character, clothing, game_time
 from Script.Design import settle_behavior
 from Script.Kernel import core
-from Script.Core import constant, game_type
+from Script.Core import constant, game_type, num
 from Script.Modules.domains import body_manage, flags, inventory, kitchen, modes
 from Script.Modules.domains import player_ability, player_collection
 from Script.Modules.domains import status, wardrobe
@@ -50,7 +50,7 @@ from tests import world as world_module
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
 
-THIRD = Fraction(1, 3)
+THIRD = num.from_ratio(1, 3)
 
 
 def _cloth_of_part(part: int) -> int:
@@ -79,16 +79,16 @@ class CharaInventoryBodyStateTest(FastTestCase):
     def test_status_add_clamps_and_stays_exact(self) -> None:
         """加的量按上下限夹住。整数加分数得分数。给没有的状态加量报 KeyError"""
         with kernel_data.writing():
-            status.add(1, 0, 5)
+            status.add(1, 0, num.from_int(5))
             status.add(1, 0, THIRD)
-            status.add(1, 12, 50, max=30)
-            status.add(1, 13, -5, min=0)
+            status.add(1, 12, num.from_int(50), max=num.from_int(30))
+            status.add(1, 13, num.from_int(-5), min=num.Num(0))
         table = status.of(1)
-        self.assertEqual(table[0], 5 + THIRD)
-        self.assertIs(type(table[0]), Fraction)
-        self.assertEqual((table[12], table[13]), (30, 0))
+        self.assertEqual(table[0], num.from_int(5) + THIRD)
+        self.assertIs(type(table[0]), int)
+        self.assertEqual((table[12], table[13]), (num.from_int(30), 0))
         with self.assertRaises(KeyError), kernel_data.writing():
-            status.add(1, 999999, 1)
+            status.add(1, 999999, num.from_int(1))
 
     def test_value_effect_adds_to_status(self) -> None:
         """综合数值结算 S|12 G 10 给角色 1 的状态 12 加 10，结算记录也记下 10"""
@@ -99,8 +99,8 @@ class CharaInventoryBodyStateTest(FastTestCase):
             ["A1", "S|12", "G", "10"],
             change,
         )
-        self.assertEqual(status.of(1)[12], 10)
-        self.assertEqual(change.status_data[12], 10)
+        self.assertEqual(status.of(1)[12], num.from_int(10))
+        self.assertEqual(change.status_data[12], num.from_int(10))
 
     def test_shop_stops_at_99_and_use_takes_one(self) -> None:
         """有 98 个道具 100 时再买 5 个，数量为 99。handle_use_body_lubricant 用掉一个后为 98"""
@@ -190,7 +190,7 @@ class CharaInventoryBodyStateTest(FastTestCase):
             food_bag={stale.uid: stale, fresh.uid: fresh},
             cloth=old_cloth,
             body_manage={24: 1},
-            status_data={0: THIRD, 12: 7},
+            status_data={0: Fraction(1, 3), 12: 7},
         )
         bare = SimpleNamespace()
         loaded: dict[str, Any] = {"character_data": {1: pickled, 8: bare}}
@@ -199,7 +199,7 @@ class CharaInventoryBodyStateTest(FastTestCase):
                 domain.adopt_old_save(loaded)
         self.assertEqual(vars(pickled), {})
         self.assertEqual(dict(inventory.items(1)), {100: 3})
-        self.assertEqual(dict(status.of(1)), {0: THIRD, 12: 7})
+        self.assertEqual(dict(status.of(1)), {0: THIRD, 12: num.from_int(7)})
         self.assertEqual(dict(body_manage.of(1)), {24: 1})
         cloth = wardrobe.of(1)
         self.assertEqual(cloth.cloth_wear, {5: (501,)})
@@ -228,7 +228,7 @@ class CharaInventoryBodyStateTest(FastTestCase):
         text = json.dumps(kernel_state.encode(before))
         after = kernel_state.decode(json.loads(text), tagged=True)
         self.assertEqual(status.of(1, after)[0], THIRD)
-        self.assertIs(type(status.of(1, after)[0]), Fraction)
+        self.assertIs(type(status.of(1, after)[0]), int)
         self.assertEqual(dict(inventory.items(1, after))[100], 4)
         self.assertEqual(
             kitchen.record(inventory.foods(1, after)[food.uid]),
@@ -251,7 +251,7 @@ class CharaInventoryBodyStateTest(FastTestCase):
             inventory.replace_foods(1, inventory.foods(1))
             body_manage.replace(1, body_manage.of(1))
             self.assertEqual(buffer.effects(), ())
-            status.set(1, 0, Fraction(0))
+            status.set(1, 0, num.Num(1))
             self.assertNotEqual(buffer.effects(), ())
 
     def test_body_manage_clear_zeroes_given_ids(self) -> None:
@@ -308,7 +308,7 @@ class CharaInventoryBodyStateTest(FastTestCase):
         玩家与目标处于 H 时，每步套用效果前按透视（visual 与素质 307）及外层衣物更新穿着内衣的
         cloth_see。不在 H 时 cloth_see 不变。清空 cloth_wear[9] 后，面板仅在 cloth_see[9] 为真时显示「真空」
         """
-        kernel_data.set_needs(0, sanity=100)
+        kernel_data.set_needs(0, sanity=num.from_int(100))
         skirt = _cloth_of_part(8)
         cases = (
             ("H，无透视", 1, False, False, {6: False, 9: True}),

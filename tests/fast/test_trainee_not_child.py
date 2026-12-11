@@ -9,7 +9,7 @@
 """
 
 from Script.Config import game_config
-from Script.Core import constant_promise
+from Script.Core import constant_promise, num
 from Script.Design import handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import needs
@@ -30,7 +30,7 @@ GROWTH_STOP_DRUG = 40
 """ 成长停滞药 """
 GROWTH_RESUME_DRUG = 41
 """ 成长继续药 """
-HUNGRY_POINT = 230
+HUNGRY_POINT = num.from_int(230)
 """ 饥饿值：满值 240 的 80% 以上 """
 CHILD_CHAT_PREMISE = "sys_0&t_hunger_ge_80&t_child_or_loli_1"
 """ 只给饥饿幼女的通用聊天口上的前提，与 data/talk/daily/chat/chat.csv 里这类口上的前提相同 """

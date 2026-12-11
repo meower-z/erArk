@@ -336,7 +336,7 @@ def handle_settle_behavior(
                 now_val = status.of(now_character_data.cid)[status_id]
                 new_state_level = attr_calculation.get_status_level(now_val)
                 old_state_level = attr_calculation.get_status_level(
-                    now_val - change_data.status_data[status_id]
+                    num.Num(now_val - change_data.status_data[status_id])
                 )
                 # 如果状态等级有变化则显示
                 if new_state_level != old_state_level:
@@ -519,7 +519,9 @@ def handle_settle_behavior(
                             now_val
                         )
                         old_state_level = attr_calculation.get_status_level(
-                            now_val - target_change.status_data[status_id]
+                            num.Num(
+                                now_val - target_change.status_data[status_id]
+                            )
                         )
                         # 如果状态等级有变化则显示
                         if new_state_level != old_state_level:
@@ -576,7 +578,7 @@ def shown_change(now: num.Num, change: num.Num) -> int:
     Return arguments:
     int -- num.shown(now) - num.shown(now - change)，整数数值时等于 change
     """
-    return num.shown(now) - num.shown(now - change)
+    return num.shown(now) - num.shown(num.Num(now - change))
 
 
 def ends_h(behavior_id: str) -> bool:
@@ -1154,7 +1156,7 @@ def handle_comprehensive_value_effect(
             if attribute_name == "status_data":
                 old = status.of(final_character_id)[type_son_id]
                 s = num.from_int(by)
-                new = {"G": old + s, "L": old - s, "E": s}[operation]
+                new = num.Num({"G": old + s, "L": old - s, "E": s}[operation])
                 status.set(final_character_id, type_son_id, new)
             elif attribute_name in abilities.PICKLED:
                 key = abilities.PICKLED[attribute_name]

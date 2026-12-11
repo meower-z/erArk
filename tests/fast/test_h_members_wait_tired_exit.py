@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 from immutables import Map
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time, handle_npc_ai
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -55,8 +55,8 @@ class HMembersWaitTiredExitTest(FastTestCase):
     ) -> None:
         """群交最后一名力竭干员经 core.step() 触发 GroupExit 时不报 EventStillTrue 且保留退出约束。"""
         kernel_data.set_world(modes.set_group_sex, True)
-        kernel_data.set_needs(0, hit=100)
-        kernel_data.set_needs(AMIYA, hit=1)
+        kernel_data.set_needs(0, hit=num.from_int(100))
+        kernel_data.set_needs(AMIYA, hit=num.from_int(1))
         kernel_data.put(flags.set, AMIYA, is_h=True, tired=True)
         base = kernel_data.reprojected(core.state())
         clock = base.clock
@@ -118,9 +118,9 @@ class HMembersWaitTiredExitTest(FastTestCase):
     ) -> None:
         """最后一名力竭干员退出触发结束群交时，所有已挂起退出约束的干员均保持 GROUP_SEX_TIRED_EXIT。"""
         kernel_data.set_world(modes.set_group_sex, True)
-        kernel_data.set_needs(0, hit=100)
-        kernel_data.set_needs(AMIYA, hit=1)
-        kernel_data.set_needs(KALTSIT, hit=1)
+        kernel_data.set_needs(0, hit=num.from_int(100))
+        kernel_data.set_needs(AMIYA, hit=num.from_int(1))
+        kernel_data.set_needs(KALTSIT, hit=num.from_int(1))
         kernel_data.put(flags.set, AMIYA, is_h=True, tired=True)
         kernel_data.put(flags.set, KALTSIT, is_h=True, tired=True)
         kernel_data.written(

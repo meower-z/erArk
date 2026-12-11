@@ -16,12 +16,11 @@
 import datetime
 import json
 from collections.abc import Mapping
-from fractions import Fraction
 from unittest import mock
 
 from immutables import Map
 
-from Script.Core import game_type, get_text, old_chara_to_new
+from Script.Core import game_type, get_text, num, old_chara_to_new
 from Script.Design import character_handle, game_time
 from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, flags, player_ability
@@ -177,7 +176,7 @@ class CharaFlagsPlayerTest(FastTestCase):
             type(player_ability.get(0, "today_sanity_point_cost")), int
         )
 
-        kernel_data.put(player_ability.add_sanity_cost, 0, Fraction(1, 3))
+        kernel_data.put(player_ability.add_sanity_cost, 0, num.from_ratio(1, 3))
         kernel_data.put(
             player_ability.set,
             0,
@@ -185,20 +184,20 @@ class CharaFlagsPlayerTest(FastTestCase):
             air_hypnosis_position=["中枢", "0"],
         )
         val = player_ability.get(0, "today_sanity_point_cost")
-        self.assertIs(type(val), Fraction)
-        self.assertEqual(val, Fraction(1, 3))
+        self.assertIs(type(val), int)
+        self.assertEqual(val, 3333)
         self.assertEqual(
             player_ability.get(0, "air_hypnosis_position"), ["中枢", "0"]
         )
 
         encoded = kernel_state.encode(core.state())
         raw_text = json.dumps(encoded, ensure_ascii=False)
-        self.assertIn('"$frac"', raw_text)
+        self.assertNotIn('"$frac"', raw_text)
         decoded = kernel_state.decode(json.loads(raw_text), True)
         self.assertEqual(working.reconcile(decoded), core.state())
         back_val = player_ability.get(0, "today_sanity_point_cost", decoded)
-        self.assertIs(type(back_val), Fraction)
-        self.assertEqual(back_val, Fraction(1, 3))
+        self.assertIs(type(back_val), int)
+        self.assertEqual(back_val, 3333)
 
         legacy = LegacyObject()
         pa = game_type.PLAYER_ABILITY()
@@ -210,8 +209,8 @@ class CharaFlagsPlayerTest(FastTestCase):
         )
         self.assertFalse(hasattr(legacy, "pl_ability"))
         adopted = player_ability.get(0, "today_sanity_point_cost")
-        self.assertIs(type(adopted), Fraction)
-        self.assertEqual(adopted, Fraction(1, 10))
+        self.assertIs(type(adopted), int)
+        self.assertEqual(adopted, 1000)
         kernel_data.put(player_ability.remap, (0,), {2: 77})
         self.assertEqual(
             player_ability.get(0, "carry_chara_id_in_time_stop"), 77
@@ -289,7 +288,7 @@ class CharaFlagsPlayerTest(FastTestCase):
     def test_events_trigger_reads_passed_game_state(self) -> None:
         """events._becomes_tired 按传入的 GameState 读 tired 标记，flags.of 交回只读稀疏映射"""
         self.assertEqual(dict(flags.of(1, core.state())), {})
-        kernel_data.set_needs(1, hit=1)
+        kernel_data.set_needs(1, hit=num.from_int(1))
         without_tired = core.state()
         kernel_data.put(flags.set, 1, tired=True)
         with_tired = core.state()

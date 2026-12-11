@@ -6,6 +6,7 @@
 drunk_sex_common.get_drunk_level 给出的等级是醉酒等级表（Drunk_Level.csv）里上限不小于醉酒值的第一档。
 """
 
+from Script.Core import num
 from Script.System.Sex_System import drunk_sex_common
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -37,6 +38,6 @@ class DrunkLevelBandsTest(FastTestCase):
         """BANDS 里每个醉酒值得到的等级与等级表的分档相同"""
         got = []
         for value, _level in BANDS:
-            kernel_data.set_needs(1, drunk=value)
+            kernel_data.set_needs(1, drunk=num.from_int(value))
             got.append((value, drunk_sex_common.get_drunk_level(1)[0]))
         self.assertEqual(got, BANDS)

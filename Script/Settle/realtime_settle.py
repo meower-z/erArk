@@ -345,8 +345,9 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
                     character_id=character_id,
                     part_cid=now_part_cid,
                     part_type=now_flow_dict["type"],
-                    semen_count=num.whole(now_flow),
+                    semen_count=now_flow,
                     update_shoot_position_flag=False,
+                    scaled=True,
                 )
                 # 如果目标部位的精液流动完毕，则将其从流动列表中移除
                 if now_flow_dict["remaining_volume"] > 0:
@@ -359,8 +360,9 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
                 character_id=character_id,
                 part_cid=source_id,
                 part_type=source_type,
-                semen_count=-num.whole(all_real_flow),
+                semen_count=num.Num(-all_real_flow),
                 update_shoot_position_flag=False,
+                scaled=True,
             )
         # 如果源头部位的精液流动完毕，则将其从流动列表中移除，否则将其加入新的流动列表
         if len(all_flow_dict["targets"]):

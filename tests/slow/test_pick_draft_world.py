@@ -118,6 +118,7 @@ class PickDraftWorldTest(SlowTestCase):
             for cid, cloth in game_config.config_clothing_tem.items()
             if cloth.clothing_type == PANTIES
         )
+        from Script.Core import num
         from Script.Modules.domains import dirty, h_meters
         from tests import kernel_data
 
@@ -134,7 +135,7 @@ class PickDraftWorldTest(SlowTestCase):
                     0,
                     0,
                 ]
-            h_meters.set(0, semen=1000, semen_max=1000)
+            h_meters.set(0, semen=num.from_int(1000), semen_max=1000)
         return pan_id
 
     def test_locker_shoot_settles_at_start(self) -> None:
@@ -336,6 +337,7 @@ class PickDraftWorldTest(SlowTestCase):
 
     def test_drug_rides_edit(self) -> None:
         """使用理智恢复剂：一个 0 分钟的 Edit，之后药少了一瓶，理智回升"""
+        from Script.Core import num
         from Script.Modules.domains import inventory
 
         from Script.Modules.tk_ui import player_pick
@@ -343,7 +345,7 @@ class PickDraftWorldTest(SlowTestCase):
 
         player = identity.of(0)
         kernel_data.put(inventory.set_item, 0, 0, 1)
-        kernel_data.set_needs(player.cid, sanity=0)
+        kernel_data.set_needs(player.cid, sanity=num.from_int(0))
 
         def pick() -> None:
             with player_pick.drafting("item"):

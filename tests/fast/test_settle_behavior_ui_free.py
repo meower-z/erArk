@@ -21,7 +21,7 @@ CHILD_RUN = f"""
 import datetime
 from unittest import mock
 from Script.Config import game_config, map_config, normal_config
-from Script.Core import game_type
+from Script.Core import game_type, num
 from Script.Design import settle_behavior
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity, status
@@ -86,10 +86,10 @@ with (
     payload["son_settled"] = list(settled)
     payload["son_cleared"] = activity.event(0).son_event_id
     seen = min(game_config.config_character_state)
-    status.set(1, seen, 2)
+    status.set(1, seen, num.from_int(2))
     change = game_type.CharacterStatusChange()
     change.target_change[1] = game_type.TargetChange()
-    change.target_change[1].status_data = {{seen: 2}}
+    change.target_change[1].status_data = {{seen: num.from_int(2)}}
     normal_config.system_setting.draw_setting[7] = 1
     with mock.patch.object(
         settle_behavior, "handle_instruct_data", return_value=change

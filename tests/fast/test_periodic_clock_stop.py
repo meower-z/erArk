@@ -13,7 +13,7 @@ from unittest import mock
 from immutables import Map
 
 from Script.Config import game_config
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time, handle_npc_ai, handle_premise
 from Script.Kernel import core
 from Script.Modules import backend_load_order
@@ -106,16 +106,16 @@ class PeriodicClockStopTest(FastTestCase):
         behave(self.npc, npc_behavior, start_time=start_dt, duration=duration)
         kernel_data.set_needs(
             0,
-            hit=1000,
+            hit=num.from_int(1000),
             hit_max=1000,
-            mana=1000,
+            mana=num.from_int(1000),
             mana_max=1000,
-            sanity=100,
+            sanity=num.from_int(100),
             sanity_max=100,
-            tired=0,
-            hunger=0,
-            urine=0,
-            drunk=0,
+            tired=num.Num(0),
+            hunger=num.Num(0),
+            urine=num.Num(0),
+            drunk=num.Num(0),
         )
         return base
 
@@ -127,12 +127,12 @@ class PeriodicClockStopTest(FastTestCase):
         base = self._setup_quiet_stretch(start_dt, 60, constant.Behavior.REST)
         kernel_data.set_needs(
             self.npc,
-            hit=990,
+            hit=num.from_int(990),
             hit_max=1000,
-            mana=990,
+            mana=num.from_int(990),
             mana_max=1000,
-            tired=0,
-            drunk=0,
+            tired=num.Num(0),
+            drunk=num.Num(0),
         )
         with (
             mock.patch("random.randint", return_value=100),
@@ -156,13 +156,13 @@ class PeriodicClockStopTest(FastTestCase):
         base = self._setup_quiet_stretch(start_dt, 60, constant.Behavior.SLEEP)
         kernel_data.set_needs(
             self.npc,
-            hit=990,
+            hit=num.from_int(990),
             hit_max=1000,
-            mana=990,
+            mana=num.from_int(990),
             mana_max=1000,
-            tired=2,
-            sleep=0,
-            drunk=0,
+            tired=num.from_int(2),
+            sleep=num.Num(0),
+            drunk=num.Num(0),
         )
         kernel_data.put(flags.set, self.npc, sleep=True)
         with (
@@ -191,14 +191,14 @@ class PeriodicClockStopTest(FastTestCase):
         base = self._setup_quiet_stretch(start_dt, 60, work_bid)
         kernel_data.set_needs(
             self.npc,
-            hit=1000,
+            hit=num.from_int(1000),
             hit_max=1000,
-            mana=1000,
+            mana=num.from_int(1000),
             mana_max=1000,
-            tired=0,
-            hunger=0,
-            urine=0,
-            drunk=0,
+            tired=num.Num(0),
+            hunger=num.Num(0),
+            urine=num.Num(0),
+            drunk=num.Num(0),
         )
 
         def remaining_at_least_30(cid: int) -> int:

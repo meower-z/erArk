@@ -7,7 +7,7 @@
 
 from collections.abc import Callable
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
@@ -63,7 +63,7 @@ def _base(cid: int, index: Any, value: int) -> bool:
             stored = (
                 num.from_int(value) if field in _SCALED_BASE_FIELDS else value
             )
-            setter(cid, **{field: stored})
+            cast(Any, setter)(cid, **{field: stored})
     if index == 17:
         relations.set_favor(cid, 0, value)
     elif index == 18:

@@ -9,7 +9,7 @@
 
 from collections.abc import Callable
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Modules.tk_ui import player_pick
 from tests import pick_guard
 from tests import world as world_module
@@ -64,7 +64,10 @@ class PickReadsOnlyTest(FastTestCase):
         """对照：选择里改了角色的数值后取消，指纹变了"""
 
         def write() -> None:
-            kernel_data.set_needs(1, hit=kernel_data.needs_of(1)["hit"] + (1))
+            kernel_data.set_needs(
+                1,
+                hit=num.Num(kernel_data.needs_of(1)["hit"] + num.from_int(1)),
+            )
             player_pick.back()
 
         self.assertTrue(self.play(write).changed)

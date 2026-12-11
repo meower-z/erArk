@@ -12,6 +12,7 @@ from _bootstrap import npc_turn, open_all_classroom, period_time, pl, random
 from _bootstrap import remove_character, roster, scene_str, schedule_handle
 from _bootstrap import schedule_template_handle, section, set_time
 from _bootstrap import sex_class_handle, sync, wait
+from Script.Core import num
 from Script.Design import character_behavior, clothing, handle_npc_ai
 from Script.Settle import realtime_settle
 from Script.System.Pregnancy_System import pregnancy_constant
@@ -378,12 +379,12 @@ schedule_handle.set_selected_course(201, 0, 0, E.COURSE_TYPE_THEORY, ROOM1)
 check(
     "本节有课 → ATTEND", class_ai.get_course_stage(201) == E.COURSE_STAGE_ATTEND
 )
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 check(
     "体力 < 30% → ABSENT_HP",
     class_ai.get_course_stage(201) == E.COURSE_STAGE_ABSENT_HP,
 )
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 child_growth(201).skip_class_flag = True
 child_growth(201).skip_class_day = game_time.now().toordinal()
 check(
@@ -421,7 +422,7 @@ check(
 education.clear_temp_classes()
 set_time(period_time(0))
 sex_class_handle.set_temp_class(_today, 0, ROOM_P, 70, must_attend=[201])
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 child_growth(201).skip_class_flag = True
 child_growth(201).skip_class_day = game_time.now().toordinal()
 class_ai.roll_skip_class = lambda character_id, now_time=None: True
@@ -431,7 +432,7 @@ check(
 )
 class_ai.roll_skip_class = _orig_roll
 child_growth(201).skip_class_flag = False
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 education.clear_temp_classes()
 schedule_handle.set_selected_course(101, 0, 0, E.COURSE_TYPE_THEORY, ROOM1)
 check(
@@ -511,7 +512,7 @@ schedule_handle.set_selected_course(201, 0, 0, E.COURSE_TYPE_THEORY, ROOM1)
 
 section("整链派发：两道闸（220805 / 220810）")
 move_to(201, classroom_path(ROOM1))
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 _absent = child_growth(201).absent_count
 check(
     "体力 < 30% → 721 记缺课并休息",
@@ -532,7 +533,7 @@ check(
     "体力缺课不置翘课 flag",
     not child_growth(201).skip_class_flag,
 )
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 # 这一节已记了缺课的不再计出勤（Plan 30 §3.4）；后面各段仍在同一天的第 1 节里验出勤，清掉缺课标记
 child_growth(201).last_absent_period = []
 child_growth(201).skip_class_flag = True
@@ -558,7 +559,7 @@ schedule_handle.set_selected_course(201, 0, 0, E.COURSE_TYPE_PRACTICE, ROOM_P)
 check("必修判定成立", class_ai.judge_must_attend_sex_class(201))
 check("非必修的人不成立", not class_ai.judge_must_attend_sex_class(202))
 move_to(201, classroom_path(ROOM_P))
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 _absent = child_growth(201).absent_count
 sm = dispatch(201)
 check(
@@ -566,7 +567,7 @@ check(
     sm == SM.WORK_ATTENT_CLASS and child_growth(201).absent_count == _absent,
     sm,
 )
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 class_ai.roll_skip_class = lambda character_id, now_time=None: True
 move_to(201, classroom_path(ROOM_P))
 check("必修 + 掷中翘课：不翘课", dispatch(201) == SM.WORK_ATTENT_CLASS)
@@ -1198,7 +1199,7 @@ clear_schedules()
 
 section("Plan 25 §3.3：教师可用性对齐授课行（醉酒 / 催眠）")
 set_time(period_time(0))
-kernel_data.set_needs(teacher.cid, drunk=99999)
+kernel_data.set_needs(teacher.cid, drunk=num.from_int(99999))
 check(
     "醉到烂醉的教师不可用（授课行的 normal 前提不成立）",
     not teacher_available(),
@@ -1214,7 +1215,7 @@ check(
     _student_sm == SM.EDUCATION_SELF_STUDY and _teacher_sm != SM.WORK_TEACH,
     (_student_sm, _teacher_sm),
 )
-kernel_data.set_needs(teacher.cid, drunk=0)
+kernel_data.set_needs(teacher.cid, drunk=num.from_int(0))
 # 醉酒时派发的是睡觉：先把她叫起来，下面只验催眠与恢复
 behave(teacher.cid, constant.Behavior.SHARE_BLANKLY)
 kernel_data.put(flags.set, teacher.cid, sleep=False)
@@ -1538,9 +1539,9 @@ def teach_pull(cid: int) -> bool:
 
 
 check("正常学生被拉进听课", teach_pull(201))
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 check("体力 < 30% 的学生不拉（她自己决策时走 721 缺课）", not teach_pull(201))
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 class_ai.roll_skip_class = lambda character_id, now_time=None: True
 check("本节掷中翘课的学生不拉", not teach_pull(201))
 class_ai.roll_skip_class = _orig_roll
@@ -1550,12 +1551,12 @@ chara_life.work_type.set(student.cid, 152)
 sex_class_handle.set_temp_class(
     period_time(0).date().toordinal(), 0, ROOM1, 70, must_attend=[201]
 )
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 check(
     "必修生体力不足也该来（豁免两道闸）",
     class_ai.judge_student_join_class(201, ROOM1, period_time(0)),
 )
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 check(
     "这一节课表指向别的教室的不算",
     not class_ai.judge_student_join_class(201, _("理论教室二"), period_time(0)),
@@ -1910,7 +1911,7 @@ check(
     schedule_handle.get_now_course(201) is None
     and class_ai.get_course_stage(201) == E.COURSE_STAGE_NONE,
 )
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 _absent = child_growth(201).absent_count
 move_to(201, SCENE_DORM)
 sm = dispatch(201)
@@ -1919,7 +1920,7 @@ check(
     sm not in CLASS_SM_SET and child_growth(201).absent_count == _absent,
     sm,
 )
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 class_ai.get_skip_class_rate = lambda character_id: 1.0
 move_to(201, SCENE_DORM)
 sm = dispatch(201)
@@ -2133,7 +2134,7 @@ _rate_before = class_ai.get_skip_class_rate
 set_time(period_time(0))
 prepare_ai(201)
 kernel_data.set_needs(student.cid, hit_max=100)
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 _g = child_growth(201)
 _g.selected_course = {}
 for _p in range(8):
@@ -2189,7 +2190,7 @@ check(
     (_g.absent_count - _absent, _g.skip_count - _skip),
 )
 _g.skip_class_flag = False
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 move_to(201, _pe_place)
 sm = dispatch(201, period_time(3))
 check(
@@ -2198,7 +2199,7 @@ check(
     and _g.absent_count == _absent + 4
     and _g.skip_count == _skip + 3,
 )
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 class_ai.get_skip_class_rate = lambda character_id: 1.0
 move_to(201, SCENE_DORM)
 sm = dispatch(201, period_time(3) + datetime.timedelta(minutes=30))
@@ -2210,11 +2211,11 @@ check(
     (sm, _g.absent_count - _absent, _g.skip_count - _skip),
 )
 class_ai.get_skip_class_rate = lambda character_id: 0.0
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 move_to(201, _pe_place)
 dispatch(201, period_time(4))
 _attend = _g.attend_class_count
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 move_to(201, _pe_place)
 sm = dispatch(201, period_time(4) + datetime.timedelta(minutes=30))
 check(
@@ -2639,8 +2640,13 @@ def clear_need(cid: int) -> None:
     无
     功能: 夹具环境没有食谱数据，饿了去买饭会抛异常
     """
-    kernel_data.set_needs(cid, hunger=0, urine=0, tired=0)
-    kernel_data.set_needs(cid, sleep=0)
+    kernel_data.set_needs(
+        cid,
+        hunger=num.from_int(0),
+        urine=num.from_int(0),
+        tired=num.from_int(0),
+    )
+    kernel_data.set_needs(cid, sleep=num.from_int(0))
     kernel_data.put(
         flags.set,
         cid,
@@ -2650,8 +2656,12 @@ def clear_need(cid: int) -> None:
         sleep=False,
         tired=False,
     )
-    kernel_data.set_needs(cid, hit=kernel_data.needs_of(cid)["hit_max"])
-    kernel_data.set_needs(cid, mana=kernel_data.needs_of(cid)["mana_max"])
+    kernel_data.set_needs(
+        cid, hit=num.from_int(kernel_data.needs_of(cid)["hit_max"])
+    )
+    kernel_data.set_needs(
+        cid, mana=num.from_int(kernel_data.needs_of(cid)["mana_max"])
+    )
 
 
 def run_loop_round(minute: int, npc_order: list) -> tuple:
@@ -2895,8 +2905,8 @@ check(
 )
 for cid in (101, 201):
     cd = identity.of(cid)
-    kernel_data.set_needs(cd.cid, hit_max=100, hit=100)
-    kernel_data.set_needs(cd.cid, mana_max=100, mana=100)
+    kernel_data.set_needs(cd.cid, hit_max=100, hit=num.from_int(100))
+    kernel_data.set_needs(cd.cid, mana_max=100, mana=num.from_int(100))
     behave(cd.cid, constant.Behavior.SHARE_BLANKLY, duration=0)
 g31.selected_course = {}
 g31.last_attend_period = []
@@ -3192,8 +3202,8 @@ clear_schedules()
 g32.selected_course = {}
 g32.last_attend_period = []
 g32.last_absent_period = []
-kernel_data.set_needs(student.cid, hit_max=100, hit=100)
-kernel_data.set_needs(student.cid, mana_max=100, mana=100)
+kernel_data.set_needs(student.cid, hit_max=100, hit=num.from_int(100))
+kernel_data.set_needs(student.cid, mana_max=100, mana=num.from_int(100))
 schedule_handle.set_selected_course(201, 0, 0, E.COURSE_TYPE_PE, _("木桩房"))
 set_time(period_time(0))
 _pe32 = class_ai.get_course_place_now_or_upcoming(201)
@@ -3212,7 +3222,7 @@ check(
     and g32.last_attend_period == [period_time(0).toordinal(), 0],
     (sm, g32.last_attend_period),
 )
-kernel_data.set_needs(student.cid, hit=10)
+kernel_data.set_needs(student.cid, hit=num.from_int(10))
 move_to(201, _pe32)
 sm = dispatch(201, period_time(0) + datetime.timedelta(minutes=20))
 check(
@@ -3222,7 +3232,7 @@ check(
     and g32.last_absent_period == [],
     (sm, g32.absent_count - absent32, g32.last_absent_period),
 )
-kernel_data.set_needs(student.cid, hit=100)
+kernel_data.set_needs(student.cid, hit=num.from_int(100))
 set_time(period_time(0) + datetime.timedelta(minutes=30))
 check(
     "L7 翘课（714 调 settle_absent 带 by_skip）同理：本节已记出勤 → 返回 False，缺课与累计翘课数都不加",
@@ -3326,8 +3336,8 @@ clear_schedules()
 g32.selected_course = {}
 g32.last_attend_period = []
 g32.last_absent_period = []
-kernel_data.set_needs(student.cid, hit_max=100, hit=100)
-kernel_data.set_needs(student.cid, mana_max=100, mana=100)
+kernel_data.set_needs(student.cid, hit_max=100, hit=num.from_int(100))
+kernel_data.set_needs(student.cid, mana_max=100, mana=num.from_int(100))
 schedule_handle.set_class_cell(ROOM1, 0, 0, 45, 101)
 schedule_handle.set_selected_course(201, 0, 0, E.COURSE_TYPE_THEORY, ROOM1)
 set_time(period_time(0))
@@ -3451,8 +3461,8 @@ check(
         ca.experience(child).get(_l10_real_exp_id, 0) - _l10_real,
     ),
 )
-kernel_data.set_needs(child.cid, hit_max=100, hit=100)
-kernel_data.set_needs(child.cid, mana_max=100, mana=100)
+kernel_data.set_needs(child.cid, hit_max=100, hit=num.from_int(100))
+kernel_data.set_needs(child.cid, mana_max=100, mana=num.from_int(100))
 behave(child.cid, constant.Behavior.SHARE_BLANKLY, duration=0)
 child_g32.selected_course = {}
 child_g32.last_attend_period = []
@@ -3468,10 +3478,13 @@ GHOST_START = period_time(0) + datetime.timedelta(minutes=5)
 GHOST_PROBE: list[tuple[bool, bool]] = []
 """ NPC 阶段第一次处理 NPC 时（玩家阶段刚走完）的现场：(课堂模式是否开着, 是否还有 running 的实操课) """
 _orig_choose = handle_npc_ai.choose_state_machine
-_ghost_pl_point = {
-    stat: kernel_data.needs_of(pl.cid)[stat]
-    for stat in ("hit_max", "hit", "mana_max", "mana")
-}
+_ghost_pl_needs = kernel_data.needs_of(pl.cid)
+_ghost_pl_point = (
+    _ghost_pl_needs["hit_max"],
+    _ghost_pl_needs["hit"],
+    _ghost_pl_needs["mana_max"],
+    _ghost_pl_needs["mana"],
+)
 """ 玩家原来的体力 / 气力（上限与当前值），本段跑完还原 """
 
 
@@ -3530,8 +3543,8 @@ def setup_ghost() -> dict:
     # 开群交时的结算（Settle 3417）建好的群交成就记录；玩家行动收尾的成就结算要读它
     kernel_data.set_world(achievement.put, "group_sex_record", {1: [], 2: []})
     kernel_data.put(flags.set, pl.cid, is_h=False)
-    kernel_data.set_needs(pl.cid, hit_max=2000, hit=2000)
-    kernel_data.set_needs(pl.cid, mana_max=2000, mana=2000)
+    kernel_data.set_needs(pl.cid, hit_max=2000, hit=num.from_int(2000))
+    kernel_data.set_needs(pl.cid, mana_max=2000, mana=num.from_int(2000))
     kernel_data.put(flags.set, child.cid, is_h=False)
     prepare_ai(201)
     kernel_data.set_needs(student.cid, hit_max=2000)
@@ -3635,7 +3648,13 @@ check(
     "OrphanClass" in _ghost_still,
     _ghost_still,
 )
-kernel_data.set_needs(pl.cid, **_ghost_pl_point)
+kernel_data.set_needs(
+    pl.cid,
+    hit_max=_ghost_pl_point[0],
+    hit=_ghost_pl_point[1],
+    mana_max=_ghost_pl_point[2],
+    mana=_ghost_pl_point[3],
+)
 kernel_data.set_world(modes.set_sex_class, False)
 kernel_data.set_world(modes.set_group_sex, False)
 education.clear_temp_classes()
@@ -3643,8 +3662,8 @@ for _cid in (0, 201, 202):
     kernel_data.put(flags.set, _cid, is_h=False)
 kernel_data.put(flags.set, student.cid, see_pl_h=False)
 kernel_data.put(activity.set_second_behaviors, student.cid, {})
-kernel_data.set_needs(student.cid, hit_max=100, hit=100)
-kernel_data.set_needs(student.cid, mana_max=100, mana=100)
+kernel_data.set_needs(student.cid, hit_max=100, hit=num.from_int(100))
+kernel_data.set_needs(student.cid, mana_max=100, mana=num.from_int(100))
 behave(student.cid, constant.Behavior.SHARE_BLANKLY, duration=0)
 g32.selected_course = {}
 g32.last_attend_period = []
@@ -3668,8 +3687,8 @@ _NOT_HERE = "self_not_attend_sex_class_here"
 改前没有这个常量时本段照样能跑到派发那一步） """
 for _cid in (201, 202):
     _cd = identity.of(_cid)
-    kernel_data.set_needs(_cd.cid, hit_max=100, hit=100)
-    kernel_data.set_needs(_cd.cid, mana_max=100, mana=100)
+    kernel_data.set_needs(_cd.cid, hit_max=100, hit=num.from_int(100))
+    kernel_data.set_needs(_cd.cid, mana_max=100, mana=num.from_int(100))
     kernel_data.put(flags.set, _cd.cid, is_h=False)
     kernel_data.put(flags.set, _cd.cid, see_pl_h=False)
     kernel_data.put(flags.set, _cd.cid, go_to_join_group_sex=False)
@@ -3808,8 +3827,8 @@ clear_schedules()
 
 # 收尾：还原本轮改过的夹具
 class_ai.get_skip_class_rate = _orig_rate
-kernel_data.set_needs(student.cid, hit_max=100, hit=100)
-kernel_data.set_needs(student.cid, mana_max=100, mana=100)
+kernel_data.set_needs(student.cid, hit_max=100, hit=num.from_int(100))
+kernel_data.set_needs(student.cid, mana_max=100, mana=num.from_int(100))
 behave(student.cid, constant.Behavior.SHARE_BLANKLY, duration=0)
 g32.selected_course = {}
 g32.last_attend_period = []

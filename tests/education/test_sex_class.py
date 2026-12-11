@@ -10,6 +10,7 @@ from _bootstrap import growth_handle, handle_premise, make_character, move_to
 from _bootstrap import open_all_classroom, period_time, pl, play, random
 from _bootstrap import remove_character, schedule_handle, section, set_time
 from _bootstrap import sex_class_handle, sync
+from Script.Core import num
 from Script.Design import handle_npc_ai, instuct_judege
 from Script.Settle import common_default
 from Script.Modules.domains import activity, chara_life, flags, modes
@@ -379,14 +380,14 @@ check(
 )
 
 section("旁观")
-kernel_data.set_needs(student_b.cid, hit=10)
+kernel_data.set_needs(student_b.cid, hit=num.from_int(10))
 check(
     "体力不足只旁观",
     sex_class_handle.judge_hp_low_only_watch(202)
     and not sex_class_handle.judge_hp_low_only_watch(201)
     and not sex_class_handle.judge_hp_low_only_watch(999),
 )
-kernel_data.set_needs(student_b.cid, hit=100)
+kernel_data.set_needs(student_b.cid, hit=num.from_int(100))
 kernel_data.set_world(modes.set_sex_class, False)
 check("没开课堂模式没有旁观者", sex_class_handle.get_watcher_list() == [])
 kernel_data.set_world(modes.set_sex_class, True)
@@ -649,8 +650,10 @@ schedule_handle.set_selected_course(
 )
 move_to(0, classroom_path(ROOM_P))
 move_to(305, classroom_path(ROOM_P))
-kernel_data.set_needs(pl.cid, sanity_max=2000, sanity=2000)
-kernel_data.put(player_ability.set, pl.cid, today_sanity_point_cost=0)
+kernel_data.set_needs(pl.cid, sanity_max=2000, sanity=num.from_int(2000))
+kernel_data.put(
+    player_ability.set, pl.cid, today_sanity_point_cost=num.from_int(0)
+)
 ca.talent(pl)[332] = 0
 check(
     "M1 前置：成年非女儿的学生岗、排过性技教室课、好感为 0；玩家没有中级催眠时实行值不足，进不了课堂",
@@ -675,7 +678,7 @@ check(
 _m1_sanity = kernel_data.needs_of(pl.cid)["sanity"]
 check(
     "M1 求值 8 次后玩家理智不变、今日消耗不累加（此前每求值一次扣一回）",
-    _m1_sanity == 2000
+    _m1_sanity == num.from_int(2000)
     and player_ability.get(pl.cid, "today_sanity_point_cost") == 0,
     (_m1_sanity, player_ability.get(pl.cid, "today_sanity_point_cost")),
 )
@@ -706,7 +709,7 @@ check(
     ),
     all(_m1_in_class)
     and all(_m1_joinable)
-    and kernel_data.needs_of(pl.cid)["sanity"] == 2000
+    and kernel_data.needs_of(pl.cid)["sanity"] == num.from_int(2000)
     and player_ability.get(pl.cid, "today_sanity_point_cost") == 0,
     (
         _m1_in_class,
@@ -718,7 +721,7 @@ check(
 kernel_data.set_world(modes.set_sex_class, False)
 kernel_data.set_world(modes.set_group_sex, False)
 education.clear_temp_classes()
-kernel_data.set_needs(pl.cid, sanity=0)
+kernel_data.set_needs(pl.cid, sanity=num.from_int(0))
 check(
     "M1 理智为 0：没有补正，门槛不成立",
     not sex_class_handle.judge_can_join_sex_class(305),
@@ -735,11 +738,11 @@ check(
         player_ability.get(pl.cid, "today_sanity_point_cost"),
     ),
 )
-kernel_data.set_needs(pl.cid, sanity=2000)
+kernel_data.set_needs(pl.cid, sanity=num.from_int(2000))
 _m1_default = kernel_data.written(
     instuct_judege.calculation_instuct_judege, 0, 305, _("H模式"), True
 )
-_m1_cost = 2000 - kernel_data.needs_of(pl.cid)["sanity"]
+_m1_cost = num.from_int(2000) - kernel_data.needs_of(pl.cid)["sanity"]
 check(
     "M1 其它系统的缺省调用（settle_hypnosis=True）照旧：补正后通过、扣理智、累加今日消耗",
     _m1_default[0] == 1
@@ -751,7 +754,7 @@ check(
         player_ability.get(pl.cid, "today_sanity_point_cost"),
     ),
 )
-kernel_data.set_needs(pl.cid, sanity=0)
+kernel_data.set_needs(pl.cid, sanity=num.from_int(0))
 kernel_data.written(
     instuct_judege.calculation_instuct_judege, 0, 305, _("H模式"), True
 )
@@ -761,8 +764,10 @@ check(
     flags.get(hypno.cid, "unconscious_h"),
 )
 ca.talent(pl)[332] = 0
-kernel_data.set_needs(pl.cid, sanity=0, sanity_max=0)
-kernel_data.put(player_ability.set, pl.cid, today_sanity_point_cost=0)
+kernel_data.set_needs(pl.cid, sanity=num.from_int(0), sanity_max=0)
+kernel_data.put(
+    player_ability.set, pl.cid, today_sanity_point_cost=num.from_int(0)
+)
 schedule_handle.clear_class_cell(ROOM_P, _hypno_day, 8)
 remove_character(305)
 
@@ -1255,7 +1260,7 @@ schedule_handle.set_selected_course(
 )
 for _cid in (0, 201, 202, 301, 303):
     move_to(_cid, classroom_path(ROOM_P))
-    kernel_data.set_needs(_cid, hit=100)
+    kernel_data.set_needs(_cid, hit=num.from_int(100))
 ca.talent(pl)[332] = 0
 check(
     "L9 前置：成年学生排过性技教室课，但 H 模式实行值不足（好感为 0、玩家没有催眠补正），此刻过不了入课门槛",

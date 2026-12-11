@@ -8,6 +8,7 @@
 from unittest import mock
 
 from Script.Config import normal_config
+from Script.Core import num
 from Script.Kernel import core
 from Script.Modules.domains import (
     activity,
@@ -51,7 +52,7 @@ class InSceneServiceCleanupTest(FastTestCase):
 
     def test_status_sections_decodes_h_state_once(self) -> None:
         """验证单次构建状态条分区只解码一次角色身体 H 状态并保持展示结果不变。"""
-        status.set(NPC, 0, 250)
+        status.set(NPC, 0, num.from_int(250))
         with h_state.editing(NPC) as hs:
             hs.orgasm_edge_count = {0: 2, 1: 4}
             hs.time_stop_orgasm_count = {0: 1}

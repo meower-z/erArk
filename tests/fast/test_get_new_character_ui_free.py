@@ -7,6 +7,7 @@
 """
 
 from Script.Config import game_config
+from Script.Core import num
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
 
@@ -129,7 +130,7 @@ class GetNewCharacterUiFreeTest(FastTestCase):
                 "stay_days": 3,
                 "vistor": 1,
                 "roster": True,
-                "needs": [100, 90],
+                "needs": [num.from_int(100), num.from_int(90)],
                 "position": OFFICE,
                 "guest_room": True,
             },
@@ -150,7 +151,7 @@ class GetNewCharacterUiFreeTest(FastTestCase):
                 "stay_days": 0,
                 "vistor": 0,
                 "roster": True,
-                "needs": [100, 90],
+                "needs": [num.from_int(100), num.from_int(90)],
                 "position": OFFICE,
                 "guest_room": False,
             },

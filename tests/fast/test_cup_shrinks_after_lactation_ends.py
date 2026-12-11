@@ -10,6 +10,7 @@
 
 from typing import TYPE_CHECKING
 
+from Script.Core import num
 from Script.Design import handle_talent
 from Script.Kernel import core
 from Script.Modules.domains import needs, pregnancy
@@ -69,7 +70,7 @@ class CupShrinksAfterLactationEndsTest(FastTestCase):
         """
         cd = self.make(cid, cup)
         drug_service.handle_drug_use_effect(cid, LACTATION_DRUG)
-        needs.set(cd.cid, milk=190)
+        needs.set(cd.cid, milk=num.from_int(190))
         self.settle(cid)
         return cd
 
@@ -90,7 +91,7 @@ class CupShrinksAfterLactationEndsTest(FastTestCase):
         """涨奶后用停乳药：罩杯缩回涨奶前的大小，只缩一次"""
         cd = self.make(1, 122)
         drug_service.handle_drug_use_effect(1, LACTATION_DRUG)
-        needs.set(cd.cid, milk=190)
+        needs.set(cd.cid, milk=num.from_int(190))
         self.assertEqual(self.settle(1), ([123], True))
         drug_service.handle_drug_use_effect(1, STOP_LACTATION_DRUG)
         self.assertEqual(ca.talent(cd)[27], 0)
@@ -101,7 +102,7 @@ class CupShrinksAfterLactationEndsTest(FastTestCase):
         """旧存档里卡住的状态（没有泌乳素质、涨奶标记还在、奶量为 0）：第一次结算修复，只修一次"""
         cd = self.make(2, 123)
         pregnancy.update(cd.cid, lactation_flag=True)
-        needs.set(cd.cid, milk=0)
+        needs.set(cd.cid, milk=num.Num(0))
         self.assertEqual(self.settle(2), ([122], False))
         self.assertEqual(self.settle(2), ([122], False))
 
@@ -109,7 +110,7 @@ class CupShrinksAfterLactationEndsTest(FastTestCase):
         """罩杯已是爆乳时涨奶：没有变大也没有涨奶标记，停乳后保持爆乳"""
         cd = self.make(3, 125)
         drug_service.handle_drug_use_effect(3, LACTATION_DRUG)
-        needs.set(cd.cid, milk=190)
+        needs.set(cd.cid, milk=num.from_int(190))
         self.assertEqual(self.settle(3), ([125], False))
         drug_service.handle_drug_use_effect(3, STOP_LACTATION_DRUG)
         self.assertEqual(self.settle(3), ([125], False))
@@ -124,7 +125,7 @@ class CupShrinksAfterLactationEndsTest(FastTestCase):
 
         cd = self.engorge(7, 122)
         drug_service.handle_drug_use_effect(7, SHRINK_CHEST_DRUG)
-        needs.set(cd.cid, milk=100)
+        needs.set(cd.cid, milk=num.from_int(100))
         self.assertEqual(self.settle(7), ([121], False))
 
         self.engorge(8, 121)
@@ -138,5 +139,5 @@ class CupShrinksAfterLactationEndsTest(FastTestCase):
         self.assertEqual(self.settle(5), ([122], False))
         cd = self.engorge(6, 122)
         self.assertEqual(self.settle(6), ([123], True))
-        needs.set(cd.cid, milk=100)
+        needs.set(cd.cid, milk=num.from_int(100))
         self.assertEqual(self.settle(6), ([122], False))

@@ -10,7 +10,7 @@
 from unittest import mock
 
 from Script.Config import game_config, normal_config
-from Script.Core import constant, game_type, io_init
+from Script.Core import constant, game_type, io_init, num
 from Script.Design import basement, game_time, second_behavior, talk
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -230,7 +230,13 @@ class EjaculationAndSecondEffectCopackTest(BridgeCase):
         super().setUp()
         flags.set(0, is_h=True)
         flags.set(NPC, is_h=True)
-        h_meters.set(0, eja=10000, eja_max=10000, semen=100, semen_max=100)
+        h_meters.set(
+            0,
+            eja=num.from_int(10000),
+            eja_max=10000,
+            semen=num.from_int(100),
+            semen_max=100,
+        )
         h_state.set(NPC, insert_position=6)
         self.enterContext(
             mock.patch.dict(
@@ -277,7 +283,7 @@ class EjaculationAndSecondEffectCopackTest(BridgeCase):
         self.assertIn("第一滴精", ops_text(pkts[1].ops))
 
         self.reset_events()
-        h_meters.set(0, semen=100, semen_max=100)
+        h_meters.set(0, semen=num.from_int(100), semen_max=100)
         with mock.patch.object(
             ejaculation_service.achievement_service,
             "settle_and_notify",
@@ -295,7 +301,7 @@ class EjaculationAndSecondEffectCopackTest(BridgeCase):
     def test_second_effect_milk_pee_extra_orgasm_copack(self) -> None:
         """验证 b_orgasm_to_milk、u_orgasm_to_pee 与 extra_orgasm 各自将口上与效果提示合为一包。"""
         pregnancy.set_milk_max(NPC, 200)
-        needs.set(NPC, milk=180, urine=180)
+        needs.set(NPC, milk=num.from_int(180), urine=num.from_int(180))
         h_state.set(NPC, extra_orgasm_count=2)
         rows = (
             talk_rows.row("b_orgasm_to_milk", "喷乳口上。"),
@@ -332,7 +338,7 @@ class EjaculationAndSecondEffectCopackTest(BridgeCase):
         abilities.ability(NPC)[18] = 3
         lv2 = game_config.config_mark_up_data[22].need_state_all_value
         change = game_type.CharacterStatusChange()
-        change.status_data[17] = lv2 // 5 + 1
+        change.status_data[17] = num.from_int(lv2 // 5 + 1)
         rows = (
             talk_rows.row("pain_mark_1", "一级苦痛口上。"),
             talk_rows.row("pain_mark_2", "二级苦痛口上。"),
@@ -353,7 +359,7 @@ class EjaculationAndSecondEffectCopackTest(BridgeCase):
         abilities.ability(NPC2)[17] = 3
         abilities.ability(NPC2)[18] = 3
         off_change = game_type.CharacterStatusChange()
-        off_change.status_data[17] = lv2 // 5 + 1
+        off_change.status_data[17] = num.from_int(lv2 // 5 + 1)
         must_show_list = [
             cid
             for cid in game_config.config_behavior_must_show_cid_list

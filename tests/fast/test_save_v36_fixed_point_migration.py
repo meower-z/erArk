@@ -18,10 +18,10 @@ from tests.fast.base import FastTestCase
 class SaveV36FixedPointMigrationTest(FastTestCase):
     """验证 v35 定点数迁移函数与 v2 需求补齐的独立性"""
 
-    def test_current_version_stays_v35_and_export_exists(self) -> None:
-        """本阶段保持 upgrade.CURRENT 为 35，并导出 migrate_v35_fixed_point"""
-        self.assertEqual(upgrade.CURRENT, 35)
-        self.assertNotIn(35, upgrade.STEPS)
+    def test_current_version_is_v36_and_step_registered(self) -> None:
+        """v36 启用后 upgrade.CURRENT 为 36，STEPS[35] 指向 migrate_v35_fixed_point"""
+        self.assertEqual(upgrade.CURRENT, 36)
+        self.assertIs(upgrade.STEPS[35], upgrade.migrate_v35_fixed_point)
         self.assertIn("migrate_v35_fixed_point", upgrade.__all__)
 
     def test_div_round_half_even_matches_fraction_round(self) -> None:

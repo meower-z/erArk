@@ -16,7 +16,7 @@ from unittest import mock
 
 from immutables import Map
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time, handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import needs, roster
@@ -111,7 +111,7 @@ class BridgeInterruptsTest(FastTestCase):
         maker -- 弄出动静的角色id
         sleeper -- 浅睡的角色id
         """
-        kernel_data.set_needs(sleeper, sleep=0)
+        kernel_data.set_needs(sleeper, sleep=num.Num(0))
 
         def settle(cid: int, now: datetime, since: datetime) -> None:
             if cid == maker:

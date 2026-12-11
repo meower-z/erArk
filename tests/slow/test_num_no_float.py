@@ -17,7 +17,6 @@
 
 import importlib
 from collections.abc import Iterator
-from fractions import Fraction
 import os
 from unittest import mock
 
@@ -35,19 +34,29 @@ EFFECT_MODULES = frozenset(
     }
 )
 """ 要逐个结算的效果所在的模块 """
-THIRD = Fraction(1, 3)
-""" 加在每个连续数值上的零头 """
 
 USER_SAVE_ID = "99"
 """ 用户存档的存档id（不入库，装在 save/99） """
 MINUTES = 180
 """ 推进的游戏分钟数 """
-DENOMINATOR_LIMIT = 2**64
-""" 分母的上限（不含） """
 END_H = "尴尬地结束H"
 """ H 中被撞见时按的结束 H 按钮文字 """
 H_METERS = ("eja", "semen")
 """ h.meters 里的连续数值 """
+CONTINUOUS_NEEDS = frozenset(
+    {
+        "hit",
+        "mana",
+        "sanity",
+        "tired",
+        "hunger",
+        "urine",
+        "milk",
+        "sleep",
+        "drunk",
+    }
+)
+""" body.needs 里的 9 个连续定点数键 """
 
 
 def num_fields(
@@ -91,48 +100,60 @@ def num_fields(
 
 def set_thirds(character: "identity.Identity") -> None:
     """
-    把一个角色的每个连续数值与生理需求设为一个整数加 1/3（整数取当前值，不小于 1）
+    把一个角色的每个连续数值与生理需求设为一个整数加 1/3 定点数零头（整数取当前显示值，不小于 1）
     Keyword arguments:
     character -- 角色身份（identity.Identity）
     Return arguments:
     无
     """
+    from Script.Core import num
     from Script.Modules.domains import status
 
+    third = num.from_ratio(1, 3)
     dirty_mod = importlib.import_module("Script.Modules.domains.dirty")
     h_meters = importlib.import_module("Script.Modules.domains.h_meters")
     meters = h_meters.of(character.cid)
     h_meters.set(
         character.cid,
-        **{name: max(int(meters[name]), 1) + THIRD for name in H_METERS},
+        **{
+            name: num.Num(num.from_int(max(num.whole(meters[name]), 1)) + third)
+            for name in H_METERS
+        },
     )
     for status_id, value in status.of(character.cid).items():
         kernel_data.put(
-            status.set, character.cid, status_id, max(int(value), 1) + THIRD
+            status.set,
+            character.cid,
+            status_id,
+            num.Num(num.from_int(max(num.whole(value), 1)) + third),
         )
     with dirty_mod.editing(character.cid) as d:
         for slot in d.body_semen.values():
-            slot[1] = max(int(slot[1]), 1) + THIRD
+            slot[1] = num.Num(num.from_int(max(num.whole(slot[1]), 1)) + third)
     needs = importlib.import_module("Script.Modules.domains.needs")
     stats = needs.of(character.cid)
     needs.set(
-        character.cid, **{k: max(int(v), 1) + THIRD for k, v in stats.items()}
+        character.cid,
+        **{
+            k: (
+                num.Num(num.from_int(max(num.whole(v), 1)) + third)
+                if k in CONTINUOUS_NEEDS
+                else max(int(v), 1)
+            )
+            for k, v in stats.items()
+        },
     )
 
 
 def wrong(value: object) -> bool:
     """
-    值不是 int 或 Fraction，或者是分母过大的 Fraction
+    值不是纯 int（排除了 bool、float、Fraction）
     Keyword arguments:
     value -- 数值
     Return arguments:
     bool -- 不合规则时为 True
     """
-    if isinstance(value, bool) or not isinstance(value, int | Fraction):
-        return True
-    return (
-        isinstance(value, Fraction) and value.denominator >= DENOMINATOR_LIMIT
-    )
+    return type(value) is not int
 
 
 class NumNoFloatTest(SlowTestCase):

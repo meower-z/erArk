@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, chara_life, dirty
@@ -211,9 +212,9 @@ class WorldEditTest(DebugCase):
             self.assertEqual(world.edit_player(key, value), "")
         self.assertEqual(
             [needs.of(0)[k] for k in ("hit", "mana_max", "hunger")],
-            [50, 80, 9],
+            [num.from_int(50), 80, num.from_int(9)],
         )
-        self.assertEqual(h_meters.of(0)["eja"], 6)
+        self.assertEqual(h_meters.of(0)["eja"], num.from_int(6))
         self.assertEqual(world.player_info(0), "[000]:当前HP：50")
         world.edit_player(8, 0)
         self.assertEqual(abilities.talent(0)[333], 1)
@@ -236,7 +237,7 @@ class WorldEditTest(DebugCase):
             for s, data in game_config.config_character_state.items()
             if data.type == 0
         ]
-        self.assertEqual({status.of(NPC)[s] for s in touch}, {3})
+        self.assertEqual({status.of(NPC)[s] for s in touch}, {num.from_int(3)})
 
     def test_parse_index(self) -> None:
         """验证索引解析函数区分单整数与逗号分隔整数列表。"""
@@ -283,7 +284,7 @@ class CharaEditTest(DebugCase):
         before = dirty.view(NPC).body_semen[0][1]
         edit_svc.edit(12, NPC, 8, 40)
         slot = dirty.view(NPC).body_semen[0]
-        self.assertEqual(slot[1], before + 40)
+        self.assertEqual(slot[1], before + num.from_int(40))
         self.assertEqual(
             slot[2], attr_calculation.get_semen_now_level(slot[1], 0, 0)
         )

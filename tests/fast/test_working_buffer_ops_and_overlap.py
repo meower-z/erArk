@@ -15,6 +15,7 @@ from unittest import mock
 
 from immutables import Map
 
+from Script.Core import num
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import activity, economy, needs
 from Script.Modules.gameplay_resolution import edits
@@ -70,13 +71,18 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
     def test_pick_clamped_noop_op_replays_after_deduction(self) -> None:
         """选择期被上限夹住的 needs.add 仍随定下行动携带，在前置扣减后重放恢复到 10"""
         with working.based_on(core.state()) as seed:
-            needs.set(0, sanity=10)
+            needs.set(0, sanity=num.from_int(10))
             core.reset_state(core.preview(core.state(), seed.effects()))
 
         with player_pick.picking():
             with self.assertRaises(player_pick.Chosen) as raised:
                 with player_pick.drafting("panel 1"):
-                    needs.add(0, "sanity", 5, max=10)
+                    needs.add(
+                        0,
+                        "sanity",
+                        num.from_int(5),
+                        max=num.from_int(10),
+                    )
                     player_pick.choose("wait", 5)
 
         data = cast(
@@ -90,20 +96,24 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
                     "who": "0",
                     "key": needs.KEY,
                     "op": "add",
-                    "operand": {"stat": "sanity", "by": 5, "max": 10},
+                    "operand": {
+                        "stat": "sanity",
+                        "by": num.from_int(5),
+                        "max": num.from_int(10),
+                    },
                 },
             ),
         )
 
         with working.based_on(core.state()) as pre_gate:
-            needs.add(0, "sanity", -3)
+            needs.add(0, "sanity", num.from_int(-3))
             deducted = core.preview(core.state(), pre_gate.effects())
-        self.assertEqual(needs.of(0, deducted)["sanity"], 7)
+        self.assertEqual(needs.of(0, deducted)["sanity"], num.from_int(7))
 
         with working.based_on(deducted) as replay_buf:
             working.replay(carried)
             after = core.preview(deducted, replay_buf.effects())
-        self.assertEqual(needs.of(0, after)["sanity"], 10)
+        self.assertEqual(needs.of(0, after)["sanity"], num.from_int(10))
 
     def test_drafting_normal_exit_filters_noop_ops_and_cancelling_roster(
         self,
@@ -113,16 +123,26 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
         with mock.patch.dict(working._keys):
             working.register(plain_key, None)
             with working.based_on(core.state()) as seed:
-                needs.set(0, sanity=10)
+                needs.set(0, sanity=num.from_int(10))
                 activity.set_target(0, 1)
                 core.reset_state(core.preview(core.state(), seed.effects()))
 
             with player_pick.picking():
                 with player_pick.drafting("panel 1"):
-                    needs.add(0, "sanity", 5, max=10)
+                    needs.add(
+                        0,
+                        "sanity",
+                        num.from_int(5),
+                        max=num.from_int(10),
+                    )
 
                 with player_pick.drafting("panel 2"):
-                    needs.add(0, "sanity", 5, max=10)
+                    needs.add(
+                        0,
+                        "sanity",
+                        num.from_int(5),
+                        max=num.from_int(10),
+                    )
                     working.add_character("99")
                     working.remove_character("99")
 
@@ -145,7 +165,7 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
 
                 with self.assertRaises(player_pick.Chosen) as write_raised:
                     with player_pick.drafting("panel 4"):
-                        needs.add(0, "sanity", -1)
+                        needs.add(0, "sanity", num.from_int(-1))
                 self.assertEqual(
                     write_raised.exception.action.action_id, edits.EDIT
                 )
@@ -315,7 +335,7 @@ class WorkingBufferOpsAndOverlapTest(FastTestCase):
         with working.based_on(base) as buf:
             rev_before = working.revision(economy.INCOME, needs.KEY)
             economy.set_income(0)
-            needs.add(1, "tired", 0)
+            needs.add(1, "tired", num.from_int(0))
             self.assertEqual(
                 working.revision(economy.INCOME, needs.KEY), rev_before
             )

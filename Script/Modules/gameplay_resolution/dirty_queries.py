@@ -22,7 +22,7 @@ def get_v_and_w_semen_count(character_id: int) -> num.Num:
     all_semen_count = dirty.body_semen_amount(
         character_id, 6
     ) + dirty.body_semen_amount(character_id, 7)
-    return all_semen_count
+    return num.Num(all_semen_count)
 
 
 def get_inserted_character_id() -> int:

@@ -5,6 +5,7 @@
 """
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Modules.gameplay_resolution import debug_chara_edit as edit_svc
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
@@ -18,6 +19,7 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, identity, needs
 from Script.Modules.domains import relations, roster, status, wardrobe
 from Script.Modules.domains import warehouse
+from Script.Core import num
 from Script.Modules.gameplay_resolution import debug_chara_edit as edit_svc
 from Script.Modules.gameplay_resolution import debug_chara_view as view_svc
 from Script.Modules.gameplay_resolution import debug_world_service as world
@@ -164,7 +166,7 @@ class UiFreeRunTest(FastTestCase):
         self.assertEqual((out["added"], out["month"]), ([1], 3))
         self.assertEqual(out["ids"], [1, 2, 3])
         self.assertEqual(out["edits"], [True] * len(edit_svc.EDITS))
-        self.assertEqual(out["stored"], [2, 2])
+        self.assertEqual(out["stored"], [num.from_int(2), 2])
         self.assertGreater(out["totals"][0], 0)
         self.assertEqual(out["totals"][0], out["totals"][1])
         for line in (

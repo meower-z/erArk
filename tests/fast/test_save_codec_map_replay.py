@@ -4,9 +4,9 @@ import json
 import os
 import tempfile
 from collections.abc import Callable
-from fractions import Fraction
 from unittest import mock
 
+from Script.Core import num
 from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import (
     abilities,
@@ -50,7 +50,7 @@ class MapOperandReplayTest(FastTestCase):
             abilities.ability(1).replace({1: 8, 3: 6})
             abilities.experience(1).replace({2: 9})
             abilities.ability(7).replace({1: 4})
-            status.replace(0, {1: 1, 2: Fraction(1, 2)})
+            status.replace(0, {1: num.from_int(1), 2: num.from_ratio(1, 2)})
             inventory.replace_items(0, {10: 1})
             fridge.add(fridge.MILK, 1, 80)
             flags.set(0, rest=True)
@@ -66,7 +66,9 @@ class MapOperandReplayTest(FastTestCase):
             ("abilities_copy", lambda: ab.copy_tables(1, 0)),
             (
                 "status_replace",
-                lambda: st.replace(0, {1: 4, 2: Fraction(3, 2)}),
+                lambda: st.replace(
+                    0, {1: num.from_int(4), 2: num.from_ratio(3, 2)}
+                ),
             ),
             ("inventory_replace", lambda: inv.replace_items(0, {10: 2, 20: 7})),
             (

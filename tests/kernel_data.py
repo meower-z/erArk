@@ -23,7 +23,7 @@ from __future__ import annotations
 import contextlib
 import functools
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Unpack
 
 from tests.kernel_project import domain as domain, mode as mode
 from tests.kernel_project import set_world_setting as set_world_setting
@@ -34,9 +34,8 @@ if TYPE_CHECKING:
     import datetime
     from collections.abc import Callable, Iterator
 
-    from Script.Core.num import Num
     from Script.Kernel import core
-    from Script.Modules.domains.needs import Needs
+    from Script.Modules.domains.needs import Needs, NeedsUpdate
 
 
 @contextlib.contextmanager
@@ -159,7 +158,7 @@ def born(mother_id: int, name: str) -> int:
     return written(character_handle.born_new_character, mother_id, name)
 
 
-def set_needs(cid: int, **values: Num) -> None:
+def set_needs(cid: int, **values: Unpack[NeedsUpdate]) -> None:
     """
     把角色 body.needs 里给出的项换成新值。
     在一步、一次挑选或一个缓冲区里时写进当前缓冲区，不在这些里时套用到内核状态上

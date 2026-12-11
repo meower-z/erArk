@@ -19,6 +19,7 @@ from unittest import mock
 
 from immutables import Map
 
+from Script.Core import num
 from Script.Design import attr_calculation, character_behavior, game_time
 from Script.Design import handle_premise
 from Script.Kernel import core
@@ -107,8 +108,8 @@ class PrecedenceTest(FastTestCase):
         self.player = self.world.chara(0, "博士")
         self.npc = self.world.chara(1, "干员")
         aim(self.player.cid, 1)
-        kernel_data.set_needs(self.player.cid, hit=100)
-        kernel_data.set_needs(self.npc.cid, hit=100)
+        kernel_data.set_needs(self.player.cid, hit=num.from_int(100))
+        kernel_data.set_needs(self.npc.cid, hit=num.from_int(100))
         kernel_data.put(flags.set, self.npc.cid, is_h=True)
         self.arts_due = False
         self.enterContext(
@@ -147,7 +148,7 @@ class PrecedenceTest(FastTestCase):
     def test_world_and_character_events_wait_for_the_clock(self) -> None:
         """NewDay 没结算时，OrphanClass、ArtsBreak、BecomeTired、TargetLeft、PlayerSpent 都不触发"""
         kernel_data.set_world(modes.set_sex_class, True)
-        kernel_data.set_needs(self.npc.cid, hit=1)
+        kernel_data.set_needs(self.npc.cid, hit=num.from_int(1))
         self.arts_due = True
         self.enterContext(
             mock.patch.object(
@@ -164,7 +165,7 @@ class PrecedenceTest(FastTestCase):
             with self.subTest(label):
                 self.assert_waits(trigger, data, new_day_due, settled_midnight)
         self.arts_due = False
-        kernel_data.set_needs(self.player.cid, hit=1)
+        kernel_data.set_needs(self.player.cid, hit=num.from_int(1))
         self.assert_waits(
             _eval_event(events.player_spent),
             "0",
@@ -206,7 +207,7 @@ class PrecedenceTest(FastTestCase):
         """玩家力竭时，HEnd、GroupExit、HLeftBehind 都不触发"""
 
         def spent(hit_point: int) -> core.GameState:
-            kernel_data.set_needs(self.player.cid, hit=hit_point)
+            kernel_data.set_needs(self.player.cid, hit=num.from_int(hit_point))
             return settled()
 
         self.enterContext(
@@ -240,7 +241,7 @@ class PrecedenceTest(FastTestCase):
         """跟随中的干员体力到 1 而疲劳标记还没设：StopFollowing 不触发；设上之后交回他"""
         kernel_data.put(flags.set, self.npc.cid, is_h=False)
         kernel_data.put(flags.set, self.npc.cid, is_follow=1)
-        kernel_data.set_needs(self.npc.cid, hit=1)
+        kernel_data.set_needs(self.npc.cid, hit=num.from_int(1))
         self.enterContext(
             mock.patch.object(attr_calculation, "get_tired_level", lambda v: 2)
         )
@@ -265,22 +266,22 @@ class PrecedenceTest(FastTestCase):
         同一步里还没套用的写入把体力改成 100 也一样触发。状态里干员体力为 100 时 BecomeTired 不触发
         """
         kernel_data.put(flags.set, self.npc.cid, is_h=False)
-        kernel_data.set_needs(self.npc.cid, hit=1)
-        kernel_data.set_needs(self.player.cid, hit=1)
+        kernel_data.set_needs(self.npc.cid, hit=num.from_int(1))
+        kernel_data.set_needs(self.player.cid, hit=num.from_int(1))
         spent = settled()
         kernel_data.put(flags.set, self.npc.cid, is_h=True)
         spent_h = settled()
         kernel_data.put(flags.set, self.npc.cid, is_h=False)
         with working.based_on(core.state()):
-            needs.set(1, hit=100)
-            needs.set(0, hit=100)
+            needs.set(1, hit=num.from_int(100))
+            needs.set(0, hit=num.from_int(100))
             self.assertEqual(
                 core._trigger(events.become_tired.name, spent), "1"
             )
             self.assertEqual(
                 core._trigger(events.player_spent.name, spent_h), "0"
             )
-        kernel_data.set_needs(self.npc.cid, hit=100)
+        kernel_data.set_needs(self.npc.cid, hit=num.from_int(100))
         self.assertIsNone(core._trigger(events.become_tired.name, settled()))
 
     def test_h_left_behind_waits_for_the_tired_end(self) -> None:
@@ -309,7 +310,7 @@ class PrecedenceTest(FastTestCase):
         Keyword arguments:
         scene -- 改现场的函数
         """
-        kernel_data.set_needs(self.player.cid, hit=100)
+        kernel_data.set_needs(self.player.cid, hit=num.from_int(100))
         kernel_data.put(flags.set, self.npc.cid, is_h=True)
         kernel_data.put(flags.set, self.npc.cid, tired=True)
         kernel_data.set_world(modes.set_group_sex, False)
@@ -318,7 +319,7 @@ class PrecedenceTest(FastTestCase):
 
     def spend_player(self) -> None:
         """玩家体力到 1，交互对象还在 H 中"""
-        kernel_data.set_needs(self.player.cid, hit=1)
+        kernel_data.set_needs(self.player.cid, hit=num.from_int(1))
 
     def tire_npc(self) -> None:
         """干员疲劳"""
@@ -336,7 +337,7 @@ class PrecedenceTest(FastTestCase):
         """干员 2 与干员 10 同时满足条件时，事件与目标离开触发均按整型 ID 优先选中 2"""
         for cid in (2, 10):
             self.world.chara(cid, f"干员{cid}")
-            kernel_data.set_needs(cid, hit=1)
+            kernel_data.set_needs(cid, hit=num.from_int(1))
         characters = Map(
             {
                 who: core.Character(

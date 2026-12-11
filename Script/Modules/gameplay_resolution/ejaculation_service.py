@@ -357,7 +357,9 @@ def common_ejaculation() -> tuple[str, int]:
         meters = h_meters.of(0)
         semen_ml = min(
             int(semen_count),
-            num.whole(meters["semen"] + num.from_int(meters["extra_semen"])),
+            num.whole(
+                num.Num(meters["semen"] + num.from_int(meters["extra_semen"]))
+            ),
         )
         semen_text += str(semen_ml) + _("ml精液") + extra_text
 
@@ -378,7 +380,7 @@ def common_ejaculation() -> tuple[str, int]:
                 semen=max(zero, meters["semen"]),
             )
         else:
-            left = meters["semen"] - num.from_int(semen_ml - extra)
+            left = num.Num(meters["semen"] - num.from_int(semen_ml - extra))
             h_meters.set(0, semen=max(zero, left), extra_semen=0)
 
         return semen_text, semen_ml

@@ -8,7 +8,7 @@
 import datetime
 
 from Script.Config import game_config
-from Script.Core import game_type
+from Script.Core import game_type, num
 from Script.Design import attr_text, game_time
 from Script.Modules.domains import dirty, player_collection
 from Script.Modules.gameplay_resolution import first_record_service as service
@@ -26,6 +26,7 @@ WHERE = ["宿舍", "1区", "101"]
 SCENARIO = """
 import datetime
 from fractions import Fraction
+from Script.Core import num
 from Script.Kernel import core
 from Script.Modules.domains import dirty, first_record, player_collection
 from Script.Modules.domains import playthrough
@@ -79,9 +80,9 @@ with kernel_data.writing():
         d.body_semen[2][3] = 3
         d.body_semen[6][3] = 5
         d.body_semen[15][3] = 2
-        d.absorbed_total_semen = Fraction(117, 5)
+        d.absorbed_total_semen = num.exact(Fraction(117, 5))
     with dirty.editing(2) as d:
-        d.absorbed_total_semen = 8
+        d.absorbed_total_semen = num.from_int(8)
     player_collection.add_total("milk_total", 1, 30)
     player_collection.add_total("urine_total", 1, 20)
     player_collection.add_total("urine_total", 2, 9)
@@ -298,7 +299,7 @@ class FirstRecordServiceTest(FastTestCase):
             d.body_semen[2][3] = 3
             d.body_semen[6][3] = 5
             d.body_semen[15][3] = 2
-            d.absorbed_total_semen = 7
+            d.absorbed_total_semen = num.from_int(7)
         kernel_data.put(player_collection.add_total, "milk_total", 1, 30)
         kernel_data.put(player_collection.add_total, "urine_total", 1, 20)
         self.assertEqual(
@@ -318,7 +319,7 @@ class FirstRecordServiceTest(FastTestCase):
         """验证仅有吸收精液量时不展示，有射精记录后才展示吸收行。"""
         parts = game_config.config_body_part
         with kernel_data.writing(), dirty.editing(1) as d:
-            d.absorbed_total_semen = 7
+            d.absorbed_total_semen = num.from_int(7)
         self.assertEqual(service.fluid_text(1), "")
         with kernel_data.writing(), dirty.editing(1) as d:
             d.body_semen[1][3] = 1

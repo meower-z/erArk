@@ -9,7 +9,6 @@
 再开透视、把理智设为 1/3（透视每分钟耗 1/12，五分钟耗 5/12），等待五分钟。时停一例：开时停、把理智设为 1，等待五分钟。
 """
 
-from fractions import Fraction
 import importlib
 from unittest import mock
 
@@ -110,7 +109,7 @@ class ArtsBreakPlansCancelTest(SlowTestCase):
 
     def test_hypnosis_cancel_starts_next(self) -> None:
         """透视与催眠开着时理智耗尽：透视关掉，博士下一个行动是解除催眠，她清醒过来"""
-        from Script.Core import constant
+        from Script.Core import constant, num
 
         pl = identity.of(0)
         ca.talent(0)[PRIMARY_HYPNOSIS] = 1
@@ -118,7 +117,7 @@ class ArtsBreakPlansCancelTest(SlowTestCase):
         kernel_data.put(
             kernel_data.domain("player_ability").set, 0, visual=True
         )
-        kernel_data.set_needs(pl.cid, sanity=Fraction(1, 3))
+        kernel_data.set_needs(pl.cid, sanity=num.from_ratio(1, 3))
         breaks = self._count_breaks()
         self.instruct(constant.Instruct.WAIT)
         self.assertEqual(len(breaks), 1, "技艺中断的提示出现一次")
@@ -140,7 +139,7 @@ class ArtsBreakPlansCancelTest(SlowTestCase):
 
     def test_time_stop_off_starts_next(self) -> None:
         """时停中理智耗尽：博士下一个行动是解除时停，时间重新流动"""
-        from Script.Core import constant
+        from Script.Core import constant, num
 
         history = importlib.import_module("Script.Modules.domains.history")
         modes = importlib.import_module("Script.Modules.domains.modes")
@@ -148,7 +147,7 @@ class ArtsBreakPlansCancelTest(SlowTestCase):
         ca.talent(0)[PRIMARY_TIME_STOP] = 1
         self.instruct(constant.Instruct.TIME_STOP_ON)
         self.assertTrue(modes.time_stop(), "时停开着")
-        kernel_data.set_needs(pl.cid, sanity=1)
+        kernel_data.set_needs(pl.cid, sanity=num.from_int(1))
         breaks = self._count_breaks()
         self.instruct(constant.Instruct.WAIT)
         self.assertEqual(len(breaks), 1, "技艺中断的提示出现一次")

@@ -14,7 +14,7 @@ from typing import cast
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import game_type
+from Script.Core import game_type, num
 from Script.Design import attr_calculation, second_behavior
 from Script.Kernel import core
 from Script.Kernel.state import same_map
@@ -276,16 +276,16 @@ class WardrobeAndNoopSettleTest(FastTestCase):
         change = game_type.CharacterStatusChange()
         with working.based_on(core.state()):
             with dirty.editing(1) as d:
-                d.body_semen[0][1] = 100
+                d.body_semen[0][1] = num.from_int(100)
                 d.body_semen[0][2] = 3
-                d.body_semen[6][1] = 100
+                d.body_semen[6][1] = num.from_int(100)
                 d.body_semen[6][2] = 3
-                d.body_semen[15][1] = 80
+                d.body_semen[15][1] = num.from_int(80)
                 d.body_semen[15][2] = 2
             settle_default.handle_dirty_reset_in_shower(1, 5, change, NOW)
             self.assertEqual(dirty.body_semen_amount(1, 0), 0)
-            self.assertEqual(dirty.body_semen_amount(1, 6), 20)
-            self.assertEqual(dirty.body_semen_amount(1, 15), 80)
+            self.assertEqual(dirty.body_semen_amount(1, 6), num.from_int(20))
+            self.assertEqual(dirty.body_semen_amount(1, 15), num.from_int(80))
 
     def test_orgasm_judge_skips_editing_on_zero_pleasure_and_handles_edge_cases(
         self,
@@ -303,7 +303,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 self.assertEqual(edit_spy.call_count, 0)
                 self.assertEqual(put_spy.call_count, 0)
 
-            status.set(1, 4, 500)
+            status.set(1, 4, num.from_int(500))
             orgasm_settle.orgasm_judge(1, change)
             self.assertEqual(h_state.orgasm_level(1, 4), 2)
 
@@ -321,7 +321,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
             with h_state.editing(1) as hs:
                 hs.orgasm_level[4] = 10
             extra_change = game_type.CharacterStatusChange()
-            extra_change.status_data[4] = 25000
+            extra_change.status_data[4] = num.from_int(25000)
             orgasm_settle.orgasm_judge(1, extra_change)
             self.assertEqual(h_state.orgasm_level(1, 4), 11)
             self.assertEqual(h_state.get(1, "extra_orgasm_count"), 1)
@@ -341,7 +341,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 self.assertEqual(self.stories, [])
 
             terror_change = game_type.CharacterStatusChange()
-            terror_change.status_data[18] = 5000
+            terror_change.status_data[18] = num.from_int(5000)
             self.assertEqual(second_behavior.mark_effect(1, terror_change), {})
             self.assertEqual(abilities.ability(1)[17], 1)
             self.assertEqual(activity.second_behavior(1, "terror_mark_1"), 1)

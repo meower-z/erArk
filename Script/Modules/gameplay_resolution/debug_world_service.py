@@ -9,7 +9,7 @@ import datetime
 from collections.abc import Callable
 from dataclasses import replace
 from types import FunctionType, MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from Script.Config import game_config
 from Script.Core import get_text, num
@@ -296,7 +296,7 @@ def edit_player(key: int, value: int) -> str:
             stored = (
                 num.from_int(value) if field in _SCALED_STAT_FIELDS else value
             )
-            setter(0, **{field: stored})
+            cast(Any, setter)(0, **{field: stored})
     if key == 8:
         for talent_id in _ARTS_TALENTS:
             abilities.talent(0)[talent_id] = 1

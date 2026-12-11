@@ -12,6 +12,7 @@ import datetime
 from typing import cast
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Design import game_time
 from Script.Kernel import core, state as kernel_state
 from Script.Modules.domains import (
@@ -105,20 +106,20 @@ def build_bulk_game(
     cloth_default = kernel_state.frozen(working._keys[wardrobe.KEY].default)
     needs_default = kernel_state.frozen_data(
         {
-            "tired": 10,
-            "hunger": 100,
-            "urine": 0,
-            "milk": 0,
-            "hit": 500,
+            "tired": num.from_int(10),
+            "hunger": num.from_int(100),
+            "urine": num.Num(0),
+            "milk": num.Num(0),
+            "hit": num.from_int(500),
             "hit_max": 1000,
-            "mana": 500,
+            "mana": num.from_int(500),
             "mana_max": 1000,
-            "sanity": 50,
+            "sanity": num.from_int(50),
             "sanity_max": 100,
             "angry": 0,
-            "sleep": 0,
+            "sleep": num.Num(0),
             "desire": 0,
-            "drunk": 0,
+            "drunk": num.Num(0),
         }
     )
     beh_default = kernel_state.frozen_data(
@@ -253,7 +254,10 @@ class PureContractAndSeverityTest(FastTestCase):
         )
 
         warn_only = set_char_key(
-            base, 1, needs.KEY, kernel_state.map_set(base_needs, "urine", 350)
+            base,
+            1,
+            needs.KEY,
+            kernel_state.map_set(base_needs, "urine", num.from_int(350)),
         )
         rep_warn = check_state(warn_only, check_ids=("NUM-28", "NUM-29"))
         self.assertTrue(rep_warn.ok)
@@ -334,7 +338,7 @@ class PureContractAndSeverityTest(FastTestCase):
         )
         dirty_bad = kernel_state.frozen_data(
             {
-                "body_semen": {"1": (20, 1, 5)},
+                "body_semen": {"1": (num.from_int(20), 1, 5)},
                 "semen_flow": flow,
             }
         )

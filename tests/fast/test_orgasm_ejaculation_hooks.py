@@ -13,7 +13,7 @@ import subprocess
 import sys
 from unittest import mock
 
-from Script.Core import game_type, get_text
+from Script.Core import game_type, get_text, num
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, h_meters, h_state
 from Script.Modules.gameplay_resolution import ejaculation_service
@@ -167,7 +167,13 @@ class OrgasmJudgeTest(DrawCase):
         并将 emit_endure_panel 与 resolve_ejaculation 替换为 self.endure 与 self.resolve。
         """
         super().setUp()
-        h_meters.set(0, eja=1000, eja_max=1000, semen=100, extra_semen=0)
+        h_meters.set(
+            0,
+            eja=num.from_int(1000),
+            eja_max=1000,
+            semen=num.from_int(100),
+            extra_semen=0,
+        )
         self.endure = mock.Mock(return_value=False)
         self.resolve = mock.Mock()
         self.enterContext(
@@ -222,7 +228,7 @@ class OrgasmJudgeTest(DrawCase):
         验证玩家精液合计不超过 2ml 时登记 p_no_semen_climax，
         且不调用忍耐判定与射精结算入口。
         """
-        h_meters.set(0, semen=2, extra_semen=0)
+        h_meters.set(0, semen=num.from_int(2), extra_semen=0)
         orgasm_settle.orgasm_judge(0, self.change)
         self.endure.assert_not_called()
         self.resolve.assert_not_called()
@@ -285,7 +291,7 @@ class ClimaxPanelTest(DrawCase):
     def setUp(self) -> None:
         """将玩家射精槽设为 500，并将 resolve_ejaculation 替换为模拟函数 self.resolve。"""
         super().setUp()
-        h_meters.set(0, eja=500)
+        h_meters.set(0, eja=num.from_int(500))
         self.resolve = mock.Mock()
         self.enterContext(
             mock.patch.object(

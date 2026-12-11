@@ -275,7 +275,9 @@ def npc_gain_and_lost_cumflation(character_id: int) -> None:
     # 计算腹部精液总量
     abdomen_all_semen: num.Num = num.from_int(0)
     for i in [6, 7, 8, 15]:
-        abdomen_all_semen += dirty.body_semen_amount(character_id, i)
+        abdomen_all_semen = num.Num(
+            abdomen_all_semen + dirty.body_semen_amount(character_id, i)
+        )
 
     # 判断是否获得或失去精液膨腹
     now_draw_text = ""

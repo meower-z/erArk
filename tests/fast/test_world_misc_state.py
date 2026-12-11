@@ -18,7 +18,7 @@ from typing import Any
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import constant, game_type
+from Script.Core import constant, game_type, num
 from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -75,7 +75,7 @@ class WorldMiscStateTest(FastTestCase):
         """选行动时打开模式开关，选择期间内核状态不变，行动开始时一并落盘"""
         from tests.world import act
 
-        kernel_data.set_needs(0, sanity_max=100, sanity=100)
+        kernel_data.set_needs(0, sanity_max=100, sanity=num.from_int(100))
         seen_in_pick: list[tuple[bool, bool]] = []
 
         def choose() -> None:
@@ -297,7 +297,7 @@ class WorldMiscStateTest(FastTestCase):
         """事件触发函数读传入的 GameState：挂起 H_END 后玩家力竭触发条件立即不成立"""
         from Script.Modules.gameplay_resolution import events
 
-        kernel_data.set_needs(0, hit_max=100, hit=1)
+        kernel_data.set_needs(0, hit_max=100, hit=num.from_int(1))
         kernel_data.set_world(modes.set_group_sex, True)
         before = core.state()
         self.assertTrue(events._player_spent(before))

@@ -9,6 +9,7 @@
 
 from unittest import mock
 
+from Script.Core import num
 from Script.Design import handle_npc_ai_in_h
 from Script.Kernel import core
 from Script.Modules.domains import needs
@@ -33,7 +34,7 @@ class NoiseWakesEachSleeperTest(FastTestCase):
         self.world.chara(0, "博士")
         for cid in (1, 2):
             kernel_data.set_needs(
-                self.world.chara(cid, f"干员{cid}").cid, sleep=0
+                self.world.chara(cid, f"干员{cid}").cid, sleep=num.Num(0)
             )
         self.enterContext(working.based_on(core.state()))
 

@@ -10,7 +10,7 @@
 from unittest import mock
 
 from Script.Config import game_config
-from Script.Core import flow_handle
+from Script.Core import flow_handle, num
 from Script.Kernel import core
 from Script.Modules.domains import achievement, h_meters, identity, inventory
 from Script.Modules.domains import modes, needs, player_ability
@@ -34,6 +34,7 @@ OTHER = 2
 """ 测试用二号干员角色编号。 """
 CHILD_RUN = """
 from Script.Config import game_config
+from Script.Core import num
 from Script.Modules.domains import abilities, h_meters, identity, inventory
 from Script.Modules.domains import needs, player_ability
 from Script.Modules.domains import warehouse
@@ -49,8 +50,8 @@ with kernel_data.writing():
     abilities.talent(0).merge({t: 0 for t in game_config.config_talent})
     for item_id in (0, 11, 12, 16, 17, 21, 161):
         inventory.set_item(0, item_id, 2)
-    needs.set(0, sanity=0, sanity_max=100, drunk=50)
-    h_meters.set(0, semen=0, semen_max=100)
+    needs.set(0, sanity=num.Num(0), sanity_max=100, drunk=num.from_int(50))
+    h_meters.set(0, semen=num.Num(0), semen_max=100)
     player_ability.set(0, jj_size=1)
     warehouse.start({4: 100})
     for item_id in (0, 11, 12, 12, 16, 17, 21):
@@ -82,35 +83,37 @@ class ItemUseServiceTest(FastTestCase):
     def test_sanity_drugs_restore_up_to_max(self) -> None:
         """验证编号 0 至 3 的理智药剂扣减库存并按上限恢复理智值。"""
         for item_id in (0, 1, 2, 3):
-            needs.set(0, sanity=5, sanity_max=100)
+            needs.set(0, sanity=num.from_int(5), sanity_max=100)
             effect = game_config.config_item[item_id].effect
             self.assertEqual(
                 use.use_drug(item_id), use.DrugUse(Effect.SANITY, effect)
             )
-            self.assertEqual(needs.of(0)["sanity"], min(5 + effect, 100))
+            self.assertEqual(
+                needs.of(0)["sanity"], num.from_int(min(5 + effect, 100))
+            )
             self.assertEqual(inventory.items(0)[item_id], 1)
 
     def test_semen_drug_adds_percent_of_max(self) -> None:
         """验证编号 11 精力剂按最大精液量百分比恢复精液并返回配置效果值。"""
-        h_meters.set(0, semen=90, semen_max=200)
+        h_meters.set(0, semen=num.from_int(90), semen_max=200)
         self.assertEqual(use.use_drug(11), use.DrugUse(Effect.SEMEN, 20))
-        self.assertEqual(h_meters.of(0)["semen"], 130)
+        self.assertEqual(h_meters.of(0)["semen"], num.from_int(130))
         self.assertEqual(use.use_drug(11), use.DrugUse(Effect.SEMEN, 20))
-        self.assertEqual(h_meters.of(0)["semen"], 170)
+        self.assertEqual(h_meters.of(0)["semen"], num.from_int(170))
         self.assertEqual(inventory.items(0)[11], 0)
 
     def test_hangover_drug_refunds_when_sober(self) -> None:
         """验证未醉酒时使用编号 12 解酒药返回 NOT_DRUNK 且退还道具不改醉酒值。"""
-        needs.set(0, drunk=10)
+        needs.set(0, drunk=num.from_int(10))
         self.assertEqual(use.use_drug(12), use.DrugUse(Effect.NOT_DRUNK))
         self.assertEqual(inventory.items(0)[12], 2)
-        self.assertEqual(needs.of(0)["drunk"], 10)
+        self.assertEqual(needs.of(0)["drunk"], num.from_int(10))
 
     def test_hangover_drug_weakens_with_drunk_value(self) -> None:
         """验证醉酒值为 50 时使用编号 12 解酒药按衰减公式减少 19 点醉酒值并扣减库存。"""
-        needs.set(0, drunk=50)
+        needs.set(0, drunk=num.from_int(50))
         self.assertEqual(use.use_drug(12), use.DrugUse(Effect.SOBERED, 19))
-        self.assertEqual(needs.of(0)["drunk"], 31)
+        self.assertEqual(needs.of(0)["drunk"], num.from_int(31))
         self.assertEqual(inventory.items(0)[12], 1)
 
     def test_size_drugs_stop_at_three_and_zero(self) -> None:

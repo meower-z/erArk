@@ -9,6 +9,7 @@ import sys
 from unittest import mock
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Kernel import core
 from Script.Modules.domains import abilities, dirty, hypnosis, modes
 from Script.Modules.domains import player_ability, player_collection
@@ -287,18 +288,21 @@ class NegativeMarkReductionTest(OriginiumArtsCase):
     def test_reduce_negative_mark_normal_debug_and_status_reset(self) -> None:
         """验证内裤不足、正常扣减并清零对应主状态、非映射能力与 debug 模式跳过消耗。"""
         abilities.ability(1)[15] = 2
-        status.set(1, 17, 500)
+        status.set(1, 17, num.from_int(500))
         player_collection.set_list_map_entry("npc_panties", 1, ["a", "b", "c"])
         self.assertEqual(
             svc.reduce_negative_mark(1, 15),
             svc.NegativeMarkReductionResult(False, 1, 15, 0, 3, 2, None),
         )
-        self.assertEqual((abilities.ability(1)[15], status.of(1)[17]), (2, 500))
+        self.assertEqual(
+            (abilities.ability(1)[15], status.of(1)[17]),
+            (2, num.from_int(500)),
+        )
 
         for ability_id, status_id in ((15, 17), (17, 18), (18, 20)):
             with self.subTest(ability_id=ability_id, status_id=status_id):
                 abilities.ability(1)[ability_id] = 3
-                status.set(1, status_id, 420)
+                status.set(1, status_id, num.from_int(420))
                 player_collection.set_list_map_entry(
                     "npc_panties", 1, ["a", "b", "a", "c", "b", "d", "e"]
                 )
@@ -309,14 +313,14 @@ class NegativeMarkReductionTest(OriginiumArtsCase):
                     ),
                 )
                 self.assertEqual(abilities.ability(1)[ability_id], 2)
-                self.assertEqual(status.of(1)[status_id], 0)
+                self.assertEqual(status.of(1)[status_id], num.from_int(0))
                 self.assertEqual(
                     player_collection.get("npc_panties")[1], ["d", "e"]
                 )
 
         abilities.ability(1)[14] = 2
         for sid, val in ((17, 77), (18, 88), (20, 99)):
-            status.set(1, sid, val)
+            status.set(1, sid, num.from_int(val))
         player_collection.set_list_map_entry("npc_panties", 1, ["x"] * 5)
         other = svc.reduce_negative_mark(1, 14)
         self.assertTrue(other.success)
@@ -324,19 +328,22 @@ class NegativeMarkReductionTest(OriginiumArtsCase):
         self.assertEqual(abilities.ability(1)[14], 1)
         self.assertEqual(
             (status.of(1)[17], status.of(1)[18], status.of(1)[20]),
-            (77, 88, 99),
+            (num.from_int(77), num.from_int(88), num.from_int(99)),
         )
 
         modes.set_debug(True)
         abilities.ability(2)[17] = 1
-        status.set(2, 18, 300)
+        status.set(2, 18, num.from_int(300))
         player_collection.set_list_map_entry("npc_panties", 2, ["only_one"])
         self.assertEqual(
             svc.reduce_negative_mark(2, 17),
             svc.NegativeMarkReductionResult(True, 2, 17, 0, 1, 0, 18),
         )
         self.assertEqual(player_collection.get("npc_panties")[2], ["only_one"])
-        self.assertEqual((abilities.ability(2)[17], status.of(2)[18]), (0, 0))
+        self.assertEqual(
+            (abilities.ability(2)[17], status.of(2)[18]),
+            (0, num.from_int(0)),
+        )
 
 
 class OriginiumArtsPanelDelegationTest(OriginiumArtsCase):
@@ -381,7 +388,7 @@ class OriginiumArtsPanelDelegationTest(OriginiumArtsCase):
         panel = originium_arts.Down_Negative_Talent_Panel(80)
         panel.chara_id = 1
         abilities.ability(1)[15] = 2
-        status.set(1, 17, 120)
+        status.set(1, 17, num.from_int(120))
         player_collection.set_list_map_entry("npc_panties", 1, ["a", "b"])
         texts: list[str] = []
 

@@ -19,7 +19,7 @@ from unittest import mock
 
 from immutables import Map
 
-from Script.Core import save_handle
+from Script.Core import num, save_handle
 from Script.Kernel import core
 from Script.Modules.domains import (
     abilities,
@@ -93,7 +93,7 @@ class SingleSourceRosterTest(FastTestCase):
         self,
     ) -> None:
         """离场停放与回岛恢复完整保留角色数据，同一步 102->103 成长通过资格校验，101/102 仍被拒"""
-        kernel_data.set_needs(2, hunger=77)
+        kernel_data.set_needs(2, hunger=num.from_int(77))
         kernel_data.put(roster.remove, 2)
         self.assertNotIn("2", core.state().characters)
         offstage = cast(
@@ -101,11 +101,11 @@ class SingleSourceRosterTest(FastTestCase):
             core.value(core.state(), None, working.OFFSTAGE),
         )
         self.assertIn("2", offstage)
-        self.assertEqual(needs.of(2)["hunger"], 77)
+        self.assertEqual(needs.of(2)["hunger"], num.from_int(77))
 
         kernel_data.put(roster.add, 2)
         self.assertIn("2", core.state().characters)
-        self.assertEqual(needs.of(2)["hunger"], 77)
+        self.assertEqual(needs.of(2)["hunger"], num.from_int(77))
         offstage_after = cast(
             Mapping[str, Mapping[str, core.JSON]],
             core.value(core.state(), None, working.OFFSTAGE) or {},
@@ -215,16 +215,17 @@ class RosterSaveMigrationTest(FastTestCase):
 
     def test_v30_clean_and_drifted_saves_migrate_to_v31(self) -> None:
         """版本 30 存档升级到 31 时清除 roster.active 并把漂移名单、停放数据与残留 0 号玩家整理到位"""
-        kernel_data.set_needs(2, hunger=66)
+        kernel_data.set_needs(2, hunger=num.from_int(66))
         kernel_data.put(roster.discard, 2)
         save_handle.establish_save(self.SLOT)
         saved_doc = index.document(self.SLOT)
-        self.assertEqual((saved_doc["version"], upgrade.CURRENT), (35, 35))
+        self.assertEqual((saved_doc["version"], upgrade.CURRENT), (36, 36))
         self.assertNotIn("roster.active", saved_doc["data"])
 
         def make_drifted_v30(payload: dict[str, Any]) -> None:
             payload["version"] = 30
             payload["data"]["roster.active"] = [0, 2]
+            payload["data"][working.OFFSTAGE]["2"][needs.KEY]["hunger"] = 66
 
         self._rewrite(make_drifted_v30)
         save_handle.input_load_save(self.SLOT)
@@ -232,7 +233,7 @@ class RosterSaveMigrationTest(FastTestCase):
         self.assertNotIn("roster.active", state.data)
         self.assertEqual(sorted(state.characters), ["0", "2"])
         self.assertEqual(roster.active_sorted(state), (2,))
-        self.assertEqual(needs.of(2)["hunger"], 66)
+        self.assertEqual(needs.of(2)["hunger"], num.from_int(66))
         offstage = cast(
             Mapping[str, Mapping[str, core.JSON]],
             core.value(state, None, working.OFFSTAGE),

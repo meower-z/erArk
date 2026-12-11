@@ -11,7 +11,7 @@ from collections.abc import Mapping
 import datetime
 from unittest import mock
 
-from Script.Core import constant, game_type
+from Script.Core import constant, game_type, num
 from Script.Design import (
     character_move,
     handle_npc_ai,
@@ -269,7 +269,7 @@ class MigratedNpcFlowsTest(FastTestCase):
         kernel_data.set_world(modes.set_group_sex, True)
         kernel_data.put(flags.set, AMIYA, is_h=True, tired=True)
         kernel_data.put(flags.set, KALTSIT, is_h=True)
-        kernel_data.set_needs(AMIYA, hit=1)
+        kernel_data.set_needs(AMIYA, hit=num.from_int(1))
         before = core.state()
         self.assertEqual(events.tired_case(AMIYA, before), "group")
         with working.based_on(before) as buf:

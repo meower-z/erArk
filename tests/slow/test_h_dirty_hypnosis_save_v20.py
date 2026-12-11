@@ -17,7 +17,6 @@ import json
 import os
 import random
 import tempfile
-from fractions import Fraction
 from typing import Any
 from unittest import mock
 
@@ -102,6 +101,7 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         """七个键写入、洗浴精确保留、存读往返、吸收后仍精确与 60 分钟续玩一致，且旧属性已删除"""
         save_handle = _mod("Script.Core.save_handle")
         game_type = _mod("Script.Core.game_type")
+        num = _mod("Script.Core.num")
         index = _mod("Script.Modules.save_load.index")
         game_time = _mod("Script.Design.game_time")
         settle_default = _mod("Script.Settle.default")
@@ -117,18 +117,21 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         now = game_time.now()
         with kernel_data.writing():
             h_meters.set(
-                0, eja=Fraction(7, 2), semen=Fraction(199, 2), extra_semen=15
+                0,
+                eja=num.from_ratio(7, 2),
+                semen=num.from_ratio(199, 2),
+                extra_semen=15,
             )
             h_meters.set_shoot_position(2)
             h_state.set(npc_id, bondage=1, endure_not_shot_count=2)
             with dirty.editing(npc_id) as d:
-                d.body_semen[6][1] = 33
+                d.body_semen[6][1] = num.from_int(33)
                 d.body_semen[6][3] = 33
-                d.body_semen[7][1] = 21
+                d.body_semen[7][1] = num.from_int(21)
                 d.body_semen[7][3] = 21
-                d.body_semen[8][1] = 25
+                d.body_semen[8][1] = num.from_int(25)
                 d.body_semen[8][3] = 25
-                d.absorbed_total_semen = Fraction(3, 2)
+                d.absorbed_total_semen = num.from_ratio(3, 2)
             settle_default.handle_dirty_reset_in_shower(
                 npc_id, 5, game_type.CharacterStatusChange(), now
             )
@@ -169,9 +172,9 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         path = os.path.join(self.folder, SLOT, index.SAVE_FILE)
         with open(path, encoding="utf-8") as f:
             first_file = json.load(f)
-        self.assertGreaterEqual(first_file["version"], 20)
+        self.assertGreaterEqual(first_file["version"], 36)
         raw_text = json.dumps(first_file)
-        self.assertIn('"$frac"', raw_text)
+        self.assertNotIn('"$frac"', raw_text)
         for key in (
             h_meters.KEY,
             h_meters.SHOOT_POSITION,
@@ -200,12 +203,7 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         self._load(SLOT)
         reloaded_dirty = dirty.view(npc_id)
         for part_id in (6, 7, 8):
-            self.assertIsInstance(
-                reloaded_dirty.body_semen[part_id][1], (int, Fraction)
-            )
-            self.assertNotIsInstance(
-                reloaded_dirty.body_semen[part_id][1], float
-            )
+            self.assertIs(type(reloaded_dirty.body_semen[part_id][1]), int)
         save_handle.establish_save(SLOT)
         with open(path, encoding="utf-8") as f:
             second_file = json.load(f)
@@ -215,9 +213,5 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         with kernel_data.writing():
             realtime_settle.semen_absorb(npc_id, 5, 7)
         absorbed_dirty = dirty.view(npc_id)
-        self.assertIsInstance(absorbed_dirty.body_semen[7][1], (int, Fraction))
-        self.assertNotIsInstance(absorbed_dirty.body_semen[7][1], float)
-        self.assertIsInstance(
-            absorbed_dirty.absorbed_total_semen, (int, Fraction)
-        )
-        self.assertNotIsInstance(absorbed_dirty.absorbed_total_semen, float)
+        self.assertIs(type(absorbed_dirty.body_semen[7][1]), int)
+        self.assertIs(type(absorbed_dirty.absorbed_total_semen), int)

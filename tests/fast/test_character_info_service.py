@@ -10,6 +10,7 @@ import datetime
 import os
 
 from Script.Config import game_config
+from Script.Core import num
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, chara_life, h_state
@@ -30,6 +31,7 @@ MONDAY = datetime.datetime(2025, 3, 3, 9, 0)
 UI_FREE_RUN = """
 import datetime
 from Script.Config import game_config
+from Script.Core import num
 from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, chara_life, h_state
@@ -163,7 +165,7 @@ class StatusSectionsTest(InfoCase):
 
     def test_level_and_edge_count_colours(self) -> None:
         """验证状态等级、上限值、寸止样式与提示文本追加规则。"""
-        status.set(NPC, 1, 999999)
+        status.set(NPC, 1, num.from_int(999999))
         with h_state.editing(NPC) as hs:
             hs.orgasm_edge_count = {0: 1, 1: 1, 2: 3, 4: 4}
             hs.time_stop_orgasm_count = {1: 1}
@@ -181,7 +183,7 @@ class StatusSectionsTest(InfoCase):
         self.assertEqual(
             bars[5].tooltip, game_config.config_character_state[5].info
         )
-        level = attr_calculation.get_status_level(999999)
+        level = attr_calculation.get_status_level(num.from_int(999999))
         self.assertEqual(bars[1].value, 999999)
         self.assertEqual(bars[1].text.split("lv")[1], str(level))
         self.assertEqual(

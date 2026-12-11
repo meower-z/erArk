@@ -81,7 +81,9 @@ def handle_mp_0(character_id: int) -> int:
     """
     n = needs.of(character_id)
     if n["mana"] == 0:
-        return_value = max(num.SCALE, num.from_int(n["hit_max"]) - n["hit"])
+        return_value = num.Num(
+            max(num.SCALE, num.from_int(n["hit_max"]) - n["hit"])
+        )
         return num.whole(return_value)
     else:
         return 0
@@ -412,7 +414,7 @@ def handle_tired_ge_85(character_id: int) -> int:
     """
     tired = needs.of(character_id)["tired"]
     if tired > 160 * 8400:
-        return num.whole(tired * 5)
+        return num.whole(num.Num(tired * 5))
     else:
         return 0
 
@@ -443,7 +445,7 @@ def handle_tired_100(character_id: int) -> int:
     """
     tired = needs.of(character_id)["tired"]
     if tired >= 160 * num.SCALE:
-        return num.whole(tired * 5)
+        return num.whole(num.Num(tired * 5))
     else:
         return 0
 
@@ -519,7 +521,7 @@ def handle_t_tired_ge_85(character_id: int) -> int:
     """
     tired = needs.of(activity.target(character_id))["tired"]
     if tired > 160 * 8400:
-        return num.whole(tired * 5)
+        return num.whole(num.Num(tired * 5))
     else:
         return 0
 
@@ -595,7 +597,7 @@ def handle_urinate_ge_80(character_id: int) -> int:
     """
     urine = needs.of(character_id)["urine"]
     if urine > 240 * 7900:
-        extra_value = int(num.to_float(urine - 240 * 8000))
+        extra_value = int(num.to_float(num.Num(urine - 240 * 8000)))
         return extra_value * 5
     else:
         return 0
@@ -613,7 +615,7 @@ def handle_urinate_ge_125(character_id: int) -> int:
     """
     urine = needs.of(character_id)["urine"]
     if urine >= 240 * 15000:
-        return num.whole(urine * 5)
+        return num.whole(num.Num(urine * 5))
     else:
         return 0
 
@@ -719,8 +721,7 @@ def handle_hunger_ge_80(character_id: int) -> float:
     """
     hunger = needs.of(character_id)["hunger"]
     if hunger > 240 * 7900:
-        # print(f"debug {character_id}角色饿了")
-        extra_value = num.to_float(hunger - 240 * 8000)
+        extra_value = num.to_float(num.Num(hunger - 240 * 8000))
         return extra_value * 5
     else:
         return 0

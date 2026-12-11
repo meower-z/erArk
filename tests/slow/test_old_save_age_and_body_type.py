@@ -326,9 +326,11 @@ class TestOldSaveAgeAndBodyType(SlowTestCase):
                 },
             )
         aim(baby.cid, 0)
+        from Script.Core import num
+
         for talent_id in (20, 21, 27):
             ca.talent(baby)[talent_id] = 1
-        kd.set_needs(baby.cid, milk=50)
+        kd.set_needs(baby.cid, milk=num.from_int(50))
         kd.put(
             pregnancy.update,
             baby.cid,
@@ -342,7 +344,7 @@ class TestOldSaveAgeAndBodyType(SlowTestCase):
         mother = identity.of(mother_id)
         for talent_id in (23, 24, 27):
             ca.talent(mother_id)[talent_id] = 1
-        kd.set_needs(mother_id, milk=80)
+        kd.set_needs(mother_id, milk=num.from_int(80))
         id_dict["mother"] = mother_id
         return id_dict
 
@@ -358,10 +360,13 @@ class TestOldSaveAgeAndBodyType(SlowTestCase):
             save_handle.judge_save_file_exist(SAVE_ID), "存档应已写到盘上"
         )
         if inject_active:
+            from tests import legacy_save
+
             path = os.path.join(index.path(SAVE_ID), index.SAVE_FILE)
             with open(path, encoding="utf-8") as f:
                 payload = json.load(f)
             ids = {int(k) for k in payload["characters"] if k != "0"}
+            legacy_save.unscale_fixed_point_document(payload)
             payload["version"] = 30
             payload["data"]["roster.active"] = sorted(ids | {*inject_active})
             with open(path, "w", encoding="utf-8") as f:
@@ -795,13 +800,15 @@ class TestOldSaveAgeAndBodyType(SlowTestCase):
             ({}, [id_dict["mother"]]),
             "玩家收藏品里没有101婴儿的卵，母亲的体外卵保留",
         )
+        from Script.Core import num
+
         mother = identity.of(id_dict["mother"])
         self.assertEqual(
             (
                 [ca.talent(mother).get(t, 0) for t in (23, 24, 27)],
                 kd.needs_of(mother.cid)["milk"],
             ),
-            ([1, 1, 1], 80),
+            ([1, 1, 1], num.from_int(80)),
             "母亲的产后、育儿与泌乳保持原样",
         )
         for value in education.templates()[1]["slot"].values():

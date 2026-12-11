@@ -83,7 +83,7 @@ class UnnormalBitsSameMeaningTest(SmallWorldTestCase):
         无
         """
         from Script.Config import game_config
-        from Script.Core import constant
+        from Script.Core import constant, num
         from Script.Modules.domains import action_info, flags, modes
         from Script.Modules.domains import physical_exam as exam
         from Script.Modules.domains import relations, wardrobe
@@ -122,8 +122,12 @@ class UnnormalBitsSameMeaningTest(SmallWorldTestCase):
         )
         waiting = exam.add if rng.random() < 0.3 else exam.discard
         kernel_data.put(waiting, exam.WAITING, 1)
-        kernel_data.set_needs(operator.cid, sleep=rng.choice(SLEEP_POINTS))
-        kernel_data.set_needs(operator.cid, drunk=rng.choice(DRUNK_POINTS))
+        kernel_data.set_needs(
+            operator.cid, sleep=num.from_int(rng.choice(SLEEP_POINTS))
+        )
+        kernel_data.set_needs(
+            operator.cid, drunk=num.from_int(rng.choice(DRUNK_POINTS))
+        )
         for talent_id in range(350, 360):
             if talent_id in ca.talent(operator):
                 ca.talent(operator)[talent_id] = 1 if rng.random() < 0.15 else 0

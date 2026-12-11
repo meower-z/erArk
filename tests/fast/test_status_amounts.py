@@ -8,7 +8,7 @@
 
 import datetime
 
-from Script.Core import game_type
+from Script.Core import game_type, num
 from Script.Modules.domains import dirty, status
 from Script.Settle import default, realtime_settle
 from tests import kernel_data
@@ -42,9 +42,11 @@ class StatusAmountsTest(FastTestCase):
         self.assertGreater(written, 0)
         self.assertIs(type(written), int)
         self.assertIs(type(recorded), int)
+        self.assertEqual(written % num.SCALE, 0)
+        self.assertEqual(recorded % num.SCALE, 0)
 
     def test_time_settlement_stays_exact(self) -> None:
-        """灌肠中、苦痛刻印 1 的干员：5 次 1 分钟的苦痛等于 1 次 5 分钟的苦痛，且不是整数"""
+        """灌肠中、苦痛刻印 1 的干员：5 次 1 分钟的苦痛等于 1 次 5 分钟的苦痛，且带小数零头"""
         with kernel_data.writing():
             dirty.set(1, a_clean=1, enema_capacity=1)
         ca.ability(self.npc)[15] = 1
@@ -53,7 +55,7 @@ class StatusAmountsTest(FastTestCase):
                 realtime_settle.settle_conscious_continuous, 1, 1
             )
         pieces = status.of(self.npc.cid)[17]
-        kernel_data.put(status.set, self.npc.cid, 17, 0)
+        kernel_data.put(status.set, self.npc.cid, 17, num.Num(0))
         kernel_data.written(realtime_settle.settle_conscious_continuous, 1, 5)
         self.assertEqual(pieces, status.of(self.npc.cid)[17])
-        self.assertNotEqual(pieces, int(pieces))
+        self.assertNotEqual(pieces % num.SCALE, 0)

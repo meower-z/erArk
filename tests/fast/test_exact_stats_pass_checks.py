@@ -6,8 +6,9 @@
 回合开始再跑自检：两者都要把 n + 1/3 当作合法数值，与整数 n 判得一样，修复也不能把分数改掉。
 """
 
-from fractions import Fraction
+from typing import cast
 
+from Script.Core import num
 from Script.Kernel import core
 from Script.Modules.domains import h_meters, needs, status
 from plugins import working_buffer as working
@@ -16,18 +17,18 @@ from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
 from tests import kernel_data
 
-THIRD = Fraction(1, 3)
+THIRD = num.from_ratio(1, 3)
 """ 加到每个数值上的零头 """
-H_METERS = {"eja": 100, "semen": 10}
+H_METERS = {"eja": num.from_int(100), "semen": num.from_int(10)}
 """ h.meters 里的连续数值与测试用的整数部分，都在各自量程内 """
 NEEDS = {
-    "tired": 48,
-    "urine": 100,
-    "hunger": 38,
-    "hit": 500,
-    "mana": 500,
-    "sanity": 50,
-    "sleep": 66,
+    "tired": num.from_int(48),
+    "urine": num.from_int(100),
+    "hunger": num.from_int(38),
+    "hit": num.from_int(500),
+    "mana": num.from_int(500),
+    "sanity": num.from_int(50),
+    "sleep": num.from_int(66),
 }
 """ body.needs 里的数值与测试用的整数部分，都在各自量程内 """
 
@@ -55,18 +56,30 @@ class ExactStatsPassChecksTest(FastTestCase):
             )
             h_meters.set(chara.cid, semen_max=100)
 
-    def set_stats(self, extra: int | Fraction) -> None:
+    def set_stats(self, extra: num.Num) -> None:
         """
         把每个连续数值与生理需求设为整数部分加 extra，状态值 0 号设为 1 加 extra
         Keyword arguments:
-        extra -- 零头（0 时数值都是 int）
+        extra -- 零头（0 时数值都是整倍数）
         """
         for chara in self.charas:
             h_meters.set(
-                chara.cid, **{k: v + extra for k, v in H_METERS.items()}
+                chara.cid,
+                **cast(
+                    h_meters.HMetersUpdate,
+                    {k: num.Num(v + extra) for k, v in H_METERS.items()},
+                ),
             )
-            needs.set(chara.cid, **{k: v + extra for k, v in NEEDS.items()})
-            kernel_data.put(status.set, chara.cid, 0, 1 + extra)
+            needs.set(
+                chara.cid,
+                **cast(
+                    needs.NeedsUpdate,
+                    {k: num.Num(v + extra) for k, v in NEEDS.items()},
+                ),
+            )
+            kernel_data.put(
+                status.set, chara.cid, 0, num.Num(num.from_int(1) + extra)
+            )
 
     def failures(self) -> set[tuple[str, str]]:
         """
@@ -84,7 +97,7 @@ class ExactStatsPassChecksTest(FastTestCase):
 
     def test_checks_judge_fractions_like_whole_numbers(self) -> None:
         """数值带 1/3 的零头时，自检报告的失败与整数时相同"""
-        self.set_stats(0)
+        self.set_stats(num.Num(0))
         whole = self.failures()
         self.set_stats(THIRD)
         self.assertEqual(self.failures(), whole)
@@ -106,4 +119,6 @@ class ExactStatsPassChecksTest(FastTestCase):
                     {k: v for k, v in stats if k in NEEDS},
                     {k: v + THIRD for k, v in NEEDS.items()},
                 )
-                self.assertEqual(status.of(chara.cid)[0], 1 + THIRD)
+                self.assertEqual(
+                    status.of(chara.cid)[0], num.from_int(1) + THIRD
+                )

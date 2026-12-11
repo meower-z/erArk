@@ -201,7 +201,7 @@ def _sleep_level(ctx: CheckContext, cid: int) -> int | None:
     if type(value) is not int:
         return None
     try:
-        return attr_calculation.get_sleep_level(value)[0]
+        return attr_calculation.get_sleep_level(num.Num(value))[0]
     except Exception:
         return None
 
@@ -534,7 +534,7 @@ def check_observable_08(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     drunk = ctx.needs_raw(cid)["drunk"]
     if drunk > 0:
         return []
-    shown = num.shown(drunk) if type(drunk) is int else drunk
+    shown = num.shown(num.Num(drunk)) if type(drunk) is int else drunk
     detail = f"cid={cid}({ctx.char_name(cid)}) drunk_point={shown}"
     return _warn(
         "OBS-08",

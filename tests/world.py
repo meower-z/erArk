@@ -372,6 +372,7 @@ class MinimalWorld:
             naked=True 的角色当场核对：全裸，NPC 还须只有位 4 异常（玩家的异常位恒为正常）。
             不符合时抛 FixtureError（在外层缓冲区外不提交任何内核写入，外层缓冲区内则从身份表移除）。
         """
+        from Script.Core import num
         from Script.Modules.domains import chara_life, relations
         from Script.Design import attr_calculation, game_time, map_handle
 
@@ -396,7 +397,13 @@ class MinimalWorld:
             identity.Identity(cid, name=name, sex=1, adv=adv, race=race),
         )
         chara_data.seed(cid, {} if naked else STANDARD_OUTFIT)
-        kernel_data.set_needs(cid, hit_max=100, hit=100, mana_max=100, mana=100)
+        kernel_data.set_needs(
+            cid,
+            hit_max=100,
+            hit=num.from_int(100),
+            mana_max=100,
+            mana=num.from_int(100),
+        )
         try:
             self._check_chara(cid, naked)
         except FixtureError:

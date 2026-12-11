@@ -13,7 +13,7 @@ import sys
 from typing import NamedTuple
 from unittest import mock
 
-from Script.Core import constant, io_init
+from Script.Core import constant, io_init, num
 from Script.Design import cross_section_image, talk, talk_image
 from Script.Kernel import core
 from Script.Modules.domains import activity, dirty, h_state, pregnancy
@@ -311,8 +311,8 @@ def put_body(body: Body) -> None:
     """
     activity.set_target(0, TARGET)
     with dirty.editing(TARGET) as now:
-        now.body_semen[6][1] = body.vagina
-        now.body_semen[7][1] = body.womb
+        now.body_semen[6][1] = num.from_int(body.vagina)
+        now.body_semen[7][1] = num.from_int(body.womb)
     for talent_id in body.talents:
         ca.talent(TARGET)[talent_id] = 1
     pregnancy.update(TARGET, reproduction_period=body.period)

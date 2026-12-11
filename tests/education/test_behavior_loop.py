@@ -10,6 +10,7 @@ from _bootstrap import handle_premise, make_character, map_handle, move_to, os
 from _bootstrap import roster, save_handle, schedule_handle, section
 from _bootstrap import semester_handle, set_time, sex_class_handle, wait
 from tests.education._skip import skip
+from Script.Core import num
 from Script.Design import clothing
 from Script.Kernel import core
 from Script.Settle import past_day_settle, realtime_settle
@@ -81,8 +82,8 @@ if not daughter_list:
             born_days=300,
             position=SCENE_EDU_ENTRY,
         )
-        kernel_data.set_needs(cd.cid, hit_max=1000, hit=1000)
-        kernel_data.set_needs(cd.cid, mana_max=1000, mana=1000)
+        kernel_data.set_needs(cd.cid, hit_max=1000, hit=num.from_int(1000))
+        kernel_data.set_needs(cd.cid, mana_max=1000, mana=num.from_int(1000))
         clothing.get_underwear(9001 + index)
     all_daughter_list = growth_handle.get_student_candidate_list()
     daughter_list = [
@@ -108,8 +109,13 @@ def clear_need(cid: int) -> None:
     Return arguments:
     无
     """
-    kernel_data.set_needs(cid, hunger=0, urine=0, tired=0)
-    kernel_data.set_needs(cid, sleep=0)
+    kernel_data.set_needs(
+        cid,
+        hunger=num.from_int(0),
+        urine=num.from_int(0),
+        tired=num.from_int(0),
+    )
+    kernel_data.set_needs(cid, sleep=num.from_int(0))
     kernel_data.put(
         flags.set,
         cid,
@@ -119,8 +125,12 @@ def clear_need(cid: int) -> None:
         sleep=False,
         tired=False,
     )
-    kernel_data.set_needs(cid, hit=kernel_data.needs_of(cid)["hit_max"])
-    kernel_data.set_needs(cid, mana=kernel_data.needs_of(cid)["mana_max"])
+    kernel_data.set_needs(
+        cid, hit=num.from_int(kernel_data.needs_of(cid)["hit_max"])
+    )
+    kernel_data.set_needs(
+        cid, mana=num.from_int(kernel_data.needs_of(cid)["mana_max"])
+    )
 
 
 teacher_list = schedule_handle.get_teacher_candidate_list()

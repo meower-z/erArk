@@ -8,9 +8,8 @@
 """
 
 import datetime
-from fractions import Fraction
 
-from Script.Core import constant
+from Script.Core import constant, num
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, needs
@@ -59,25 +58,29 @@ class ExactRatesTest(FastTestCase):
         return self.npc
 
     def test_sleep_eight_hours(self) -> None:
-        """疲劳 200 睡 480 分钟、每 5 分钟结算：剩 40"""
-        needs.set(self.npc.cid, tired=200)
+        """疲劳 200 睡 480 分钟、每 5 分钟结算：每分钟减 3333，剩 40.0160（显示 40）"""
+        needs.set(self.npc.cid, tired=num.from_int(200))
         self.run_behavior(constant.Behavior.SLEEP, 480, 5)
-        self.assertEqual(needs.of(self.npc.cid)["tired"], 40)
+        tired = needs.of(self.npc.cid)["tired"]
+        self.assertEqual(tired, 400_160)
+        self.assertEqual(num.shown(tired), 40)
 
     def test_sleep_five_minutes(self) -> None:
-        """疲劳 100 睡 5 分钟：减 5/3"""
-        needs.set(self.npc.cid, tired=100)
+        """疲劳 100 睡 5 分钟：每分钟减 3333，合计减 16665"""
+        needs.set(self.npc.cid, tired=num.from_int(100))
         self.run_behavior(constant.Behavior.SLEEP, 5, 5)
-        self.assertEqual(needs.of(self.npc.cid)["tired"], 100 - Fraction(5, 3))
+        self.assertEqual(
+            needs.of(self.npc.cid)["tired"], num.from_int(100) - 5 * 3333
+        )
 
     def test_awake_five_minutes(self) -> None:
-        """醒着等待 5 分钟：疲劳加 35/72"""
-        needs.set(self.npc.cid, tired=0)
+        """醒着等待 5 分钟：每分钟加 972，合计加 4860"""
+        needs.set(self.npc.cid, tired=num.Num(0))
         self.run_behavior(constant.Behavior.WAIT, 5, 5)
-        self.assertEqual(needs.of(self.npc.cid)["tired"], Fraction(35, 72))
+        self.assertEqual(needs.of(self.npc.cid)["tired"], 5 * 972)
 
     def test_awake_three_minutes(self) -> None:
-        """醒着等待 3 分钟：疲劳加 7/24"""
-        needs.set(self.npc.cid, tired=0)
+        """醒着等待 3 分钟：每分钟加 972，合计加 2916"""
+        needs.set(self.npc.cid, tired=num.Num(0))
         self.run_behavior(constant.Behavior.WAIT, 3, 3)
-        self.assertEqual(needs.of(self.npc.cid)["tired"], Fraction(7, 24))
+        self.assertEqual(needs.of(self.npc.cid)["tired"], 3 * 972)
