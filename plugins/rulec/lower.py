@@ -1,4 +1,4 @@
-"""Type-directed AST-to-register-VM lowering and static ReadSet capture."""
+"""类型引导的语法树到寄存器虚拟机字节码降级器与静态读取捕获。"""
 
 import ast
 
@@ -12,6 +12,11 @@ from plugins.rulec._lower_calls import (
     lower_builtin_or_rng,
     lower_subscript,
 )
+from plugins.rulec._lower_cfg import (
+    LoopFrame,
+    has_branch_to_end,
+    stmts_always_return,
+)
 from plugins.rulec._lower_expr import (
     lower_boolop,
     lower_compare,
@@ -23,9 +28,18 @@ from plugins.rulec._lower_ops import (
     RegAlloc,
     RegState,
     RowOrigin,
-    coerce,
     emit_binop,
     emit_const,
+    needs_coerce,
+)
+from plugins.rulec._lower_state import (
+    LowerSideSnap,
+    apply_side_snap,
+    take_side_snap,
+)
+from plugins.rulec._lower_stmt import (
+    emit_fallthrough_return,
+    lower_stmt_dispatch,
 )
 from plugins.rulec.env import CompileEnv
 from plugins.rulec.frontend import DIRECT_RULE_PREFIX, ParsedFunc
@@ -33,7 +47,7 @@ from plugins.rulec.ir import FuncIR, Instr, Opcode, ReadSet, ValType
 
 
 class _Lowerer:
-    """Lower a single ParsedFunc into FuncIR with static ReadSet tracking."""
+    """将单个 ParsedFunc 降级为 FuncIR，同时捕获静态读取集合与调用点。"""
 
     def __init__(
         self,
@@ -41,15 +55,18 @@ class _Lowerer:
         env: CompileEnv,
         pool: ConstPoolBuilder,
         fn_id: int,
+        forced_ret_type: ValType | None = None,
     ) -> None:
+        """初始化单函数降级状态、入参寄存器与可选目标统一返回类型。"""
         self.parsed = parsed
         self.func_name = parsed.name
         self.env = env
         self.pool = pool
         self.fn_id = fn_id
+        self.forced_ret_type = forced_ret_type
         self.code: list[Instr] = []
         self.alloc = RegAlloc(parsed.name)
-        self.loops: list[tuple[list[int], list[int]]] = []
+        self.loops: list[LoopFrame] = []
         self.self_cols: set[int] = set()
         self.global_cols: set[int] = set()
         self.player_cols: set[int] = set()
@@ -63,16 +80,27 @@ class _Lowerer:
         self.has_untracked_escape = False
         self.scans_roster = False
         self.callees: list[int] = []
+        self.call_sites: list[tuple[int, int]] = []
         self.py_escapes: list[int] = []
-        self.ret_type: ValType | None = None
+        self.ret_type: ValType | None = forced_ret_type
+        self.seen_ret_types: list[ValType] = []
         for idx, arg in enumerate(parsed.args):
             if idx == 0 and env.arg0_is_row:
                 self.alloc.bind_arg(arg, ValType.ROW, RowOrigin.SELF)
             else:
                 self.alloc.bind_arg(arg, ValType.INT, RowOrigin.NONE)
 
+    def snapshot_side_state(self) -> LowerSideSnap:
+        """拍下读取集合与调用列表快照，供循环类型迭代回滚使用。"""
+        return take_side_snap(self)
+
+    def restore_side_state(self, snap: object) -> None:
+        """从快照恢复读取集合与调用列表状态。"""
+        assert isinstance(snap, LowerSideSnap)
+        apply_side_snap(self, snap)
+
     def fail(self, node: ast.AST, code: str, msg: str) -> CompileBlockerError:
-        """Build a CompileBlockerError anchored at node."""
+        """构造定位到指定语法树节点的编译阻断异常。"""
         return CompileBlockerError(
             self.parsed.name,
             (
@@ -86,14 +114,14 @@ class _Lowerer:
         )
 
     def patch(self, idx: int, target_pc: int) -> None:
-        """Patch a relative jump instruction at idx to target target_pc."""
+        """将位于 idx 的相对跳转指令目标修补为 target_pc。"""
         old = self.code[idx]
         self.code[idx] = Instr(
             old.op, old.dst, old.a, old.b, target_pc - idx - 1
         )
 
     def record_char_read(self, origin: RowOrigin, slot_id: int) -> None:
-        """Record a character column read under its row provenance."""
+        """按行来源分类记录角色列读取依赖。"""
         if origin is RowOrigin.SELF:
             self.self_cols.add(slot_id)
         elif origin is RowOrigin.PLAYER:
@@ -104,13 +132,13 @@ class _Lowerer:
             self.scans_roster = True
 
     def to_row(self, arg: ast.expr) -> RegState:
-        """Evaluate arg and convert to a ValType.ROW register with origin."""
+        """求值参数并转换为带来源标签的 ROW 寄存器。"""
         if isinstance(arg, ast.Constant) and type(arg.value) is int:
             cid_reg = emit_const(self.code, self.pool, self.alloc, arg.value)
             origin = (
                 RowOrigin.PLAYER
                 if arg.value == self.env.pinned_player_cid
-                else RowOrigin.OTHER
+                else RowOrigin.UNKNOWN
             )
             dst = self.alloc.alloc_temp(ValType.ROW, origin)
             self.code.append(Instr(Opcode.LD_ROW_OF_CID, dst.reg, cid_reg.reg))
@@ -119,13 +147,18 @@ class _Lowerer:
         val = self.eval_expr(arg)
         if val.vtype is ValType.ROW:
             return val
-        dst = self.alloc.alloc_temp(ValType.ROW, val.origin or RowOrigin.OTHER)
+        origin = (
+            val.origin
+            if val.origin is not RowOrigin.NONE
+            else RowOrigin.UNKNOWN
+        )
+        dst = self.alloc.alloc_temp(ValType.ROW, origin)
         self.code.append(Instr(Opcode.LD_ROW_OF_CID, dst.reg, val.reg))
         self.alloc.free_temp(val.reg)
         return dst
 
     def truthy_reg(self, rs: RegState) -> tuple[int, bool]:
-        """Return an integer truthy register and whether caller must free it."""
+        """返回用于条件跳转的整数真值寄存器及调用方是否需要释放该寄存器。"""
         if rs.vtype is ValType.F64:
             zero = emit_const(self.code, self.pool, self.alloc, 0.0)
             tmp = self.alloc.alloc_temp(ValType.BOOL)
@@ -135,15 +168,40 @@ class _Lowerer:
             return (tmp.reg, True)
         return (rs.reg, False)
 
-    def lower(self) -> FuncIR:
-        """Lower function body and return FuncIR."""
+    def _needs_ret_relower(self) -> ValType | None:
+        """检查是否出现晚于早期 return 的类型拓宽，需二遍统一重降级。"""
+        if self.forced_ret_type is not None or self.ret_type is None:
+            return None
+        for vt in self.seen_ret_types:
+            if needs_coerce(vt, self.ret_type):
+                return self.ret_type
+        return None
+
+    def lower(self) -> tuple[FuncIR, ValType | None]:
+        """降级函数体并返回 FuncIR 与可选的二遍统一目标返回类型。"""
         for stmt in self.parsed.body:
             self.lower_stmt(stmt)
-        if not self.code or self.code[-1].op is not Opcode.RET:
-            z = self.alloc.alloc_temp(ValType.INT)
-            self.code.append(Instr(Opcode.LDI, z.reg, imm=0))
-            self.code.append(Instr(Opcode.RET, a=z.reg))
-            self.alloc.free_temp(z.reg)
+        fallthrough = (
+            not stmts_always_return(self.parsed.body)
+            or not self.code
+            or self.code[-1].op is not Opcode.RET
+            or has_branch_to_end(self.code)
+        )
+        if fallthrough:
+            emit_fallthrough_return(self)
+        relower = self._needs_ret_relower()
+        if relower is not None:
+            return (
+                FuncIR(
+                    fn_id=self.fn_id,
+                    name=self.parsed.name,
+                    arg_count=len(self.parsed.args),
+                    reg_count=self.alloc.peak,
+                    return_type=relower,
+                    instructions=(),
+                ),
+                relower,
+            )
         rs = ReadSet(
             self_cols=frozenset(self.self_cols),
             global_cols=frozenset(self.global_cols),
@@ -158,156 +216,28 @@ class _Lowerer:
             has_untracked_escape=self.has_untracked_escape,
             scans_roster=self.scans_roster,
         )
-        return FuncIR(
-            fn_id=self.fn_id,
-            name=self.parsed.name,
-            arg_count=len(self.parsed.args),
-            reg_count=self.alloc.peak,
-            return_type=self.ret_type or ValType.INT,
-            instructions=tuple(self.code),
-            read_set=rs,
-            callees=tuple(dict.fromkeys(self.callees)),
-            py_escapes=tuple(dict.fromkeys(self.py_escapes)),
+        return (
+            FuncIR(
+                fn_id=self.fn_id,
+                name=self.parsed.name,
+                arg_count=len(self.parsed.args),
+                reg_count=self.alloc.peak,
+                return_type=self.ret_type or ValType.INT,
+                instructions=tuple(self.code),
+                read_set=rs,
+                callees=tuple(dict.fromkeys(self.callees)),
+                py_escapes=tuple(dict.fromkeys(self.py_escapes)),
+                call_sites=tuple(dict.fromkeys(self.call_sites)),
+            ),
+            None,
         )
 
     def lower_stmt(self, stmt: ast.stmt) -> None:
-        if isinstance(stmt, ast.Pass):
-            return
-        if isinstance(stmt, ast.Return):
-            val = (
-                emit_const(self.code, self.pool, self.alloc, 0)
-                if stmt.value is None
-                else self.eval_expr(stmt.value)
-            )
-            if self.ret_type is None:
-                self.ret_type = val.vtype
-            elif self.ret_type is ValType.F64 and val.vtype is not ValType.F64:
-                val = coerce(self.code, self.alloc, val, ValType.F64)
-            elif val.vtype is ValType.F64:
-                self.ret_type = ValType.F64
-            self.code.append(Instr(Opcode.RET, a=val.reg))
-            self.alloc.free_temp(val.reg)
-            return
-        if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
-            target = (
-                stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
-            )
-            assert isinstance(target, ast.Name) and stmt.value is not None
-            val = self.eval_expr(stmt.value)
-            dst = self.alloc.set_local(target.id, val.vtype, val.origin)
-            if dst.reg != val.reg:
-                self.code.append(Instr(Opcode.MOV, dst.reg, val.reg))
-                self.alloc.free_temp(val.reg)
-            return
-        if isinstance(stmt, ast.AugAssign):
-            assert isinstance(stmt.target, ast.Name)
-            cur = self.alloc.locals.get(stmt.target.id)
-            if cur is None:
-                raise self.fail(stmt, "UNBOUND_LOCAL", stmt.target.id)
-            rhs = self.eval_expr(stmt.value)
-            res = emit_binop(
-                self.code,
-                self.alloc,
-                stmt.op,
-                cur,
-                rhs,
-                self.parsed.name,
-                stmt.lineno,
-            )
-            dst = self.alloc.set_local(stmt.target.id, res.vtype, res.origin)
-            if dst.reg != res.reg:
-                self.code.append(Instr(Opcode.MOV, dst.reg, res.reg))
-                self.alloc.free_temp(res.reg)
-            return
-        if isinstance(stmt, ast.If):
-            self._lower_if(stmt)
-        elif isinstance(stmt, ast.For):
-            self._lower_for_range(stmt)
-        elif isinstance(stmt, ast.Break):
-            if not self.loops:
-                raise self.fail(stmt, "BREAK_OUTSIDE_LOOP", "break")
-            self.code.append(Instr(Opcode.JMP, imm=0))
-            self.loops[-1][0].append(len(self.code) - 1)
-        elif isinstance(stmt, ast.Continue):
-            if not self.loops:
-                raise self.fail(stmt, "CONTINUE_OUTSIDE_LOOP", "continue")
-            self.code.append(Instr(Opcode.JMP, imm=0))
-            self.loops[-1][1].append(len(self.code) - 1)
-        elif isinstance(stmt, ast.Expr):
-            val = self.eval_expr(stmt.value)
-            self.alloc.free_temp(val.reg)
-        else:
-            raise self.fail(stmt, "UNSUPPORTED_STMT", type(stmt).__name__)
-
-    def _lower_if(self, stmt: ast.If) -> None:
-        cond = self.eval_expr(stmt.test)
-        creg, owned = self.truthy_reg(cond)
-        self.code.append(Instr(Opcode.JZ, a=creg, imm=0))
-        jz_idx = len(self.code) - 1
-        if owned:
-            self.alloc.free_temp(creg)
-        self.alloc.free_temp(cond.reg)
-        for s in stmt.body:
-            self.lower_stmt(s)
-        if stmt.orelse:
-            self.code.append(Instr(Opcode.JMP, imm=0))
-            jmp_end = len(self.code) - 1
-            self.patch(jz_idx, len(self.code))
-            for s in stmt.orelse:
-                self.lower_stmt(s)
-            self.patch(jmp_end, len(self.code))
-        else:
-            self.patch(jz_idx, len(self.code))
-
-    def _lower_for_range(self, stmt: ast.For) -> None:
-        assert isinstance(stmt.target, ast.Name)
-        if not (
-            isinstance(stmt.iter, ast.Call) and len(stmt.iter.args) in (1, 2, 3)
-        ):
-            raise self.fail(
-                stmt, "UNSUPPORTED_RANGE", "range expects 1..3 args"
-            )
-        args = stmt.iter.args
-        start = (
-            emit_const(self.code, self.pool, self.alloc, 0)
-            if len(args) == 1
-            else self.eval_expr(args[0])
-        )
-        stop = self.eval_expr(args[0] if len(args) == 1 else args[1])
-        step = (
-            self.eval_expr(args[2])
-            if len(args) == 3
-            else emit_const(self.code, self.pool, self.alloc, 1)
-        )
-        ivar = self.alloc.set_local(stmt.target.id, ValType.INT)
-        self.code.append(Instr(Opcode.MOV, ivar.reg, start.reg))
-        self.alloc.free_temp(start.reg)
-        cond_pc = len(self.code)
-        cmp_r = self.alloc.alloc_temp(ValType.BOOL)
-        self.code.append(Instr(Opcode.ILT, cmp_r.reg, ivar.reg, stop.reg))
-        self.code.append(Instr(Opcode.JZ, a=cmp_r.reg, imm=0))
-        exit_idx = len(self.code) - 1
-        self.alloc.free_temp(cmp_r.reg)
-        breaks: list[int] = []
-        conts: list[int] = []
-        self.loops.append((breaks, conts))
-        for s in stmt.body:
-            self.lower_stmt(s)
-        self.loops.pop()
-        step_pc = len(self.code)
-        for ci in conts:
-            self.patch(ci, step_pc)
-        self.code.append(Instr(Opcode.IADD, ivar.reg, ivar.reg, step.reg))
-        self.code.append(Instr(Opcode.JMP, imm=cond_pc - len(self.code) - 1))
-        end_pc = len(self.code)
-        self.patch(exit_idx, end_pc)
-        for bi in breaks:
-            self.patch(bi, end_pc)
-        self.alloc.free_temp(stop.reg)
-        self.alloc.free_temp(step.reg)
+        """降级单条受限 Python 语句并维护当前控制流点局部状态。"""
+        lower_stmt_dispatch(self, stmt)
 
     def eval_expr(self, node: ast.expr) -> RegState:
-        """Lower an expression into a typed register."""
+        """降级表达式节点为带类型与来源标签的寄存器状态。"""
         if isinstance(node, ast.Constant):
             return emit_const(self.code, self.pool, self.alloc, node.value)
         if isinstance(node, ast.Name):
@@ -344,17 +274,29 @@ class _Lowerer:
     def call_rule(
         self, rule_name: str, args: list[ast.expr], node: ast.Call
     ) -> RegState:
-        """Emit a direct CALL_RULE instruction to another compiled rule."""
+        """发射 CALL_RULE 指令，传播被调规则真实返回类型并记录实参来源。"""
         target_id = self.env.rule_names.get(rule_name)
         if target_id is None:
             raise self.fail(node, "UNKNOWN_RULE", rule_name)
         self.callees.append(target_id)
         vals = [self.eval_expr(a) for a in args]
+        arg0_origin = RowOrigin.UNKNOWN
+        if vals:
+            if vals[0].vtype is ValType.ROW:
+                arg0_origin = vals[0].origin
+            elif (
+                isinstance(args[0], ast.Constant)
+                and type(args[0].value) is int
+                and args[0].value == self.env.pinned_player_cid
+            ):
+                arg0_origin = RowOrigin.PLAYER
+        self.call_sites.append((target_id, int(arg0_origin)))
         base = self.alloc.alloc_block(len(vals))
         for i, v in enumerate(vals):
             self.code.append(Instr(Opcode.MOV, base + i, v.reg))
             self.alloc.free_temp(v.reg)
-        dst = self.alloc.alloc_temp(ValType.INT)
+        ret_vt = self.env.rule_return_types.get(target_id, ValType.INT)
+        dst = self.alloc.alloc_temp(ret_vt)
         self.code.append(
             Instr(Opcode.CALL_RULE, dst.reg, base, len(vals), target_id)
         )
@@ -362,6 +304,7 @@ class _Lowerer:
         return dst
 
     def _eval_call(self, node: ast.Call) -> RegState:
+        """按静态调用路径分派直接规则调用、访问器与内建/随机数原语。"""
         path = dotted_path(node.func)
         if path is None:
             raise self.fail(node, "UNSUPPORTED_CALLEE", "dynamic callee")
@@ -382,5 +325,10 @@ def lower_function(
     pool: ConstPoolBuilder,
     fn_id: int,
 ) -> FuncIR:
-    """Lower a validated ParsedFunc to FuncIR using linear-scan registers."""
-    return _Lowerer(parsed, env, pool, fn_id).lower()
+    """将已校验的 ParsedFunc 降级为 FuncIR，必要时自动二遍统一返回类型。"""
+    fir, relower = _Lowerer(parsed, env, pool, fn_id).lower()
+    if relower is not None:
+        fir, _ = _Lowerer(
+            parsed, env, pool, fn_id, forced_ret_type=relower
+        ).lower()
+    return fir

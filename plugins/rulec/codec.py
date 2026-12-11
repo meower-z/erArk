@@ -1,4 +1,4 @@
-"""Versioned little-endian ERAR binary codec matching erark_vm::VmProgram."""
+"""与 erark_vm::VmProgram 逐字节兼容的小端序 ERAR 二进制编解码器。"""
 
 from plugins.rulec._codec_json import (
     decode_program_json,
@@ -41,6 +41,7 @@ __all__ = [
 
 
 def _decode_dep_class(raw: int) -> DepClass:
+    """将单字节依赖分级编码解码为 DepClass 枚举，非法值抛 CodecError。"""
     try:
         return DepClass(raw)
     except ValueError as exc:
@@ -48,7 +49,7 @@ def _decode_dep_class(raw: int) -> DepClass:
 
 
 def encode_program(program: ProgramArtifact) -> bytes:
-    """Serialize a ProgramArtifact into the canonical little-endian ERAR wire format."""
+    """校验并将 ProgramArtifact 编码为规范小端序 ERAR 二进制字节串。"""
     validate_program(program)
     w = WireWriter()
     w.buf.extend(MAGIC)
@@ -134,7 +135,7 @@ def encode_program(program: ProgramArtifact) -> bytes:
 
 
 def decode_program(data: bytes) -> ProgramArtifact:
-    """Deserialize and validate a canonical little-endian ERAR binary program."""
+    """反序列化并严格校验小端序 ERAR 二进制程序字节串。"""
     r = WireReader(data)
     magic = r.take(4)
     if magic != MAGIC:

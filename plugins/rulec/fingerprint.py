@@ -1,28 +1,32 @@
-"""Deterministic __code__ SHA-256 fingerprinting and runtime patch guards."""
+"""确定性函数字节码与闭包单元 SHA-256 指纹及运行时热替换守卫。"""
 
 from collections.abc import Callable, Mapping, Sequence
 import hashlib
 import os
 import struct
 import sys
-from types import CodeType
+from types import CellType, CodeType
 
 from plugins.rulec.ir import FuncFingerprint, YieldReason
 
-_TRUTHY_ENV: frozenset[str] = frozenset(("1", "true", "yes", "on"))
-
 
 def _feed_bytes(h: "hashlib._Hash", tag: bytes, data: bytes) -> None:
+    """按带标签与长度前缀的格式向哈希器写入字节串。"""
     h.update(tag)
     h.update(struct.pack("<I", len(data)))
     h.update(data)
 
 
 def _feed_str(h: "hashlib._Hash", text: str) -> None:
+    """以 UTF-8 编码向哈希器写入字符串。"""
     _feed_bytes(h, b"s", text.encode("utf-8"))
 
 
-def _feed_const(h: "hashlib._Hash", value: object) -> None:
+def _feed_const(
+    h: "hashlib._Hash", value: object, seen: set[int] | None = None
+) -> None:
+    """以跨进程确定性编码向哈希器写入常量或闭包捕获值。"""
+    visited = set() if seen is None else seen
     if value is None:
         h.update(b"N")
     elif type(value) is bool:
@@ -37,29 +41,128 @@ def _feed_const(h: "hashlib._Hash", value: object) -> None:
     elif type(value) is bytes:
         _feed_bytes(h, b"Y", value)
     elif type(value) is tuple:
-        h.update(b"T")
-        h.update(struct.pack("<I", len(value)))
-        for item in value:
-            _feed_const(h, item)
-    elif type(value) is frozenset:
-        h.update(b"S")
-        encoded: list[bytes] = []
-        for item in value:
-            sub = hashlib.sha256()
-            _feed_const(sub, item)
-            encoded.append(sub.digest())
-        encoded.sort()
-        h.update(struct.pack("<I", len(encoded)))
-        for digest in encoded:
-            h.update(digest)
+        _feed_seq(h, b"T", value, visited)
+    elif type(value) is list:
+        _feed_seq(h, b"L", value, visited)
+    elif isinstance(value, (frozenset, set)):
+        tag = b"S" if isinstance(value, frozenset) else b"U"
+        _feed_unordered(h, tag, value, visited)
+    elif isinstance(value, Mapping):
+        _feed_mapping(h, value, visited)
     elif isinstance(value, CodeType):
         h.update(b"C")
-        _feed_code(h, value)
+        _feed_code(h, value, visited)
     else:
-        _feed_str(h, f"{type(value).__qualname__}:{value!r}")
+        fn_code = getattr(value, "__code__", None)
+        if isinstance(fn_code, CodeType):
+            oid = id(value)
+            if oid in visited:
+                h.update(b"CYC")
+                return
+            visited.add(oid)
+            h.update(b"FN")
+            _feed_code(h, fn_code, visited)
+            fn_clos = getattr(value, "__closure__", None)
+            _feed_closure(
+                h, fn_clos if isinstance(fn_clos, tuple) else None, visited
+            )
+            visited.discard(oid)
+        else:
+            _feed_str(h, f"{type(value).__qualname__}:{value!r}")
 
 
-def _feed_code(h: "hashlib._Hash", code: CodeType) -> None:
+def _feed_seq(
+    h: "hashlib._Hash", tag: bytes, items: Sequence[object], seen: set[int]
+) -> None:
+    """向哈希器写入有序序列，带循环引用保护。"""
+    oid = id(items)
+    if oid in seen:
+        h.update(b"CYC")
+        return
+    seen.add(oid)
+    h.update(tag)
+    h.update(struct.pack("<I", len(items)))
+    for item in items:
+        _feed_const(h, item, seen)
+    seen.discard(oid)
+
+
+def _feed_unordered(
+    h: "hashlib._Hash",
+    tag: bytes,
+    items: set[object] | frozenset[object],
+    seen: set[int],
+) -> None:
+    """按元素独立摘要排序后写入无序集合，消除哈希种子影响。"""
+    oid = id(items)
+    if oid in seen:
+        h.update(b"CYC")
+        return
+    seen.add(oid)
+    h.update(tag)
+    encoded: list[bytes] = []
+    for item in items:
+        sub = hashlib.sha256()
+        _feed_const(sub, item, seen)
+        encoded.append(sub.digest())
+    encoded.sort()
+    h.update(struct.pack("<I", len(encoded)))
+    for digest in encoded:
+        h.update(digest)
+    seen.discard(oid)
+
+
+def _feed_mapping(
+    h: "hashlib._Hash", mapping: Mapping[object, object], seen: set[int]
+) -> None:
+    """按键值摘要排序后写入映射，确保与插入顺序无关。"""
+    oid = id(mapping)
+    if oid in seen:
+        h.update(b"CYC")
+        return
+    seen.add(oid)
+    h.update(b"M")
+    pairs: list[tuple[bytes, bytes]] = []
+    for k, v in mapping.items():
+        hk = hashlib.sha256()
+        _feed_const(hk, k, seen)
+        hv = hashlib.sha256()
+        _feed_const(hv, v, seen)
+        pairs.append((hk.digest(), hv.digest()))
+    pairs.sort()
+    h.update(struct.pack("<I", len(pairs)))
+    for kd, vd in pairs:
+        h.update(kd)
+        h.update(vd)
+    seen.discard(oid)
+
+
+def _feed_closure(
+    h: "hashlib._Hash",
+    closure: tuple[CellType, ...] | None,
+    seen: set[int],
+) -> None:
+    """将函数闭包单元内容按顺序写入哈希器。"""
+    if closure is None:
+        h.update(b"CL0")
+        return
+    h.update(b"CL1")
+    h.update(struct.pack("<I", len(closure)))
+    for cell in closure:
+        try:
+            val = cell.cell_contents
+        except ValueError:
+            h.update(b"E")
+        else:
+            h.update(b"V")
+            _feed_const(h, val, seen)
+
+
+def _feed_code(
+    h: "hashlib._Hash", code: CodeType, seen: set[int] | None = None
+) -> None:
+    """将 Python CodeType 的字节码、参数签名、名称表与常量表写入哈希器。"""
+    visited = set() if seen is None else seen
     _feed_bytes(h, b"code", code.co_code)
     h.update(
         struct.pack(
@@ -82,7 +185,7 @@ def _feed_code(h: "hashlib._Hash", code: CodeType) -> None:
     h.update(b"co")
     h.update(struct.pack("<I", len(code.co_consts)))
     for const in code.co_consts:
-        _feed_const(h, const)
+        _feed_const(h, const, visited)
 
 
 def code_sha256(
@@ -90,12 +193,15 @@ def code_sha256(
     *,
     layout_hash: int = 0,
     config_hash: int = 0,
+    closure: tuple[CellType, ...] | None = None,
 ) -> bytes:
-    """Compute canonical 32-byte SHA-256 digest of a Python CodeType."""
+    """计算代码对象与可选闭包单元的规范 32 字节 SHA-256 摘要。"""
     h = hashlib.sha256()
     mask = 0xFFFFFFFFFFFFFFFF
     h.update(struct.pack("<QQ", layout_hash & mask, config_hash & mask))
-    _feed_code(h, code)
+    visited: set[int] = set()
+    _feed_code(h, code, visited)
+    _feed_closure(h, closure, visited)
     return h.digest()
 
 
@@ -107,11 +213,17 @@ def fingerprint_function(
     config_hash: int = 0,
     registry_key: str = "",
 ) -> FuncFingerprint:
-    """Build a deterministic FuncFingerprint from a Python function."""
+    """为 Python 函数构造包含代码与闭包捕获内容的确定性指纹。"""
     code = getattr(func, "__code__", None)
     if not isinstance(code, CodeType):
         raise TypeError(f"expected Python function with __code__, got {func!r}")
-    digest = code_sha256(code, layout_hash=layout_hash, config_hash=config_hash)
+    closure = getattr(func, "__closure__", None)
+    digest = code_sha256(
+        code,
+        layout_hash=layout_hash,
+        config_hash=config_hash,
+        closure=closure if isinstance(closure, tuple) else None,
+    )
     return FuncFingerprint(
         fn_id=fn_id,
         module_name=str(getattr(func, "__module__", "")),
@@ -124,13 +236,13 @@ def fingerprint_function(
 def is_keyed_random_active(
     environ: Mapping[str, str] | None = None,
 ) -> bool:
-    """Return True when ERARK_KEYED_RANDOM is enabled in the environment."""
+    """判断环境变量 ERARK_KEYED_RANDOM 是否严格等于 '1'。"""
     env = os.environ if environ is None else environ
-    raw = env.get("ERARK_KEYED_RANDOM", "")
-    return raw.strip().lower() in _TRUTHY_ENV
+    return env.get("ERARK_KEYED_RANDOM") == "1"
 
 
 def _resolve_live_callable(fp: FuncFingerprint) -> object:
+    """按模块名与属性名解析当前运行时的活跃函数对象。"""
     mod = sys.modules.get(fp.module_name)
     if mod is None or not fp.attr_name:
         return None
@@ -144,15 +256,19 @@ def check_function_live(
     layout_hash: int = 0,
     config_hash: int = 0,
 ) -> YieldReason | None:
-    """Return MOD_PATCHED if live callable differs from compiled fingerprint."""
+    """若运行时函数代码或闭包内容与编译指纹不一致则返回 MOD_PATCHED。"""
     target: object = (
         live_fn if live_fn is not None else _resolve_live_callable(fp)
     )
     code = getattr(target, "__code__", None)
     if not isinstance(code, CodeType):
         return YieldReason.MOD_PATCHED
+    closure = getattr(target, "__closure__", None)
     live_digest = code_sha256(
-        code, layout_hash=layout_hash, config_hash=config_hash
+        code,
+        layout_hash=layout_hash,
+        config_hash=config_hash,
+        closure=closure if isinstance(closure, tuple) else None,
     )
     if live_digest != fp.code_sha256:
         return YieldReason.MOD_PATCHED
@@ -167,7 +283,7 @@ def check_program_guards(
     layout_hash: int = 0,
     config_hash: int = 0,
 ) -> tuple[int, tuple[YieldReason, ...]]:
-    """Evaluate monkeypatch overrides and ERARK_KEYED_RANDOM guard flags."""
+    """检查函数热替换位掩码与键控随机环境开关，返回退化原因列表。"""
     override_mask = 0
     reasons: list[YieldReason] = []
     live_map = live_callables or {}

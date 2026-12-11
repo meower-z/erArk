@@ -1,4 +1,4 @@
-"""Restricted-Python AST subset validator and constant extraction helpers."""
+"""受限 Python 语法树子集校验、常量提取与辅助遍历工具。"""
 
 import ast
 from collections.abc import Callable, Mapping
@@ -10,7 +10,7 @@ from plugins.rulec.env import CompileEnv
 
 @dataclass(frozen=True, slots=True)
 class BlockerDiagnostic:
-    """Structured diagnostic emitted when a rule uses unsupported Python."""
+    """规则触碰受限子集外语法时产生的结构化阻断诊断。"""
 
     code: str
     message: str
@@ -19,11 +19,12 @@ class BlockerDiagnostic:
 
 
 class CompileBlockerError(Exception):
-    """Raised when a rule cannot be lowered inside the restricted subset."""
+    """规则无法降级为受限子集字节码时抛出的编译阻断异常。"""
 
     def __init__(
         self, func_name: str, diagnostics: tuple[BlockerDiagnostic, ...]
     ) -> None:
+        """保存目标函数名与诊断元组并构造可读错误摘要。"""
         self.func_name = func_name
         self.diagnostics = diagnostics
         summary = "; ".join(
@@ -32,8 +33,32 @@ class CompileBlockerError(Exception):
         super().__init__(f"{func_name}: {summary}")
 
 
+def copy_loc[T: ast.AST](new: T, src: ast.AST) -> T:
+    """将源 AST 节点的行列位置信息复制到新节点并返回。"""
+    return ast.copy_location(new, src)
+
+
+def assigned_names(stmts: list[ast.stmt]) -> set[str]:
+    """收集语句列表中所有写入目标的变量名集合。"""
+    return {
+        node.id
+        for stmt in stmts
+        for node in ast.walk(stmt)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    }
+
+
+def has_loop_jump(stmts: list[ast.stmt]) -> bool:
+    """判断语句列表中是否包含 break 或 continue 跳转。"""
+    return any(
+        isinstance(node, (ast.Break, ast.Continue))
+        for stmt in stmts
+        for node in ast.walk(stmt)
+    )
+
+
 def dotted_path(node: ast.expr) -> str | None:
-    """Extract a dotted attribute path such as 'a.b.c', or None."""
+    """提取形如 a.b.c 的静态点分属性路径，动态表达式返回 None。"""
     parts: list[str] = []
     cur: ast.expr = node
     while isinstance(cur, ast.Attribute):
@@ -49,12 +74,12 @@ def dotted_path(node: ast.expr) -> str | None:
 def is_scalar_const(
     val: object,
 ) -> TypeGuard[bool | int | float | str | None]:
-    """Return True for scalar literal values representable in the subset."""
+    """判断值是否为受限子集支持的标量字面量类型。"""
     return val is None or type(val) in (bool, int, float, str)
 
 
 def make_const_node(val: object, src: ast.AST) -> ast.expr | None:
-    """Convert a compile-time scalar, tuple, or frozenset into an AST node."""
+    """将编译期标量、元组或确定性排序后的冻结集合转为 AST 常量节点。"""
     if is_scalar_const(val):
         return ast.copy_location(ast.Constant(value=val), src)
     if isinstance(val, (tuple, frozenset)):
@@ -75,7 +100,7 @@ def make_const_node(val: object, src: ast.AST) -> ast.expr | None:
 def extract_consts(
     func: Callable[..., object], env: CompileEnv
 ) -> dict[str, object]:
-    """Gather compile-time constants from globals, closure cells, and env."""
+    """从函数全局命名空间、闭包单元与编译环境收集静态常量表。"""
     consts: dict[str, object] = {}
     raw_globals = getattr(func, "__globals__", None)
     if isinstance(raw_globals, Mapping):
@@ -97,7 +122,7 @@ def extract_consts(
 def fold_binop(
     op: ast.operator, lv: int | float, rv: int | float
 ) -> tuple[bool, object]:
-    """Evaluate a pure constant binary operation safely."""
+    """安全折叠纯常量二元算术运算，除零或不支持运算返回 False。"""
     try:
         if isinstance(op, ast.Add):
             return (True, lv + rv)
@@ -118,7 +143,95 @@ def fold_binop(
     return (False, None)
 
 
+def resolve_const_expr(
+    node: ast.expr,
+    lc: Mapping[str, object],
+    globals_map: Mapping[str, object],
+    runtime_names: frozenset[str],
+    env: CompileEnv,
+    wrap_callable: Callable[[object], object],
+) -> tuple[bool, object]:
+    """在语义安全前提下将表达式解析为编译期常量对象或规则引用。"""
+    if isinstance(node, ast.Constant):
+        return (True, node.value)
+    if isinstance(node, ast.Name):
+        if node.id in lc:
+            return (True, lc[node.id])
+        if node.id not in runtime_names and node.id in globals_map:
+            return (True, globals_map[node.id])
+        return (False, None)
+    if isinstance(node, ast.Attribute):
+        path = dotted_path(node)
+        if path is not None and path in env.constants:
+            return (True, env.constants[path])
+        ok, base = resolve_const_expr(
+            node.value, lc, globals_map, runtime_names, env, wrap_callable
+        )
+        if ok and hasattr(base, node.attr):
+            val = getattr(base, node.attr)
+            if is_scalar_const(val) or isinstance(
+                val, (tuple, frozenset, Mapping)
+            ):
+                return (True, val)
+        return (False, None)
+    if isinstance(node, ast.Tuple):
+        items: list[object] = []
+        for elt in node.elts:
+            ok, v = resolve_const_expr(
+                elt, lc, globals_map, runtime_names, env, wrap_callable
+            )
+            if not ok:
+                return (False, None)
+            items.append(v)
+        return (True, tuple(items))
+    if isinstance(node, ast.UnaryOp):
+        ok, v = resolve_const_expr(
+            node.operand, lc, globals_map, runtime_names, env, wrap_callable
+        )
+        if not ok or not isinstance(v, (int, float, bool)):
+            return (False, None)
+        if isinstance(node.op, ast.USub):
+            return (True, -v)
+        if isinstance(node.op, ast.UAdd):
+            return (True, +v)
+        if isinstance(node.op, ast.Not):
+            return (True, not v)
+        return (False, None)
+    if isinstance(node, ast.BinOp):
+        ok_l, lv = resolve_const_expr(
+            node.left, lc, globals_map, runtime_names, env, wrap_callable
+        )
+        ok_r, rv = resolve_const_expr(
+            node.right, lc, globals_map, runtime_names, env, wrap_callable
+        )
+        if (
+            ok_l
+            and ok_r
+            and isinstance(lv, (int, float, bool))
+            and isinstance(rv, (int, float, bool))
+        ):
+            return fold_binop(node.op, lv, rv)
+        return (False, None)
+    if isinstance(node, ast.Subscript):
+        ok_c, box = resolve_const_expr(
+            node.value, lc, globals_map, runtime_names, env, wrap_callable
+        )
+        ok_k, key = resolve_const_expr(
+            node.slice, lc, globals_map, runtime_names, env, wrap_callable
+        )
+        if not (ok_c and ok_k):
+            return (False, None)
+        if isinstance(box, Mapping) and key in box:
+            return (True, wrap_callable(box[key]))
+        if isinstance(box, (tuple, list)) and type(key) is int:
+            if -len(box) <= key < len(box):
+                return (True, wrap_callable(box[key]))
+        return (False, None)
+    return (False, None)
+
+
 def _diag(node: ast.AST, code: str, msg: str) -> BlockerDiagnostic:
+    """构造绑定到指定 AST 节点行列号的阻断诊断。"""
     return BlockerDiagnostic(
         code,
         msg,
@@ -128,7 +241,7 @@ def _diag(node: ast.AST, code: str, msg: str) -> BlockerDiagnostic:
 
 
 def validate_expr(node: ast.expr, errs: list[BlockerDiagnostic]) -> None:
-    """Validate an expression node against the restricted subset."""
+    """按受限子集白名单递归校验表达式节点并追加诊断。"""
     if isinstance(node, ast.Constant):
         if not is_scalar_const(node.value):
             errs.append(
@@ -195,7 +308,7 @@ def validate_expr(node: ast.expr, errs: list[BlockerDiagnostic]) -> None:
 def validate_stmts(
     stmts: list[ast.stmt], errs: list[BlockerDiagnostic]
 ) -> None:
-    """Validate a statement sequence against the restricted subset."""
+    """按受限子集白名单递归校验语句序列并追加诊断。"""
     for s in stmts:
         if isinstance(s, (ast.Pass, ast.Break, ast.Continue)):
             continue

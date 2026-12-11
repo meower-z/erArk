@@ -1,4 +1,4 @@
-"""Restricted-Python AST frontend with constant folding and loop unrolling."""
+"""受限 Python 语法树前端：常量折叠、死分支裁剪与确定性循环展开。"""
 
 import ast
 from collections.abc import Callable, Mapping
@@ -10,11 +10,13 @@ import textwrap
 from plugins.rulec._frontend_validate import (
     BlockerDiagnostic,
     CompileBlockerError,
+    assigned_names,
+    copy_loc,
     dotted_path,
     extract_consts,
-    fold_binop,
-    is_scalar_const,
+    has_loop_jump,
     make_const_node,
+    resolve_const_expr,
     validate_stmts,
 )
 from plugins.rulec.env import CompileEnv
@@ -25,7 +27,7 @@ DIRECT_RULE_PREFIX = "__rule__:"
 
 @dataclass(frozen=True, slots=True)
 class ParsedFunc:
-    """Validated and constant-specialized AST ready for VM lowering."""
+    """完成校验与常量特化的函数语法树，供字节码降级使用。"""
 
     name: str
     args: tuple[str, ...]
@@ -34,32 +36,13 @@ class ParsedFunc:
 
 @dataclass(frozen=True, slots=True)
 class _RuleRef:
+    """可调用对象解析到的目标规则名内部包装。"""
+
     rule_name: str
 
 
-def _loc[T: ast.AST](new: T, src: ast.AST) -> T:
-    return ast.copy_location(new, src)
-
-
-def _assigned_names(stmts: list[ast.stmt]) -> set[str]:
-    return {
-        node.id
-        for stmt in stmts
-        for node in ast.walk(stmt)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
-    }
-
-
-def _has_loop_jump(stmts: list[ast.stmt]) -> bool:
-    return any(
-        isinstance(node, (ast.Break, ast.Continue))
-        for stmt in stmts
-        for node in ast.walk(stmt)
-    )
-
-
 class _Specializer:
-    """Fold constants, unroll constant-tuple loops, and resolve const dicts."""
+    """执行常量折叠、静态表分派解析与常量序列循环展开的特化器。"""
 
     def __init__(
         self,
@@ -67,12 +50,14 @@ class _Specializer:
         globals_map: Mapping[str, object],
         runtime_names: frozenset[str],
     ) -> None:
+        """初始化特化器，记录编译环境、全局常量表与运行期变量集合。"""
         self.env = env
         self.globals_map = globals_map
         self.runtime_names = runtime_names
         self.diagnostics: list[BlockerDiagnostic] = []
 
     def _err(self, node: ast.AST, code: str, msg: str) -> None:
+        """在指定节点处记录一条阻断诊断。"""
         self.diagnostics.append(
             BlockerDiagnostic(
                 code,
@@ -82,89 +67,27 @@ class _Specializer:
             )
         )
 
-    def _rule_ref(self, val: object) -> _RuleRef | None:
+    def _wrap_callable(self, val: object) -> object:
+        """仅当对象为已注册规则可调用体时包装为规则引用，避免误吞普通字符串。"""
         if callable(val) and val in self.env.rule_by_callable:
             return _RuleRef(self.env.rule_by_callable[val])
-        if isinstance(val, str) and val in self.env.rule_names:
-            return _RuleRef(val)
-        return None
+        return val
 
     def resolve(
         self, node: ast.expr, lc: Mapping[str, object]
     ) -> tuple[bool, object]:
-        """Resolve an expression to a compile-time constant if sound."""
-        if isinstance(node, ast.Constant):
-            return (True, node.value)
-        if isinstance(node, ast.Name):
-            if node.id in lc:
-                return (True, lc[node.id])
-            if (
-                node.id not in self.runtime_names
-                and node.id in self.globals_map
-            ):
-                return (True, self.globals_map[node.id])
-            return (False, None)
-        if isinstance(node, ast.Attribute):
-            path = dotted_path(node)
-            if path is not None and path in self.env.constants:
-                return (True, self.env.constants[path])
-            ok, base = self.resolve(node.value, lc)
-            if ok and hasattr(base, node.attr):
-                val = getattr(base, node.attr)
-                if is_scalar_const(val) or isinstance(
-                    val, (tuple, frozenset, Mapping)
-                ):
-                    return (True, val)
-            return (False, None)
-        if isinstance(node, ast.Tuple):
-            items: list[object] = []
-            for elt in node.elts:
-                ok, v = self.resolve(elt, lc)
-                if not ok:
-                    return (False, None)
-                items.append(v)
-            return (True, tuple(items))
-        if isinstance(node, ast.UnaryOp):
-            ok, v = self.resolve(node.operand, lc)
-            if not ok or not isinstance(v, (int, float, bool)):
-                return (False, None)
-            if isinstance(node.op, ast.USub):
-                return (True, -v)
-            if isinstance(node.op, ast.UAdd):
-                return (True, +v)
-            if isinstance(node.op, ast.Not):
-                return (True, not v)
-            return (False, None)
-        if isinstance(node, ast.BinOp):
-            ok_l, lv = self.resolve(node.left, lc)
-            ok_r, rv = self.resolve(node.right, lc)
-            if (
-                ok_l
-                and ok_r
-                and isinstance(lv, (int, float, bool))
-                and isinstance(rv, (int, float, bool))
-            ):
-                return fold_binop(node.op, lv, rv)
-            return (False, None)
-        if isinstance(node, ast.Subscript):
-            ok_c, box = self.resolve(node.value, lc)
-            ok_k, key = self.resolve(node.slice, lc)
-            if not (ok_c and ok_k):
-                return (False, None)
-            if isinstance(box, Mapping) and key in box:
-                val = box[key]
-                ref = self._rule_ref(val)
-                return (True, ref if ref is not None else val)
-            if isinstance(box, (tuple, list)) and type(key) is int:
-                if -len(box) <= key < len(box):
-                    val = box[key]
-                    ref = self._rule_ref(val)
-                    return (True, ref if ref is not None else val)
-            return (False, None)
-        return (False, None)
+        """在语义安全前提下将表达式解析为编译期常量对象。"""
+        return resolve_const_expr(
+            node,
+            lc,
+            self.globals_map,
+            self.runtime_names,
+            self.env,
+            self._wrap_callable,
+        )
 
     def expr(self, node: ast.expr, lc: Mapping[str, object]) -> ast.expr:
-        """Fold constants and specialize direct rule calls."""
+        """折叠常量表达式并特化静态已知的直接规则调用。"""
         if isinstance(node, ast.Call):
             return self._call(node, lc)
         ok, val = self.resolve(node, lc)
@@ -173,21 +96,23 @@ class _Specializer:
             if folded is not None:
                 return folded
         if isinstance(node, ast.UnaryOp):
-            return _loc(ast.UnaryOp(node.op, self.expr(node.operand, lc)), node)
+            return copy_loc(
+                ast.UnaryOp(node.op, self.expr(node.operand, lc)), node
+            )
         if isinstance(node, ast.BinOp):
-            return _loc(
+            return copy_loc(
                 ast.BinOp(
                     self.expr(node.left, lc), node.op, self.expr(node.right, lc)
                 ),
                 node,
             )
         if isinstance(node, ast.BoolOp):
-            return _loc(
+            return copy_loc(
                 ast.BoolOp(node.op, [self.expr(v, lc) for v in node.values]),
                 node,
             )
         if isinstance(node, ast.Compare):
-            return _loc(
+            return copy_loc(
                 ast.Compare(
                     self.expr(node.left, lc),
                     list(node.ops),
@@ -201,14 +126,14 @@ class _Specializer:
                 return self.expr(
                     node.body if bool(test.value) else node.orelse, lc
                 )
-            return _loc(
+            return copy_loc(
                 ast.IfExp(
                     test, self.expr(node.body, lc), self.expr(node.orelse, lc)
                 ),
                 node,
             )
         if isinstance(node, ast.Subscript):
-            return _loc(
+            return copy_loc(
                 ast.Subscript(
                     self.expr(node.value, lc),
                     self.expr(node.slice, lc),
@@ -217,12 +142,13 @@ class _Specializer:
                 node,
             )
         if isinstance(node, ast.Tuple):
-            return _loc(
+            return copy_loc(
                 ast.Tuple([self.expr(e, lc) for e in node.elts], node.ctx), node
             )
         return node
 
     def _call(self, node: ast.Call, lc: Mapping[str, object]) -> ast.expr:
+        """特化调用节点，将已解析规则函数改写为直接规则调用前缀。"""
         args = [self.expr(a, lc) for a in node.args]
         kws = [
             ast.keyword(kw.arg, self.expr(kw.value, lc)) for kw in node.keywords
@@ -234,69 +160,105 @@ class _Specializer:
         elif ok_f and callable(fn_val) and fn_val in self.env.rule_by_callable:
             rule_name = self.env.rule_by_callable[fn_val]
         if rule_name is not None:
-            fn_node = _loc(
+            fn_node = copy_loc(
                 ast.Name(f"{DIRECT_RULE_PREFIX}{rule_name}", ast.Load()),
                 node.func,
             )
-            return _loc(ast.Call(fn_node, args, kws), node)
+            return copy_loc(ast.Call(fn_node, args, kws), node)
         fn_expr = (
             node.func
             if dotted_path(node.func) in self.env.accessors
             else self.expr(node.func, lc)
         )
-        return _loc(ast.Call(fn_expr, args, kws), node)
+        return copy_loc(ast.Call(fn_expr, args, kws), node)
+
+    def _materialize(
+        self, names: set[str], cur_lc: dict[str, object], src: ast.AST
+    ) -> list[ast.stmt]:
+        """在分支或循环改写常量循环变量前，将其物化为运行期赋值并移出 lc。"""
+        emitted: list[ast.stmt] = []
+        for name in sorted(names):
+            val = cur_lc.pop(name)
+            cnode = make_const_node(val, src)
+            if cnode is not None:
+                target = copy_loc(ast.Name(name, ast.Store()), src)
+                emitted.append(copy_loc(ast.Assign([target], cnode), src))
+        return emitted
 
     def stmts(
         self, items: list[ast.stmt], lc: Mapping[str, object]
     ) -> list[ast.stmt]:
-        """Transform statements with dead-branch pruning and loop unrolling."""
+        """对语句列表执行死分支裁剪、常量循环展开及循环变量重赋值失效处理。"""
+        cur_lc = dict(lc)
+        return self._stmts_mut(items, cur_lc)
+
+    def _stmts_mut(
+        self, items: list[ast.stmt], cur_lc: dict[str, object]
+    ) -> list[ast.stmt]:
+        """在可变局部常量表上顺序特化语句，追踪对展开变量的覆写。"""
         out: list[ast.stmt] = []
         for s in items:
             if isinstance(s, ast.If):
-                test = self.expr(s.test, lc)
+                test = self.expr(s.test, cur_lc)
                 if isinstance(test, ast.Constant):
                     branch = s.body if bool(test.value) else s.orelse
-                    out.extend(self.stmts(branch, lc))
+                    out.extend(self._stmts_mut(branch, cur_lc))
                 else:
+                    mut = set(cur_lc) & (
+                        assigned_names(s.body) | assigned_names(s.orelse)
+                    )
+                    out.extend(self._materialize(mut, cur_lc, s))
                     out.append(
-                        _loc(
+                        copy_loc(
                             ast.If(
                                 test,
-                                self.stmts(s.body, lc),
-                                self.stmts(s.orelse, lc),
+                                self.stmts(s.body, cur_lc),
+                                self.stmts(s.orelse, cur_lc),
                             ),
                             s,
                         )
                     )
             elif isinstance(s, ast.For):
-                out.extend(self._for(s, lc))
+                out.extend(self._for(s, cur_lc))
             elif isinstance(s, ast.Return):
-                val = None if s.value is None else self.expr(s.value, lc)
-                out.append(_loc(ast.Return(val), s))
+                val = None if s.value is None else self.expr(s.value, cur_lc)
+                out.append(copy_loc(ast.Return(val), s))
             elif isinstance(s, ast.Assign):
-                out.append(
-                    _loc(ast.Assign(list(s.targets), self.expr(s.value, lc)), s)
-                )
+                val = self.expr(s.value, cur_lc)
+                for tgt in s.targets:
+                    for n in ast.walk(tgt):
+                        if isinstance(n, ast.Name):
+                            cur_lc.pop(n.id, None)
+                out.append(copy_loc(ast.Assign(list(s.targets), val), s))
             elif isinstance(s, ast.AnnAssign):
-                val = None if s.value is None else self.expr(s.value, lc)
+                val = None if s.value is None else self.expr(s.value, cur_lc)
+                if isinstance(s.target, ast.Name):
+                    cur_lc.pop(s.target.id, None)
                 out.append(
-                    _loc(
+                    copy_loc(
                         ast.AnnAssign(s.target, s.annotation, val, s.simple), s
                     )
                 )
             elif isinstance(s, ast.AugAssign):
-                out.append(
-                    _loc(
-                        ast.AugAssign(s.target, s.op, self.expr(s.value, lc)), s
-                    )
-                )
+                rhs = self.expr(s.value, cur_lc)
+                if isinstance(s.target, ast.Name) and s.target.id in cur_lc:
+                    cnode = make_const_node(cur_lc.pop(s.target.id), s.target)
+                    if cnode is not None:
+                        expr = self.expr(
+                            copy_loc(ast.BinOp(cnode, s.op, rhs), s), cur_lc
+                        )
+                        tgt = copy_loc(ast.Name(s.target.id, ast.Store()), s)
+                        out.append(copy_loc(ast.Assign([tgt], expr), s))
+                        continue
+                out.append(copy_loc(ast.AugAssign(s.target, s.op, rhs), s))
             elif isinstance(s, ast.Expr):
-                out.append(_loc(ast.Expr(self.expr(s.value, lc)), s))
+                out.append(copy_loc(ast.Expr(self.expr(s.value, cur_lc)), s))
             else:
                 out.append(s)
         return out
 
-    def _for(self, s: ast.For, lc: Mapping[str, object]) -> list[ast.stmt]:
+    def _for(self, s: ast.For, cur_lc: dict[str, object]) -> list[ast.stmt]:
+        """特化 range 循环或按确定顺序展开常量元组、列表与冻结集合循环。"""
         if s.orelse:
             self._err(s, "UNSUPPORTED_FOR_ELSE", "for-else unsupported")
             return []
@@ -308,19 +270,15 @@ class _Specializer:
             and isinstance(s.iter.func, ast.Name)
             and s.iter.func.id == "range"
         ):
-            inner = {k: v for k, v in lc.items() if k != s.target.id}
-            return [
-                _loc(
-                    ast.For(
-                        s.target,
-                        self.expr(s.iter, lc),
-                        self.stmts(s.body, inner),
-                        [],
-                    ),
-                    s,
-                )
-            ]
-        ok, seq = self.resolve(s.iter, lc)
+            iter_expr = self.expr(s.iter, cur_lc)
+            mut = (set(cur_lc) - {s.target.id}) & assigned_names(s.body)
+            prefix = self._materialize(mut, cur_lc, s)
+            cur_lc.pop(s.target.id, None)
+            loop = copy_loc(
+                ast.For(s.target, iter_expr, self.stmts(s.body, cur_lc), []), s
+            )
+            return [*prefix, loop]
+        ok, seq = self.resolve(s.iter, cur_lc)
         if not ok or not isinstance(seq, (tuple, frozenset, list)):
             self._err(
                 s, "UNSUPPORTED_FOR_ITER", "for requires range or const tuple"
@@ -329,14 +287,20 @@ class _Specializer:
         if len(seq) > _MAX_UNROLL:
             self._err(s, "UNROLL_LIMIT", f"const loop > {_MAX_UNROLL}")
             return []
-        if _has_loop_jump(s.body):
+        if has_loop_jump(s.body):
             self._err(s, "UNSUPPORTED_UNROLL_JUMP", "jump in unrolled loop")
             return []
+        ordered = (
+            sorted(seq, key=lambda x: (type(x).__name__, repr(x)))
+            if isinstance(seq, frozenset)
+            else seq
+        )
         unrolled: list[ast.stmt] = []
-        for elem in seq:
-            sub = dict(lc)
+        for elem in ordered:
+            sub = dict(cur_lc)
             sub[s.target.id] = elem
             unrolled.extend(self.stmts(deepcopy(s.body), sub))
+        cur_lc.pop(s.target.id, None)
         return unrolled
 
 
@@ -346,7 +310,7 @@ def parse_function(
     *,
     name: str | None = None,
 ) -> ParsedFunc:
-    """Parse, specialize, and validate a Python function into ParsedFunc."""
+    """解析、特化并校验受限 Python 函数，返回 ParsedFunc。"""
     fn_name = name or str(getattr(func, "__name__", "<rule>"))
     try:
         src = textwrap.dedent(inspect.getsource(func))
@@ -386,8 +350,8 @@ def parse_function(
         and isinstance(body_raw[0].value.value, str)
     ):
         body_raw = body_raw[1:]
-    arg_names = tuple(a.arg for a in fdef.args.args)
-    runtime_names = frozenset(arg_names) | _assigned_names(body_raw)
+    arg_names = tuple(a.arg for a in (*fdef.args.posonlyargs, *fdef.args.args))
+    runtime_names = frozenset(arg_names) | assigned_names(body_raw)
     spec = _Specializer(env, extract_consts(func, env), runtime_names)
     body = spec.stmts(body_raw, {})
     errs = list(spec.diagnostics)
