@@ -9,17 +9,27 @@ ERARK_REQUIRE_RUST=1 时强制要求扩展可用；设置 ERARK_DISABLE_RUST=1
 import importlib
 import os
 from types import ModuleType
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from Script.Kernel import _erark_rust
+
+    Mt19937Rng: type[_erark_rust.Mt19937Rng] | None
+    VmProgram: type[_erark_rust.VmProgram] | None
+    VmEngine: type[_erark_rust.VmEngine] | None
 
 REQUIRE_RUST_ENV = "ERARK_REQUIRE_RUST"
 """ 强制要求加载 Rust 原生扩展的环境变量名 """
 DISABLE_RUST_ENV = "ERARK_DISABLE_RUST"
 """ 显式禁用 Rust 原生扩展、强制走纯 Python 内核路径的环境变量名 """
-EXPECTED_ABI_VERSION: tuple[int, int, int] = (0, 26, 0)
+EXPECTED_ABI_VERSION: tuple[int, int, int] = (0, 27, 0)
 """ 当前 Python 内核期望的 Rust 原生扩展 ABI 版本号 """
 _EXTENSION_MODULE = "Script.Kernel._erark_rust"
 """ 原生扩展模块的完整导入路径 """
 _TRUTHY_VALUES = frozenset(("1", "true", "yes", "on"))
 """ 视为启用强制模式的环境变量取值集合 """
+_LAZY_NATIVE_EXPORTS = frozenset(("Mt19937Rng", "VmProgram", "VmEngine"))
+""" 通过模块按需属性访问转发的原生虚拟机与随机源类集合 """
 
 
 def _require_rust_enabled() -> bool:
@@ -104,3 +114,13 @@ def require_native() -> ModuleType:
             "run `python tools/build_rust.py` to build it"
         )
     return mod
+
+
+def __getattr__(name: str) -> Any:
+    """按需导出原生虚拟机与 MT19937 随机类，原生不可用时返回 None。"""
+    if name in _LAZY_NATIVE_EXPORTS:
+        mod = load_native()
+        if mod is None:
+            return None
+        return getattr(mod, name, None)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

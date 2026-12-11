@@ -14,7 +14,7 @@ use crate::abi::{
     EmittedEvent, FeedEvent, HostCallResult, ScalarUndo, WorldSlicesMut, WorldView, YieldReason,
     ABI_VERSION, COL_ABSENT, COL_INLINE, COL_SPILLED, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT,
     LANE_GLOBAL_CELL, LANE_GLOBAL_STRUCT_PRESENT, SCOPE_CHARACTER, SCOPE_GLOBAL, STRUCT_ABSENT,
-    STRUCT_PRESENT,
+    STRUCT_PRESENT, STRUCT_RAW,
 };
 use crate::fixed::{
     f64_to_i64_trunc, fx_add, fx_cmp_fx, fx_cmp_int, fx_div, fx_floor, fx_from_int, fx_mul,
@@ -46,7 +46,9 @@ pub trait VmHost {
     /// Borrow mutable world data buffers for write opcodes and rollback, or `None` when read-only.
     fn world_slices_mut(&mut self) -> Option<WorldSlicesMut<'_>>;
 
-    /// Invoke a host-registered callable with `args` and mutable access to the VM PRNG.
+    /// Invoke a host-registered read-only escape callable with `args` and mutable access to the VM
+    /// PRNG. Callbacks may inspect the world and advance `rng`, but must not mutate world buffers,
+    /// metadata, or journal feed state.
     fn call_py(&mut self, py_fn_id: u32, args: &[i64], rng: &mut Mt19937) -> HostCallResult;
 }
 
@@ -191,7 +193,53 @@ struct ExecCtx<'a> {
     host: &'a mut dyn VmHost,
     depth: usize,
     remaining_ops: u64,
+    undo_mark: usize,
     hit_override: bool,
+}
+
+/// Snapshot of world metadata and feed length checked across read-only `CALLPY` escapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WorldCallPySnapshot {
+    abi_version: u32,
+    layout_hash: u64,
+    num_scale: i64,
+    char_stride: usize,
+    char_struct_count: usize,
+    global_stride: usize,
+    global_struct_count: usize,
+    row_count: usize,
+    row_limit: usize,
+    capacity: usize,
+    clock: i64,
+    sub: i64,
+    epoch: i64,
+    roster_epoch: u64,
+    feed_generation: u64,
+    journal_feed_len: usize,
+}
+
+impl WorldCallPySnapshot {
+    #[inline]
+    fn from_view(view: &WorldView<'_>) -> Self {
+        Self {
+            abi_version: view.abi_version,
+            layout_hash: view.layout_hash,
+            num_scale: view.num_scale,
+            char_stride: view.char_stride,
+            char_struct_count: view.char_struct_count,
+            global_stride: view.global_stride,
+            global_struct_count: view.global_struct_count,
+            row_count: view.row_count,
+            row_limit: view.row_limit,
+            capacity: view.capacity,
+            clock: view.clock,
+            sub: view.sub,
+            epoch: view.epoch,
+            roster_epoch: view.roster_epoch,
+            feed_generation: view.feed_generation,
+            journal_feed_len: view.journal_feed.len(),
+        }
+    }
 }
 
 /// Speculative execution checkpoint restored atomically on rollback-requiring exits.
@@ -338,6 +386,7 @@ impl VmEngine {
                 host,
                 depth: 0,
                 remaining_ops: self.op_limit,
+                undo_mark: mark.undo_mark,
                 hit_override: false,
             };
             self.exec_frame(&mut ctx, fn_id, args)
@@ -391,6 +440,7 @@ impl VmEngine {
                 host,
                 depth: 0,
                 remaining_ops: self.op_limit,
+                undo_mark: mark.undo_mark,
                 hit_override: false,
             };
             self.probe_premise(&mut ctx, row, prem_id)
@@ -429,6 +479,7 @@ impl VmEngine {
                 host,
                 depth: 0,
                 remaining_ops: self.op_limit,
+                undo_mark: mark.undo_mark,
                 hit_override: false,
             };
             self.scan_tier(&mut ctx, row, tier_idx, first_only)
@@ -469,12 +520,12 @@ impl VmEngine {
                             }
                             LANE_CHAR_STRUCT_PRESENT => {
                                 if flat < slices.char_struct_present.len() {
-                                    slices.char_struct_present[flat] = old_present;
+                                    slices.char_struct_present[flat] = rec.old_cell as u8;
                                 }
                             }
                             LANE_GLOBAL_STRUCT_PRESENT => {
                                 if flat < slices.global_struct_present.len() {
-                                    slices.global_struct_present[flat] = old_present;
+                                    slices.global_struct_present[flat] = rec.old_cell as u8;
                                 }
                             }
                             _ => {}
@@ -504,14 +555,20 @@ impl VmEngine {
         self.stats.rollbacks += 1;
     }
 
-    fn post_call_py_sync(&mut self, ctx: &ExecCtx<'_>) -> Result<(), YieldReason> {
+    fn post_call_py_validate(
+        &self,
+        ctx: &ExecCtx<'_>,
+        pre_snap: WorldCallPySnapshot,
+    ) -> Result<(), YieldReason> {
         let view = ctx.host.world_view();
-        view.validate(ctx.program.layout_hash)?;
-        self.memo.sync_with_world(
-            &view,
-            &ctx.program.memo_tables,
-            &ctx.program.char_col_defaults,
-        );
+        let valid =
+            view.validate(ctx.program.layout_hash).is_ok() && WorldCallPySnapshot::from_view(&view) == pre_snap;
+        if !valid {
+            if self.undo_log.len() > ctx.undo_mark {
+                return Err(YieldReason::StructuralMutation);
+            }
+            return Err(YieldReason::DeoptTrap);
+        }
         Ok(())
     }
 
@@ -946,6 +1003,7 @@ impl VmEngine {
                             match cur {
                                 STRUCT_ABSENT => Some(fsid),
                                 STRUCT_PRESENT => None,
+                                STRUCT_RAW => return Err(YieldReason::DeoptSpill),
                                 _ => return Err(YieldReason::DeoptTrap),
                             }
                         } else {
@@ -955,8 +1013,8 @@ impl VmEngine {
                             self.undo_log.push(ScalarUndo {
                                 lane_tag: LANE_CHAR_STRUCT_PRESENT,
                                 flat_index: fsid as i64,
-                                old_cell: 0,
-                                old_present: STRUCT_ABSENT as i64,
+                                old_cell: STRUCT_ABSENT as i64,
+                                old_present: 0,
                             });
                             slices.char_struct_present[fsid] = STRUCT_PRESENT;
                         }
@@ -1015,6 +1073,7 @@ impl VmEngine {
                             match cur {
                                 STRUCT_ABSENT => Some(fsid),
                                 STRUCT_PRESENT => None,
+                                STRUCT_RAW => return Err(YieldReason::DeoptSpill),
                                 _ => return Err(YieldReason::DeoptTrap),
                             }
                         } else {
@@ -1024,8 +1083,8 @@ impl VmEngine {
                             self.undo_log.push(ScalarUndo {
                                 lane_tag: LANE_GLOBAL_STRUCT_PRESENT,
                                 flat_index: fsid as i64,
-                                old_cell: 0,
-                                old_present: STRUCT_ABSENT as i64,
+                                old_cell: STRUCT_ABSENT as i64,
+                                old_present: 0,
                             });
                             slices.global_struct_present[fsid] = STRUCT_PRESENT;
                         }
@@ -1232,20 +1291,26 @@ impl VmEngine {
         args: &[i64],
         escape_reason: YieldReason,
     ) -> Result<i64, YieldReason> {
+        let pre_snap = WorldCallPySnapshot::from_view(&ctx.host.world_view());
         self.stats.host_calls += 1;
         let res = ctx.host.call_py(py_fn_id, args, &mut self.rng);
         match res {
             HostCallResult::Int(v) => {
-                self.post_call_py_sync(ctx)?;
+                self.post_call_py_validate(ctx, pre_snap)?;
                 self.stats.record_yield(escape_reason);
                 Ok(v)
             }
             HostCallResult::Float(f) => {
-                self.post_call_py_sync(ctx)?;
+                self.post_call_py_validate(ctx, pre_snap)?;
                 self.stats.record_yield(escape_reason);
                 Ok(f.to_bits() as i64)
             }
-            HostCallResult::Yield(reason) => Err(reason),
+            HostCallResult::Yield(reason) => {
+                if reason.requires_rollback() && self.undo_log.len() > ctx.undo_mark {
+                    self.post_call_py_validate(ctx, pre_snap)?;
+                }
+                Err(reason)
+            }
         }
     }
 
@@ -1256,20 +1321,26 @@ impl VmEngine {
         args: &[i64],
         escape_reason: YieldReason,
     ) -> Result<f64, YieldReason> {
+        let pre_snap = WorldCallPySnapshot::from_view(&ctx.host.world_view());
         self.stats.host_calls += 1;
         let res = ctx.host.call_py(py_fn_id, args, &mut self.rng);
         match res {
             HostCallResult::Float(f) => {
-                self.post_call_py_sync(ctx)?;
+                self.post_call_py_validate(ctx, pre_snap)?;
                 self.stats.record_yield(escape_reason);
                 Ok(f)
             }
             HostCallResult::Int(v) => {
-                self.post_call_py_sync(ctx)?;
+                self.post_call_py_validate(ctx, pre_snap)?;
                 self.stats.record_yield(escape_reason);
                 Ok(v as f64)
             }
-            HostCallResult::Yield(reason) => Err(reason),
+            HostCallResult::Yield(reason) => {
+                if reason.requires_rollback() && self.undo_log.len() > ctx.undo_mark {
+                    self.post_call_py_validate(ctx, pre_snap)?;
+                }
+                Err(reason)
+            }
         }
     }
 
@@ -1511,4 +1582,74 @@ fn apply_branch(pc: usize, rel: i32, code_len: usize) -> Result<usize, YieldReas
         return Err(YieldReason::DeoptTrap);
     }
     Ok(target as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::abi::NUM_SCALE;
+
+    #[test]
+    fn rollback_restores_struct_present_from_old_cell_word() {
+        let prog = VmProgram::default();
+        let mut engine = VmEngine::for_program(&prog, 1);
+        let mark = engine.checkpoint();
+        engine.undo_log.push(ScalarUndo {
+            lane_tag: LANE_CHAR_STRUCT_PRESENT,
+            flat_index: 0,
+            old_cell: STRUCT_PRESENT as i64,
+            old_present: 0,
+        });
+        engine.undo_log.push(ScalarUndo {
+            lane_tag: LANE_GLOBAL_STRUCT_PRESENT,
+            flat_index: 0,
+            old_cell: STRUCT_PRESENT as i64,
+            old_present: 0,
+        });
+
+        let mut char_cells = [0i64; 1];
+        let mut char_col_present = [COL_ABSENT; 1];
+        let mut char_struct_present = [STRUCT_ABSENT; 1];
+        let char_col_to_struct = [0i32; 1];
+        let mut global_cells = [0i64; 1];
+        let mut global_col_present = [COL_ABSENT; 1];
+        let mut global_struct_present = [STRUCT_ABSENT; 1];
+        let global_col_to_struct = [0i32; 1];
+        let rank = [0i64; 1];
+        let row_int_keys = [0i64; 1];
+        let mut host = SliceWorldHost {
+            abi_version: ABI_VERSION,
+            layout_hash: 0,
+            num_scale: NUM_SCALE,
+            char_stride: 1,
+            char_struct_count: 1,
+            global_stride: 1,
+            global_struct_count: 1,
+            row_count: 1,
+            row_limit: 1,
+            capacity: 1,
+            clock: 0,
+            sub: 0,
+            epoch: 0,
+            roster_epoch: 0,
+            feed_generation: 0,
+            read_only: false,
+            char_cells: &mut char_cells,
+            char_col_present: &mut char_col_present,
+            char_struct_present: &mut char_struct_present,
+            char_col_to_struct: &char_col_to_struct,
+            global_cells: &mut global_cells,
+            global_col_present: &mut global_col_present,
+            global_struct_present: &mut global_struct_present,
+            global_col_to_struct: &global_col_to_struct,
+            rank: &rank,
+            row_int_keys: &row_int_keys,
+            journal_feed: &[],
+            on_call_py: noop_call_py,
+        };
+
+        engine.rollback_to(&prog, &mut host, mark);
+        assert_eq!(char_struct_present[0], STRUCT_PRESENT);
+        assert_eq!(global_struct_present[0], STRUCT_PRESENT);
+    }
 }

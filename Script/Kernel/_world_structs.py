@@ -25,6 +25,8 @@ from Script.Kernel.world_views import ColdValue, freeze_cold
 if TYPE_CHECKING:
     from Script.Kernel._world_store import _ScopeStore
 
+_STRUCT_RAW = 2
+
 
 def get_struct_field(
     store: _ScopeStore, row: int, table: str, field: str
@@ -230,7 +232,7 @@ def set_struct_table(
             journal.record_change(tags.scope_code, row, -1)
     else:
         frozen_raw = freeze_cold(value)
-        store._set_struct_present(row, sid, 1)
+        store._set_struct_present(row, sid, _STRUCT_RAW)
         for _, slot_id in meta.field_slots:
             store.delete_col(row, slot_id)
         old_extras = store.struct_extras.pop(flat_st, None)
