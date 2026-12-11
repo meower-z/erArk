@@ -16,10 +16,9 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Core import flow_handle, get_text
 from Script.Design import instuct_judege
-from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import modal_hooks, ui_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.modal_prompts import (
     ChoiceOption,
     ChoicePrompt,
@@ -76,7 +75,7 @@ class DrawCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, NAME)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         modes.set_debug(True)
         self.drawn: list[Drawn] = []
         for cls in vars(draw).values():

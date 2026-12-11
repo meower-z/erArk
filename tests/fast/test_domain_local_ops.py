@@ -15,7 +15,7 @@ from immutables import Map
 
 from Script.Config import game_config
 from Script.Core import game_type, save_handle
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import state as kernel_state
 from Script.Modules.domains import (
     economy,
     history,
@@ -24,7 +24,8 @@ from Script.Modules.domains import (
     maintenance,
     relations,
 )
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
+from tests import kernel_data
 from Script.Modules.save_load import upgrade
 from tests.fast.base import FastTestCase
 
@@ -53,38 +54,44 @@ class DomainLocalOpsTest(FastTestCase):
         """以当前 GameState 为底开启缓冲区"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_relations_single_item_ops_and_noop_skip(self) -> None:
         """favor/ensure_favor/set_favor/add_favor 与 CharaKey.set_item 单键读写及同值跳过"""
         self.assertEqual(relations.favor(1, 0), 0)
         relations.ensure_favor(1, 0)
         self.assertEqual(relations.favorability(1), {0: 0})
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(
+            _store, "set_family_entry", wraps=_store.set_family_entry
+        ) as set_entry:
             relations.ensure_favor(1, 0)
             relations.set_favor(1, 0, 0)
-            self.assertEqual(put.call_count, 0)
+            self.assertEqual(set_entry.call_count, 0)
 
         relations.set_favor(1, 2, 35)
         self.assertEqual(relations.favor(1, 2), 35)
         self.assertEqual(relations.favor(1, 0), 0)
         self.assertTrue(
             kernel_state.is_persistent_map(
-                working.get("1", relations.favorability.key)
+                _store.get("1", relations.favorability.key)
             )
         )
 
         self.assertEqual(relations.add_favor(1, 2, 99990, cap=100000), 100000)
         self.assertEqual(relations.favor(1, 2), 100000)
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(
+            _store, "set_family_entry", wraps=_store.set_family_entry
+        ) as set_entry:
             self.assertEqual(relations.add_favor(1, 2, 50, cap=100000), 100000)
-            self.assertEqual(put.call_count, 0)
+            self.assertEqual(set_entry.call_count, 0)
 
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(
+            _store, "set_family_entry", wraps=_store.set_family_entry
+        ) as set_entry:
             relations.favorability.set_item(1, 2, 100000)
-            self.assertEqual(put.call_count, 0)
+            self.assertEqual(set_entry.call_count, 0)
             relations.favorability.set_item(1, 3, 12)
-            self.assertEqual(put.call_count, 1)
+            self.assertEqual(set_entry.call_count, 1)
         self.assertEqual(relations.favorability(1), {0: 0, 2: 100000, 3: 12})
 
         with self.assertRaises(TypeError):
@@ -96,15 +103,15 @@ class DomainLocalOpsTest(FastTestCase):
         """base.book_holders 仅稀疏保存已借出书籍；归还删键；读档清理遗留 FREE 与配置外书号"""
         first_book, second_book = list(game_config.config_book)[:2]
         self.assertEqual(library.holder(first_book), library.FREE)
-        self.assertEqual(working.get(None, library.HOLDERS), Map())
+        self.assertEqual(_store.get(None, library.HOLDERS), Map())
 
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(_store, "put", wraps=_store.put) as put:
             library.set_holder(first_book, library.FREE)
             self.assertEqual(put.call_count, 0)
 
         library.set_holder(first_book, 5)
         library.set_holder(second_book, 0)
-        stored = cast(Mapping[str, int], working.get(None, library.HOLDERS))
+        stored = cast(Mapping[str, int], _store.get(None, library.HOLDERS))
         self.assertTrue(kernel_state.is_persistent_map(stored))
         self.assertEqual(
             dict(stored), {str(first_book): 5, str(second_book): 0}
@@ -112,19 +119,19 @@ class DomainLocalOpsTest(FastTestCase):
         self.assertEqual(library.holder(first_book), 5)
         self.assertEqual(library.holder(second_book), 0)
 
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(_store, "put", wraps=_store.put) as put:
             library.set_holder(first_book, 5)
             self.assertEqual(put.call_count, 0)
 
         library.set_holder(first_book, library.FREE)
         stored_after = cast(
-            Mapping[str, int], working.get(None, library.HOLDERS)
+            Mapping[str, int], _store.get(None, library.HOLDERS)
         )
         self.assertEqual(dict(stored_after), {str(second_book): 0})
         self.assertEqual(library.holder(first_book), library.FREE)
         self.assertEqual(list(library.holders()), list(game_config.config_book))
 
-        working.put(
+        _store.put(
             None,
             library.HOLDERS,
             kernel_state.frozen_data(
@@ -138,12 +145,12 @@ class DomainLocalOpsTest(FastTestCase):
             0,
         )
         self.assertEqual(
-            dict(cast(Mapping[str, int], working.get(None, library.HOLDERS))),
+            dict(cast(Mapping[str, int], _store.get(None, library.HOLDERS))),
             {str(second_book): 7},
         )
 
         unknown_book = max(game_config.config_book) + 999
-        working.put(
+        _store.put(
             None,
             library.HOLDERS,
             kernel_state.frozen_data(
@@ -158,13 +165,13 @@ class DomainLocalOpsTest(FastTestCase):
         self.assertEqual(library.holder(first_book), library.FREE)
         dropped = save_handle._drop_unknown_books({"character_data": {}})
         self.assertEqual(dropped, 1)
-        cleaned = cast(Mapping[str, int], working.get(None, library.HOLDERS))
+        cleaned = cast(Mapping[str, int], _store.get(None, library.HOLDERS))
         self.assertEqual(dict(cleaned), {str(second_book): 7})
 
         library.remap({7: 70})
         self.assertEqual(library.holder(second_book), 70)
         self.assertEqual(
-            dict(cast(Mapping[str, int], working.get(None, library.HOLDERS))),
+            dict(cast(Mapping[str, int], _store.get(None, library.HOLDERS))),
             {str(second_book): 70},
         )
 
@@ -173,19 +180,19 @@ class DomainLocalOpsTest(FastTestCase):
         history.trigger("ev_a")
         history.trigger_today("ev_a")
         self.assertTrue(
-            kernel_state.is_persistent_map(working.get(None, history.TRIGGERED))
+            kernel_state.is_persistent_map(_store.get(None, history.TRIGGERED))
         )
         self.assertTrue(
-            kernel_state.is_persistent_map(working.get(None, history.TODAY))
+            kernel_state.is_persistent_map(_store.get(None, history.TODAY))
         )
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(_store, "put", wraps=_store.put) as put:
             history.trigger("ev_a")
             history.trigger_today("ev_a")
             self.assertEqual(put.call_count, 0)
         history.trigger("ev_b")
         self.assertEqual(history.triggered_ids(), {"ev_a", "ev_b"})
         history.clear_today()
-        self.assertIs(working.get(None, history.TODAY), kernel_state.EMPTY_DATA)
+        self.assertIs(_store.get(None, history.TODAY), kernel_state.EMPTY_DATA)
 
     def test_maintenance_local_ops_and_single_readers(self) -> None:
         """maintenance 单键读写与删除走持久化 Map 局部更新，同值与缺键删除不触发写入"""
@@ -209,10 +216,10 @@ class DomainLocalOpsTest(FastTestCase):
             maintenance.SETTING,
         ):
             self.assertTrue(
-                kernel_state.is_persistent_map(working.get(None, key))
+                kernel_state.is_persistent_map(_store.get(None, key))
             )
 
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(_store, "put", wraps=_store.put) as put:
             maintenance.set_damage("区域A", 2)
             maintenance.set_damage("缺失区域", 0)
             maintenance.set_place(5, "区域A")
@@ -236,7 +243,7 @@ class DomainLocalOpsTest(FastTestCase):
         kitchen.stock("1", first)
         kitchen.stock("2", second)
         before = cast(
-            Mapping[str, Mapping[str, object]], working.get(None, kitchen.KEY)
+            Mapping[str, Mapping[str, object]], _store.get(None, kitchen.KEY)
         )
         self.assertTrue(kernel_state.is_persistent_map(before))
         self.assertTrue(kernel_state.is_persistent_map(before["1"]))
@@ -245,14 +252,14 @@ class DomainLocalOpsTest(FastTestCase):
         third = _make_food("甲餐二号", 1)
         kitchen.stock("1", third)
         after_stock = cast(
-            Mapping[str, Mapping[str, object]], working.get(None, kitchen.KEY)
+            Mapping[str, Mapping[str, object]], _store.get(None, kitchen.KEY)
         )
         self.assertTrue(kernel_state.same_map(after_stock["2"], before["2"]))
 
         taken = kitchen.take("1", str(first.uid))
         self.assertEqual(taken.uid, first.uid)
         after_take = cast(
-            Mapping[str, Mapping[str, object]], working.get(None, kitchen.KEY)
+            Mapping[str, Mapping[str, object]], _store.get(None, kitchen.KEY)
         )
         self.assertTrue(kernel_state.same_map(after_take["2"], before["2"]))
         self.assertNotIn(str(first.uid), after_take["1"])
@@ -260,7 +267,7 @@ class DomainLocalOpsTest(FastTestCase):
 
         kitchen.take("1", str(third.uid))
         empty_shelf = cast(
-            Mapping[str, Mapping[str, object]], working.get(None, kitchen.KEY)
+            Mapping[str, Mapping[str, object]], _store.get(None, kitchen.KEY)
         )
         self.assertTrue(kernel_state.is_persistent_map(empty_shelf["1"]))
         self.assertEqual(empty_shelf["1"], Map())
@@ -279,7 +286,7 @@ class DomainLocalOpsTest(FastTestCase):
 
         before = cast(
             Mapping[str, Mapping[str, Mapping[str, int]]],
-            working.get(None, economy.SHELVES),
+            _store.get(None, economy.SHELVES),
         )
         self.assertTrue(kernel_state.is_persistent_map(before))
         self.assertTrue(kernel_state.is_persistent_map(before["1"]))
@@ -292,7 +299,7 @@ class DomainLocalOpsTest(FastTestCase):
 
         after = cast(
             Mapping[str, Mapping[str, Mapping[str, int]]],
-            working.get(None, economy.SHELVES),
+            _store.get(None, economy.SHELVES),
         )
         self.assertTrue(
             kernel_state.same_map(after[economy.STALL], before[economy.STALL])
@@ -303,6 +310,6 @@ class DomainLocalOpsTest(FastTestCase):
         self.assertTrue(kernel_state.is_persistent_map(after["1"][recipe_a]))
         self.assertEqual(after["1"][recipe_a], Map())
 
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(_store, "put", wraps=_store.put) as put:
             self.assertIsNone(economy.take(1, recipe_a, uid_a))
             self.assertEqual(put.call_count, 0)

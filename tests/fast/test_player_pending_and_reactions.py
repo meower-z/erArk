@@ -41,7 +41,6 @@ from Script.Modules.gameplay_resolution import (
     player_starters,
     start_gate,
 )
-from plugins import working_buffer as working
 from Script.Modules.save_load import index, kernel_state, upgrade
 from Script.Settle import default as settle_default, realtime_settle
 from Script.System.Instruct_System import handle_instruct
@@ -82,7 +81,7 @@ class PlayerPendingBoundaryTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士", position=START)
         self.world.chara(AMIYA, "阿米娅", position=START)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_refuses_non_player_on_all_apis(self) -> None:
         """验证全部读写与清空入口传入 who=1 均抛出 ValueError。"""
@@ -281,7 +280,10 @@ class PlayerReactionsFlowsTest(FastTestCase):
             (constant.Behavior.WAIT, 15),
         )
 
-        with working.based_on(core.state()):
+        with (
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
+        ):
             flags.set(AMIYA, unconscious_h=1)
             with mock.patch.object(
                 handle_npc_ai_in_h,
@@ -295,9 +297,12 @@ class PlayerReactionsFlowsTest(FastTestCase):
             self.assertEqual(
                 _action_data(player_reactions.action_for())["minutes"], 5
             )
-            self.assertIn("0", working.pending_interrupts())
+            self.assertIn("0", interrupted)
 
-        with working.based_on(core.state()):
+        with (
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
+        ):
             character_move.plan_settlement_move(OFFICE, 4, OFFICE)
             move_act = player_reactions.action_for()
             data = _action_data(move_act)
@@ -306,7 +311,7 @@ class PlayerReactionsFlowsTest(FastTestCase):
                 (constant.Behavior.MOVE, 4, 0),
             )
             self.assertTrue(player_pending.has_route_leg())
-            self.assertIn("0", working.pending_interrupts())
+            self.assertIn("0", interrupted)
 
     def test_plan_then_script_ordering_and_start_gate_consumption(self) -> None:
         """验证 _plan_then 写入 player_starters 后续、script 先于 then，以及离线目标过门后槽位已消费。"""

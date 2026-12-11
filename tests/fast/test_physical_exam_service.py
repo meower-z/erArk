@@ -7,12 +7,11 @@
 
 from Script.Config import game_config
 from Script.Design import attr_text, game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, action_info
 from Script.Modules.domains import first_record, flags, hypnosis, physical_exam
 from Script.Modules.gameplay_resolution import physical_exam_report as report
 from Script.Modules.gameplay_resolution import physical_exam_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import ChildRun, run_ui_free
@@ -35,12 +34,11 @@ from Script.Modules.domains import abilities, activity, first_record, identity
 from Script.Modules.domains import inventory, physical_exam, roster, warehouse
 from Script.Modules.gameplay_resolution import physical_exam_report as report
 from Script.Modules.gameplay_resolution import physical_exam_service as svc
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.world import DEFAULT_SCENE, start_time
 from Script.Config import game_config
 kernel_data.reset_clock(start_time(), {})
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "doctor"), (1, "patient")):
         identity.put(identity.Identity(cid, name=name))
         abilities.talent(cid).replace(attr_calculation.get_talent_zero({}))
@@ -127,7 +125,7 @@ class ExamCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(NPC, "干员")
         aim(0, NPC)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def rows(self, done: set[str]) -> dict[str, svc.CheckRow]:
         """
@@ -294,9 +292,10 @@ class ExamRecordTest(ExamCase):
 
     def test_finish_without_checks_writes_nothing(self) -> None:
         """验证 done 为空时调用 finish_exam 不产生任何状态写入。"""
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             svc.finish_exam(NPC, set())
-            self.assertEqual(buffer.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
 
     def test_report_view_counts_the_operator(self) -> None:
         """验证 record_report 追加受检角色编号并结算体检报告成就。"""
@@ -405,9 +404,10 @@ class ReportTest(ExamCase):
 
     def test_report_reads_no_state_it_writes(self) -> None:
         """验证生成体检报告期间不产生任何状态写入副作用。"""
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             report.report_text(NPC, {"examine_breast", "examine_anus"}, "博士")
-            self.assertEqual(buffer.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
 
 
 class UiFreeRunTest(FastTestCase):

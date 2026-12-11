@@ -14,14 +14,12 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import constant, game_type
-from Script.Kernel import core
 from Script.Modules.domains import activity, flags, h_state
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service
-from plugins import working_buffer as working
 from Script.Settle import Second_effect
 from Script.UI.Panel import hidden_sex_panel
-from tests import chara_abilities
+from tests import chara_abilities, kernel_data
 from tests.chara_activity import aim, behave
 from tests.fast.base import FastTestCase
 from tests.ui_boundary import ROOT, banned_imports
@@ -138,7 +136,7 @@ class HiddenSexCase(FastTestCase):
         self.world.chara(PARTNER, "对象")
         self.world.chara(WITNESS, "旁人")
         aim(0, PARTNER)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.seen: list[tuple[int, bool]] = []
         self.enterContext(
             mock.patch.object(hidden_sex_discovered, "resolve", self.record)

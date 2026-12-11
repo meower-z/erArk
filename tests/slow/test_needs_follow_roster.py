@@ -29,16 +29,14 @@ class NeedsFollowRosterTest(SlowTestCase):
     def setUp(self) -> None:
         """开新游戏，取一名在场干员，等待一次，把乳汁设为 37/8、饥饿设为 100，再等待一次"""
         super().setUp()
-        core = game("Script.Kernel.core")
+        from tests import kernel_data
+
         needs = game("Script.Modules.domains.needs")
         roster = game("Script.Modules.domains.roster")
-        working = game("plugins.working_buffer")
         self.cid = min(cid for cid in roster.active() if cid != 0)
         self.wait()
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.writing():
             needs.set(self.cid, milk=MILK, hunger=100)
-            effects = buffer.effects()
-        core.reset_state(core.preview(core.state(), effects))
         self.wait()
 
     def wait(self) -> None:
@@ -53,7 +51,7 @@ class NeedsFollowRosterTest(SlowTestCase):
         core = game("Script.Kernel.core")
         needs = game("Script.Modules.domains.needs")
         roster = game("Script.Modules.domains.roster")
-        working = game("plugins.working_buffer")
+        _store = game("Script.Modules.domains._store")
         from tests import kernel_data
 
         who = str(self.cid)
@@ -61,24 +59,24 @@ class NeedsFollowRosterTest(SlowTestCase):
         self.wait()
         state = core.state()
         self.assertNotIn(who, state.characters)
-        self.assertIn(who, state.data[working.OFFSTAGE])
+        self.assertIn(who, state.data[_store.OFFSTAGE])
         self.assertEqual(needs.of(self.cid)["milk"], MILK)
         kernel_data.put(roster.add, self.cid)
         self.wait()
         state = core.state()
         self.assertIn(needs.KEY, state.characters[who].data)
-        self.assertNotIn(who, state.data.get(working.OFFSTAGE, {}))
+        self.assertNotIn(who, state.data.get(_store.OFFSTAGE, {}))
         self.assertEqual(needs.of(self.cid)["milk"], MILK)
 
     def test_online_reset_keeps_milk(self) -> None:
         """上线的结算把饥饿、疲劳、尿意清零，乳汁不变。只比较 body.needs 里这四项"""
-        core = game("Script.Kernel.core")
+        from tests import kernel_data
+
         game_type = game("Script.Core.game_type")
         default = game("Script.Settle.default")
         game_time = game("Script.Design.game_time")
         needs = game("Script.Modules.domains.needs")
-        working = game("plugins.working_buffer")
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             needs.set(self.cid, tired=50, urine=60)
             default.handle_chara_on_line(
                 self.cid,

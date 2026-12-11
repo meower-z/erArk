@@ -9,11 +9,9 @@ import dataclasses
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import attr_calculation, handle_ability
-from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, identity, location
 from Script.Modules.domains import recruit, relations, work
 from Script.Modules.gameplay_resolution import recruit_service as svc
-from plugins import working_buffer as working
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -29,10 +27,9 @@ from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, identity
 from Script.Modules.domains import recruit, roster, work
 from Script.Modules.gameplay_resolution import recruit_service as svc
-from plugins import working_buffer as working
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
 out = {}
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "player"), (5, "first"), (7, "second")):
         identity.put(identity.Identity(cid, name=name))
         for talent_id in game_config.config_talent:
@@ -82,7 +79,7 @@ class RecruitCase(FastTestCase):
         )
         for index, cid in enumerate(self.ids):
             self.world.chara(cid, f"角色{index}")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.nations = sorted(game_config.config_nation)[:2]
         self.places = sorted(game_config.config_birthplace)[:2]
         self.jobs = sorted(game_config.config_profession)[:2]

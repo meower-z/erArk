@@ -10,7 +10,6 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Core import get_text
 from Script.Design import basement
-from Script.Kernel import core
 from Script.Modules.domains import fridge, power_supply, tallies, warehouse
 from Script.Modules.domains import facility, official
 from Script.Modules.gameplay_resolution import agriculture_service
@@ -18,7 +17,7 @@ from Script.Modules.gameplay_resolution import assembly_service
 from Script.Modules.gameplay_resolution import daily_base_service
 from Script.Modules.gameplay_resolution import prison_service, trade_service
 from Script.Modules.gameplay_resolution import visitor_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, SummaryPayload
 from Script.Protocol.narrative_payloads import Text
 from Script.Settle import power_settle
@@ -70,7 +69,7 @@ class BasementPacketTest(FastTestCase):
         """创建玩家角色并打开内核工作集。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def assert_packets(
         self,

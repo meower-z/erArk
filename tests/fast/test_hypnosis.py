@@ -14,8 +14,8 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import hypnosis
-from plugins import working_buffer as working
 from Script.Settle import default as settle_default
+from tests import kernel_data
 from Script.Modules.gameplay_resolution import hypnosis_service
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
@@ -35,7 +35,7 @@ class HypnosisTest(FastTestCase):
     def test_defaults_set_and_reset(self) -> None:
         """默认返回 DEFAULT；set 写入后 view 与 of 一致，reset 恢复默认"""
         self.assertIs(hypnosis.of(1), hypnosis.DEFAULT)
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             hypnosis.set(
                 1,
                 hypnosis_degree=75,
@@ -43,8 +43,7 @@ class HypnosisTest(FastTestCase):
                 roleplay=[2, 5],
                 pain_as_pleasure=True,
             )
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         got = hypnosis.of(1, next_state)
         self.assertEqual(got["hypnosis_degree"], 75)
         self.assertTrue(got["blockhead"])
@@ -53,11 +52,10 @@ class HypnosisTest(FastTestCase):
         v = hypnosis.view(1, next_state)
         self.assertEqual(v.roleplay, [2, 5])
         self.assertEqual(v.hypnosis_degree, 75)
-        with working.based_on(next_state) as buf2:
+        with kernel_data.scratch(next_state) as w:
             self.assertTrue(hypnosis.reset(1))
             self.assertFalse(hypnosis.reset(1))
-            effects2 = buf2.effects()
-        cleared = core.preview(next_state, effects2)
+            cleared = w.snapshot_with_index()
         self.assertIs(hypnosis.of(1, cleared), hypnosis.DEFAULT)
 
     def test_adopt_old_save_fixes_int_roleplay(self) -> None:
@@ -68,10 +66,9 @@ class HypnosisTest(FastTestCase):
         old.force_ovulation = True
         vars(old)["roleplay"] = 0
         vars(chara)["hypnosis"] = old
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             count = hypnosis.adopt_old_save({"character_data": {1: chara}})
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertFalse(hasattr(chara, "hypnosis"))
         self.assertEqual(count, 1)
         got = hypnosis.of(1, next_state)
@@ -84,7 +81,7 @@ class HypnosisTest(FastTestCase):
         aim(0, 1)
         now = game_time.now()
         with (
-            working.based_on(core.state()) as buf,
+            kernel_data.scratch() as w,
             mock.patch.object(
                 hypnosis_service,
                 "calculate_hypnosis_sanity_cost",
@@ -110,6 +107,5 @@ class HypnosisTest(FastTestCase):
                 0, 5, game_type.CharacterStatusChange(), now
             )
             self.assertAlmostEqual(hypnosis.degree(1), 6.1)
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertAlmostEqual(hypnosis.degree(1, next_state), 6.1)

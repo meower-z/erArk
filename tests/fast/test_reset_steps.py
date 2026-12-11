@@ -35,14 +35,18 @@ class ResetStepsTest(FastTestCase):
 
             return mock.MagicMock(side_effect=call)
 
-        for module, name in (
-            (save_handle, "install_save"),
-            (save_handle, "exact_stats"),
-            (actions, "project"),
-            (character_behavior, "settle_player_target"),
-            (new_round_inherit_service, "build"),
+        for module, name, label in (
+            (save_handle, "install_save", "install_save"),
+            (save_handle, "exact_stats", "exact_stats"),
+            (actions, "project_world", "project"),
+            (
+                character_behavior,
+                "settle_player_target",
+                "settle_player_target",
+            ),
+            (new_round_inherit_service, "build", "build"),
         ):
-            self.enterContext(mock.patch.object(module, name, record(name)))
+            self.enterContext(mock.patch.object(module, name, record(label)))
         self.enterContext(
             mock.patch.object(reset, "_repairs", [record("repairs")])
         )

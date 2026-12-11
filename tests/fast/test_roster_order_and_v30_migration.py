@@ -19,8 +19,7 @@ from unittest import mock
 
 from Script.Core import num, save_handle
 from Script.Kernel import core
-from Script.Modules.domains import country, dirty, needs, playthrough
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, country, dirty, needs, playthrough
 from Script.Modules.save_load import index, upgrade
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
@@ -30,8 +29,7 @@ _HASH_SEED_PROBE = """
 import json
 import random
 from Script.Kernel import core
-from Script.Modules.domains import roster
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, roster
 
 cids = (1, 9, 17, 25, 33, 41, 49, 57)
 mut = core.EMPTY_CHARACTERS.mutate()
@@ -46,9 +44,10 @@ for cid in cids:
 state = core.GameState(0, mut.finish(), core.EMPTY_DATA)
 direct = list(roster.active(state))
 picked = random.Random(42).choice(direct)
-with working.based_on(state):
-    working.remove_character("17")
-    working.add_character("65")
+core.reset_state(state)
+with core.world().speculate():
+    _store.park_character(core.world(), "17")
+    _store.unpark_character(core.world(), "65")
     buffered = list(roster.active())
 print(json.dumps({"direct": direct, "picked": picked, "buffered": buffered}))
 """
@@ -119,7 +118,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
             char_data.pop(needs.KEY, None)
             char_data[dirty.KEY] = {"mouth": 7}
             char_data["open"] = True
-            offstage = payload["data"].setdefault(working.OFFSTAGE, {})
+            offstage = payload["data"].setdefault(_store.OFFSTAGE, {})
             offstage["1"] = {needs.KEY: {"hunger": 55}}
 
         self._rewrite(make_disjoint)
@@ -128,7 +127,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
         self.assertNotIn("1", state.characters)
         offstage = cast(
             Mapping[str, Mapping[str, Any]],
-            core.value(state, None, working.OFFSTAGE),
+            core.value(state, None, _store.OFFSTAGE),
         )
         self.assertIn("1", offstage)
         self.assertEqual(offstage["1"][needs.KEY]["hunger"], num.from_int(55))
@@ -139,7 +138,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
             payload["version"] = 30
             payload["data"]["roster.active"] = [2]
             payload["characters"]["1"]["data"][needs.KEY] = {"hunger": 10}
-            offstage_map = payload["data"].setdefault(working.OFFSTAGE, {})
+            offstage_map = payload["data"].setdefault(_store.OFFSTAGE, {})
             offstage_map["1"] = {needs.KEY: {"hunger": 55}}
 
         self._rewrite(make_conflict)
@@ -159,7 +158,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
             },
             "data": {
                 "roster.active": [],
-                working.OFFSTAGE: {"1": "corrupted"},
+                _store.OFFSTAGE: {"1": "corrupted"},
             },
         }
         with self.assertRaises(index.SaveRefused):
@@ -174,7 +173,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
             },
             "data": {
                 "roster.active": [],
-                working.OFFSTAGE: ["not", "a", "dict"],
+                _store.OFFSTAGE: ["not", "a", "dict"],
             },
         }
         with self.assertRaises(index.SaveRefused):

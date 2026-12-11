@@ -22,7 +22,6 @@ from types import SimpleNamespace
 from Script.Config import game_config
 from Script.Design import basement, game_time
 from Script.Design.handle_premise import handle_premise_work
-from Script.Kernel import core
 from Script.Modules.domains import (
     diplomacy,
     dormitory,
@@ -33,7 +32,6 @@ from Script.Modules.domains import (
     roster,
 )
 from Script.Modules.gameplay_resolution import library_service
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import recruit_service
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Official_Event_System import official_event_handle
@@ -56,7 +54,7 @@ class BaseServicesStateTest(FastTestCase):
         """放进博士，再以 core.state() 为底开一个缓冲区，测试里对 GameState 的读写都记在里面"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.buffer = self.enterContext(working.based_on(core.state()))
+        self.buffer = self.enterContext(kernel_data.scratch())
 
     def operator(self, cid: int) -> int:
         """
@@ -310,7 +308,7 @@ class BaseServicesStateTest(FastTestCase):
             library.recommended,
         )
         before = [read() for read in readers]
-        game = core.preview(core.state(), self.buffer.effects())
+        game = self.buffer.snapshot_with_index()
         text = json.dumps(kernel_state.encode(game))
         decoded = kernel_state.decode(json.loads(text), tagged=True)
         self.assertEqual([read(decoded) for read in readers], before)

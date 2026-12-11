@@ -169,7 +169,7 @@ def rebuild_state(game: core.GameState) -> core.GameState:
     return core.with_index(game, ACTIVE_INDEX, _build_active_sorted(game))
 
 
-derived_registry.register_derived(ACTIVE_INDEX, rebuild_world, world=True)
+derived_registry.register_derived(ACTIVE_INDEX, rebuild_world)
 
 
 @core.on_world_commit(roster=True)
@@ -250,6 +250,8 @@ def active_sorted(game: _store.StateView | None = None) -> tuple[int, ...]:
     """按角色 id 升序排列的在编名单只读元组，优先直接读取 World/GameState 派生索引避免重扫排序"""
     if game is None:
         if (view := core.world_read_view()) is None:
+            if core.has_read_view():
+                return _active_sorted_in_state(core.read_state())
             if core.world().read_only_depth == 0:
                 core.sync_world_derived()
             view = core.read_only_world()

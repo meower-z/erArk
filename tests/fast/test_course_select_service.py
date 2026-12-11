@@ -21,7 +21,6 @@ from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, growth
 from Script.Modules.domains import identity, relations, roster, status, wardrobe
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import course_select_service as svc
 from Script.Modules.save_load import kernel_state
 from Script.System.Education_System import education_constant as E
@@ -33,7 +32,7 @@ out = payload
 _ = get_text._
 POOL, PILE = _("游泳池"), _("木桩房")
 INTEREST, INTERN = E.COURSE_TYPE_INTEREST, E.COURSE_TYPE_INTERN
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid in (0, 101, 102, 201, 202, 203):
         identity.put(identity.Identity(cid, name=f"n{cid}", sex=1))
         abilities.talent(cid).replace(attr_calculation.get_talent_zero({}))

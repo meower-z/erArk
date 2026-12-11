@@ -31,7 +31,6 @@ from Script.Modules.domains import npc_template
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import new_round_inherit_service as inh
 from Script.Modules.gameplay_resolution import new_round_service as svc
-from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
@@ -46,7 +45,7 @@ for debug, levels in ((False, [0] * 7), (True, [1, 2, 1, 5, 1, 2, 3])):
         place(cid, DEFAULT_SCENE)
     for cid in ids:
         kernel_data.put(roster.add, cid)
-    with working.based_on(core.state()):
+    with core.world().speculate():
         modes.set_debug(debug)
         abilities.talent(ids[0])[203] = 1
         for talent_id in (304, 308, 312, 334):
@@ -60,7 +59,7 @@ for debug, levels in ((False, [0] * 7), (True, [1, 2, 1, 5, 1, 2, 3])):
         run.append(svc.experience_texts(0, 40))
         choices = svc.choices(levels, [ids[0]], {1: 1})
     kernel_data.reset_clock(start_time(), {})
-    with working.based_on(core.state()):
+    with core.world().speculate():
         report, world = inh.rebuild(choices)
         names = game_config.config_facility_open_name_set
         room = next(k for k, v in constant.scene_data.items() if v.scene_name in names)

@@ -204,14 +204,14 @@ class SaveCodecTest(FastTestCase):
         """通用派生索引扩展点：game.index 天然不落盘，解码剥离旧档 data 脏值并按登记顺序重建 game.index"""
         order: list[str] = []
 
-        def rebuild_first(game: core.GameState) -> core.GameState:
+        def rebuild_first(world: core.World) -> None:
             order.append("first")
-            return core.with_index(game, "plugin.first", len(game.characters))
+            world.set_index("plugin.first", len(world.character_keys()))
 
-        def rebuild_second(game: core.GameState) -> core.GameState:
+        def rebuild_second(world: core.World) -> None:
             order.append("second")
-            first = game.index.get("plugin.first")
-            return core.with_index(game, "plugin.second", first)
+            first = world.get_index("plugin.first")
+            world.set_index("plugin.second", first)
 
         with mock.patch.dict(kernel_state._derived, {}, clear=True):
             kernel_state.register_derived("plugin.transient")

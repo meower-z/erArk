@@ -18,9 +18,9 @@ from Script.Modules.domains import player_collection, warehouse
 from Script.Modules.gameplay_resolution import collection_service
 from Script.Modules.gameplay_resolution import item_shop_service as shop
 from Script.Modules.gameplay_resolution import item_use_service as use
-from plugins import working_buffer as working
 from Script.Modules.save_load import reset
 from Script.UI.Panel import collection_panel
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -76,7 +76,7 @@ class ItemUseServiceTest(FastTestCase):
         """创建玩家角色、打开工作集上下文并预置各测试药剂与改名卡库存。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for item_id in (0, 1, 2, 3, 11, 12, 16, 17, 21, use.RENAME_CARD):
             inventory.set_item(0, item_id, 2)
 
@@ -158,7 +158,7 @@ class ItemShopServiceTest(FastTestCase):
         """创建玩家角色、打开工作集上下文并将道具 0 的初始库存置零。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         inventory.set_item(0, 0, 0)
 
     def test_buy_pays_and_settles_first_buy(self) -> None:
@@ -205,7 +205,7 @@ class CollectionBonusTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(OPERATOR, "临光")
         self.world.chara(OTHER, "凯尔希")
-        self.buffer = self.enterContext(working.based_on(core.state()))
+        self.buffer = self.enterContext(kernel_data.scratch())
         self.bonus = game_config.config_collection_bonus_data
 
     def test_collected_counts_each_kind(self) -> None:
@@ -257,7 +257,7 @@ class CollectionBonusTest(FastTestCase):
             player_collection.set_bonus(bonus_id)
         player_collection.set_eqip_token(1, [OPERATOR])
         step = next(s for s in reset.STEPS if s.name == "repairs")
-        step.run(core.state(), {"cause": "load"})
+        step.run(core.world(), {"cause": "load"})
         self.assertEqual(
             player_collection.get("eqip_token"),
             [self.bonus[3].effect_2, [OPERATOR]],
@@ -267,12 +267,12 @@ class CollectionBonusTest(FastTestCase):
         """验证打开并退出收藏品面板时不产生任何状态写入且不修改过低的装备上限。"""
         player_collection.set_bonus(3)
         player_collection.set_eqip_token(1, [OPERATOR])
-        before = self.buffer.effects()
+        before = self.buffer.snapshot_with_index()
         self.enterContext(
             mock.patch.object(flow_handle, "askfor_all", return_value="返回")
         )
         collection_panel.Collection_Panel(120).draw()
-        self.assertEqual(self.buffer.effects(), before)
+        self.assertEqual(self.buffer.snapshot_with_index(), before)
         self.assertEqual(player_collection.get("eqip_token"), [1, [OPERATOR]])
 
 

@@ -25,7 +25,7 @@ from Script.Design import handle_premise
 from Script.Kernel import core
 from Script.Modules.domains import activity, flags, modes, needs
 from Script.Modules.gameplay_resolution import actions, events, time_hooks
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Settle import realtime_settle
 from tests.fast.base import FastTestCase
 from tests import kernel_data
@@ -58,13 +58,13 @@ def state(clock: int, ticked: int, settled_day: int) -> core.GameState:
                 core.frozen_data(
                     {
                         **{
-                            key: working.get(who, key, core.state())
+                            key: _store.get(who, key, core.state())
                             for key in activity.KEYS
                         },
                         needs.KEY: cast(
                             core.JSON, needs.of(int(who), core.state())
                         ),
-                        flags.KEY: working.get(who, flags.KEY, core.state()),
+                        flags.KEY: _store.get(who, flags.KEY, core.state()),
                     }
                 ),
             )
@@ -272,7 +272,7 @@ class PrecedenceTest(FastTestCase):
         kernel_data.put(flags.set, self.npc.cid, is_h=True)
         spent_h = settled()
         kernel_data.put(flags.set, self.npc.cid, is_h=False)
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             needs.set(1, hit=num.from_int(100))
             needs.set(0, hit=num.from_int(100))
             self.assertEqual(
@@ -345,15 +345,13 @@ class PrecedenceTest(FastTestCase):
                     core.frozen_data(
                         {
                             **{
-                                key: working.get(who, key, core.state())
+                                key: _store.get(who, key, core.state())
                                 for key in activity.KEYS
                             },
                             needs.KEY: cast(
                                 core.JSON, needs.of(int(who), core.state())
                             ),
-                            flags.KEY: working.get(
-                                who, flags.KEY, core.state()
-                            ),
+                            flags.KEY: _store.get(who, flags.KEY, core.state()),
                         }
                     ),
                 )

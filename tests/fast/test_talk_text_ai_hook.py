@@ -18,10 +18,9 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant
 from Script.Design import talk
-from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import callbacks
 from Script.Protocol.narrative_payloads import (
     Piece,
@@ -73,7 +72,6 @@ from Script.Design import attr_calculation, map_handle, talk
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity, wardrobe
 from Script.Modules.gameplay_resolution import narrative_hooks, ui_hooks
-from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import Piece, RichText, Text
 ai = normal_config.ai_setting
 ai.ai_chat_translator_setting = 2
@@ -103,7 +101,7 @@ def record(cid, bid, original, *, translator):
     calls.append([cid, bid, original.text, translator])
     return (RichText(original.text.upper(), base_style=original.base_style),)
 out = {}
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "P"), (1, "A")):
         identity.put(identity.Identity(cid, name=name))
         wardrobe.put(cid, attr_calculation.get_cloth_zero())
@@ -219,7 +217,7 @@ class TalkTextAiTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, "测试干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, TARGET)
         self.calls: list[tuple[int, str, str, bool]] = []
         self.enterContext(

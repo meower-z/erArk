@@ -17,7 +17,6 @@ from Script.Core import save_handle
 from Script.Design import basement
 from Script.Kernel import core
 from Script.Modules.domains import country, fridge, warehouse
-from plugins import working_buffer as working
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from Script.UI.Moudle import draw
 from tests import kernel_data, npc_templates
@@ -53,14 +52,13 @@ class WarehouseTest(FastTestCase):
         以当前状态为底的缓冲区里先开局（资源 1 为 100），再减 30、加 5，把资源 31 设为 7。
         缓冲区里读到资源 1 为 75。套用效果后资源 1 为 75、资源 31 为 7、其余为 0，资源按配置的先后排列
         """
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
             warehouse.start({1: 100})
             warehouse.add(1, -30)
             warehouse.add(1, 5)
             warehouse.set(31, 7)
             self.assertEqual(warehouse.amount(1), 75)
-            effects = buffer.effects()
-        game = core.preview(core.state(), effects)
+            game = w.snapshot_with_index()
         expected = {rid: 0 for rid in self.ids} | {1: 75, 31: 7}
         self.assertEqual(warehouse.stock(game), expected)
         self.assertEqual(list(warehouse.stock(game)), self.ids)
@@ -143,7 +141,7 @@ class WarehouseTest(FastTestCase):
         每种资源记为 0 时，ISLAND-05 与 NUM-25 都不报。资源 1 为 -5 时 ISLAND-05 报。
         base.stock 只有资源 1 时 NUM-25 报
         """
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             warehouse.start({})
             self.assertFalse(self.flagged("ISLAND-05"))
             self.assertFalse(self.flagged("NUM-25"))
@@ -154,7 +152,7 @@ class WarehouseTest(FastTestCase):
 
     def test_module_check(self) -> None:
         """SUPP-07 对 0 个扩展模块不报，对 -1 个报"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             warehouse.set_extra_modules(0)
             self.assertFalse(self.flagged("SUPP-07"))
             warehouse.set_extra_modules(-1)

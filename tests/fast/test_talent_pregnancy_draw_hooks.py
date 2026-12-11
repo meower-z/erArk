@@ -15,10 +15,9 @@ from Script.Config import game_config
 from Script.Core import game_type, get_text
 from Script.Design import game_time, handle_ability, handle_talent
 from Script.Design import second_behavior
-from Script.Kernel import core
 from Script.Modules.domains import abilities, h_state, pregnancy, relations
 from Script.Modules.gameplay_resolution import achievement_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import pregnancy_constant, pregnancy_handle
 from tests.fast.base import FastTestCase
@@ -68,7 +67,7 @@ class NoticeCase(FastTestCase):
         """创建玩家角色并在当前内核状态上打开工作集。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def assert_notices(self, *expected: StoryPayload) -> None:
         """

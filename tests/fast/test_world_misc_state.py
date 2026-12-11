@@ -22,6 +22,7 @@ from Script.Core import constant, game_type, num
 from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules.domains import (
+    _store,
     achievement,
     country,
     history,
@@ -31,7 +32,6 @@ from Script.Modules.domains import (
     player_pending,
     playthrough,
 )
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw
@@ -84,7 +84,7 @@ class WorldMiscStateTest(FastTestCase):
                 seen_in_pick.append(
                     (
                         modes.time_stop(),
-                        bool(working.get(None, modes.TIME_STOP, core.state())),
+                        bool(_store.get(None, modes.TIME_STOP, core.state())),
                     )
                 )
                 player_pick.choose(constant.Behavior.WAIT, 5)
@@ -301,11 +301,11 @@ class WorldMiscStateTest(FastTestCase):
         kernel_data.set_world(modes.set_group_sex, True)
         before = core.state()
         self.assertTrue(events._player_spent(before))
-        with working.based_on(before) as buf:
+        with kernel_data.scratch(before) as w:
             player_pending.request_h_end(
                 constant.Behavior.GROUP_SEX_END,
                 constant.CharacterStatus.STATUS_GROUP_SEX_END,
             )
-            after = core.preview(before, buf.effects())
+            after = w.snapshot_with_index()
         self.assertTrue(events._player_spent(before))
         self.assertFalse(events._player_spent(after))

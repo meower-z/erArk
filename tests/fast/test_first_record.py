@@ -16,7 +16,7 @@ from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import first_record
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 
@@ -39,7 +39,7 @@ class FirstRecordTest(FastTestCase):
         self.assertFalse(first_record.has_any_record(1))
 
         now = game_time.now()
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             first_record.set(1, first_meet=0, day_first_meet=0)
             with first_record.editing(1) as fr:
                 fr.first_kiss_id = 0
@@ -53,8 +53,7 @@ class FirstRecordTest(FastTestCase):
                     "item": -1,
                 }
                 fr.first_h_mode_dict["group_sex"] = [now, ["中枢", "走廊"], "3"]
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertTrue(first_record.has_any_record(1, next_state))
         self.assertEqual(first_record.get(1, "first_meet", next_state), 0)
         part = first_record.part_sex(1, 6, next_state)
@@ -71,7 +70,7 @@ class FirstRecordTest(FastTestCase):
     def test_new_round_archive_and_remap_ids(self) -> None:
         """新周目归档把有记录的当前履历收进历史周目；remap_ids 同时更新当前与历史"""
         now = game_time.now()
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             with first_record.editing(1) as fr:
                 fr.first_hand_in_hand = 10
                 fr.first_kiss_id = 10
@@ -83,18 +82,16 @@ class FirstRecordTest(FastTestCase):
                     "posture": "",
                     "item": -1,
                 }
-            effects = buf.effects()
-        st1 = core.preview(core.state(), effects)
+            st1 = w.snapshot_with_index()
         carried = first_record.carry_for_new_round(
             {0: object(), 1: object()}, st1
         )
 
-        with working.based_on(core.state()) as buf2:
+        with kernel_data.scratch() as w:
             first_record.restore_for_new_round(1, 1, carried)
             first_record.set(1, first_kiss_id=10)
             first_record.remap_ids(1, {10: 99})
-            effects2 = buf2.effects()
-        st2 = core.preview(core.state(), effects2)
+            st2 = w.snapshot_with_index()
         self.assertEqual(first_record.get(1, "first_kiss_id", st2), 99)
         hist = first_record.history(1, st2)
         self.assertIn(1, hist)
@@ -114,10 +111,9 @@ class FirstRecordTest(FastTestCase):
         old_hist.first_sex_time = now
         vars(chara)["first_record"] = old_fr
         vars(chara)["first_record_history"] = {1: old_hist}
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             first_record.adopt_old_save({"character_data": {1: chara}})
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertFalse(hasattr(chara, "first_record"))
         self.assertFalse(hasattr(chara, "first_record_history"))
         self.assertEqual(first_record.get(1, "first_meet", next_state), 0)
@@ -128,15 +124,14 @@ class FirstRecordTest(FastTestCase):
 
     def test_clear_inside_editing_persists(self) -> None:
         """editing 块内调用 clear 就地清空，并保留后续编辑"""
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             first_record.set(1, first_kiss_id=0, first_sex_id=0)
             with first_record.editing(1) as fr:
                 first_record.clear(1)
                 self.assertEqual(fr.first_kiss_id, -1)
                 self.assertEqual(fr.first_sex_id, -1)
                 fr.first_meet = 0
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertEqual(first_record.get(1, "first_kiss_id", next_state), -1)
         self.assertEqual(first_record.get(1, "first_sex_id", next_state), -1)
         self.assertEqual(first_record.get(1, "first_meet", next_state), 0)

@@ -23,10 +23,15 @@ from immutables import Map
 from Script.Core import game_type, get_text, num, old_chara_to_new
 from Script.Design import character_handle, game_time
 from Script.Kernel import core
-from Script.Modules.domains import action_info, activity, flags, player_ability
+from Script.Modules.domains import (
+    _store,
+    action_info,
+    activity,
+    flags,
+    player_ability,
+)
 from Script.Modules.domains import player_collection
 from Script.Modules.gameplay_resolution import events, starts
-from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice
 from Script.Modules.save_load import kernel_state
 from tests import kernel_data
@@ -49,11 +54,12 @@ class CharaFlagsPlayerTest(FastTestCase):
         """chara.flags：稀疏读写、类型规整、reset、copy_to、remap 与 adopt_old_save"""
         self.assertFalse(flags.get(1, "is_h"))
         self.assertEqual(flags.get(1, "is_follow"), 0)
-        self.assertEqual(working.get("1", flags.KEY), core.EMPTY_DATA)
+        self.assertEqual(_store.get("1", flags.KEY), core.EMPTY_DATA)
 
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             flags.set(1, is_h=False, is_follow=0)
-            self.assertEqual(buf.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
 
         kernel_data.put(
             flags.set, 1, is_h=1, field_commission=True, bagging_chara_id=2
@@ -61,7 +67,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         self.assertIs(flags.get(1, "is_h"), True)
         self.assertIs(type(flags.get(1, "field_commission")), int)
         self.assertEqual(flags.get(1, "field_commission"), 1)
-        stored = working.get("1", flags.KEY)
+        stored = _store.get("1", flags.KEY)
         assert isinstance(stored, Mapping)
         self.assertEqual(
             dict(stored),
@@ -76,7 +82,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         kernel_data.put(
             flags.set, 1, is_h=False, field_commission=0, bagging_chara_id=0
         )
-        self.assertEqual(working.get("1", flags.KEY), core.EMPTY_DATA)
+        self.assertEqual(_store.get("1", flags.KEY), core.EMPTY_DATA)
 
         kernel_data.put(flags.reset, 2)
         self.assertFalse(flags.get(2, "is_h"))
@@ -111,7 +117,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         self.assertEqual(
             action_info.get(1, "talk_time"), datetime.datetime(1, 1, 1)
         )
-        self.assertEqual(working.get("1", action_info.KEY), Map())
+        self.assertEqual(_store.get("1", action_info.KEY), Map())
 
         kernel_data.put(action_info.add, 1, "talk_count", 3)
         self.assertEqual(action_info.get(1, "talk_count"), 3)
@@ -132,9 +138,10 @@ class CharaFlagsPlayerTest(FastTestCase):
         kernel_data.put(
             action_info.set, 1, "social_contact_last_time", {2: now}
         )
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             action_info.set(1, "social_contact_last_time", {2: now})
-            self.assertEqual(buf.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
         kernel_data.put(
             action_info.update,
             1,
@@ -194,7 +201,7 @@ class CharaFlagsPlayerTest(FastTestCase):
         raw_text = json.dumps(encoded, ensure_ascii=False)
         self.assertNotIn('"$frac"', raw_text)
         decoded = kernel_state.decode(json.loads(raw_text), True)
-        self.assertEqual(working.reconcile(decoded), core.state())
+        self.assertEqual(kernel_data.reconcile(decoded), core.state())
         back_val = player_ability.get(0, "today_sanity_point_cost", decoded)
         self.assertIs(type(back_val), int)
         self.assertEqual(back_val, 3333)
@@ -221,9 +228,10 @@ class CharaFlagsPlayerTest(FastTestCase):
         now = game_time.now()
         kernel_data.put(player_collection.set_bonus, 102, True)
         self.assertTrue(player_collection.bonus(102))
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             player_collection.set_bonus(102, True)
-            self.assertEqual(buf.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
         kernel_data.put(player_collection.set_token, 1, True)
         self.assertTrue(player_collection.get("token_list")[1])
         kernel_data.put(
@@ -357,10 +365,10 @@ class CharaFlagsPlayerTest(FastTestCase):
         self.assertEqual(action_info.get(rebuilt.cid, "talk_count"), 0)
 
     def test_world_move_works_inside_active_buffer(self) -> None:
-        """world.move 在外层缓冲区或结算内调用时不重复调用 core.reset_state"""
-        self.assertFalse(working.active())
+        """world.move 在外层事务块内调用时不重复重置内核状态"""
+        self.assertEqual(core.world().journal.mark_depth, 0)
         with kernel_data.writing():
-            self.assertTrue(working.active())
+            self.assertGreater(core.world().journal.mark_depth, 0)
             self.world.move(1, ["中枢", "0"])
         self.assertEqual(activity.position(1), ["中枢", "0"])
         self.assertTrue(action_info.get(1, "past_move_position_list"))

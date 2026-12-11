@@ -12,8 +12,7 @@ from unittest import mock
 
 from Script.Config import normal_config
 from Script.Core import constant, flow_handle
-from Script.Kernel import core
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Pregnancy_System import pregnancy_constant
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import pregnancy_panel
@@ -160,7 +159,7 @@ class PregnancyOverviewPanelTest(PanelCase):
         )
         self.world.chara(1, "甲")
         self.world.chara(2, "乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         ca.talent(1)[20] = 1
         ca.talent(2)[21] = 1
 

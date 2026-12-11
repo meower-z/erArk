@@ -20,7 +20,6 @@ from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import actions, edits, time_hooks
-from plugins import working_buffer as working
 from tests import kernel_data, world
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game
@@ -419,7 +418,7 @@ class IdempotentInterruptAndEndLifecycleTest(KernelTestCase):
                 return core.Intercept(edits.edit_action("panel_probe"))
             return core.Intercept(core.new_action(core.idle, who, 10))
 
-        core.load((working, edits, toy.module))
+        core.load((edits, toy.module))
         core.reset_state(game(10, {"0": 10}))
         core.step()
         core.step()

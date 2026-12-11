@@ -21,7 +21,6 @@ from Script.Modules.gameplay_resolution import (
     intent,
     new_round_inherit_service,
 )
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import view
@@ -41,18 +40,16 @@ class PickCase(FastTestCase):
         self.world.chara(1, "阿米娅")
         self.enterContext(player_pick.picking())
         self.before = core.state()
-        self.pending = working.pending_interrupts()
 
     def write(self) -> None:
         """执行一次 GameState 写入并计划一次打断"""
         inventory.set_item(1, ITEM, 3)
-        working.interrupt(1)
+        core.interrupt("1")
 
     def assert_untouched(self) -> None:
-        """断言内核状态、待提交打断与选择缓冲区都与进入选择块前相同"""
+        """断言内核状态与选择草稿状态都与进入选择块前相同"""
         self.assertIs(core.state(), self.before)
-        self.assertEqual(working.pending_interrupts(), self.pending)
-        self.assertFalse(working.picking())
+        self.assertFalse(core.in_pick_draft())
 
 
 class DraftingTest(PickCase):
@@ -123,7 +120,7 @@ class DraftingTest(PickCase):
             with player_pick.drafting("outer"):
                 with player_pick.drafting("inner"):
                     self.write()
-                self.assertTrue(working.picking())
+                self.assertTrue(core.in_pick_draft())
         data = raised.exception.action.action_data
         assert isinstance(data, Mapping)
         self.assertEqual(data["origin"], "outer")
@@ -142,7 +139,7 @@ class DraftingTest(PickCase):
         """不在玩家选择上下文中时，drafting 直接运行块且不打开选择缓冲区"""
         player_pick._in_pick = False
         with player_pick.drafting("test"):
-            self.assertFalse(working.picking())
+            self.assertFalse(core.in_pick_draft())
 
 
 class ResetInPickTest(PickCase):
@@ -177,14 +174,14 @@ class ResetInPickTest(PickCase):
 
     def test_reset_drops_pick_writes(self) -> None:
         """选择块内成功启动新周目后，此前的写入与打断被丢弃且不生成 Edit"""
-        with mock.patch.object(actions, "project", lambda new: new):
+        with mock.patch.object(actions, "project_world", lambda new: new):
             with player_pick.drafting("test"):
                 self.write()
                 kernel_state.new_round({})
-                self.assertFalse(working.picking())
+                self.assertFalse(core.in_pick_draft())
         self.assertEqual(self.setups, 1)
         self.assertIsNot(core.state(), self.before)
-        self.assertEqual(working.pending_interrupts(), ())
+        self.assertFalse(core.in_pick_draft())
         self.assertIsNone(inventory.items(1).get(ITEM))
 
 

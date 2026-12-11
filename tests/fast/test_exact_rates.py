@@ -11,9 +11,8 @@ import datetime
 
 from Script.Core import constant, num
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import activity, needs
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Settle import realtime_settle
 from tests.fast.base import FastTestCase
 from Script.Modules.domains import identity
@@ -23,11 +22,11 @@ class ExactRatesTest(FastTestCase):
     """疲劳按分钟的精确比率"""
 
     def setUp(self) -> None:
-        """玩家与一名干员，都在开局时刻。GameState 数据的读写记在 working.based_on(core.state()) 开的缓冲区里"""
+        """玩家与一名干员，都在开局时刻。GameState 数据的读写记在 core.world().speculate() 开的缓冲区里"""
         super().setUp()
         self.world.chara(0, "博士")
         self.npc = self.world.chara(1, "干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def run_behavior(
         self, behavior_id: str, minutes: int, step: int

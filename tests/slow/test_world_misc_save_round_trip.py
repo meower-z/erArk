@@ -33,7 +33,7 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
         constant = game("Script.Core.constant")
         core = game("Script.Kernel.core")
         save_handle = game("Script.Core.save_handle")
-        working = game("plugins.working_buffer")
+        _store = game("Script.Modules.domains._store")
         playthrough = game("Script.Modules.domains.playthrough")
         country = game("Script.Modules.domains.country")
         modes = game("Script.Modules.domains.modes")
@@ -70,7 +70,7 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
             plan.ROUTE,
             plan.SLEEP_SAVE,
         )
-        saved = {key: working.get(None, key) for key in keys}
+        saved = {key: _store.get(None, key) for key in keys}
         saved_clock = core.state().clock
         save_handle.establish_save(SAVE_ID)
         try:
@@ -88,7 +88,7 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
                 save_handle.get_save_dir_path(SAVE_ID), ignore_errors=True
             )
         for key in keys:
-            self.assertEqual(working.get(None, key), saved[key], key)
+            self.assertEqual(_store.get(None, key), saved[key], key)
         self.assertEqual(core.state().clock, saved_clock)
         for _ in range(3):
             instruct(self.world, constant.Instruct.WAIT)

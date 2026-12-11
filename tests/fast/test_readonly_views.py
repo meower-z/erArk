@@ -1,9 +1,9 @@
 """
 工作集只读视图缓存与领域只读视图
 ================================
-- 原始值未变时只解码一次并复用视图。缓冲区内 put 与 change 后立即读到新值，后续重复读取不重复解码。
-- 不同 GameState 与嵌套 based_on 缓冲区互不串值。已丢弃的旧值不会误命中新状态。
-- 缓存超过 LIMIT 时淘汰最久未用项。登记默认值与写入值均被冻结，不可原地修改。
+- 原始值未变时只解码一次并复用视图。实时 World 写入后立即读到新值，后续重复读取不重复解码。
+- 不同 GameState 与嵌套投机写入块互不串值。已丢弃的旧值不会误命中新状态。
+- 缓存超过 LIMIT 时淘汰最久未用项。写入值均被冻结，不可原地修改。
 - wardrobe.of、inventory.foods 与 second_behaviors 返回只读视图。clone 接口返回独立可变副本。
 - FoodView 无实例字典且不可赋值。经 replace_foods 复制食物视图时原始记录原样保留。
 - 食物背包分组每份食物只解码一次。脱衣的解码次数不超过服装写入次数加一。
@@ -23,10 +23,16 @@ from Script.Config import game_config
 from Script.Core import game_type
 from Script.Design import clothing, handle_premise
 from Script.Kernel import core
-from Script.Modules.domains import abilities, activity, inventory, kitchen
-from Script.Modules.domains import player_collection, wardrobe
+from Script.Modules.domains import (
+    _store,
+    abilities,
+    activity,
+    inventory,
+    kitchen,
+    player_collection,
+    wardrobe,
+)
 from Script.Modules.gameplay_resolution import readonly
-from plugins import working_buffer as working
 from Script.Settle import common_default
 from Script.System.Cooking_System import cooking
 from Script.UI.Moudle import draw
@@ -35,14 +41,7 @@ from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 TABLE = "test_readonly.table"
-COUNT = "test_readonly.count"
 EMPTY = core.GameState(0)
-
-
-def _add(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
-    assert op == "add" and isinstance(old, Mapping)
-    assert isinstance(operand, int)
-    return {**old, "n": cast(int, old.get("n", 0)) + operand}
 
 
 def _with(value: core.JSON) -> core.GameState:
@@ -85,18 +84,16 @@ class ViewCacheTest(FastTestCase):
     """验证 readonly.view 缓存命中、失效、隔离、淘汰与工作集值冻结"""
 
     def setUp(self) -> None:
-        """隔离工作集键表，登记测试键 TABLE 与 COUNT，并准备计数解码器"""
+        """准备计数解码器并清空视图缓存"""
         super().setUp()
-        self.enterContext(mock.patch.dict(working._keys))
-        working.register(TABLE, {})
-        working.register(COUNT, {}, _add)
+        readonly._views.clear()
         self.decode = Decoded()
 
     def view(self, game: core.GameState | None = None) -> tuple[int, ...]:
         """
         经 readonly.view 读取并解码测试键 TABLE
         Keyword arguments:
-        game -- 给出时只读该 GameState，为 None 时读当前缓冲区
+        game -- 给出时只读该 GameState，为 None 时读当前实时 World
         Return arguments:
         tuple[int, ...] -- 解码得到的整数元组
         """
@@ -111,37 +108,29 @@ class ViewCacheTest(FastTestCase):
             self.assertIs(self.view(game), first)
         self.assertEqual(self.decode.calls, 1)
 
-    def test_put_and_change_are_read_back(self) -> None:
-        """缓冲区内 put 与 change 后立即读到新值，后续重复读取复用缓存不重复解码"""
-        with working.based_on(_with({"a": 1})):
+    def test_put_is_read_back_and_cached(self) -> None:
+        """实时 World 写入后立即读到新值，后续重复读取复用缓存不重复解码"""
+        with kernel_data.scratch(_with({"a": 1})):
             self.assertEqual(self.view(), (1,))
-            working.put(None, TABLE, {"a": 7})
+            _store.put(None, TABLE, {"a": 7})
             self.assertEqual(self.view(), (7,))
             self.assertEqual(self.view(), (7,))
             self.assertEqual(self.decode.calls, 2)
-        with working.based_on(EMPTY):
-            counted = Decoded()
-            self.assertEqual(readonly.view(None, COUNT, counted), ())
-            working.change(None, COUNT, "add", 3)
-            self.assertEqual(readonly.view(None, COUNT, counted), (3,))
-            working.change(None, COUNT, "add", 4)
-            self.assertEqual(readonly.view(None, COUNT, counted), (7,))
-            self.assertEqual(counted.calls, 3)
 
-    def test_states_and_buffers_stay_apart(self) -> None:
-        """不同 GameState 与嵌套 based_on 缓冲区各自读到对应值。退出内层缓冲区后恢复外层读值。"""
+    def test_states_and_scratches_stay_apart(self) -> None:
+        """不同 GameState 与嵌套投机写入块各自读到对应值。退出内层块后恢复外层读值。"""
         one, two = _with({"a": 1}), _with({"a": 2})
         for _ in range(2):
             self.assertEqual(self.view(one), (1,))
             self.assertEqual(self.view(two), (2,))
-        with working.based_on(one):
-            working.put(None, TABLE, {"a": 3})
+        with kernel_data.scratch(one):
+            _store.put(None, TABLE, {"a": 3})
             self.assertEqual(self.view(), (3,))
             self.assertEqual(self.view(one), (1,))
-            with working.based_on(two):
+            with kernel_data.scratch(two):
                 self.assertEqual(self.view(), (2,))
             self.assertEqual(self.view(), (3,))
-        with working.based_on(one):
+        with kernel_data.scratch(one):
             self.assertEqual(self.view(), (1,))
 
     def test_discarded_values_never_answer_for_new_ones(self) -> None:
@@ -161,19 +150,17 @@ class ViewCacheTest(FastTestCase):
         self.assertEqual(self.decode.calls, before + 1)
 
     def test_written_values_are_frozen(self) -> None:
-        """登记默认值与 put 写入值均不可原地修改。写入后修改原字典不影响已存值。"""
+        """_store.put 写入值不可原地修改。写入后修改原字典不影响已存值。"""
         given: dict[str, Any] = {"a": [1, 2]}
-        with working.based_on(EMPTY):
-            default = working.get(None, TABLE)
-            working.put(None, TABLE, given)
+        with kernel_data.scratch(EMPTY):
+            _store.put(None, TABLE, given)
             given["a"].append(3)
             given["b"] = [4]
-            stored = working.get(None, TABLE)
+            stored = _store.get(None, TABLE)
         assert isinstance(stored, Mapping)
         self.assertEqual(dict(stored), {"a": (1, 2)})
-        for table in (default, stored):
-            with self.assertRaises(TypeError):
-                _assign(table, "c", 0)
+        with self.assertRaises(TypeError):
+            _assign(stored, "c", 0)
 
     def test_distinct_maps_with_cross_type_equal_values_do_not_false_hit(
         self,
@@ -201,19 +188,19 @@ class ViewCacheTest(FastTestCase):
         )
         self.assertEqual(calls, 3)
 
-    def test_live_world_hit_skips_working_get_and_tracks_write_and_rollback(
+    def test_live_world_hit_skips_store_get_and_tracks_write_and_rollback(
         self,
     ) -> None:
-        """实时 World 路径按表写计数 O(1) 命中并跳过 working.get，写入与回滚均立即失效"""
+        """实时 World 路径按表写计数 O(1) 命中并跳过 _store.get，写入与回滚均立即失效"""
         readonly._views.clear()
         world = core.world()
         world.set_table(None, TABLE, {"a": 1})
         self.assertEqual(self.view(), (1,))
         self.assertEqual(self.decode.calls, 1)
         with mock.patch.object(
-            working,
+            _store,
             "get",
-            side_effect=AssertionError("live hit must not call working.get"),
+            side_effect=AssertionError("live hit must not call _store.get"),
         ):
             self.assertEqual(self.view(), (1,))
         self.assertEqual(self.decode.calls, 1)
@@ -315,11 +302,11 @@ class DomainViewTest(FastTestCase):
             "special_seasoning": 11,
             "kept": 7,
         }
-        kernel_data.put(working.put, "1", inventory.FOODS, {uid: old})
+        kernel_data.put(_store.put, "1", inventory.FOODS, {uid: old})
         kernel_data.put(inventory.replace_foods, 0, inventory.foods(1))
         copied = cast(
             tuple[tuple[str, Mapping[str, Any]], ...],
-            working.get("0", inventory.FOODS),
+            _store.get("0", inventory.FOODS),
         )
         self.assertEqual(dict(copied[0][1]), old)
         self.assertEqual(copied[0][0], uid)
@@ -386,20 +373,18 @@ class DomainViewTest(FastTestCase):
                     kernel_data.put(
                         abilities.experience(1).__setitem__, exp_id, start
                     )
-                with working.based_on(core.state()) as buffer:
-                    before_rev = working.revision(abilities.EXPERIENCE)[2][0]
+                with kernel_data.scratch() as w:
+                    before_rev = w.table_rev(abilities.EXPERIENCE)
+                    w.journal.drain_feed()
                     common_default.base_chara_experience_common_settle(
                         1, exp_id, delta
                     )
                     got = abilities.experience(1)[exp_id]
-                    writes = (
-                        working.revision(abilities.EXPERIENCE)[2][0]
-                        - before_rev
-                    )
-                    effects = buffer.effects()
+                    writes = w.table_rev(abilities.EXPERIENCE) - before_rev
+                    feed = w.journal.drain_feed()
                 self.assertEqual(got, end)
                 self.assertEqual(writes, 1)
-                self.assertEqual(len(effects), 1)
+                self.assertEqual(len(feed), 1)
 
     def test_bulk_locker_steal_writes_collection_once(self) -> None:
         """批量偷取多名干员浴场衣柜内裤时只调用一次 player_collection.put，并按顺序追加到各干员收藏列表"""

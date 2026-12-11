@@ -14,10 +14,9 @@ import sys
 from unittest import mock
 
 from Script.Core import game_type, get_text, num
-from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, h_meters, h_state
 from Script.Modules.gameplay_resolution import ejaculation_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import common_default, orgasm_settle
 from Script.UI.Moudle import draw
@@ -91,7 +90,7 @@ class DrawCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(TARGET, NAME)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.drawn: list[Drawn] = []
         classes = [
             cls

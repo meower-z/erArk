@@ -55,7 +55,7 @@ class CharaKeysSaveRoundTripTest(SlowTestCase):
 
         constant = game("Script.Core.constant")
         save_handle = game("Script.Core.save_handle")
-        working = game("plugins.working_buffer")
+        _store = game("Script.Modules.domains._store")
         relations = game("Script.Modules.domains.relations")
         chara_life = game("Script.Modules.domains.chara_life")
         chara_profile = game("Script.Modules.domains.chara_profile")
@@ -70,7 +70,7 @@ class CharaKeysSaveRoundTripTest(SlowTestCase):
         keys = moved_keys()
         ids = list(identity.table())
         saved = {
-            (c, key.key): working.get(str(c), key.key)
+            (c, key.key): _store.get(str(c), key.key)
             for c in ids
             for key in keys
         }
@@ -88,7 +88,7 @@ class CharaKeysSaveRoundTripTest(SlowTestCase):
             )
         self.assertEqual(
             {
-                (c, key.key): working.get(str(c), key.key)
+                (c, key.key): _store.get(str(c), key.key)
                 for c in ids
                 for key in keys
             },

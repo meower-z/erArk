@@ -48,6 +48,8 @@ def _resolve_state(game: _store.StateView | None) -> _store.StateView:
         return game
     if (view := core.world_read_view()) is not None:
         return view
+    if core.has_read_view():
+        return core.read_state()
     if core.world().read_only_depth == 0:
         core.sync_world_derived()
     return core.read_only_world()
@@ -287,7 +289,7 @@ def rebuild_state(game: core.GameState) -> core.GameState:
     return core.with_index(with_rooms, CHAR_ROOM, char_room)
 
 
-derived_registry.register_derived(BY_ROOM, rebuild_world, world=True)
+derived_registry.register_derived(BY_ROOM, rebuild_world)
 
 
 @core.on_world_commit(

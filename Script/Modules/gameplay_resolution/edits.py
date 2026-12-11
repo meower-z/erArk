@@ -66,7 +66,7 @@ def edit_action(
     if name is not None:
         data["edit"] = name
         data["args"] = dict(args or {})
-    return core.Action("0", EDIT, data, core.clock(), 0)
+    return core.Action("0", EDIT, data, core.world().clock, 0)
 
 
 @core.action(EDIT)

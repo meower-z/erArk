@@ -14,13 +14,12 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, flow_handle, get_text
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, activity
 from Script.Modules.domains import entertainment, fridge, inventory
 from Script.Modules.domains import playthrough, warehouse
 from Script.Modules.gameplay_resolution import instruct_hooks, modal_hooks
 from Script.Modules.gameplay_resolution import normal_panel_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import player_pick
 from Script.UI.Moudle import draw
 from Script.UI.Panel import normal_panel
@@ -52,12 +51,11 @@ from Script.Kernel import core
 from Script.Modules.domains import action_info, activity, entertainment
 from Script.Modules.domains import fridge, identity, inventory, warehouse
 from Script.Modules.gameplay_resolution import normal_panel_service as svc
-from plugins import working_buffer as working
 start = game_time.minutes(datetime.datetime(2020, 5, 3)) + 9 * 60 + 41
 core.reset_state(core.GameState(start, MappingProxyType({}), MappingProxyType({})))
 scene = next(k for k, v in constant.scene_data.items() if v.close_type == 0)
 out = {}
-with working.based_on(core.state()):
+with core.world().speculate():
     warehouse.start({})
     identity.put(identity.Identity(0, name="player"))
     identity.put(identity.Identity(7, name="cow", adv=12))
@@ -94,7 +92,7 @@ class NormalPanelCase(FastTestCase):
         """创建角色 0（博士）并进入当前内核状态的临时写缓冲。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def scene_type(self, close_type: int) -> None:
         """

@@ -26,10 +26,9 @@ from Script.Config import normal_config
 from Script.Kernel import core
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import prts_service
-from plugins import working_buffer as working
 adv = 1
 versions = normal_config.system_setting.character_text_version
-with working.based_on(core.state()):
+with core.world().speculate():
     identity.put(identity.Identity(adv, name="阿米娅", talk_size=7))
     versions[adv] = 1
     out = {

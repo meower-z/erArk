@@ -9,9 +9,8 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import clothing, handle_npc_ai_in_h
-from Script.Kernel import core
 from Script.Modules.domains import activity, flags, wardrobe
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.UI.Moudle import draw
 from tests.fast.base import FastTestCase
@@ -39,7 +38,7 @@ class DesignNoticeTest(FastTestCase):
         super().setUp()
         self.world.chara(0, PLAYER)
         self.world.chara(TARGET, NAME)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.drawn: list[tuple[str, float, str, str]] = []
         for cls in (draw.NormalDraw, draw.WaitDraw):
             self.enterContext(

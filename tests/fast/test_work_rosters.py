@@ -12,8 +12,8 @@
 """
 
 from Script.Design import basement
+from Script.Kernel import core
 from Script.Modules.domains import chara_life, work
-from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from plugins.game_state_invariant_check.check_registry import get_all_checks
@@ -72,13 +72,13 @@ class WorkRostersTest(FastTestCase):
     def test_pick_refresh_writes_nothing(self) -> None:
         """玩家选择中调用刷新无论是否换岗均不产生写入，且岗位 71 名册即时包含改岗后的 2 号干员"""
         kernel_data.written(basement.update_work_people)
-        pick = working.open_pick()
+        draft = core.begin_pick_draft()
         basement.update_work_people()
-        self.assertEqual(working.close_pick(pick), ())
+        self.assertEqual(core.end_pick_draft(draft), ((), ()))
         kernel_data.put(chara_life.work_type.set, 2, 71)
-        pick = working.open_pick()
+        draft = core.begin_pick_draft()
         basement.update_work_people()
-        self.assertEqual(working.close_pick(pick), ())
+        self.assertEqual(core.end_pick_draft(draft), ((), ()))
         self.assertEqual(work.roster(71), (1, 2, 3, 6))
 
     def test_old_island_keeps_only_warden(self) -> None:

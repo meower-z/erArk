@@ -38,7 +38,6 @@ from Script.Core import constant, game_type, num
 from Script.Modules.domains import body_manage, flags, inventory, kitchen, modes
 from Script.Modules.domains import player_ability, player_collection
 from Script.Modules.domains import status, wardrobe
-from plugins import working_buffer as working
 from Script.Modules.tk_ui import player_pick
 from Script.Modules.save_load import kernel_state
 from Script.System.Cooking_System import cooking
@@ -243,16 +242,17 @@ class CharaInventoryBodyStateTest(FastTestCase):
     def test_writing_back_same_value_writes_nothing(self) -> None:
         """读出再写回同一个值不产生效果。把状态 0 的值 0 换成 Fraction(0) 产生效果"""
         kernel_data.put(inventory.put_food, 1, _food(5))
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             wardrobe.put(1, wardrobe.clone_mutable_snapshot(1))
             status.replace(1, status.of(1))
             status.set(1, 0, status.of(1)[0])
             inventory.replace_items(1, inventory.items(1))
             inventory.replace_foods(1, inventory.foods(1))
             body_manage.replace(1, body_manage.of(1))
-            self.assertEqual(buffer.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
             status.set(1, 0, num.Num(1))
-            self.assertNotEqual(buffer.effects(), ())
+            self.assertGreater(w.journal.pending_feed_count, before_writes)
 
     def test_body_manage_clear_zeroes_given_ids(self) -> None:
         """清掉 30~39 的身体管理时，这些项里不为 0 的换成 0，别的项不变"""

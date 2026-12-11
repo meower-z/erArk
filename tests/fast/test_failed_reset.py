@@ -11,9 +11,8 @@ from unittest import mock
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.gameplay_resolution import actions
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import new_round_inherit_service
-from Script.Modules.save_load import kernel_state
+from Script.Modules.save_load import kernel_state, settings
 from tests.fast.base import FastTestCase
 from Script.Modules.domains import identity
 
@@ -48,11 +47,11 @@ class FailedResetTest(FastTestCase):
     def test_failed_step(self) -> None:
         """setup 之后的投影步骤抛错"""
         broken = mock.Mock(side_effect=RuntimeError("project"))
-        with mock.patch.object(actions, "project", broken):
+        with mock.patch.object(actions, "project_world", broken):
             self.check_failed()
 
     def test_failed_output_hook(self) -> None:
         """步骤都跑完之后，一个输出钩子出错"""
-        broken = mock.Mock(side_effect=RuntimeError("clear"))
-        with mock.patch.object(working, "_clear", broken):
+        broken = mock.Mock(side_effect=RuntimeError("reinstall"))
+        with mock.patch.object(settings, "install", broken):
             self.check_failed()

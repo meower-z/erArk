@@ -13,9 +13,8 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Core import flow_handle, get_text
 from Script.Design import character
-from Script.Kernel import core
 from Script.Modules.domains import chara_profile, identity, inventory, roster
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.UI.Moudle import draw
 from Script.UI.Panel import character_setting, input_name_panel
 from Script.UI.Panel import see_item_info_panel
@@ -37,7 +36,7 @@ class NameCase(FastTestCase):
     def setUp(self) -> None:
         """打开工作集，把系统保留字设为「系统」「42」「保留字」，把已用名字设为「阿米娅」「7」「保留字」。"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.enterContext(
             mock.patch.object(
                 get_text, "translation_values", {"系统", "42", "保留字"}
@@ -150,7 +149,7 @@ class NameCallerTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.asked: list[str] = []
         self.names = iter(["凯尔希", "临光"])
         self.enterContext(

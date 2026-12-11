@@ -23,9 +23,7 @@ import uuid
 
 from Script.Config import game_config
 from Script.Design import basement
-from Script.Kernel import core
 from Script.Modules.domains import economy, roster, warehouse
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from Script.System.Cooking_System import cooking
 from Script.System.Medical_System import medical_core
@@ -53,10 +51,10 @@ class EconomyStateTest(FastTestCase):
     """交易、收入、货架、交易员、读档与自检"""
 
     def setUp(self) -> None:
-        """博士一人。测试里对 GameState 的读写记在以当前状态为底的缓冲区里（working.based_on）"""
+        """博士一人。测试里对 GameState 的读写记在投机块里（kernel_data.scratch）"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def flagged(self, check_id: str) -> bool:
         """
@@ -101,17 +99,11 @@ class EconomyStateTest(FastTestCase):
         self.assertGreaterEqual(min(supply.values()), 0.1)
 
     def test_income_of_one_step_adds_up(self) -> None:
-        """同一步里两笔医疗收入 30 与 12：今日收入为 42，龙门币库存也为 42。换成效果后今日收入只有一个 Change"""
-        with working.based_on(core.state()) as step:
+        """同一步里两笔医疗收入 30 与 12：今日收入为 42，龙门币库存也为 42"""
+        with kernel_data.scratch() as w:
             medical_core._apply_income_to_rhodes(30)
             medical_core._apply_income_to_rhodes(12)
-            effects = step.effects()
-        changes = [
-            e for e in effects if getattr(e, "key", None) == economy.INCOME
-        ]
-        self.assertEqual(len(changes), 1)
-        self.assertIsInstance(changes[0], core.Change)
-        game = core.preview(core.state(), effects)
+            game = w.snapshot_with_index()
         self.assertEqual(economy.income(game), 42)
         self.assertEqual(warehouse.amount(1, game), 42)
 
@@ -158,9 +150,9 @@ class EconomyStateTest(FastTestCase):
 
     def test_shelf_order_survives_save_file(self) -> None:
         """进货后的货架经 kernel_state 编码为 JSON 再解码读回，各商店里食谱与食物的先后不变"""
-        with working.based_on(core.state()) as stocked:
+        with kernel_data.scratch() as w:
             self.restock()
-            game = core.preview(core.state(), stocked.effects())
+            game = w.snapshot_with_index()
         text = json.dumps(kernel_state.encode(game), ensure_ascii=False)
         loaded = kernel_state.decode(json.loads(text), True)
         shops: list[int | str] = [*game_config.config_restaurant, economy.STALL]
@@ -260,9 +252,10 @@ class EconomyStateTest(FastTestCase):
 
     def test_current_island_writes_nothing(self) -> None:
         """新建的罗德岛对象没有旧经济属性，adopt_economy 什么也不写"""
-        with working.based_on(core.state()) as load:
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
             upgrade.adopt_economy({"rhodes_island": LegacyObject()})
-            self.assertEqual(load.effects(), ())
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
 
     def test_island_checks(self) -> None:
         """ISLAND-15、ISLAND-24、ISLAND-32 各试一个合法值与一个违规值：合法值不报，违规值报"""

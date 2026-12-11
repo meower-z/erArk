@@ -12,11 +12,9 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, num
 from Script.Design import handle_premise, instuct_judege
-from Script.Kernel import core
 from Script.Modules.domains import activity, flags, modes, npc_constraints
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
 from Script.Modules.gameplay_resolution import group_sex_invite_service as inv
-from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice, choose, goals
 from Script.System.Education_System import sex_class_handle
 from tests import kernel_data
@@ -36,7 +34,6 @@ from Script.Modules.domains import chara_life, flags, h_state, identity, modes
 from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
 from Script.Modules.gameplay_resolution import group_sex_invite_service as inv
-from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choice
 from Script.System.Education_System import education_constant
 from tests import chara_abilities, chara_data, kernel_data
@@ -59,7 +56,7 @@ for cid in range(6):
 lists = game_config.config_behavior_id_list_of_group_sex_body_part
 ids = {b: f"I_{b}" for part in lists.values() for b in part}
 out = []
-with kernel_data.writing():
+with kernel_data.writing(), kernel_data.capture_interrupts() as interrupted:
     modes.set_group_sex(True)
     out += [svc.info_text(0), svc.part_rows()]
     svc.set_target_chara("A", "mouth", 1)
@@ -109,7 +106,7 @@ with kernel_data.writing():
         with mock.patch.object(choice, "route_minutes", return_value=0):
             out.append(inv.invite(5))
     payload["template"] = h_state.view(0).group_sex_body_template_dict
-    payload["interrupted"] = list(working.pending_interrupts())
+    payload["interrupted"] = list(dict.fromkeys(interrupted))
     payload["invited"] = [
         flags.get(4, "go_to_join_group_sex"),
         flags.get(5, "go_to_join_group_sex"),
@@ -129,7 +126,8 @@ class InviteTest(FastTestCase):
         self.world.chara(0, "博士")
         for cid in (1, 2, 3, 4, 5):
             self.world.chara(cid, f"干员{cid}")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
+        self.interrupted = self.enterContext(kernel_data.capture_interrupts())
         modes.set_group_sex(True)
         self.judged = True
         self.judge = self.enterContext(
@@ -222,7 +220,7 @@ class InviteTest(FastTestCase):
         self.assertEqual(
             (wait["behavior_id"], wait["minutes"]), (constant.Behavior.WAIT, 5)
         )
-        self.assertEqual(working.pending_interrupts(), ("1", "2"))
+        self.assertEqual(tuple(dict.fromkeys(self.interrupted)), ("1", "2"))
 
     def test_invite_refusals(self) -> None:
         """验证疲劳、拒邀、状态异常优先阻断以及课堂模式跳过实行值判定的邀请分支。"""

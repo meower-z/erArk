@@ -11,11 +11,10 @@ from collections.abc import Generator
 from contextlib import contextmanager
 
 from Script.Core import game_type, get_text, num
-from Script.Kernel import core
 from Script.Modules.domains import activity, fridge, h_state, identity, needs
 from Script.Modules.domains import player_collection, status
 from Script.Modules.gameplay_resolution import narrative_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import Second_effect
 from tests.fast.base import FastTestCase
@@ -71,7 +70,7 @@ class NoticeCase(FastTestCase):
     @contextmanager
     def fresh(self) -> Generator[None]:
         """基于当前内核状态开启新的工作集缓冲区，并重置 self.change。"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             self.change = game_type.CharacterStatusChange()
             yield
 

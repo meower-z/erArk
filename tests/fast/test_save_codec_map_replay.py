@@ -17,8 +17,8 @@ from Script.Modules.domains import (
     status,
 )
 from Script.Modules.gameplay_resolution import derived_registry, edits
-from plugins import working_buffer as working
 from Script.Modules.save_load import index, kernel_state, upgrade
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.fast.test_save_load_kernel_state import game
 
@@ -44,7 +44,7 @@ class MapOperandReplayTest(FastTestCase):
     def test_edit_picks_round_trip_and_replay_identically(self) -> None:
         """十类玩家选择 Edit 与离场能力表经真实槽位存读后动作、状态与基线重放均完全一致。"""
         seed = game(100, {"0": 100, "1": 200})
-        with working.based_on(seed) as setup_buf:
+        with kernel_data.scratch(seed):
             abilities.ability(0).replace({1: 1, 2: 2})
             abilities.talent(0).replace({5: 1})
             abilities.ability(1).replace({1: 8, 3: 6})
@@ -55,7 +55,7 @@ class MapOperandReplayTest(FastTestCase):
             fridge.add(fridge.MILK, 1, 80)
             flags.set(0, rest=True)
             body_manage.set(0, 1, 1)
-            base = core.preview(seed, setup_buf.effects())
+            base = core.world().snapshot_with_index()
 
         ab, st, inv, fr = abilities, status, inventory, fridge
         cases: tuple[tuple[str, Callable[[], object]], ...] = (
@@ -84,16 +84,16 @@ class MapOperandReplayTest(FastTestCase):
             base_s: core.GameState, act: core.Action
         ) -> core.GameState:
             """在指定基线状态上重放单个 Edit 动作并返回预演结果状态。"""
-            with working.based_on(base_s) as replay_buf:
+            with kernel_data.scratch(base_s):
                 core._bodies[edits.EDIT](act)
-                return core.preview(base_s, replay_buf.effects())
+                return core.world().snapshot_with_index()
 
         for name, mutate in cases:
             with self.subTest(name):
                 core.reset_state(base)
-                buf = working.open_pick()
+                draft = core.begin_pick_draft()
                 mutate()
-                carried, interrupts = working.finish_pick(buf)
+                carried, interrupts = core.end_pick_draft(draft)
                 core.reset_state(
                     core.with_action(
                         base, "0", edits.edit_action(name, interrupts, carried)
@@ -142,14 +142,11 @@ class MapOperandReplayTest(FastTestCase):
             self.assertIn("plugin.formerly_persisted", saved_doc["data"])
             self.assertNotIn("map_paths", saved_doc)
 
-            def rebuild_formerly_persisted(
-                state: core.GameState,
-            ) -> core.GameState:
-                """按角色数量在 GameState.index 中重建曾落盘的派生索引键。"""
-                return core.with_index(
-                    state,
+            def rebuild_formerly_persisted(world: core.World) -> None:
+                """按角色数量在 World 派生索引中重建曾落盘的派生索引键。"""
+                world.set_index(
                     "plugin.formerly_persisted",
-                    core.frozen_data({"rebuilt": len(state.characters)}),
+                    core.frozen_data({"rebuilt": len(world.character_keys())}),
                 )
 
             derived_registry.register_derived("plugin.transient_map")
@@ -182,9 +179,9 @@ class MapOperandReplayTest(FastTestCase):
     def test_v33_upgrade_to_future_version_keeps_uniform_maps(self) -> None:
         """v33 与旧版本升至未来版本后，所有映射（含 action_data 与嵌套键）均统一还原为持久化 Map。"""
         seed = game(100, {"0": 100, "1": 200})
-        with working.based_on(seed) as setup_buf:
+        with kernel_data.scratch(seed):
             abilities.ability(0).replace({1: 1, 2: 2})
-            base = core.preview(seed, setup_buf.effects())
+            base = core.world().snapshot_with_index()
         base = core.with_value(
             core.with_value(
                 core.with_value(
@@ -202,9 +199,9 @@ class MapOperandReplayTest(FastTestCase):
             {"p": 3},
         )
         core.reset_state(base)
-        buf = working.open_pick()
+        draft = core.begin_pick_draft()
         abilities.ability(0).replace({1: 3, 2: 5})
-        carried, interrupts = working.finish_pick(buf)
+        carried, interrupts = core.end_pick_draft(draft)
         saved_state = core.with_action(
             base, "0", edits.edit_action("upgrade_v34", interrupts, carried)
         )

@@ -15,10 +15,9 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import talk
-from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import library_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import RichText, StoryPayload, Text
 from Script.UI import Panel
 from tests.fast.base import FastTestCase
@@ -96,7 +95,7 @@ class TalkCallerTest(BookCase):
 
     def talk(self, character_id: int, behavior_id: str) -> None:
         """设置角色当前书籍为 ONE 并在屏蔽读书面板后调用真实 talk.handle_talk_draw。"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             activity.update_behavior(character_id, book_id=ONE)
             with (
                 mock.patch.dict(sys.modules, {PANEL: None}),

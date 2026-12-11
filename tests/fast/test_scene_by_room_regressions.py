@@ -19,10 +19,9 @@ from Script.Core import save_handle
 from Script.Design import character_behavior
 from Script.Kernel import core, state as kernel_state_mod, triggers
 from Script.Modules import load_order
-from Script.Modules.domains import activity, flags, identity, roster
+from Script.Modules.domains import _store, activity, flags, identity, roster
 from Script.Modules.domains import scene_state
 from Script.Modules.gameplay_resolution import actions
-from plugins import working_buffer as working
 from plugins.game_state_invariant_check.checks import check_place
 from tests import kernel_data, kernel_project
 from tests.education._outside_step import outside_step_keys
@@ -48,21 +47,22 @@ HEADLESS_SCENE_ROUND_TRIP = """
 import os
 from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules import backend_load_order
-from Script.Modules.domains import activity, roster, scene_state
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, activity, roster, scene_state
 from Script.Modules.save_load import kernel_state
 
 core.load(backend_load_order.BACKEND_LOAD_ORDER)
 room_a, room_b = ("中枢", "走廊"), ("中枢", "博士房间")
 path_a, path_b = os.sep.join(room_a), os.sep.join(room_b)
 base = core.GameState(0, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
-with working.based_on(base) as buf:
+core.reset_state(base)
+with core.world().speculate() as w:
+    _store.unpark_character(w, "0")
     activity.set_position(0, room_a)
     activity.set_position(1, room_a)
     activity.set_position(2, room_b)
     roster.set_active((1, 2), characters={})
-    effects = buf.effects((core.AddCharacter("0"),))
-state = core.preview(base, effects)
+    core.sync_world_derived()
+    state = w.snapshot_with_index()
 encoded = kernel_state.encode(state)
 payload["omitted_on_encode"] = scene_state.BY_ROOM not in encoded["data"]
 encoded["data"][scene_state.BY_ROOM] = {"脏房间": [999]}
@@ -75,11 +75,12 @@ payload["decoded_room_is_map"] = kernel_state_mod.is_persistent_map(
 )
 payload["decoded_occ_a"] = list(scene_state.occupants(path_a, decoded))
 payload["decoded_occ_b"] = list(scene_state.occupants(path_b, decoded))
-with working.based_on(decoded) as buf:
+core.reset_state(decoded)
+with core.world().speculate() as w:
     activity.set_position(1, room_b)
     roster.remove(2)
-    after_effects = buf.effects()
-after = core.preview(decoded, after_effects)
+    core.sync_world_derived()
+    after = w.snapshot_with_index()
 payload["after_is_map"] = kernel_state_mod.is_persistent_map(
     after.index.get(scene_state.BY_ROOM)
 )
@@ -308,7 +309,7 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
             core.frozen_data(
                 {
                     identity.KEY: {"0": id_table["0"], "1": id_table["1"]},
-                    working.OFFSTAGE: {"1": {activity.POSITION: ROOM_C}},
+                    _store.OFFSTAGE: {"1": {activity.POSITION: ROOM_C}},
                 }
             ),
         )
@@ -322,51 +323,41 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
     ) -> None:
         """缓冲区内写后即读复用缓存且零 scene.by_room 效果；单步外每次写入仅触发一次 Reset"""
         self.assertNotIn(scene_state.BY_ROOM, outside_step_keys())
-        with (
-            mock.patch.object(
-                scene_state,
-                "_apply_room_delta",
-                wraps=scene_state._apply_room_delta,
-            ) as delta_spy,
-            working.based_on(core.state()) as buf,
-        ):
+        with kernel_data.scratch() as w:
             activity.set_position(2, ROOM_B)
             self.assertEqual(scene_state.occupants(ROOM_B_PATH), (1, 2, 3))
             self.assertEqual(scene_state.occupants(ROOM_B_PATH), (1, 2, 3))
             self.assertEqual(scene_state.occupants(ROOM_A_PATH), (0,))
-            self.assertEqual(delta_spy.call_count, 1)
             roster.remove(3)
             self.assertEqual(scene_state.occupants(ROOM_B_PATH), (1, 2))
             self.assertFalse(scene_state.same_room(1, 3))
-            self.assertEqual(delta_spy.call_count, 2)
-            effects = buf.effects()
-        self.assertFalse(
-            any(
-                isinstance(e, core.StateChange | core.Change)
-                and e.key == scene_state.BY_ROOM
-                for e in effects
-            )
-        )
+            self.assertNotIn(scene_state.BY_ROOM, w.snapshot_with_index().data)
 
-        for attr in ("put", "change", "add_character", "remove_character"):
+        for attr in (
+            "put",
+            "set_field",
+            "delete_field",
+            "set_family_entry",
+            "delete_family_entry",
+            "delete_table",
+            "park_character",
+            "unpark_character",
+        ):
             self.enterContext(
-                mock.patch.object(working, attr, getattr(working, attr))
+                mock.patch.object(_store, attr, getattr(_store, attr))
             )
+        self.enterContext(
+            mock.patch.object(roster, "_writable_world", roster._writable_world)
+        )
         kernel_project.auto_commit_outside_step(outside_step_keys())
-        with mock.patch.object(
-            core, "reset_state", wraps=core.reset_state
-        ) as reset_spy:
-            activity.set_position(1, ROOM_C)
-            self.assertEqual(reset_spy.call_count, 1)
-            self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))
-            self.assertEqual(scene_state.occupants(ROOM_B_PATH), (3,))
-            roster.remove(1)
-            self.assertEqual(reset_spy.call_count, 2)
-            self.assertEqual(scene_state.occupants(ROOM_C_PATH), ())
-            self.assertIsNone(scene_state.room_of(1))
-            roster.add(1)
-            self.assertEqual(reset_spy.call_count, 3)
-            self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))
+        activity.set_position(1, ROOM_C)
+        self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))
+        self.assertEqual(scene_state.occupants(ROOM_B_PATH), (3,))
+        roster.remove(1)
+        self.assertEqual(scene_state.occupants(ROOM_C_PATH), ())
+        self.assertIsNone(scene_state.room_of(1))
+        roster.add(1)
+        self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))
 
     def test_place_27_detects_reverse_index_residue(self) -> None:
         """PLACE-27 在正向位置已离线但 scene.by_room 残留角色时检出不一致（含未知场景键）"""

@@ -13,12 +13,11 @@ panel 步骤须由界面经 frontend 登记，否则在任何步骤运行前报 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from Script.Kernel import core, schema
+from Script.Kernel import core
 from Script.Modules.domains import _store
 from Script.Modules.gameplay_resolution import derived_registry
 
-type ResetTarget = core.World | core.GameState
-type Step = Callable[[ResetTarget, Mapping[str, core.JSON]], ResetTarget]
+type Step = Callable[[core.World, Mapping[str, core.JSON]], None]
 type Repair = Callable[[], None]
 
 _repairs: list[Repair] = []
@@ -47,10 +46,8 @@ def frontend(name: str) -> Callable[[Step], Step]:
 class _FrontendStep:
     name: str
 
-    def __call__(
-        self, new: ResetTarget, why: Mapping[str, core.JSON]
-    ) -> ResetTarget:
-        return _frontend[self.name](new, why)
+    def __call__(self, world: core.World, why: Mapping[str, core.JSON]) -> None:
+        _frontend[self.name](world, why)
 
 
 @dataclass(frozen=True)
@@ -62,12 +59,10 @@ class ResetStep:
     causes: frozenset[str]
     """ 运行这一步的 why["cause"] """
     run: Step
-    """ 这一步：直接操作换入的 World 与 why """
+    """ 这一步：直接就地修改换入的 World """
 
 
-def _install_save(
-    world: ResetTarget, why: Mapping[str, core.JSON]
-) -> ResetTarget:
+def _install_save(world: core.World, why: Mapping[str, core.JSON]) -> None:
     """调用 save_handle.install_save 导入存档数据并执行读档迁移"""
     from Script.Core import save_handle
 
@@ -75,20 +70,16 @@ def _install_save(
     if not isinstance(version, int):
         raise TypeError(f"version {version!r} is not an int")
     save_handle.install_save(str(why["save"]), version)
-    return world
 
 
-def _exact_stats(
-    world: ResetTarget, why: Mapping[str, core.JSON]
-) -> ResetTarget:
+def _exact_stats(world: core.World, why: Mapping[str, core.JSON]) -> None:
     """装好的缓存里 float 数值换成精确值"""
     from Script.Core import save_handle
 
     save_handle.exact_stats()
-    return world
 
 
-def _new_round(world: ResetTarget, why: Mapping[str, core.JSON]) -> ResetTarget:
+def _new_round(world: core.World, why: Mapping[str, core.JSON]) -> None:
     """校验 inherit 映射并调用 new_round_inherit_service.build 重建新周目"""
     from Script.Modules.gameplay_resolution import new_round_inherit_service
 
@@ -96,28 +87,26 @@ def _new_round(world: ResetTarget, why: Mapping[str, core.JSON]) -> ResetTarget:
     if not isinstance(inherit, Mapping):
         raise TypeError(f"inherit {inherit!r} is not a mapping")
     new_round_inherit_service.build(inherit)
-    return world
 
 
-def _project(world: ResetTarget, why: Mapping[str, core.JSON]) -> ResetTarget:
+def _project(world: core.World, why: Mapping[str, core.JSON]) -> None:
     """没有角色时由领域数据投影出角色，已有角色时校验资格并清理历史 open 键"""
     from Script.Modules.gameplay_resolution import actions
 
-    return actions.project(world)
+    actions.project_world(world)
 
 
 def _repairs_registered(
-    world: ResetTarget, why: Mapping[str, core.JSON]
-) -> ResetTarget:
+    world: core.World, why: Mapping[str, core.JSON]
+) -> None:
     """依次运行 repair 登记的旧存档修补"""
     for fn in _repairs:
         fn()
-    return world
 
 
 def _reconcile_roster_data(
-    world: ResetTarget, why: Mapping[str, core.JSON]
-) -> ResetTarget:
+    world: core.World, why: Mapping[str, core.JSON]
+) -> None:
     """在 World 上就地对齐 roster.offstage：在编角色搬回数据，无身份离场项丢弃"""
     from Script.Modules.domains import identity
 
@@ -125,29 +114,21 @@ def _reconcile_roster_data(
         stored = _store.stored_value(None, identity.KEY, target)
         return isinstance(stored, Mapping) and who in stored
 
-    if isinstance(world, core.World):
-        _store.reconcile_world(world, _has_identity)
-        return world
-    temp = core.World.from_game_state(world, schema.default_schema())
-    _store.reconcile_world(temp, _has_identity)
-    return temp.snapshot_with_index()
+    _store.reconcile_world(world, _has_identity)
 
 
-def _rebuild_derived(
-    world: ResetTarget, why: Mapping[str, core.JSON]
-) -> ResetTarget:
+def _rebuild_derived(world: core.World, why: Mapping[str, core.JSON]) -> None:
     """按登记顺序直接在 World 上就地重建全部运行态派生索引"""
-    return derived_registry.rebuild_derived(world)
+    derived_registry.rebuild_world(world)
 
 
 def _settle_player_target(
-    world: ResetTarget, why: Mapping[str, core.JSON]
-) -> ResetTarget:
+    world: core.World, why: Mapping[str, core.JSON]
+) -> None:
     """读档时按当前场景在场角色重定玩家的交互对象（character_behavior.settle_player_target）"""
     from Script.Design import character_behavior
 
     character_behavior.settle_player_target()
-    return world
 
 
 STEPS: tuple[ResetStep, ...] = (

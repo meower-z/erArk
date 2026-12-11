@@ -9,7 +9,6 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Design import handle_ability
-from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, medical
 from Script.Modules.domains import medical_patient
 from Script.Modules.gameplay_resolution import (
@@ -18,7 +17,7 @@ from Script.Modules.gameplay_resolution import (
 from Script.Modules.gameplay_resolution import (
     medical_management_service as mgmt,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Medical_System import medical_constant as mc
 from Script.System.Medical_System import medical_service
 from tests.fast.base import FastTestCase
@@ -57,7 +56,7 @@ class MedicalCase(FastTestCase):
         self.world.chara(1, "甲医生")
         self.world.chara(2, "乙医生")
         self.world.chara(3, "丙医生")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         medical_service.init_medical_department_data()
         self.edit(
             today={},

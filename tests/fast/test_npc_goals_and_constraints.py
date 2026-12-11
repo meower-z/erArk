@@ -19,7 +19,6 @@ from Script.Kernel import core
 from Script.Modules import backend_load_order
 from Script.Modules.domains import activity, flags, modes, npc_constraints
 from Script.Modules.gameplay_resolution import hidden_sex_service, npc_reactions
-from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import choose, goals, npc_hook
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -49,7 +48,7 @@ class NpcPrivateGoalsTest(FastTestCase):
             goals.get(0)
         with self.assertRaises(ValueError):
             goals.action_for(0)
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with self.assertRaises(ValueError):
                 goals.set_wait(0, 5)
             with self.assertRaises(ValueError):
@@ -62,10 +61,12 @@ class NpcPrivateGoalsTest(FastTestCase):
 
     def test_set_pick_consume_and_isolation(self) -> None:
         """私有目标按干员隔离，由 choose 读出，并在 StartAction 消费清空。"""
-        with kernel_data.writing():
+        with (
+            kernel_data.writing(),
+            kernel_data.capture_interrupts() as interrupted,
+        ):
             goals.set_move(AMIYA, 4, TARGET_SCENE, TARGET_SCENE)
-            interrupted = working.pending_interrupts()
-        self.assertEqual(interrupted, (str(AMIYA),))
+        self.assertEqual(tuple(interrupted), (str(AMIYA),))
         self.assertIsNone(goals.get(KALTSIT))
         picked = choose.choose(AMIYA)
         self.assertEqual(picked.duration, 4)
@@ -117,7 +118,7 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
         """玩家 0 不可使用 npc_constraints，非法目击H反应行为被拒绝。"""
         with self.assertRaises(ValueError):
             npc_constraints.get(0)
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with self.assertRaises(ValueError):
                 npc_constraints.hold_wait(0, 5)
             with self.assertRaises(ValueError):

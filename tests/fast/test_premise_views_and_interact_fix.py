@@ -18,6 +18,7 @@ from Script.Design.handle_premise import (
 )
 from Script.Kernel import core, read_views, state as kernel_state, triggers
 from Script.Modules.domains import (
+    _store,
     action_info,
     activity,
     chara_life,
@@ -28,7 +29,6 @@ from Script.Modules.domains import (
     scene_state,
 )
 from Script.Modules.gameplay_resolution import view_cache
-from plugins import working_buffer as working
 from Script.System.Education_System import education_constant, schedule_handle
 from tests import chara_abilities as ca
 from tests import kernel_data
@@ -242,7 +242,7 @@ class StateViewsCacheTest(FastTestCase):
         self.assertEqual(
             handle_premise_place.handle_scene_others_conscious(1), 1
         )
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             needs.set(2, tired=num.from_int(50))
             self.assertEqual(
                 set(state_views.room_conscious_awake_npcs(ROOM_PATH)), {1, 2}
@@ -411,7 +411,7 @@ class StateViewsCacheTest(FastTestCase):
             handle_premise_H.handle_scene_have_over_one_chara_sex_toy_off(1), 0
         )
         with self.assertRaises(RuntimeError):
-            with working.based_on(core.state()):
+            with kernel_data.scratch():
                 with h_state.editing(1) as editing_state:
                     editing_state.body_item[toy_id][1] = 1
                     self.assertEqual(
@@ -552,7 +552,7 @@ class ConfigPremisePresortTest(FastTestCase):
         def read_offstage() -> object:
             nonlocal calls
             calls += 1
-            return working.get("0", activity.POSITION)
+            return _store.get("0", activity.POSITION)
 
         self.assertIsNotNone(
             view_cache.cached_query(
@@ -562,7 +562,7 @@ class ConfigPremisePresortTest(FastTestCase):
         self.assertEqual(calls, 1)
         core.world().set_table(
             None,
-            working.OFFSTAGE,
+            _store.OFFSTAGE,
             {"0": {activity.POSITION: ("中枢", "走廊")}},
         )
         got = view_cache.cached_query(
@@ -577,11 +577,11 @@ class ConfigPremisePresortTest(FastTestCase):
         snap_b = core.GameState(
             0, index=kernel_state.EMPTY_DATA.set("scene.by_room", "b")
         )
-        with working.based_on(snap_a):
+        with kernel_data.scratch(snap_a):
             res_a = view_cache.cached_query(
                 (activity.POSITION,), ("idx_key",), lambda: dict(snap_a.index)
             )
-        with working.based_on(snap_b):
+        with kernel_data.scratch(snap_b):
             res_b = view_cache.cached_query(
                 (activity.POSITION,), ("idx_key",), lambda: dict(snap_b.index)
             )

@@ -15,7 +15,7 @@ from Script.Core import num
 from Script.Kernel import core
 from Script.Modules import load_order
 from Script.Modules.domains import h_meters
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.save_load import upgrade
 from tests.fast.base import FastTestCase
 from Script.Modules.save_load.legacy_pickle import LegacyObject
@@ -40,7 +40,7 @@ class HMetersTest(FastTestCase):
         """默认值全 0；add 与 set 经规则套用后保留 Fraction 与 int 类型"""
         self.assertEqual(dict(h_meters.of(0)), h_meters.DEFAULT)
         self.assertEqual(h_meters.shoot_position(), 0)
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             h_meters.set(0, eja_max=1000, semen_max=100, semen=num.from_int(50))
             h_meters.add(
                 0, "eja", num.exact(Fraction(5, 2)), max=num.from_int(1000)
@@ -50,8 +50,7 @@ class HMetersTest(FastTestCase):
             )
             h_meters.add(0, "extra_semen", 30)
             h_meters.set_shoot_position(2)
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         got = h_meters.of(0, next_state)
         self.assertEqual(got["eja_max"], 1000)
         self.assertEqual(got["eja"], 25_000)
@@ -63,14 +62,13 @@ class HMetersTest(FastTestCase):
 
     def test_clamp_bounds_and_unknown_op(self) -> None:
         """add 的 min 与 max 夹住结果；未知操作名报 ValueError"""
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             h_meters.set(
                 0, eja=num.from_int(10), semen=num.from_int(95), semen_max=100
             )
             h_meters.add(0, "eja", num.from_int(-50), min=num.Num(0))
             h_meters.add(0, "semen", num.from_int(20), max=num.from_int(100))
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         got = h_meters.of(0, next_state)
         self.assertEqual(got["eja"], 0)
         self.assertIs(type(got["eja"]), int)
@@ -92,11 +90,10 @@ class HMetersTest(FastTestCase):
             "character_data": {0: chara},
             "shoot_position": 6,
         }
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             self.assertEqual(h_meters.adopt_world(loaded, 14), 0)
             self.assertEqual(h_meters.adopt_old_save(loaded), 0)
-            effects = buf.effects()
-        next_state = core.preview(core.state(), effects)
+            next_state = w.snapshot_with_index()
         self.assertNotIn("shoot_position", loaded)
         for attr in (
             "eja_point_max",
@@ -117,6 +114,6 @@ class HMetersTest(FastTestCase):
 
     def test_adopt_world_missing_count_by_version(self) -> None:
         """缺少 shoot_position 时，20 之前计 1 条更新，20 起计 0"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             self.assertEqual(h_meters.adopt_world({}, 19), 1)
             self.assertEqual(h_meters.adopt_world({}, 20), 0)

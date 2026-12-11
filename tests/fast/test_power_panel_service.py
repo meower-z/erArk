@@ -10,11 +10,9 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import flow_handle
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, location, power, power_supply
 from Script.Modules.domains import chara_life, roster, warehouse
 from Script.Modules.gameplay_resolution import power_panel_service as svc
-from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import manage_power_system_panel
 from tests import kernel_data
@@ -31,11 +29,10 @@ from Script.Kernel import core
 from Script.Modules.domains import chara_life, facility, identity, location
 from Script.Modules.domains import power, roster, warehouse, work
 from Script.Modules.gameplay_resolution import power_panel_service as svc
-from plugins import working_buffer as working
 start = game_time.minutes(datetime.datetime(2020, 5, 3))
 core.reset_state(core.GameState(start, MappingProxyType({}), MappingProxyType({})))
 out = {}
-with working.based_on(core.state()):
+with core.world().speculate():
     warehouse.start({})
     identity.put(identity.Identity(0, name="player"))
     identity.put(identity.Identity(7, name="op"))
@@ -84,7 +81,7 @@ class PowerPanelCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "甲")
         self.world.chara(2, "乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def level(self, value: int) -> None:
         """将动力区（设施 1）设为指定等级 value。"""

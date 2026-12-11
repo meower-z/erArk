@@ -185,7 +185,9 @@ def boot_backend(tables: Collection[str] | None = None) -> None:
     normal_config.init_normal_config()
     from Script.Config import game_config
     from Script.Kernel import core
+    from Script.Modules import backend_load_order as _backend_load_order
 
+    del _backend_load_order
     game_config.init([getattr(game_config, name) for name in names])
     core.reset_state(core.GameState(0))
 

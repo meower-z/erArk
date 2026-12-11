@@ -20,7 +20,6 @@ from Script.Modules.gameplay_resolution import (
     npc_reactions,
     player_reactions,
 )
-from plugins import working_buffer as working
 from Script.Modules.tk_ui import callbacks, choice_prompts
 from Script.Protocol.modal_prompts import ChoiceOption, ChoicePrompt
 from Script.Protocol.modal_prompts import ChoiceResult
@@ -51,7 +50,6 @@ from Script.Modules.domains import flags, identity
 from Script.Modules.gameplay_resolution import hidden_sex_discovered as found
 from Script.Modules.gameplay_resolution import modal_hooks, npc_reactions
 from Script.Modules.gameplay_resolution import narrative_hooks
-from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoiceResult
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
@@ -80,7 +78,7 @@ def answer(prompt):
 
 
 chara_abilities.talent(2)[222] = 1
-with working.based_on(core.state()):
+with core.world().speculate():
     flags.set(1, is_h=True)
     try:
         found.resolve(2, False)
@@ -305,10 +303,12 @@ class DiscoveredFlowTest(FastTestCase):
         """验证在写入事务内执行支开通过分支时，经工作集仅向内核登记发现者的打断请求。"""
         self.passed = {"目击H后被话术支开"}
         self.answer = "1"
-        with kernel_data.writing():
+        with (
+            kernel_data.writing(),
+            kernel_data.capture_interrupts() as interrupted,
+        ):
             hidden_sex_discovered.resolve(FINDER, False)
-            interrupted = working.pending_interrupts()
-        self.assertEqual(interrupted, (str(FINDER),))
+        self.assertEqual(tuple(interrupted), (str(FINDER),))
 
     def test_talk_away(self) -> None:
         """验证支开分支在判定通过、判定失败与发现者拥有 222 号素质三种情形下的计划行为与剧情包，判定通过时不发空提示。"""

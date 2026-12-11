@@ -12,7 +12,6 @@ from Script.Config import map_config, normal_config
 from Script.Kernel import core
 from Script.Modules.domains import h_state, identity
 from Script.Modules.gameplay_resolution import ejaculation_service as service
-from plugins import working_buffer as working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, start_time
@@ -30,7 +29,7 @@ shots = []
 service.ejaculation_flow = lambda *args, **kwargs: (shots.append([*args]), ())[1]
 service.instuct_judege.calculation_instuct_judege = lambda *args, **kwargs: [1]
 normal_config.system_setting.base_setting[3] = 0
-with working.based_on(core.state()):
+with core.world().speculate():
     h_state.set(1, insert_position=8)
     service.resolve_ejaculation()
     payload["positions"] = [h_state.get(0, "insert_position"), h_state.get(1, "insert_position")]

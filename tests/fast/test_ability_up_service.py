@@ -6,13 +6,12 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import attr_calculation
-from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity
 from Script.Modules.domains import facility, flags, identity, modes
 from Script.Modules.gameplay_resolution import ability_up_service as svc
 from Script.Modules.gameplay_resolution import mark_change_service as marks
 from Script.Modules.gameplay_resolution import narrative_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -30,7 +29,6 @@ from Script.Modules.domains import abilities, activity, facility, flags
 from Script.Modules.domains import identity, warehouse
 from Script.Modules.gameplay_resolution import ability_up_service as svc
 from Script.Modules.gameplay_resolution import mark_change_service as marks
-from plugins import working_buffer as working
 import datetime
 from types import MappingProxyType
 from Script.Design import attr_calculation, game_time
@@ -41,7 +39,7 @@ effects = []
 constant.settle_second_behavior_effect_data[266] = lambda cid, _c: effects.append(cid)
 def scenario(npc_scene):
     out = {}
-    with working.based_on(core.state()):
+    with core.world().speculate():
         warehouse.start({})
         for cid in (0, 1):
             identity.put(identity.Identity(cid, name="c" + str(cid), sex=1))
@@ -98,7 +96,7 @@ class AbilityUpCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(NPC, "阿米娅")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def button(self, cid: int, ability_id: int) -> svc.AbilityButton:
         """从角色能力分组中查找并返回指定能力编号对应的按钮项。"""

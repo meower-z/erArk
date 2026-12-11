@@ -12,13 +12,12 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import get_text
-from Script.Kernel import core
 from Script.Modules.domains import achievement, commission, inventory
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import achievement_service as svc
-from plugins import working_buffer as working
 from Script.UI.Moudle import draw
 from Script.UI.Panel import achievement_panel, manage_vehicle_panel
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -67,7 +66,7 @@ class NoticeCase(FastTestCase):
         """创建玩家角色、打开工作集上下文并打桩 WaitDraw.draw。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.waited = self.enterContext(
             mock.patch.object(draw.WaitDraw, "draw", autospec=True)
         )

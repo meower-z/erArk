@@ -17,7 +17,6 @@ from Script.Modules.domains import activity, diplomacy, dirty, flags, h_state
 from Script.Modules.domains import location, needs, prison, relations, roster
 from Script.Modules.domains import status
 from Script.Modules.gameplay_resolution import navigation_service
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import prison_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service as svc
 from Script.System.Field_Commission_System import field_commission_function
@@ -171,10 +170,9 @@ def run_lifecycle() -> dict[str, Any]:
         off = observe(ASSISTANT)
         flags.set(ASSISTANT, in_diplomatic_visit=AEGIR, escaping=True)
         activity.update_behavior(ASSISTANT, move_target=GATE)
-        before = len(working.pending_interrupts())
-        svc.chara_on_line(ASSISTANT, game_time.now())
+        with kernel_data.capture_interrupts() as interrupted:
+            svc.chara_on_line(ASSISTANT, game_time.now())
         on = observe(ASSISTANT)
-        interrupted = list(working.pending_interrupts()[before:])
     return {"off": off, "on": on, "interrupted": interrupted}
 
 
@@ -193,9 +191,8 @@ def run_callers() -> dict[str, Any]:
         diplomacy.set_post(AEGIR, diplomat=ENVOY, policy=1)
         roster.remove(ENVOY)
         location.set_move(AEGIR, now)
-        before = len(working.pending_interrupts())
-        arrived = navigation_service.judge_arrive()
-        interrupted = list(working.pending_interrupts()[before:])
+        with kernel_data.capture_interrupts() as interrupted:
+            arrived = navigation_service.judge_arrive()
         seen = [observe(cid) for cid in (PRISONER, DIPLOMAT, ENVOY)]
         return {"arrived": arrived, "seen": seen, "interrupted": interrupted}
 
@@ -234,9 +231,12 @@ class SettleEffectTest(FastTestCase):
         """在已准备好的世界单次写入块内执行调用，记录排入打断并返回最终游戏状态。"""
         fresh_world()
         kernel_data.written(prepare, ASSISTANT)
-        with kernel_data.writing():
+        with (
+            kernel_data.writing(),
+            kernel_data.capture_interrupts() as interrupted,
+        ):
             call()
-            self.interrupted = list(working.pending_interrupts())
+        self.interrupted = interrupted
         return core.state()
 
     def settle(self, effect: int, add_time: int) -> core.GameState:

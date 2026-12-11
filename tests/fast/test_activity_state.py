@@ -19,9 +19,9 @@ from types import SimpleNamespace
 from Script.Core import constant, game_type
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import activity
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, activity
 from Script.Modules.save_load import kernel_state, upgrade
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 NPC = 1
@@ -50,7 +50,7 @@ class ActivityStateTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(NPC, "干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_defaults_match_old_character(self) -> None:
         """没写过的角色读出各键的默认值，行为与事件的字段同 Behavior()、Chara_Event()（食物的 uid 除外）"""
@@ -205,11 +205,11 @@ class ActivityStateTest(FastTestCase):
         self.assertEqual(activity.position(NPC), ["宿舍", "1区"])
 
         current = SimpleNamespace(other_field=1)
-        before = working.get(str(0), activity.BEHAVIOR)
+        before = _store.get(str(0), activity.BEHAVIOR)
         self.assertEqual(
             activity.adopt_old_save({"character_data": {0: current}}), 0
         )
-        self.assertEqual(working.get(str(0), activity.BEHAVIOR), before)
+        self.assertEqual(_store.get(str(0), activity.BEHAVIOR), before)
 
     def test_target_as(self) -> None:
         """target_as 块内交互对象读作给定值，块内 set_target 只改块内值、不写缓冲区，退出块后状态不变"""
@@ -219,7 +219,7 @@ class ActivityStateTest(FastTestCase):
             activity.set_target(NPC, 7)
             self.assertEqual(activity.target(NPC), 7)
         self.assertEqual(activity.target(NPC), before)
-        self.assertEqual(working.get(str(NPC), activity.TARGET), before)
+        self.assertEqual(_store.get(str(NPC), activity.TARGET), before)
 
     def test_target_as_with_game(self) -> None:
         """传入 GameState 读取交互对象时，在 target_as 块内返回块内值，退出块后返回存下的值"""
@@ -236,7 +236,7 @@ class ActivityStateTest(FastTestCase):
         food.name = "便当"
         food.recipe = 7
         order = list(activity.second_order())
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             activity.set_state(NPC, "eat")
             activity.set_last_behaviors(NPC, [0, "eat"])
             activity.set_behavior(
@@ -254,8 +254,7 @@ class ActivityStateTest(FastTestCase):
             activity.set_position(NPC, ["宿舍", "1区"])
             activity.set_target(NPC, 0)
             activity.set_dead(NPC, True)
-            effects = buf.effects()
-        state = core.preview(core.state(), effects)
+            state = w.snapshot_with_index()
         encoded = kernel_state.encode(state)
         self.assertEqual(encoded["version"], upgrade.CURRENT)
         self.assertGreaterEqual(upgrade.CURRENT, 22)

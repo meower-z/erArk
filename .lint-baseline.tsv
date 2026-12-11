@@ -121,7 +121,6 @@ plugins/game_state_invariant_check/checks/check_numeric.py	<module>	module-lines
 plugins/game_state_invariant_check/checks/check_observable.py	<module>	module-lines	lines=811
 plugins/game_state_invariant_check/checks/check_place.py	<module>	module-lines	lines=1087
 plugins/game_state_invariant_check/checks/check_roster.py	<module>	module-lines	lines=1692
-plugins/working_buffer/__init__.py	based_on	pyrefly:deprecated	count=1
 profiling/run_profile.py	<module>	module-lines	lines=659
 profiling/run_profile.py	patch_for_benchmark	pyrefly:bad-assignment	count=1
 tests/education/_bootstrap.py	<module>	module-lines	lines=553

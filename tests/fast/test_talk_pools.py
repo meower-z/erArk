@@ -17,7 +17,6 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant
 from Script.Design import event, game_time, talk
-from Script.Kernel import core
 from Script.Modules.domains import action_info, activity
 from Script.Modules.gameplay_resolution import (
     library_service,
@@ -25,7 +24,7 @@ from Script.Modules.gameplay_resolution import (
     talk_pools,
     ui_hooks,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import RichText, StoryPayload
 from tests import snapshot, talk_rows
 from tests.fast.base import FastTestCase
@@ -70,7 +69,7 @@ class TalkPoolsBridgeTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅", adv=8001)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, 1)
         self.emitted: list[str] = []
 

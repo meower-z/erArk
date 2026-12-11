@@ -12,9 +12,8 @@ from unittest import mock
 
 from Script.Config import character_config, game_config
 from Script.Core import io_init, save_handle
-from Script.Kernel import core
 from Script.Modules.domains import country
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.save_load import index
 from Script.Protocol import (
     RenderChunk,
@@ -46,7 +45,6 @@ if payload["error"] is None:
     from Script.Kernel import core
     from Script.Modules.domains import country
     from Script.Modules.gameplay_resolution import narrative_hooks
-    from plugins import working_buffer as working
     from Script.Modules.save_load import index, settings
     from tests import kernel_data, legacy_save, npc_templates
     from tests.world import start_time
@@ -81,7 +79,7 @@ if payload["error"] is None:
         for name, attrs in caches.items():
             calls.clear()
             legacy_save.write_cache("child", old("Cache", **attrs))
-            with working.based_on(core.state()):
+            with core.world().speculate():
                 save_handle.install_save("child", 1)
             payload[name] = list(calls)
 """
@@ -240,7 +238,7 @@ class LoadStyleTest(FastTestCase):
             npc_tem_data={npc: None},
         )
         legacy_save.write_cache(SLOT, cache)
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             save_handle.install_save(SLOT, 1)
         io_init.flush()
         styles = {

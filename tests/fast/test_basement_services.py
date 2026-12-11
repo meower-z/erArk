@@ -51,7 +51,6 @@ from Script.Modules.domains import recruit, roster, wardrobe, warehouse, work
 from Script.Modules.gameplay_resolution import basement_overview_service as overview
 from Script.Modules.gameplay_resolution import operator_list_service as roster_view
 from Script.Modules.gameplay_resolution import work_assignment_service as assignment
-from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, start_time
@@ -69,7 +68,7 @@ keys = ["无", "默认ID", "好感", "信赖", "体力", "最大体力", "气力
 keys += ["催眠深度", "工作", "装备", "皮肤"]
 gates = ["[装备维护系统]", "[烹饪系统]", "[监禁调教系统]", "[基建系统]"]
 back = game_time.now() + datetime.timedelta(days=3)
-with working.based_on(core.state()):
+with core.world().speculate():
     abilities.talent(1)[203] = 1
     abilities.talent(2)[211] = 1
     wardrobe.set(1, "equipment_condition", 2)

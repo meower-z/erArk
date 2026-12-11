@@ -22,31 +22,32 @@ from Script.Design import (
 )
 from Script.Kernel import core
 from Script.Modules.domains import (
+    _store,
     abilities,
     activity,
     chara_life,
+    identity,
     playthrough,
     pregnancy,
     roster,
 )
 from Script.Modules.gameplay_resolution import actions
-from plugins import working_buffer as working
 from Script.Modules.save_load import upgrade
-from tests.fast.base import FastTestCase
-from Script.Modules.domains import identity
 from Script.Modules.save_load.legacy_pickle import LegacyObject
+from tests import kernel_data
+from tests.fast.base import FastTestCase
 
 
 class RosterStateTest(FastTestCase):
     """在编名册、禁用名单、已用姓名与 101/102 阶段禁入边界"""
 
     def setUp(self) -> None:
-        """放入玩家与若干干员，打开基于当前状态的缓冲区"""
+        """放入玩家与若干干员，打开基于当前状态的投机写入块"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_active_forbidden_names_crud_and_remap(self) -> None:
         """在编名单、禁用名单与已用姓名的读写、删除、重映射与新周目沿用"""
@@ -138,20 +139,20 @@ class RosterStateTest(FastTestCase):
             actions.project(bad_state)
 
         ones = [identity.of(cid) for cid in (9101, 9102, 9103)]
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch():
             for one in ones:
                 identity.put(one)
             abilities.talent(9101)[101] = 1
             abilities.talent(9102)[102] = 1
             abilities.talent(9103)[103] = 1
             with self.assertRaises(ValueError):
-                buf.effects((core.AddCharacter("9101"),))
+                roster.add_character("9101")
             with self.assertRaises(ValueError):
-                buf.effects((core.AddCharacter("9102"),))
-            ok_effects = buf.effects(
-                (core.AddCharacter("9103"), core.AddCharacter("toy"))
-            )
-            self.assertGreaterEqual(len(ok_effects), 2)
+                roster.add_character("9102")
+            roster.add_character("9103")
+            roster.add_character("toy")
+            self.assertTrue(core.world().has_character("9103"))
+            self.assertTrue(core.world().has_character("toy"))
 
     def test_adopt_old_save_v0_wrong_type_and_current(self) -> None:
         """旧存档三项名册集合导入并剔除 0 号玩家，缺项与类型不符计数，当前版本清理残留 0 且干净态不变"""
@@ -172,10 +173,10 @@ class RosterStateTest(FastTestCase):
         self.assertEqual(roster.adopt_old_save(bad_loaded, 0), 3)
         self.assertEqual(bad_loaded, {})
 
-        before = tuple(working.get(None, k) for k in roster.KEYS)
+        before = tuple(_store.get(None, k) for k in roster.KEYS)
         self.assertEqual(roster.adopt_old_save({}, upgrade.CURRENT), 0)
         self.assertEqual(
-            tuple(working.get(None, k) for k in roster.KEYS), before
+            tuple(_store.get(None, k) for k in roster.KEYS), before
         )
 
         self.world.chara(3, "干员丙")
@@ -241,12 +242,12 @@ class PregnancyStateTest(FastTestCase):
     """妊娠数据的稀疏存取、时间与卵编解码、可重入 editing、参数边界与旧存档导入"""
 
     def setUp(self) -> None:
-        """放入玩家与干员，打开基于当前状态的缓冲区"""
+        """放入玩家与干员，打开基于当前状态的投机写入块"""
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_legacy_attribute_removed_and_defaults(self) -> None:
         """未写入的角色读出妊娠默认值，且不产生写入"""
@@ -423,42 +424,20 @@ class PregnancyStateTest(FastTestCase):
         self.assertEqual(abilities.talent(9105).get(101, 0), 1)
         self.assertTrue(child_stage_gate.restore_grown_stage(1, {}))
 
-    def test_flush_sees_pending_stage_102_to_103_transition(self) -> None:
-        """同一步里 102 长成 103 并加入花名册时，flush 按待提交缓冲区里的最新素质放行"""
+    def test_same_step_sees_pending_stage_102_to_103_transition(self) -> None:
+        """同一步里 102 长成 103 并加入花名册时，实时 World 按最新素质放行，仍处 102 时拒绝"""
         self.world.chara(9106, "成长幼女")
         self.world.chara(9107, "未成长幼女")
         ones = [identity.of(cid) for cid in (9106, 9107)]
-        with working.based_on(core.state()) as setup_buf:
-            for one in ones:
-                identity.put(one)
-            abilities.talent(9106)[102] = 1
-            abilities.talent(9107)[102] = 1
-            setup_effects = setup_buf.effects()
-        core.reset_state(core.preview(core.state(), setup_effects))
+        for one in ones:
+            identity.put(one)
+        abilities.talent(9106)[102] = 1
+        abilities.talent(9107)[102] = 1
 
-        # 脱离外层 based_on，模拟核心步内写入 _step 后由 flush 清空 _step 再调用 buffer.effects
-        saved_stack = list(working._stack)
-        working._stack.clear()
-        try:
-            working._clear()
-            with mock.patch.object(core, "in_settlement", return_value=True):
-                abilities.talent(9106)[102] = 0
-                abilities.talent(9106)[103] = 1
-                roster.add(9106)
-            result = working.flush((core.AddCharacter("9106"),))
-            assert isinstance(result, tuple)
-            (flushed,) = result
-            self.assertTrue(
-                any(
-                    isinstance(e, core.AddCharacter) and e.who == "9106"
-                    for e in flushed
-                )
-            )
-            self.assertEqual(working._stack, [])
-
-            working._clear()
+        with kernel_data.scratch():
+            abilities.talent(9106)[102] = 0
+            abilities.talent(9106)[103] = 1
+            roster.add(9106)
+            self.assertTrue(core.world().has_character("9106"))
             with self.assertRaises(ValueError):
-                working.flush((core.AddCharacter("9107"),))
-            self.assertEqual(working._stack, [])
-        finally:
-            working._stack[:] = saved_stack
+                roster.add_character("9107")

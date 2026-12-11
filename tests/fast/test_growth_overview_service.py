@@ -11,11 +11,10 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, growth, official, pregnancy
 from Script.Modules.domains import relations
 from Script.Modules.gameplay_resolution import growth_overview_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import student_select
 from Script.System.Education_System import education_constant as ec
 from Script.UI.Panel import growth_panel
@@ -47,7 +46,7 @@ class GrowthCase(FastTestCase):
         self.world.chara(MOTHER, "母亲")
         self.world.chara(CHILD, "女儿")
         self.world.chara(OTHER, "次女")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.child(CHILD, 103)
 
     def child(self, cid: int, stage: int, born_days: int = 100) -> None:

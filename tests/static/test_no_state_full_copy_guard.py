@@ -1,9 +1,9 @@
 """
 内核与领域状态整表复制静态守卫测试
 ==================================
-通过语法树检查 Script/Kernel、Script/Modules/domains、
-Script/Modules/gameplay_resolution 与 plugins/working_buffer 下是否存在新增的整表字典解包（{**...}）、
-deepcopy 调用，以及对状态映射（含 cast 拆包、working/working_buffer.get 与 fold/fold_* 首参）
+通过语法树检查 Script/Kernel、Script/Modules/domains 与
+Script/Modules/gameplay_resolution 下是否存在新增的整表字典解包（{**...}）、
+deepcopy 调用，以及对状态映射（含 cast 拆包、_store.get 与 fold/fold_* 首参）
 的 dict(...) 与 .copy() 整表复制，并在报错中给出替代写法。
 已迁移模块与内核目录保持零允许上限；未迁移领域文件按当前基线锁定上限，只减不增。
 """
@@ -21,7 +21,6 @@ GUARDED_DIRS = (
     "Script/Kernel",
     "Script/Modules/domains",
     "Script/Modules/gameplay_resolution",
-    "plugins/working_buffer",
 )
 """ 纳入整表复制守卫的目录 """
 STRICT_ZERO_FILES = (
@@ -43,10 +42,6 @@ STRICT_ZERO_FILES = (
     "Script/Modules/domains/status.py",
     "Script/Modules/domains/tallies.py",
     "Script/Modules/domains/warehouse.py",
-    "plugins/working_buffer/__init__.py",
-    "plugins/working_buffer/_effects.py",
-    "plugins/working_buffer/_snapshot.py",
-    "plugins/working_buffer/_values.py",
     "Script/Modules/gameplay_resolution/npc_reactions.py",
     "Script/Modules/gameplay_resolution/player_reactions.py",
     "Script/Modules/gameplay_resolution/actions.py",
@@ -135,7 +130,7 @@ def _is_state_expr(node: ast.AST, aliases: set[str]) -> bool:
             isinstance(fn, ast.Attribute)
             and fn.attr == "get"
             and isinstance(fn.value, ast.Name)
-            and fn.value.id in ("working", "working_buffer")
+            and fn.value.id == "_store"
         ):
             return True
     if isinstance(node, ast.Attribute) and node.attr in STATE_ATTRS:
@@ -434,19 +429,19 @@ class NoStateFullCopyGuardTest(StaticTestCase):
             ),
         )
 
-    def test_state_copy_cast_working_get_and_fold_are_rejected(self) -> None:
-        """断言状态 .copy()、cast 拆包、working.get 与 fold/fold_* 复制均被检出"""
+    def test_state_copy_cast_store_get_and_fold_are_rejected(self) -> None:
+        """断言状态 .copy()、cast 拆包、_store.get 与 fold/fold_* 复制均被检出"""
         bad = (
             "import typing\n"
             "from collections.abc import Mapping\n"
             "from types import MappingProxyType\n"
             "from typing import cast\n"
-            "def f(game, working, offstage):\n"
+            "def f(game, _store, offstage):\n"
             "    a = game.data.copy()\n"
             "    b = offstage.copy()\n"
-            "    c = dict(working.get(None, 'k'))\n"
-            "    d = working.get(None, 'k').copy()\n"
-            "    alias = cast(Mapping[str, int], working.get(None, 'k'))\n"
+            "    c = dict(_store.get(None, 'k'))\n"
+            "    d = _store.get(None, 'k').copy()\n"
+            "    alias = cast(Mapping[str, int], _store.get(None, 'k'))\n"
             "    e = alias.copy()\n"
             "    g = dict(alias)\n"
             "    return a, b, c, d, e, g\n"

@@ -16,13 +16,12 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, game_type, get_text
 from Script.Design import handle_npc_ai_in_h
-from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, flags, h_state, modes
 from Script.Modules.gameplay_resolution import group_sex_service
-from plugins import working_buffer as working
 from Script.Settle import default as settle_default
 from Script.System.Instruct_System import handle_instruct
 from Script.UI.Panel import group_sex_panel
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -54,7 +53,7 @@ class TemplateCase(FastTestCase):
         self.world.chara(0, "博士")
         for cid in (1, 2, 3, 4):
             self.world.chara(cid, f"干员{cid}")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         modes.set_group_sex(True)
 
     def tpl(self, name: str = "A") -> list[Any]:
@@ -94,7 +93,7 @@ class SettleTest(TemplateCase):
             "locked": (lambda: h_state.set(0, group_sex_lock_flag=True), 0, 1),
         }
         for label, (arrange, actor, target) in cases.items():
-            with self.subTest(label), working.based_on(core.state()):
+            with self.subTest(label), kernel_data.scratch():
                 modes.set_group_sex(True)
                 arrange()
                 before = [self.snapshot(0), self.snapshot(actor)]
@@ -245,7 +244,7 @@ class PartListTest(TemplateCase):
             ),
         }
         for label, (fill, expected) in cases.items():
-            with self.subTest(label), working.based_on(core.state()):
+            with self.subTest(label), kernel_data.scratch():
                 self.fill(**fill)
                 self.assertEqual(
                     group_sex_service.get_now_template_part_list(), expected
@@ -369,7 +368,6 @@ from Script.Config import map_config
 from Script.Core import constant
 from Script.Kernel import core
 from Script.Modules.domains import identity, modes, roster
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import group_sex_service as s
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
@@ -383,7 +381,7 @@ for cid in range(4):
     chara_data.seed(cid, STANDARD_OUTFIT)
     if cid:
         kernel_data.put(roster.add, cid)
-with working.based_on(core.state()):
+with core.world().speculate():
     modes.set_group_sex(True)
     s.group_sex_settle(0, 1, "kiss_h")
     s.group_sex_settle(0, 2, "handjob")

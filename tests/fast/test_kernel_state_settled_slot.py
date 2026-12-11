@@ -16,7 +16,6 @@ from unittest import mock
 
 from Script.Kernel import core
 from Script.Modules.domains import history
-from plugins import working_buffer as working
 from Script.Modules.save_load import index, kernel_state, upgrade
 from Script.Modules.tk_ui import orders
 from tests import kernel_data
@@ -87,12 +86,12 @@ class OrdersSettledSaveTest(KernelTestCase):
     """玩具内核测试：验证导入 orders 后 kernel_state.write 通过已登记的 settled 写出暂存输入"""
 
     def setUp(self) -> None:
-        """清空 orders._unsettled，将 index.SAVE_DIR 换到临时目录，载入 orders 与 working 并重置为空闲角色状态"""
+        """清空 orders._unsettled，将 index.SAVE_DIR 换到临时目录，载入 orders 并重置为空闲角色状态"""
         super().setUp()
         self.enterContext(mock.patch.object(orders, "_unsettled", []))
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(mock.patch.object(index, "SAVE_DIR", folder))
-        core.load((orders, working))
+        core.load((orders,))
         core.reset_state(game(0, {"1": 0}))
 
     def saved_inputs(self) -> list[str]:

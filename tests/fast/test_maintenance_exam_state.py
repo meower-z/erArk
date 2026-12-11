@@ -13,9 +13,8 @@
 import os
 from types import SimpleNamespace
 
-from Script.Kernel import core
 from Script.Modules.domains import maintenance, physical_exam
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 FOREIGN = "\\" if os.sep == "/" else "/"
@@ -65,7 +64,7 @@ class MaintenanceExamStateTest(FastTestCase):
     def setUp(self) -> None:
         """以 core.state() 为底开一个缓冲区，测试里对 GameState 的读写都对着它"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def adopt(self, island: SimpleNamespace, version: int) -> int:
         """

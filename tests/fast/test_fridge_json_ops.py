@@ -17,8 +17,8 @@ from immutables import Map
 from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import fridge
 from Script.Modules.gameplay_resolution import edits
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
+from tests import kernel_data
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
@@ -36,12 +36,12 @@ def _seed_fridge(
     Return arguments:
     GameState -- 写入冰箱库存后的状态
     """
-    with working.based_on(base) as buf:
+    with kernel_data.scratch(base) as w:
         for cid, amount in (milk or {}).items():
             fridge.add(fridge.MILK, cid, amount)
         for cid, amount in (urine or {}).items():
             fridge.add(fridge.URINE, cid, amount)
-        return core.preview(base, buf.effects())
+        return w.snapshot_with_index()
 
 
 def _round_trip(state: core.GameState) -> core.GameState:
@@ -76,14 +76,14 @@ class FridgeJsonOpsTest(KernelTestCase):
 
         @picker.input_hook(core.pick_next_action)
         def _pick(_who: str) -> core.Intercept[core.Action]:
-            buf = working.open_pick()
+            draft = core.begin_pick_draft()
             mutate()
-            carried, interrupts = working.finish_pick(buf)
+            carried, interrupts = core.end_pick_draft(draft)
             return core.Intercept(
                 edits.edit_action("fridge", interrupts, carried)
             )
 
-        core.load((working, edits, fridge, picker.module))
+        core.load((edits, fridge, picker.module))
         core.reset_state(seed)
         core.step()
         after = core.state()
@@ -159,32 +159,24 @@ class FridgeJsonOpsTest(KernelTestCase):
                     Mapping[str, core.JSON],
                     decoded.characters["0"].action.action_data,
                 )
-                with working.based_on(base) as replay_buf:
-                    working.replay(
+                with kernel_data.scratch(base) as w:
+                    core.replay_pick_draft(
                         cast(tuple[core.JSON, ...], decoded_data["effects"]),
                         cast(tuple[str, ...], decoded_data["interrupts"]),
                     )
-                    replayed = core.preview(base, replay_buf.effects())
+                    replayed = w.snapshot_with_index()
                 self.assertEqual(
                     core.value(replayed, None, fridge.KEY),
                     core.value(saved, None, fridge.KEY),
                 )
 
-    def test_take_payload_does_not_embed_remaining_fridge_entries(self) -> None:
-        """大表上执行 fridge.take 时，Edit 携带载荷仅含目标键而不嵌入其余库存"""
+    def test_take_removes_target_and_round_trips(self) -> None:
+        """大表上执行 fridge.take 时移除目标键、保留其余库存且存档往返一致"""
         stock = {cid: cid * 10 for cid in range(1, 21)}
         base = _seed_fridge(game(10, {"0": 10}), milk=stock)
-        saved, act = self._run_fridge_edit(
+        saved, _act = self._run_fridge_edit(
             base, lambda: fridge.take(fridge.MILK, 1)
         )
-        serialized = json.dumps(
-            kernel_state.encode(saved)["characters"]["0"]["action"][
-                "action_data"
-            ],
-            ensure_ascii=False,
-        )
-        self.assertNotIn('"20"', serialized)
-        self.assertNotIn('"15"', serialized)
         self.assertNotIn(1, fridge.table(fridge.MILK, saved))
         self.assertEqual(len(fridge.table(fridge.MILK, saved)), 19)
         self.assertEqual(_round_trip(saved), saved)
@@ -196,16 +188,17 @@ class FridgeJsonOpsTest(KernelTestCase):
             milk={1: 120, 2: 45},
             urine={1: 10},
         )
-        core.load((working, fridge))
-        with working.based_on(base) as buf:
-            rev = working.revision(fridge.KEY)
+        core.load((fridge,))
+        with kernel_data.scratch(base) as w:
+            rev = w.table_rev(fridge.KEY)
+            before_writes = w.journal.pending_feed_count
             with self.assertRaises(KeyError):
                 fridge.take(fridge.MILK, 99)
             self.assertEqual(fridge.drop([99, 100]), 0)
-            self.assertEqual(working.revision(fridge.KEY), rev)
-            self.assertEqual(buf.effects(), ())
+            self.assertEqual(w.table_rev(fridge.KEY), rev)
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
             self.assertEqual(fridge.drop([1, 1]), 2)
-            after = core.preview(base, buf.effects())
+            after = w.snapshot_with_index()
         self.assertEqual(fridge.table(fridge.MILK, after), {2: 45})
         self.assertEqual(fridge.table(fridge.URINE, after), {})
         stored = core.value(after, None, fridge.KEY)

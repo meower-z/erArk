@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 _committing: type[Table] | None = None
 """ 写入在一步之外时自动套用的表类，第一次取表时建 """
 _memo: dict[tuple[int, str], tuple[object, dict[str, object]]] = {}
-""" 快照里每张表上一次展开的结果，working.get 交回同一个对象时沿用 """
+""" 快照里每张表上一次展开的结果，_store.get 交回同一个对象时沿用 """
 
 
 def _outside_step(write: Callable[[], None]) -> None:
@@ -104,22 +104,20 @@ def zero_tables(cid: int) -> None:
 
 def auto_commit_outside_step() -> None:
     """
-    换掉 working.change。对这四个键的写入不在一步、玩家选择或缓冲区里时，经 kernel_data.writing 套用到内核状态上。
-    别的键原样走 working.change
+    允许 abilities 的四张表在内核单步之外直接写入并同步至内核状态。
     """
+    from Script.Kernel import core
     from Script.Modules.domains import abilities
-    from plugins import working_buffer as working
 
-    keys = frozenset(abilities.PICKLED.values())
-    raw_change = working.change
+    raw_check = abilities._require_writable
 
-    def change(who: str | None, key: str, op: str, operand: core.JSON) -> None:
-        if key not in keys:
-            raw_change(who, key, op, operand)
-            return
-        _outside_step(lambda: raw_change(who, key, op, operand))
+    def check() -> core.World:
+        w = core.world()
+        if w.read_only_depth > 0:
+            return raw_check()
+        return w
 
-    working.change = change
+    abilities._require_writable = check
 
 
 def project(state: dict[str, object]) -> None:
@@ -128,13 +126,12 @@ def project(state: dict[str, object]) -> None:
     Keyword arguments:
     state -- 快照，原地补上
     """
-    from Script.Modules.domains import abilities
-    from plugins import working_buffer as working
+    from Script.Modules.domains import _store, abilities
     from tests.snapshot import flatten
 
     for cid in identity.table():
         for name, key in abilities.PICKLED.items():
-            raw: Any = working.get(str(cid), key)
+            raw: Any = _store.get(str(cid), key)
             hit = _memo.get((cid, key))
             if hit is None or hit[0] is not raw:
                 rows: dict[str, object] = {}

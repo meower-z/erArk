@@ -60,6 +60,9 @@ def seen(cid: int) -> dict[int, bool]:
     return _seen_for(wardrobe.of(cid))
 
 
+_DEFAULT_SEEN = seen
+
+
 @core.on_world_commit(
     tables=(
         flags.KEY,
@@ -96,7 +99,11 @@ def _maintain_cloth_see(
         or (cid != 0 and flags.get(cid, "is_h", world))
     ):
         return
-    updates = _seen_for(wardrobe.of(cid, cast(Any, world)), world)
+    updates = (
+        _seen_for(wardrobe.of(cid, cast(Any, world)), world)
+        if seen is _DEFAULT_SEEN
+        else seen(cid)
+    )
     if not updates:
         return
     has_cloth = world.has_table(cid_key, wardrobe.KEY)

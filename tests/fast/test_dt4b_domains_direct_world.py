@@ -1,6 +1,5 @@
 """DT-4b 49 个非规则领域模块直连 World / domains._store 回归与对拍测试。"""
 
-import ast
 import datetime
 import pathlib
 from unittest import mock
@@ -112,23 +111,8 @@ DT4B_FILES = frozenset(
 )
 
 
-def _imports_working_buffer(path: pathlib.Path) -> bool:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            if any("working_buffer" in alias.name for alias in node.names):
-                return True
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            if "working_buffer" in mod or any(
-                "working_buffer" in alias.name for alias in node.names
-            ):
-                return True
-    return False
-
-
 class Dt4bDomainsDirectWorldTest(FastTestCase):
-    """验证 49 个非规则领域模块彻底脱离 working_buffer 并直连 World"""
+    """验证 49 个非规则领域模块直连列式 World 与 domains._store"""
 
     def _fresh_world(self, clock: int = 600) -> core.World:
         w = core.World(schema.default_schema(), clock=clock)
@@ -161,28 +145,13 @@ class Dt4bDomainsDirectWorldTest(FastTestCase):
         core.reset_world(w)
         return w
 
-    def test_zero_working_buffer_imports_in_49_dt4b_domains(self) -> None:
-        """49 个 DT-4b 领域文件零 working_buffer 导入，仅余 10 个 DT-4a 文件引用"""
+    def test_all_49_dt4b_domain_files_exist(self) -> None:
+        """49 个 DT-4b 领域文件均存在"""
         domains_dir = pathlib.Path("Script/Modules/domains")
         self.assertEqual(len(DT4B_FILES), 49)
         for name in sorted(DT4B_FILES):
             path = domains_dir / name
             self.assertTrue(path.exists(), f"missing {path}")
-            self.assertFalse(
-                _imports_working_buffer(path),
-                f"{path} still imports working_buffer",
-            )
-            self.assertNotIn(
-                "working_buffer",
-                path.read_text(encoding="utf-8"),
-                f"{path} still mentions working_buffer",
-            )
-        remaining = {
-            p.name
-            for p in domains_dir.glob("*.py")
-            if "working_buffer" in p.read_text(encoding="utf-8")
-        }
-        self.assertEqual(remaining, DT4A_FILES)
 
     def test_sparse_struct_domains_direct_field_reads_writes_and_views(
         self,

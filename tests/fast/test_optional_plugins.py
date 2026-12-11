@@ -215,7 +215,7 @@ class OptionalPluginRegistryAndStoreTest(FastTestCase):
             for i, n in enumerate(full)
             if n.startswith("Script.Modules.tk_ui.")
         )
-        w_idx = full.index("plugins.working_buffer")
+        w_idx = full.index("Script.Modules.gameplay_resolution.cloth_see")
         r_idx = full.index("Script.Modules.save_load.reset")
         self.assertLess(full.index("opt.p_after_inner"), first_tk)
         self.assertGreater(full.index("opt.p_before_outer"), first_tk)
@@ -226,7 +226,7 @@ class OptionalPluginRegistryAndStoreTest(FastTestCase):
 
         base = tuple(m.__name__ for m in backend_load_order.BACKEND_LOAD_ORDER)
         backend = reg.plan_order(base, sel)
-        bw = backend.index("plugins.working_buffer")
+        bw = backend.index("Script.Modules.gameplay_resolution.cloth_see")
         br = backend.index("Script.Modules.save_load.reset")
         self.assertLess(backend.index("opt.p_after_inner"), bw)
         self.assertLess(backend.index("opt.p_before_outer"), bw)
@@ -278,7 +278,11 @@ class OptionalPluginRegistryAndStoreTest(FastTestCase):
                 "u1", after=("Script.Modules.save_load.reset",), before=("u2",)
             )
         )
-        unsat.register(_spec("u2", before=("plugins.working_buffer",)))
+        unsat.register(
+            _spec(
+                "u2", before=("Script.Modules.gameplay_resolution.cloth_see",)
+            )
+        )
         with self.assertRaises(PluginOrderError):
             unsat.plan_order(
                 base, PluginSelection(enabled={"u1": True, "u2": True})

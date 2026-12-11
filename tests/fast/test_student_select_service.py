@@ -24,7 +24,6 @@ UI_FREE_RUN = """
 from Script.Kernel import core
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import student_select_service as svc
-from plugins import working_buffer as working
 out = payload
 
 
@@ -32,7 +31,7 @@ def on_select(character_id):
     del character_id
 
 
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((201, "甲"), (202, "乙"), (205, "甲")):
         identity.put(identity.Identity(cid, name=name, sex=1))
     out["has"] = [svc.has_student(cid) for cid in (-1, 201, 999)]

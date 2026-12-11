@@ -16,14 +16,12 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import get_text
 from Script.Design import basement, game_time, instuct_judege
-from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, diplomacy, facility
 from Script.Modules.domains import flags, recruit, roster, visitor
 from Script.Modules.domains import warehouse
 from Script.Core import io_init, text_handle
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import recruit_service, visitor_service
-from plugins import working_buffer as working
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -125,7 +123,7 @@ class ServiceCase(FastTestCase):
         )
         for index, cid in enumerate(self.ids):
             self.world.chara(cid, f"角色{index}")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.stories = self.world.stories
         self.settle = self.enterContext(
             mock.patch.object(
@@ -405,7 +403,7 @@ class TkCallbackTest(FastTestCase):
         cid = npc_templates.STAND_IN
         self.enterContext(npc_templates.only(npc_templates.template(cid)))
         self.world.chara(cid, "新干员")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         roster.discard(cid)
         recruit.set_pending({cid})
         port = ScriptedUiPort(default_first_option(), session_id="s")

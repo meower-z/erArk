@@ -18,10 +18,19 @@ from Script.Core import game_type, num
 from Script.Design import attr_calculation, second_behavior
 from Script.Kernel import core
 from Script.Kernel.state import same_map
-from Script.Modules.domains import abilities, activity, dirty, flags
-from Script.Modules.domains import h_state, player_ability, status, wardrobe
+from Script.Modules.domains import (
+    _store,
+    abilities,
+    activity,
+    dirty,
+    flags,
+    h_state,
+    player_ability,
+    roster,
+    status,
+    wardrobe,
+)
 from Script.Modules.gameplay_resolution import cloth_see, narrative_hooks
-from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.Settle import default as settle_default
 from Script.Settle import default_cloth, orgasm_settle
@@ -63,12 +72,12 @@ class WardrobeAndNoopSettleTest(FastTestCase):
         self,
     ) -> None:
         """H 模式下内衣可见性不变时零写入；外层脱下或开启透视后仅更新一次，重复触发零写入。"""
-        with working.based_on(core.state()):
-            working.add_character("0")
+        with kernel_data.scratch() as sw:
+            roster.add_character("0")
             activity.set_target(0, 1)
             flags.set(0, is_h=1)
             flags.set(1, is_h=1)
-            state = working.snapshot()
+            state = sw.snapshot_with_index()
         w = core.World.from_game_state(state)
         with (
             mock.patch.object(
@@ -89,9 +98,9 @@ class WardrobeAndNoopSettleTest(FastTestCase):
             self.assertEqual(table_spy.call_count, 0)
             self.assertEqual(w.journal.pending_feed_count, 0)
 
-            with working.based_on(state):
+            with kernel_data.scratch(state) as sw:
                 wardrobe.set_part(1, "cloth_wear", 5, [])
-                stripped = working.snapshot()
+                stripped = sw.snapshot_with_index()
             w_strip = core.World.from_game_state(stripped)
             write_spy.reset_mock()
             table_spy.reset_mock()
@@ -112,10 +121,10 @@ class WardrobeAndNoopSettleTest(FastTestCase):
             self.assertEqual(table_spy.call_count, 0)
             self.assertEqual(w_strip.journal.pending_feed_count, 0)
 
-            with working.based_on(w_strip.snapshot()):
+            with kernel_data.scratch(w_strip.snapshot()) as sw:
                 player_ability.set(0, visual=1)
                 abilities.talent(0)[307] = 1
-                xray_state = working.snapshot()
+                xray_state = sw.snapshot_with_index()
             w_xray = core.World.from_game_state(xray_state)
             write_spy.reset_mock()
             table_spy.reset_mock()
@@ -145,9 +154,9 @@ class WardrobeAndNoopSettleTest(FastTestCase):
             for cid, row in game_config.config_clothing_tem.items()
             if row.clothing_type == 5 and row.tag != 6
         ][1]
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             before = cast(
-                Mapping[str, core.JSON], working.get("1", wardrobe.KEY)
+                Mapping[str, core.JSON], _store.get("1", wardrobe.KEY)
             )
             with (
                 mock.patch.object(
@@ -155,7 +164,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                     "clone_mutable_snapshot",
                     side_effect=AssertionError("unexpected full clone"),
                 ),
-                mock.patch.object(working, "put", wraps=working.put) as put_spy,
+                mock.patch.object(_store, "put", wraps=_store.put) as put_spy,
             ):
                 wardrobe.set(1, "cloth_see", {6: False, 9: False})
                 wardrobe.set_part(1, "cloth_see", 6, False)
@@ -165,7 +174,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 wardrobe.set_part(1, "cloth_see", 6, True)
                 self.assertEqual(put_spy.call_count, 1)
                 after = cast(
-                    Mapping[str, core.JSON], working.get("1", wardrobe.KEY)
+                    Mapping[str, core.JSON], _store.get("1", wardrobe.KEY)
                 )
                 self.assertEqual(set(after.keys()), set(wardrobe.FIELDS))
                 for field in wardrobe.FIELDS:
@@ -198,7 +207,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
         """浴场衣柜转移、穿回、转存宿舍衣柜及干净洗浴重置均批量单次写入并保留首饰与必穿项。"""
         change = game_type.CharacterStatusChange()
         accessory_id = _pick_cloth(0, accessory=True)
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             abilities.talent(1)[150] = 1
             wardrobe.append(1, "cloth_wear", 0, accessory_id)
             dirty.clean_locker_semen(1)
@@ -206,9 +215,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 ct: list(items)
                 for ct, items in wardrobe.of(1).cloth_wear.items()
             }
-            with mock.patch.object(
-                working, "put", wraps=working.put
-            ) as put_spy:
+            with mock.patch.object(_store, "put", wraps=_store.put) as put_spy:
                 default_cloth.handle_wear_to_shower_locker(1, 5, change, NOW)
                 cloth_puts = [
                     c
@@ -274,7 +281,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
     ) -> None:
         """存在身体污浊时，洗浴重置仍按比例保留特定部位精液并清零其余部位。"""
         change = game_type.CharacterStatusChange()
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with dirty.editing(1) as d:
                 d.body_semen[0][1] = num.from_int(100)
                 d.body_semen[0][2] = 3
@@ -292,12 +299,12 @@ class WardrobeAndNoopSettleTest(FastTestCase):
     ) -> None:
         """零快感非 H 跳过 h_state.editing；跨级快感、10 级额外绝顶与饮精绝顶均准确结算。"""
         change = game_type.CharacterStatusChange()
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with (
                 mock.patch.object(
                     h_state, "editing", wraps=h_state.editing
                 ) as edit_spy,
-                mock.patch.object(working, "put", wraps=working.put) as put_spy,
+                mock.patch.object(_store, "put", wraps=_store.put) as put_spy,
             ):
                 orgasm_settle.orgasm_judge(1, change)
                 self.assertEqual(edit_spy.call_count, 0)
@@ -332,7 +339,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
     ) -> None:
         """未达刻印阈值时跳过 h_state.view 且不发空提示；恐怖与无意识刻印边界均准确触发。"""
         change = game_type.CharacterStatusChange()
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             with mock.patch.object(
                 h_state, "view", wraps=h_state.view
             ) as view_spy:
@@ -365,16 +372,17 @@ class WardrobeAndNoopSettleTest(FastTestCase):
     ) -> None:
         """批量重复调用 cloth_see、单字段服装写入、非 H 高潮与刻印检测时零多余写入与全表克隆。"""
         change = game_type.CharacterStatusChange()
-        with working.based_on(core.state()):
-            working.add_character("0")
+        with kernel_data.scratch() as sw:
+            roster.add_character("0")
             activity.set_target(0, 1)
             flags.set(0, is_h=1)
             flags.set(1, is_h=1)
-            h_world = core.World.from_game_state(working.snapshot())
+            h_world = core.World.from_game_state(sw.snapshot_with_index())
             cloth_see._maintain_cloth_see(
                 h_world, (), frozenset(), "action_start"
             )
             h_world.journal.clear_feed()
+            sw.journal.clear_feed()
             with (
                 mock.patch.object(
                     wardrobe,
@@ -387,7 +395,7 @@ class WardrobeAndNoopSettleTest(FastTestCase):
                 mock.patch.object(
                     h_state, "view", wraps=h_state.view
                 ) as view_spy,
-                mock.patch.object(working, "put", wraps=working.put) as put_spy,
+                mock.patch.object(_store, "put", wraps=_store.put) as put_spy,
                 mock.patch.object(
                     core.World,
                     "set_struct_field",

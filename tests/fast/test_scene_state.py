@@ -23,12 +23,12 @@ from Script.Design import character_behavior
 from Script.Kernel import core, state as kernel_state_mod
 from Script.Kernel.state import same_map
 from Script.Modules.domains import (
+    _store,
     activity,
     identity,
     roster,
     scene_state,
 )
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, upgrade
 from plugins.game_state_invariant_check import snapshot
 from tests import kernel_data, kernel_project
@@ -48,13 +48,18 @@ def _synthetic_indexed_state(
 ) -> tuple[core.GameState, list[str]]:
     """构造含玩家 0 与 n_npcs 名活跃干员并已建立 scene.by_room 的合成 GameState"""
     base = core.GameState(0, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
-    with working.based_on(base) as buf:
-        activity.set_position(0, rooms[0])
-        for cid in range(1, n_npcs + 1):
-            activity.set_position(cid, rooms[cid % len(rooms)])
-        roster.set_active(range(1, n_npcs + 1), characters={})
-        effects = buf.effects((core.AddCharacter("0"),))
-    state = working.reconcile(core.preview(base, effects))
+    prev = core.world().snapshot_with_index()
+    try:
+        core.reset_state(base)
+        with kernel_data.writing():
+            roster.add_character("0")
+            activity.set_position(0, rooms[0])
+            for cid in range(1, n_npcs + 1):
+                activity.set_position(cid, rooms[cid % len(rooms)])
+            roster.set_active(range(1, n_npcs + 1), characters={})
+        state = core.state()
+    finally:
+        core.reset_state(prev)
     return state, [os.sep.join(room) for room in rooms]
 
 
@@ -91,7 +96,7 @@ class SceneStateTest(FastTestCase):
         with (
             kernel_data.writing(),
             mock.patch.object(
-                working,
+                _store,
                 "put",
                 side_effect=AssertionError("unexpected put on unchanged flag"),
             ),
@@ -276,10 +281,10 @@ class SceneStateTest(FastTestCase):
                 self.assertFalse(scene_state.same_room(0, 1, state))
                 self.assertTrue(scene_state.in_room(1, paths[1], state))
 
-            with working.based_on(state) as buf:
+            core.reset_state(state)
+            with kernel_data.writing():
                 activity.set_position(1, rooms[2])
-                eff = buf.effects()
-            moved = core.preview(state, eff)
+            moved = core.state()
             after_idx = cast(
                 Mapping[str, core.JSON], moved.index[scene_state.BY_ROOM]
             )
@@ -300,13 +305,14 @@ class SceneStateTest(FastTestCase):
         def _measure_moves(
             state: core.GameState, paths: list[str], rounds: int
         ) -> float:
+            core.reset_state(state)
             t0 = time.process_time()
             for i in range(rounds):
                 dest = rooms[2] if (i & 1) == 0 else rooms[3]
                 dest_path = paths[2] if (i & 1) == 0 else paths[3]
-                with working.based_on(state) as buf:
+                with kernel_data.writing():
                     activity.set_position(1, dest)
-                    after = core.preview(state, buf.effects())
+                after = core.state()
                 self.assertEqual(scene_state.room_of(1, after), dest_path)
             return time.process_time() - t0
 
@@ -387,7 +393,7 @@ class SceneStateTest(FastTestCase):
             scene_state.adopt_old_save({})
         self.assertEqual(scene_state.closed(), Map({ROOM_PATH: 2}))
 
-    def test_working_put_freezes_proxy_closed_to_map(
+    def test_store_put_freezes_proxy_closed_to_map(
         self,
     ) -> None:
         """全树统一持久化冻结会将传入 scene.closed 的 MappingProxyType 直接冻成持久化 Map"""
@@ -395,7 +401,7 @@ class SceneStateTest(FastTestCase):
             with self.subTest(entries=entries):
                 raw: Mapping[str, core.JSON] = MappingProxyType(entries)
                 with kernel_data.writing():
-                    working.put(None, scene_state.CLOSED, raw)
+                    _store.put(None, scene_state.CLOSED, raw)
                 stored = scene_state.closed()
                 self.assertTrue(kernel_state_mod.is_persistent_map(stored))
                 self.assertEqual(stored, Map(entries))
@@ -418,18 +424,27 @@ class SceneStateTest(FastTestCase):
         with self.assertRaises(RuntimeError):
             roster.add(10)
 
-        saved_put = working.put
-        saved_change = working.change
-        saved_add = working.add_character
-        saved_remove = working.remove_character
+        saved_store = {
+            attr: getattr(_store, attr)
+            for attr in (
+                "put",
+                "set_field",
+                "delete_field",
+                "set_family_entry",
+                "delete_family_entry",
+                "delete_table",
+                "park_character",
+                "unpark_character",
+            )
+        }
+        saved_roster_req = roster._writable_world
 
-        def restore_working() -> None:
-            working.put = saved_put
-            working.change = saved_change
-            working.add_character = saved_add
-            working.remove_character = saved_remove
+        def restore_store() -> None:
+            for attr, fn in saved_store.items():
+                setattr(_store, attr, fn)
+            roster._writable_world = saved_roster_req
 
-        self.addCleanup(restore_working)
+        self.addCleanup(restore_store)
         kernel_project.auto_commit_outside_step(outside_step_keys())
 
         kernel_data.put(
@@ -463,7 +478,10 @@ class SceneStateTest(FastTestCase):
         with kernel_project.stepping():
             with self.assertRaises(RuntimeError):
                 roster.add(11)
-            with self.assertRaises(RuntimeError):
+            with (
+                core.world().read_only_guard(),
+                self.assertRaises(core.ReadOnlyViolationError),
+            ):
                 activity.set_position(1, CLINIC)
 
         no_index_state = core.GameState(

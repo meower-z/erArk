@@ -14,10 +14,9 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, constant_promise
 from Script.Design import handle_premise, talk
-from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import talk_pools
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.gameplay_resolution.dialogue_pool import (
     AttrEq,
     DialoguePool,
@@ -39,7 +38,7 @@ class TalkPoolsIndexTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅", adv=8001)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, 1)
         self.enterContext(
             mock.patch.dict(

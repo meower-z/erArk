@@ -2,14 +2,13 @@
 DT-4a 规则领域直连 World 单元测试
 =================================
 验证 10 个原规则领域模块（abilities、counts、economy、fridge、h_meters、
-inventory、needs、status、tallies、warehouse）完全脱离 plugins.working_buffer，
-直接经 domains._store 读写列式 World，保持写保护、夹紧与错误语义、四位定点 Num、
-离场角色读写、ReadOnlyWorldView / GameState 只读视图及 pick-draft 回滚与重放一致性。
+inventory、needs、status、tallies、warehouse）全部直连 domains._store 与列式 World，
+保持写保护、夹紧与错误语义、四位定点 Num、离场角色读写、ReadOnlyWorldView / GameState 只读视图
+及 pick-draft 回滚与重放一致性。
 """
 
 import ast
 from pathlib import Path
-from typing import cast
 
 from Script.Config import game_config
 from Script.Core import num
@@ -44,7 +43,7 @@ MIGRATED_DOMAIN_FILES = (
     "Script/Modules/domains/tallies.py",
     "Script/Modules/domains/warehouse.py",
 )
-""" DT-4a 迁出 working_buffer 的 10 个领域模块路径 """
+""" DT-4a 迁至直连 World 的 10 个领域模块路径 """
 
 
 class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
@@ -70,21 +69,13 @@ class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
         core.reset_world(w)
         return w
 
-    def test_ten_domains_have_zero_working_buffer_or_rule_refs(self) -> None:
-        """10 个迁移模块不含 plugins.working_buffer 导入及 core.rule 登记"""
+    def test_ten_domains_have_zero_rule_registrations(self) -> None:
+        """10 个迁移模块均不再登记 @core.rule"""
         for rel in MIGRATED_DOMAIN_FILES:
             src = (Path(ROOT) / rel).read_text(encoding="utf-8")
             tree = ast.parse(src, filename=rel)
             for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom):
-                    mod = node.module or ""
-                    self.assertNotIn("working_buffer", mod, rel)
-                    for alias in node.names:
-                        self.assertNotEqual(alias.name, "working_buffer", rel)
-                elif isinstance(node, ast.Import):
-                    for alias in node.names:
-                        self.assertNotIn("working_buffer", alias.name, rel)
-                elif (
+                if (
                     isinstance(node, ast.Attribute)
                     and node.attr == "rule"
                     and isinstance(node.value, ast.Name)
@@ -328,7 +319,7 @@ class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
         self.assertGreater(len(carried), 0)
 
         with w.transaction():
-            core.replay_pick_draft(cast(tuple[core.JSON, ...], carried))
+            core.replay_pick_draft(carried)
 
         self.assertEqual(abilities.ability(1)[1], 8)
         self.assertEqual(economy.income(), 77)

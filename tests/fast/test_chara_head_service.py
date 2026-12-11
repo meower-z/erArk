@@ -12,7 +12,6 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, chara_profile
 from Script.Modules.domains import flags, h_meters
 from Script.Modules.domains import h_state, hypnosis, inventory, needs
@@ -21,7 +20,7 @@ from Script.Modules.gameplay_resolution import chara_head_service as head
 from Script.Modules.gameplay_resolution import class_tip_service as tips
 from Script.Modules.gameplay_resolution import hypnosis_service
 from Script.Modules.gameplay_resolution import status_tag_service as tags
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Education_System import education_constant as edu
 from Script.UI.Panel import character_info_head as panel
 from tests.chara_activity import behave
@@ -40,14 +39,13 @@ from Script.Modules.domains import inventory, needs, relations
 from Script.Modules.gameplay_resolution import chara_head_service
 from Script.Modules.gameplay_resolution import class_tip_service
 from Script.Modules.gameplay_resolution import status_tag_service
-from plugins import working_buffer as working
 from Script.System.Education_System import education_constant as edu
 from types import MappingProxyType
 start = game_time.minutes(game_time.to_game_time(datetime.datetime(2020, 12, 22, 10)))
 core.reset_state(core.GameState(start, MappingProxyType({}), MappingProxyType({})))
 setting = normal_config.system_setting.draw_setting
 out = {"tags": [], "tips": [], "heads": [], "drugs": [], "courses": []}
-with contextlib.redirect_stdout(io.StringIO()), working.based_on(core.state()):
+with contextlib.redirect_stdout(io.StringIO()), core.world().speculate():
     for cid in (0, 1, 2):
         identity.put(identity.Identity(cid, name="C%d" % cid, sex=1))
         abilities.talent(cid).replace(attr_calculation.get_talent_zero({}))
@@ -108,7 +106,7 @@ class HeadCase(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "甲")
         self.world.chara(2, "乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.setting = normal_config.system_setting.draw_setting
         self.enterContext(mock.patch.dict(self.setting, {3: 0, 4: 0, 17: 1}))
 

@@ -15,7 +15,6 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, get_text
 from Script.Design import handle_talent, map_handle
-from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, dirty, h_state
 from Script.Modules.domains import inventory, library, prison, status
 from Script.Modules.domains import wardrobe, work
@@ -27,7 +26,7 @@ from Script.Modules.gameplay_resolution import (
     panel_starters,
     training_prep,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Cooking_System import cooking
 from tests import chara_abilities as ca
@@ -53,7 +52,7 @@ class LibraryServiceTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(READER, "读者")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def lend_all_but(self, *free_books: int) -> None:
         """
@@ -149,7 +148,7 @@ class UndressSettleTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(1, "对方")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, 1)
 
     def test_cloth_off_has_no_duplicate_or_worn_item(self) -> None:
@@ -174,7 +173,7 @@ class PanelStarterNoticeTest(FastTestCase):
         """创建玩家角色并打开基于当前状态的工作集上下文"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_make_food_shortfall_emits_notice_story(self) -> None:
         """实际制作份数少于预期时发出纯提示剧情包，足额时不发提示"""
@@ -243,7 +242,7 @@ class TrainingPrepTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "对方")
         self.world.chara(2, "监狱长")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         work.set_warden(2)
         activity.set_target(2, 1)
         prison.reset_settings()

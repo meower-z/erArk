@@ -2,7 +2,7 @@
 Script.Settle.default 无界面测试
 ================================
 本测试在单个独立子进程中放行 Script.Settle，并保留 Script.UI 等其余默认拦截项。
-子进程导入 Script.Settle.default，在 working.based_on 上下文中运行七个结算函数，
+子进程导入 Script.Settle.default，在 core.world().speculate 上下文中运行七个结算函数，
 并按发生顺序记录 narrative_hooks 的剧情包与数值包后将结果写入 payload。子进程失败时，setUpClass
 抛出 RuntimeError。测试类核对子进程未加载也未尝试导入受拦截模块，并校验七个函数的
 提示与状态结果。
@@ -35,7 +35,6 @@ from Script.Modules.domains import abilities, chara_life, flags, hypnosis
 from Script.Modules.domains import identity, inventory, needs, playthrough
 from Script.Modules.domains import warehouse
 from Script.Modules.gameplay_resolution import narrative_hooks, player_reactions
-from plugins import working_buffer as working
 from Script.Settle import default
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, behave, place
@@ -73,7 +72,7 @@ def run(name, effect, cid=0):
     payload[name] = list(notices)
 
 
-with working.based_on(core.state()):
+with core.world().speculate():
     playthrough.reset_difficulty_and_birth()
     warehouse.start({})
     run("weakness", default.handle_target_get_weeknesss_by_dr)

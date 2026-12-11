@@ -109,11 +109,9 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
 
     def test_current_save_moves_needs(self) -> None:
         """当前存档：新id的体力与气力上限取模板，醉酒为 0，其余各项等于旧角色的"""
-        core = game("Script.Kernel.core")
         needs = game("Script.Modules.domains.needs")
-        working = game("plugins.working_buffer")
         current = scaled_needs()
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             needs.set(self.old, **current)
             self.replace()
             got = dict(needs.of(self.new))
@@ -122,17 +120,15 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
 
     def test_pickled_stats_copy_attributes(self) -> None:
         """版本 1 与 2 旧存档：新角色抄过属性并经 adopt_pickled 写入 body.needs 后与当前存档相同"""
-        core = game("Script.Kernel.core")
         game_type = game("Script.Core.game_type")
         needs = game("Script.Modules.domains.needs")
         upgrade = game("Script.Modules.save_load.upgrade")
-        working = game("plugins.working_buffer")
         current = scaled_needs()
         old = self.loaded["character_data"][self.old]
         vars(old)["pregnancy"] = game_type.PREGNANCY()
         for name, stat in upgrade.PICKLED_NEEDS.items():
             setattr(old, name, NEEDS[stat])
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             needs.set(self.old, **{k: current[k] for k in GS1_NEEDS})
             self.replace()
             new = self.loaded["character_data"][self.new]
@@ -143,10 +139,8 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
 
     def test_main_power_operator_follows_id(self) -> None:
         """主调控员是旧角色时，角色替换后主调控员是新id"""
-        core = game("Script.Kernel.core")
         power = game("Script.Modules.domains.power")
-        working = game("plugins.working_buffer")
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             power.set_plant(main_operators=(0, self.old, 0, 0))
             self.replace()
             mains = power.plant()["main_operators"]
@@ -154,10 +148,8 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
 
     def test_warden_follows_id(self) -> None:
         """监狱长是旧角色时，角色替换后 base.warden 中的监狱长同步更新为新id"""
-        core = game("Script.Kernel.core")
         work = game("Script.Modules.domains.work")
-        working = game("plugins.working_buffer")
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             work.set_warden(self.old)
             self.replace()
             got = work.warden()
@@ -165,13 +157,11 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
 
     def test_old_save_copies_attributes(self) -> None:
         """旧存档：旧角色对象上的属性抄到新角色对象上"""
-        core = game("Script.Kernel.core")
         upgrade = game("Script.Modules.save_load.upgrade")
-        working = game("plugins.working_buffer")
         old = self.loaded["character_data"][self.old]
         for name, stat in upgrade.V0_NEEDS.items():
             setattr(old, name, NEEDS[stat])
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             self.replace()
         new = self.loaded["character_data"][self.new]
         self.assertEqual(

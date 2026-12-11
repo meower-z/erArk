@@ -31,14 +31,13 @@ from Script.Core import game_type, num
 from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import food_effects
-from plugins import working_buffer as working
 recipe = config_def.Recipes()
 recipe.difficulty, recipe.time = 2, 999
 game_config.config_recipes[7] = recipe
 food = game_type.Food()
 food.quality, food.maker, food.recipe = 4, "maker", 7
 random.uniform = lambda low, high: 1.0
-with working.based_on(core.state()):
+with core.world().speculate():
     activity.set_behavior(0, target_food=food)
     payload["effects"] = list(food_effects.calculate_food_effects(0, 60))
 """

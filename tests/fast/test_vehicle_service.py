@@ -9,7 +9,6 @@ from Script.Core import get_text
 from Script.Kernel import core
 from Script.Modules.domains import commission, facility, warehouse
 from Script.Modules.gameplay_resolution import vehicle_service as svc
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
@@ -24,8 +23,7 @@ ISOLATED_RUN = """
 from Script.Kernel import core
 from Script.Modules.domains import commission, facility, warehouse
 from Script.Modules.gameplay_resolution import vehicle_service as svc
-from plugins import working_buffer as working
-with working.based_on(core.state()):
+with core.world().speculate():
     warehouse.start({1: 200000})
     facility.set_level(14, 3)
     bought = [svc.buy_vehicle(1), svc.buy_vehicle(6)]
@@ -54,7 +52,7 @@ class VehicleServiceCase(FastTestCase):
     def setUp(self) -> None:
         """初始化快速测试环境并进入内核状态写缓冲。"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def own(self, cid: int, owned: int, out: int = 0) -> None:
         """为指定载具编号增加持有数量与外勤中数量。"""

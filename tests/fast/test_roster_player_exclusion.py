@@ -13,7 +13,6 @@ import datetime
 from Script.Config import game_config
 from Script.Core import constant, constant_promise, game_type
 from Script.Design import handle_premise, map_handle
-from Script.Kernel import core
 from Script.Modules.domains import (
     activity,
     flags,
@@ -22,7 +21,7 @@ from Script.Modules.domains import (
     scene_state,
 )
 from Script.Modules.gameplay_resolution import actions, follow_service
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Settle import default as settle_default
 from Script.System.Cooking_System import cooking
 from tests.fast.base import FastTestCase
@@ -37,7 +36,7 @@ class RosterPlayerExclusionCallersTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅")
         self.world.chara(2, "凯尔希")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.assertFalse(roster.has(0))
         self.assertEqual(roster.active_sorted(), (1, 2))
 

@@ -285,9 +285,7 @@ class NumNoFloatTest(SlowTestCase):
         )
         no_csv_write.start()
         self.addCleanup(no_csv_write.stop)
-        core = importlib.import_module("Script.Kernel.core")
-        working = importlib.import_module("plugins.working_buffer")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for name, effect, second in effects:
             set_thirds(player)
             set_thirds(operator)

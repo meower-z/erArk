@@ -11,12 +11,10 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import flow_handle
 from Script.Design import attr_calculation, game_time
-from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, chara_profile
 from Script.Modules.domains import identity, player_collection, playthrough
 from Script.Modules.domains import pregnancy, roster
 from Script.Modules.gameplay_resolution import system_setting_service as svc
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.System.Pregnancy_System import pregnancy_constant
 from Script.UI.Moudle import draw
@@ -34,7 +32,6 @@ from Script.Config import game_config, normal_config
 from Script.Modules.domains import activity, chara_life, chara_profile
 from Script.Modules.domains import pregnancy, roster, playthrough
 from Script.Modules.gameplay_resolution import system_setting_service as svc
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 from Script.Kernel import core
 core.reset_state(kernel_state.decode(given["state"], True))
@@ -45,7 +42,7 @@ written = []
 normal_config.write_local_config = written.append
 egg, npc, stay = given["egg"], given["npc"], given["stay"]
 out = {}
-with working.based_on(core.state()):
+with core.world().speculate():
     out["rows"] = {kind.value: [[r.cid, r.control.value, r.option_len]
         for r in svc.option_rows(kind)] for kind in svc.Kind}
     out["ban_link"] = [r.cid for r in svc.option_rows(svc.Kind.BASE)
@@ -117,7 +114,7 @@ class SettingCase(FastTestCase):
         for owner, name, value in patches:
             patch = mock.patch.object(owner, name, value, create=True)
             self.enterContext(patch)
-        self.buffer = self.enterContext(working.based_on(core.state()))
+        self.buffer = self.enterContext(kernel_data.scratch())
 
     def row(self, kind: svc.Kind, cid: int) -> svc.OptionRow:
         """
@@ -428,7 +425,7 @@ class BackendIsolationTest(SettingCase):
         setting = normal_config.system_setting
         setting.base_setting[7] = 1
         setting.draw_setting[2] = 0
-        state = core.preview(core.state(), self.buffer.effects())
+        state = self.buffer.snapshot_with_index()
         payload: dict[str, object] = {"egg": egg, "npc": self.npc}
         payload.update(stay=self.stay, level=level, birth=EGG, tend=TEND)
         payload.update(base=setting.base_setting, draw=setting.draw_setting)

@@ -32,26 +32,108 @@ from tests.kernel_project import identity
 
 if TYPE_CHECKING:
     import datetime
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator
 
     from Script.Kernel import core
     from Script.Modules.domains.needs import Needs, NeedsUpdate
 
 
 @contextlib.contextmanager
-def writing() -> Iterator[None]:
+def writing() -> Generator[None]:
     """
-    with 块里写的 GameState 数据记在以当前状态为底的缓冲区里，块结束时用 core.reset_state 套用到内核状态上
+    with 块里直接写入当前列式 World，块结束时同步回 core.state() 并触发派生索引维护
     Return arguments:
     Iterator -- with 块
     """
-    from Script.Kernel import core
-    from plugins import working_buffer as working
+    from Script.Kernel import core, world_views
 
-    with core.world().transaction(), working.based_on(core.state()) as buffer:
+    w = core.world()
+    cm = w.transaction()
+    cm.__enter__()
+    try:
         yield
-        effects = buffer.effects()
-    core.reset_state(core.preview(core.state(), effects))
+    except BaseException as exc:
+        try:
+            cm.__exit__(type(exc), exc, exc.__traceback__)
+        except world_views.StaleViewError:
+            pass
+        raise
+    else:
+        try:
+            cm.__exit__(None, None, None)
+        except world_views.StaleViewError:
+            pass
+    core.state()
+
+
+@contextlib.contextmanager
+def scratch(base: core.GameState | None = None) -> Generator[core.World]:
+    """
+    在当前或指定基线状态上开启投机写入块；块内可写全部领域，退出时自动回滚并还原
+    Keyword arguments:
+    base -- 可选基线 GameState；省略时直接在当前 core.world() 上投机
+    Return arguments:
+    Iterator -- 活跃列式 World
+    """
+    from Script.Kernel import core, world_views
+
+    if base is None:
+        w = core.world()
+        cm = w.speculate()
+        cm.__enter__()
+        try:
+            yield w
+        finally:
+            try:
+                cm.__exit__(None, None, None)
+            except world_views.StaleViewError:
+                pass
+        return
+    prev = core.world().snapshot_with_index()
+    core.reset_state(base)
+    w = core.world()
+    cm = w.speculate()
+    cm.__enter__()
+    try:
+        yield w
+    finally:
+        try:
+            cm.__exit__(None, None, None)
+        except world_views.StaleViewError:
+            pass
+        core.reset_state(prev)
+
+
+@contextlib.contextmanager
+def capture_interrupts() -> Generator[list[str]]:
+    """记录块内经 core.interrupt 发出的全部打断角色键，同时透传真实打断逻辑"""
+    from unittest import mock
+
+    from Script.Kernel import core
+
+    recorded: list[str] = []
+    real = core.interrupt
+
+    def spy(who: str) -> None:
+        recorded.append(who)
+        real(who)
+
+    with mock.patch.object(core, "interrupt", side_effect=spy):
+        yield recorded
+
+
+def reconcile(game: core.GameState) -> core.GameState:
+    """在临时 World 上按当前 identity 表执行 roster.offstage 对账并返回对齐后的 GameState"""
+    from Script.Kernel import core, schema
+    from Script.Modules.domains import _store, identity
+
+    def _has_identity(who: str, target: core.World) -> bool:
+        stored = _store.stored_value(None, identity.KEY, target)
+        return isinstance(stored, Mapping) and who in stored
+
+    w = core.World.from_game_state(game, schema.default_schema())
+    _store.reconcile_world(w, _has_identity)
+    return w.snapshot_with_index()
 
 
 def written[**P, T](fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
@@ -69,13 +151,17 @@ def written[**P, T](fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
 
 
 def batched[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
-    """装饰器：不在一步、挑选或外层缓冲区内时，在一次 writing 里执行 fn 并提交写入"""
+    """装饰器：不在一步、选择草稿或外层事务块内时，在一次 writing 里执行 fn 并提交写入"""
 
     @functools.wraps(fn)
     def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
-        from plugins import working_buffer as working
+        from Script.Kernel import core
 
-        if working.active():
+        if (
+            core.in_settlement()
+            or core.in_pick_draft()
+            or core.world().journal.mark_depth > 0
+        ):
             return fn(*args, **kwargs)
         return written(fn, *args, **kwargs)
 
@@ -113,16 +199,21 @@ def reset_clock(dt: datetime.datetime, data: Mapping[str, core.JSON]) -> None:
 def set_facility_level(cid: int, level: int) -> None:
     """
     把一个设施的等级设为 level。
-    在一步、一次挑选或一个缓冲区里时写进当前缓冲区，不在这些里时套用到内核状态上
+    在一步、一次挑选或一个事务块里时直接写入，否则经 writing 提交
     Keyword arguments:
     cid -- 设施id
     level -- 等级
     """
+    from Script.Kernel import core
     from Script.Modules.domains import facility
 
-    try:
+    if (
+        core.in_settlement()
+        or core.in_pick_draft()
+        or core.world().journal.mark_depth > 0
+    ):
         facility.set_level(cid, level)
-    except RuntimeError:
+    else:
         with writing():
             facility.set_level(cid, level)
 
@@ -130,16 +221,21 @@ def set_facility_level(cid: int, level: int) -> None:
 def set_room_open(cid: int, value: bool = True) -> None:
     """
     把一个待开放设施的开放情况设为 value。
-    在一步、一次挑选或一个缓冲区里时写进当前缓冲区，不在这些里时套用到内核状态上
+    在一步、一次挑选或一个事务块里时直接写入，否则经 writing 提交
     Keyword arguments:
     cid -- 待开放设施id
     value -- 是否开放
     """
+    from Script.Kernel import core
     from Script.Modules.domains import facility
 
-    try:
+    if (
+        core.in_settlement()
+        or core.in_pick_draft()
+        or core.world().journal.mark_depth > 0
+    ):
         facility.set_open(cid, value)
-    except RuntimeError:
+    else:
         with writing():
             facility.set_open(cid, value)
 
@@ -161,16 +257,21 @@ def born(mother_id: int, name: str) -> int:
 def set_needs(cid: int, **values: Unpack[NeedsUpdate]) -> None:
     """
     把角色 body.needs 里给出的项换成新值。
-    在一步、一次挑选或一个缓冲区里时写进当前缓冲区，不在这些里时套用到内核状态上
+    在一步、一次挑选或一个事务块里时直接写入，否则经 writing 提交
     Keyword arguments:
     cid -- 角色id
     values -- 项到新值
     """
+    from Script.Kernel import core
     from Script.Modules.domains import needs
 
-    try:
+    if (
+        core.in_settlement()
+        or core.in_pick_draft()
+        or core.world().journal.mark_depth > 0
+    ):
         needs.set(cid, **values)
-    except RuntimeError:
+    else:
         with writing():
             needs.set(cid, **values)
 
@@ -191,16 +292,21 @@ def needs_of(cid: int) -> Needs:
 def set_milk_max(cid: int, value: int) -> None:
     """
     把角色的乳汁上限（body.pregnancy）换成 value。
-    在一步、一次挑选或一个缓冲区里时写进当前缓冲区，不在这些里时套用到内核状态上
+    在一步、一次挑选或一个事务块里时直接写入，否则经 writing 提交
     Keyword arguments:
     cid -- 角色id
     value -- 乳汁上限
     """
+    from Script.Kernel import core
     from Script.Modules.domains import pregnancy
 
-    try:
+    if (
+        core.in_settlement()
+        or core.in_pick_draft()
+        or core.world().journal.mark_depth > 0
+    ):
         pregnancy.set_milk_max(cid, value)
-    except RuntimeError:
+    else:
         with writing():
             pregnancy.set_milk_max(cid, value)
 
@@ -210,15 +316,21 @@ def put[**P](
 ) -> None:
     """
     调用只写 GameState 数据的 fn（领域模块的写函数，例如 official.set_queue、library.set_holder）。
-    在一步、一次挑选或一个缓冲区里时写进当前缓冲区，不在这些里时经 written 套用到内核状态上
+    在一步、一次挑选或一个事务块里时直接写入，否则经 written 提交
     Keyword arguments:
     fn -- 写函数
     args -- fn 的位置参数
     kwargs -- fn 的关键字参数
     """
-    try:
+    from Script.Kernel import core
+
+    if (
+        core.in_settlement()
+        or core.in_pick_draft()
+        or core.world().journal.mark_depth > 0
+    ):
         fn(*args, **kwargs)
-    except RuntimeError:
+    else:
         written(fn, *args, **kwargs)
 
 
@@ -261,7 +373,7 @@ def reprojected(game: core.GameState) -> core.GameState:
     全局数据取自 game，只有 ticked 与 settled_day 取投影的值（时钟改过之后，第一次 Tick 从投影的时钟结算）。
     投影里原来就在 game 里的角色留着自己的数据，只去掉 open。
     离开投影的角色去掉 open 后还有数据时，数据放进 roster.offstage。
-    最后由 working.reconcile 让每个角色的数据只在一处，新进投影的角色从 roster.offstage 取回数据
+    最后由 _store.reconcile_world 让每个角色的数据只在一处，新进投影的角色从 roster.offstage 取回数据
     Keyword arguments:
     game -- 当前的 GameState
     Return arguments:
@@ -271,9 +383,9 @@ def reprojected(game: core.GameState) -> core.GameState:
 
     from immutables import Map
 
-    from Script.Kernel import core
+    from Script.Kernel import core, schema
+    from Script.Modules.domains import _store
     from Script.Modules.gameplay_resolution import actions
-    from plugins import working_buffer as working
 
     fresh = actions.state_from_cache(game.clock)
     kept = Map(
@@ -294,12 +406,14 @@ def reprojected(game: core.GameState) -> core.GameState:
         if who not in fresh.characters and (data := _without_open(game, who))
     }
     if left:
-        parked = core.value(fresh, None, working.OFFSTAGE) or core.EMPTY_DATA
+        parked = core.value(fresh, None, _store.OFFSTAGE) or core.EMPTY_DATA
         assert isinstance(parked, Mapping)
         fresh = core.with_value(
-            fresh, None, working.OFFSTAGE, Map({**parked, **left})
+            fresh, None, _store.OFFSTAGE, Map({**parked, **left})
         )
-    return working.reconcile(fresh)
+    w = core.World.from_game_state(fresh, schema.default_schema())
+    _store.reconcile_world(w)
+    return w.snapshot_with_index()
 
 
 def _without_open(game: core.GameState, who: str) -> dict[str, core.JSON]:

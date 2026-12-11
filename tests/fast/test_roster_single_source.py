@@ -4,9 +4,9 @@
 验证以 GameState.characters（排除 0 号玩家）为在编干员唯一数据源后的核心不变量：
 - 名册增删、批量替换与净差量抵消直接同步到 GameState.characters，不写 roster.active，且绝不触碰 0 号玩家；
 - 离场停放与回岛恢复、同一步 102->103 成长资格校验、玩家选择草稿（carried/replay）及陈旧选择拒收；
-- working._Buffer.effects 同步丢弃待离场干员的打断，且已移除旧的 roster_changes / actions.roster / plan_queue.drain 桥接；
+- 同一步离场后丢弃其打断并保留他人打断，且已移除旧的 roster_changes / actions.roster / plan_queue.drain 桥接；
 - 版本 30（正常、漂移、畸形）与版本 0 旧存档无损升级至版本 31 并清除 roster.active；
-- N=20 与 N=200 在编干员下每步 flush 零名册扫描、零资格重检且耗时呈常数阶。
+- N=20 与 N=200 在编干员下每步提交零名册扫描、零资格重检且耗时呈常数阶。
 """
 
 import json
@@ -22,6 +22,7 @@ from immutables import Map
 from Script.Core import num, save_handle
 from Script.Kernel import core
 from Script.Modules.domains import (
+    _store,
     abilities,
     country,
     needs,
@@ -30,7 +31,6 @@ from Script.Modules.domains import (
     scene_state,
 )
 from Script.Modules.gameplay_resolution import actions, edits
-from plugins import working_buffer as working
 from Script.Modules.save_load import index, upgrade
 from Script.Modules.tk_ui import player_pick
 from tests import chara_projection, kernel_data, legacy_save, npc_templates
@@ -75,19 +75,14 @@ class SingleSourceRosterTest(FastTestCase):
         kernel_data.put(roster.drop_active, {0, 1})
         self.assertEqual(sorted(core.state().characters), ["0", "2"])
 
-        with working.based_on(core.state()) as buf:
+        before_snap = core.state()
+        with kernel_data.scratch():
             roster.remove(2)
             roster.add(2)
             roster.add(1)
             roster.remove(1)
-            effects = buf.effects()
-        self.assertFalse(
-            any(
-                isinstance(e, core.AddCharacter | core.RemoveCharacter)
-                for e in effects
-            )
-        )
-        self.assertEqual(core.preview(core.state(), effects), core.state())
+            self.assertEqual(sorted(core.world().character_keys()), ["0", "2"])
+        self.assertEqual(core.state(), before_snap)
 
     def test_offstage_round_trip_and_same_step_growth_eligibility(
         self,
@@ -98,7 +93,7 @@ class SingleSourceRosterTest(FastTestCase):
         self.assertNotIn("2", core.state().characters)
         offstage = cast(
             Mapping[str, Mapping[str, core.JSON]],
-            core.value(core.state(), None, working.OFFSTAGE),
+            core.value(core.state(), None, _store.OFFSTAGE),
         )
         self.assertIn("2", offstage)
         self.assertEqual(needs.of(2)["hunger"], num.from_int(77))
@@ -108,7 +103,7 @@ class SingleSourceRosterTest(FastTestCase):
         self.assertEqual(needs.of(2)["hunger"], num.from_int(77))
         offstage_after = cast(
             Mapping[str, Mapping[str, core.JSON]],
-            core.value(core.state(), None, working.OFFSTAGE) or {},
+            core.value(core.state(), None, _store.OFFSTAGE) or {},
         )
         self.assertNotIn("2", offstage_after)
 
@@ -136,20 +131,19 @@ class SingleSourceRosterTest(FastTestCase):
         act = chosen.exception.action
         self.assertEqual(act.action_id, edits.EDIT)
         carried = cast(Mapping[str, Any], act.action_data)["effects"]
-        self.assertIn({"leave": "2"}, carried)
+        self.assertIn({"op": "remove_character", "who": "2"}, carried)
 
-        with working.based_on(core.state()) as buf:
-            working.replay(carried)
-            effects = buf.effects()
-        after = core.preview(core.state(), effects)
+        with kernel_data.scratch(core.state()):
+            core.replay_pick_draft(carried, ())
+            after = core.world().snapshot_with_index()
         self.assertNotIn("2", after.characters)
         self.assertIsNone(scene_state.room_of(2, after))
 
         with (
-            working.based_on(after),
+            kernel_data.scratch(after),
             self.assertRaisesRegex(RuntimeError, "does not follow"),
         ):
-            working.replay(carried)
+            core.replay_pick_draft(carried, ())
 
         core.reset_state(after)
         with (
@@ -161,29 +155,38 @@ class SingleSourceRosterTest(FastTestCase):
         rejoin_carried = cast(
             Mapping[str, Any], rejoin.exception.action.action_data
         )["effects"]
-        self.assertIn({"join": "2"}, rejoin_carried)
-        with working.based_on(core.state()) as buf:
-            working.replay(rejoin_carried)
-            joined = core.preview(core.state(), buf.effects())
+        self.assertIn({"op": "add_character", "who": "2"}, rejoin_carried)
+        with kernel_data.scratch(core.state()):
+            core.replay_pick_draft(rejoin_carried, ())
+            joined = core.world().snapshot_with_index()
         self.assertIn("2", joined.characters)
         self.assertIsNotNone(scene_state.room_of(2, joined))
 
-    def test_legacy_reconciliation_bridge_removed_and_flush_respects_leaves(
+    def test_legacy_reconciliation_bridge_removed_and_interrupts_respect_leaves(
         self,
     ) -> None:
-        """旧的 roster_changes / actions.roster / working.leaving 已删除，同一步暂存离开时丢弃其打断并保留他人打断"""
-        self.assertFalse(hasattr(working, "leaving"))
+        """旧的 actions.roster 已删除，同一步离场后丢弃其打断并保留他人打断"""
         self.assertFalse(hasattr(actions, "roster"))
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
+            for who in ("1", "2"):
+                w.set_action(
+                    who,
+                    core.Action(
+                        who,
+                        core.idle.name,
+                        None,
+                        w.clock,
+                        10,
+                        core.ActionStatus.IN_PROGRESS,
+                    ),
+                )
             roster.discard(2)
-            working.interrupt(1)
-            working.interrupt(2)
-            effects = buf.effects()
-        self.assertEqual(
-            [e for e in effects if isinstance(e, core.Interrupt)],
-            [core.Interrupt("1")],
-        )
-        self.assertIn(core.RemoveCharacter("2"), effects)
+            core.interrupt("1")
+            core.interrupt("2")
+            self.assertEqual(
+                w.action("1").status, core.ActionStatus.INTERRUPTED
+            )
+            self.assertFalse(w.has_character("2"))
 
 
 class RosterSaveMigrationTest(FastTestCase):
@@ -225,7 +228,7 @@ class RosterSaveMigrationTest(FastTestCase):
         def make_drifted_v30(payload: dict[str, Any]) -> None:
             payload["version"] = 30
             payload["data"]["roster.active"] = [0, 2]
-            payload["data"][working.OFFSTAGE]["2"][needs.KEY]["hunger"] = 66
+            payload["data"][_store.OFFSTAGE]["2"][needs.KEY]["hunger"] = 66
 
         self._rewrite(make_drifted_v30)
         save_handle.input_load_save(self.SLOT)
@@ -236,7 +239,7 @@ class RosterSaveMigrationTest(FastTestCase):
         self.assertEqual(needs.of(2)["hunger"], num.from_int(66))
         offstage = cast(
             Mapping[str, Mapping[str, core.JSON]],
-            core.value(state, None, working.OFFSTAGE),
+            core.value(state, None, _store.OFFSTAGE),
         )
         self.assertIn("1", offstage)
         self.assertNotIn("2", offstage)
@@ -297,34 +300,31 @@ class RosterStepScalingTest(KernelTestCase):
     def _time_apply_steps(self, n_npcs: int, rounds: int) -> tuple[float, int]:
         toy = Toy()
         key = toy.name("counter")
-        self.enterContext(mock.patch.dict(working._keys))
-        working.register(key, 0)
         state = self._build_state(n_npcs)
-        core.load((working, toy.module))
+        core.load((roster, toy.module))
         core.reset_state(state)
+        w = core.world()
 
         with mock.patch.object(
             roster, "require_eligible", wraps=roster.require_eligible
         ) as check_mock:
             t0 = time.process_time()
-            acc = 0
             for i in range(rounds):
-                effects = (core.StateChange("0", key, i if i else None, i + 1),)
-                raw_flushed = working.flush(effects)
-                assert isinstance(raw_flushed, tuple)
-                acc += len(raw_flushed[0])
+                with w.transaction():
+                    w.set_table("0", key, i + 1)
+                core.state()
             elapsed = time.process_time() - t0
             calls = check_mock.call_count
-        self.assertEqual(acc, rounds)
+        self.assertEqual(core.value(core.state(), "0", key), rounds)
         return elapsed, calls
 
-    def test_flush_scales_o1_from_20_to_200_characters(self) -> None:
-        """20 名与 200 名在编干员各跑 600 次 flush，资格校验调用次数恒为 0 且耗时比远低于线性"""
+    def test_commit_scales_o1_from_20_to_200_characters(self) -> None:
+        """20 名与 200 名在编干员各跑 600 次事务提交，资格校验调用次数恒为 0 且耗时比远低于线性"""
         t_small, calls_small = self._time_apply_steps(20, 600)
         t_large, calls_large = self._time_apply_steps(200, 600)
         self.assertEqual((calls_small, calls_large), (0, 0))
         self.assertLess(
             t_large / max(t_small, 1e-6),
             3.0,
-            f"flush scaled with N: t_20={t_small:.6f}s, t_200={t_large:.6f}s",
+            f"commit scaled with N: t_20={t_small:.6f}s, t_200={t_large:.6f}s",
         )

@@ -9,7 +9,6 @@ from unittest import mock
 
 from Script.Config import normal_config
 from Script.Core import num
-from Script.Kernel import core
 from Script.Modules.domains import (
     activity,
     dirty,
@@ -23,7 +22,7 @@ from Script.Modules.gameplay_resolution import body_dirty_service as dirty_svc
 from Script.Modules.gameplay_resolution import (
     character_info_service as info_svc,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 NPC = 1
@@ -38,7 +37,7 @@ class InSceneServiceCleanupTest(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(NPC, "干员甲")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self._orig_full_dirty = normal_config.system_setting.draw_setting[10]
         self.addCleanup(self._restore_draw_setting)
         normal_config.system_setting.draw_setting[10] = 0

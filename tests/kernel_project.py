@@ -29,7 +29,7 @@ _in_step = 0
 @contextlib.contextmanager
 def stepping() -> Iterator[None]:
     """
-    标出正在执行一次内核推进，让 auto_commit_outside_step 不拦截这一步里的 working.put
+    标出正在执行一次内核推进，让 auto_commit_outside_step 不拦截这一步里的 _store 写入
     Keyword arguments:
     无
     Return arguments:
@@ -45,51 +45,86 @@ def stepping() -> Iterator[None]:
 
 def auto_commit_outside_step(keys: Collection[str]) -> None:
     """
-    包装 working.put 与 working.change：在 stepping() 之外且没有打开缓冲区时，
-    把 keys 里的键（全局键或角色键）的写入经 kernel_data.writing() 套用到内核状态。
-    stepping() 内与其余键的写入原样走 working
+    包装 domains._store 与规则域单步外写入：在 stepping() 之外且未处于事务块时，
+    把 keys 里的键（全局键或角色键）与花名册进出的写入经 kernel_data.writing() 同步至内核状态。
+    stepping() 内与其余键的写入原样执行
     Keyword arguments:
     keys -- 允许在一步之外自动套用的键集合
     """
-    from plugins import working_buffer as working
+    from Script.Kernel import core
+    from Script.Modules.domains import _store, roster
     from tests import kernel_data
 
     allowed = frozenset(keys)
 
-    def wrapped(raw: Callable[..., None]) -> Callable[..., None]:
-        def write(who: str | None, key: str, *args: Any) -> None:
-            if _in_step or key not in allowed:
-                raw(who, key, *args)
+    def _should_wrap(key: str) -> bool:
+        if _in_step or key not in allowed:
+            return False
+        w = core.world()
+        return (
+            not core.in_settlement()
+            and not core.in_pick_draft()
+            and w.journal.mark_depth == 0
+        )
+
+    def wrapped_store(raw: Callable[..., None]) -> Callable[..., None]:
+        def write(who: str | None, key: str, *args: Any, **kwargs: Any) -> None:
+            if not _should_wrap(key):
+                raw(who, key, *args, **kwargs)
                 return
-            try:
-                raw(who, key, *args)
-            except RuntimeError:
-                with kernel_data.writing():
-                    raw(who, key, *args)
+            with kernel_data.writing():
+                raw(who, key, *args, **kwargs)
 
         return write
 
-    working.put = wrapped(working.put)
-    working.change = wrapped(working.change)
-    if working.ROSTER_REVISION in allowed or "roster.forbidden" in allowed:
+    for attr in (
+        "put",
+        "set_field",
+        "delete_field",
+        "set_family_entry",
+        "delete_family_entry",
+        "delete_table",
+    ):
+        setattr(_store, attr, wrapped_store(getattr(_store, attr)))
 
-        def wrapped_roster(
-            raw: Callable[..., None],
-        ) -> Callable[..., None]:
-            def mutate(who: str) -> None:
-                if _in_step:
-                    raw(who)
+    def wrapped_require(
+        raw: Callable[[], core.World], domain_keys: frozenset[str]
+    ) -> Callable[[], core.World]:
+        def check() -> core.World:
+            if _in_step or not (domain_keys & allowed):
+                return raw()
+            w = core.world()
+            if w.read_only_depth > 0:
+                return raw()
+            return w
+
+        return check
+
+    if "roster.forbidden" in allowed or "roster.names" in allowed:
+        roster._writable_world = wrapped_require(
+            roster._writable_world,
+            frozenset({roster.FORBIDDEN, roster.NAMES}),
+        )
+
+        def wrapped_roster(raw: Callable[..., None]) -> Callable[..., None]:
+            def mutate(
+                world: core.World, who: str, *args: Any, **kwargs: Any
+            ) -> None:
+                if (
+                    _in_step
+                    or core.in_settlement()
+                    or core.in_pick_draft()
+                    or world.journal.mark_depth > 0
+                ):
+                    raw(world, who, *args, **kwargs)
                     return
-                try:
-                    raw(who)
-                except RuntimeError:
-                    with kernel_data.writing():
-                        raw(who)
+                with kernel_data.writing():
+                    raw(world, who, *args, **kwargs)
 
             return mutate
 
-        working.add_character = wrapped_roster(working.add_character)
-        working.remove_character = wrapped_roster(working.remove_character)
+        _store.park_character = wrapped_roster(_store.park_character)
+        _store.unpark_character = wrapped_roster(_store.unpark_character)
 
 
 def domain(name: str) -> Any:

@@ -16,7 +16,7 @@ from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import activity, inventory, kitchen, roster
 from Script.Modules.gameplay_resolution import intent, npc_starters
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Cooking_System import cooking
 from tests.fast.base import FastTestCase
 from Script.Config import game_config
@@ -45,7 +45,7 @@ class DiningHallStateTest(FastTestCase):
         """放进博士，再以 core.state() 为底开一个缓冲区，测试里对 GameState 的读写都记在里面"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_new_day_restock(self) -> None:
         """有两名干员时，新的一天食堂有六份食物，都是预制食物，前一天的食物不留"""

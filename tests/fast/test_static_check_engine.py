@@ -10,12 +10,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import datetime
 from typing import cast
+from unittest import mock
 
 from Script.Config import game_config
 from Script.Core import num
 from Script.Design import game_time
-from Script.Kernel import core, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import (
+    _store,
     abilities,
     activity,
     dirty,
@@ -32,7 +34,6 @@ from Script.Modules.domains import (
     wardrobe,
 )
 from Script.Modules.gameplay_resolution import readonly
-from plugins import working_buffer as working
 from plugins.game_state_invariant_check import (
     CheckFailure,
     IncrementalContractEngine,
@@ -45,6 +46,7 @@ from plugins.game_state_invariant_check.context_views import (
     DecodeCache,
     materialize_live_game,
 )
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 RETIRED_IDS = (
@@ -66,7 +68,7 @@ def set_char_key(
     who = str(cid)
     if who in game.characters:
         return core.with_value(game, who, key, value)
-    off = game.data.get(working.OFFSTAGE)
+    off = game.data.get(_store.OFFSTAGE)
     off_map: dict[str, core.JSON] = (
         dict(cast(Mapping[str, core.JSON], off))
         if isinstance(off, Mapping)
@@ -80,7 +82,7 @@ def set_char_key(
     )
     rec_map[key] = value
     off_map[who] = rec_map
-    return core.with_value(game, None, working.OFFSTAGE, off_map)
+    return core.with_value(game, None, _store.OFFSTAGE, off_map)
 
 
 def build_bulk_game(
@@ -103,7 +105,7 @@ def build_bulk_game(
     status_map = kernel_state.frozen_data(
         {str(k): 0 for k in status_cfg} if isinstance(status_cfg, dict) else {}
     )
-    cloth_default = kernel_state.frozen(working._keys[wardrobe.KEY].default)
+    cloth_default = kernel_state.frozen(_store.default_for(wardrobe.KEY))
     needs_default = kernel_state.frozen_data(
         {
             "tired": num.from_int(10),
@@ -191,7 +193,7 @@ def build_bulk_game(
     gdata = kernel_state.frozen_data(
         {
             identity.KEY: ident_batch.finish(),
-            working.OFFSTAGE: off_batch.finish(),
+            _store.OFFSTAGE: off_batch.finish(),
             warehouse.KEY: stock_map,
             "ticked": base_clock,
             "settled_day": 0,
@@ -229,7 +231,7 @@ class PureContractAndSeverityTest(FastTestCase):
 
         self.world.chara(0, "博士")
         self.world.chara(1, "干员")
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             modes.set_debug(True)
             readonly._views.clear()
             identity._built.clear()
@@ -361,15 +363,16 @@ class PureContractAndSeverityTest(FastTestCase):
         self.assertEqual(rep.warnings[1].involved_character_ids, [1, 2])
 
     def test_materialize_live_game_drops_forgotten_pending(self) -> None:
-        """materialize_live_game 对先写 pending 再 forget 的离场角色应保持已删除。"""
+        """materialize_live_game 对先写离场再 forget 的离场角色应保持已删除。"""
         clock = game_time.minutes(datetime.datetime(2020, 9, 10, 10, 0))
         base = build_bulk_game(clock, active_count=2, offstage_count=2)
-        with working.based_on(base):
-            working.put("3", activity.TARGET, 1)
-            working.forget(3)
+        w = core.World.from_game_state(base, schema.default_schema())
+        with mock.patch.object(core, "world", return_value=w):
+            _store.put("3", activity.TARGET, 1)
+            _store.forget_offstage(w, "3")
             snap = materialize_live_game()
         self.assertNotIn("3", snap.characters)
-        off = snap.data.get(working.OFFSTAGE)
+        off = snap.data.get(_store.OFFSTAGE)
         self.assertIsInstance(off, Mapping)
         self.assertNotIn("3", cast(Mapping[str, object], off))
 

@@ -28,7 +28,6 @@ from Script.Modules.domains import relations, roster
 from Script.Modules.gameplay_resolution import new_round_inherit_service as inh
 from Script.Modules.gameplay_resolution import new_round_service as svc
 from Script.Modules.gameplay_resolution import actions, starts
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state, reset
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import place
@@ -49,8 +48,8 @@ world = {cid: 0 for cid in game_config.config_world_setting}
 picked = min(world)
 world[picked] = 1
 choices = svc.choices([0] * 7, [fallen], world)
-reset.frontend("panel")(lambda new, why: new)
-core.load((working, actions, starts, reset))
+reset.frontend("panel")(lambda new, why: None)
+core.load((actions, starts, reset))
 kernel_state.new_round(choices)
 woke = inh.awakening()
 done = get_text._("继承数据覆盖完毕\\n")

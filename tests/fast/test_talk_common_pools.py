@@ -16,10 +16,9 @@ from unittest import mock
 from Script.Config import config_def, game_config, normal_config
 from Script.Core import constant
 from Script.Design import handle_premise, talk
-from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import talk_common_pools
-from plugins import working_buffer as working
+from tests import kernel_data
 from tests.fast.base import FastTestCase
 
 
@@ -45,7 +44,7 @@ class TalkCommonPoolsTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅", adv=8001)
         self.world.chara(2, "杜宾", adv=8002)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         activity.set_target(0, 1)
         activity.update_behavior(0, behavior_id=constant.Behavior.CHAT)
         self.enterContext(

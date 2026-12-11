@@ -3,10 +3,10 @@
 ================================================
 - 单键修改与提交的 CPU 耗时与内存分配在 N=20 与 N=250 键规模下呈亚线性 O(log N) 增长，
   覆盖 abilities.talent、body.status 与 inventory.items 三张热点子表。
-- 全部已迁移规则键写入期仅折叠一次，提交期发 commit 效果且 fold 零重放。
-- 无操作写入短路不递增 revision、不产出效果；真实改动照常提交并保持定点数 int 类型。
+- 全部规则领域直写列式 World 并一次落盘，零 Change 缓冲重放。
+- 无操作写入短路不递增表修订、不产生变更流；真实改动照常提交并保持定点数 int 类型。
 - abilities.copy_tables 直接共享持久化 Map 引用，修改目标不影响源角色。
-- 全部已迁移子表经 kernel_state.encode/decode 与 working.reconcile 往返后保持精确等价与 Map 类型。
+- 全部已迁移子表经 kernel_state.encode/decode 与 _store.reconcile_world 往返后保持精确等价与 Map 类型。
 """
 
 import json
@@ -14,9 +14,7 @@ import statistics
 import time
 import tracemalloc
 from collections.abc import Callable, Mapping
-from dataclasses import replace
-from typing import Any, cast
-from unittest import mock
+from typing import cast
 
 from immutables import Map
 
@@ -25,8 +23,8 @@ from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import abilities, body_manage, economy, flags
 from Script.Modules.domains import fridge, h_meters, identity, inventory
 from Script.Modules.domains import needs, status, tallies, warehouse
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
+from tests import kernel_data
 from tests.fast.kernel_toys import KernelTestCase
 
 _CHAR_MAP_KEYS = (
@@ -90,14 +88,16 @@ def _run_rounds(
     rounds: int,
     kept: list[core.GameState] | None = None,
 ) -> None:
+    core.reset_state(base)
+    w = core.world()
     acc = 0
     for idx in range(1, rounds + 1):
-        with working.based_on(base) as buf:
+        with w.transaction():
             write_fn(idx)
-            after = core.preview(base, buf.effects())
-            if kept is not None:
-                kept.append(after)
-            acc += cast(Mapping[str, int], core.value(after, "1", key))["0"]
+        after = core.state()
+        if kept is not None:
+            kept.append(after)
+        acc += cast(Mapping[str, int], core.value(after, "1", key))["0"]
     assert acc == rounds * (rounds + 1) // 2
 
 
@@ -143,11 +143,10 @@ class SubtableScalingAndParityTest(KernelTestCase):
     """持久化子表缩放、零重放、短路、引用共享与存档往返等价测试"""
 
     def setUp(self) -> None:
-        """载入工作集与全部待测领域模块"""
+        """载入全部待测领域模块"""
         super().setUp()
         core.load(
             (
-                working,
                 abilities,
                 body_manage,
                 economy,
@@ -186,64 +185,38 @@ class SubtableScalingAndParityTest(KernelTestCase):
                 cpu_l = statistics.median(large_t for _, large_t in pairs)
                 self.assertLess(alloc_l / max(alloc_s, 1), 2.5, key)
                 self.assertLess(cpu_l / max(cpu_s, 1e-6), 3.0, key)
-                with working.based_on(large) as buf:
+                core.reset_state(large)
+                with kernel_data.writing():
                     write_fn(999)
-                    after = core.preview(large, buf.effects())
+                after = core.state()
                 stored = core.value(after, "1", key)
                 self.assertIs(type(stored), kernel_state_mod.PersistentMap)
                 assert kernel_state_mod.is_persistent_map(stored)
                 self.assertEqual((stored["0"], stored["249"]), (999, 249))
 
-    def test_migrated_rules_fold_once_with_zero_flush_replay(self) -> None:
-        """全部已迁移规则键每步写入仅折一次，套用期发 commit 效果且 fold 零重放"""
+    def test_migrated_rules_direct_write_and_commit_values(self) -> None:
+        """全部已迁移规则域直写列式 World 并经事务一次提交，结果精确一致"""
         base = core.with_value(
             _base_state(4),
             None,
             warehouse.KEY,
             kernel_state_mod.frozen_data({"1": 10}),
         )
-        counts: dict[str, int] = dict.fromkeys(_RULE_KEYS, 0)
-        patched: dict[str, Any] = {}
-        for key in _RULE_KEYS:
-            spec = working._keys[key]
-            self.assertTrue(spec.direct_commit, key)
-            assert spec.fold is not None
-
-            def _make_spy(k: str, fn: working.Fold) -> working.Fold:
-                def _spy(
-                    old: core.JSON, op: str, operand: core.JSON
-                ) -> core.JSON:
-                    counts[k] += 1
-                    return fn(old, op, operand)
-
-                return _spy
-
-            patched[key] = replace(spec, fold=_make_spy(key, spec.fold))
-
-        with mock.patch.dict(working._keys, patched):
-            with working.based_on(base) as buf:
-                for step in (5, 2):
-                    status.add(1, 0, num.Num(step))
-                    inventory.add_item(1, 0, step)
-                    needs.add(1, "tired", num.Num(step))
-                    h_meters.add(1, "eja", num.Num(step))
-                    tallies.add(tallies.SEMEN, step)
-                    economy.add_income(step * 10)
-                    economy.add_traded(1, step)
-                    warehouse.add(1, step)
-                    fridge.add(fridge.MILK, 1, step)
-                    for key in abilities.PICKLED.values():
-                        abilities.Table(1, key)[10] = step
-                effects = buf.effects()
-
-            for key in _RULE_KEYS:
-                self.assertEqual(counts[key], 2, key)
-            changes = [e for e in effects if isinstance(e, core.Change)]
-            self.assertEqual(len(changes), len(_RULE_KEYS))
-            self.assertTrue(all(ch.op == "commit" for ch in changes))
-            after = core.preview(base, effects)
-            for key in _RULE_KEYS:
-                self.assertEqual(counts[key], 2, key)
+        core.reset_state(base)
+        with kernel_data.writing():
+            for step in (5, 2):
+                status.add(1, 0, num.Num(step))
+                inventory.add_item(1, 0, step)
+                needs.add(1, "tired", num.Num(step))
+                h_meters.add(1, "eja", num.Num(step))
+                tallies.add(tallies.SEMEN, step)
+                economy.add_income(step * 10)
+                economy.add_traded(1, step)
+                warehouse.add(1, step)
+                fridge.add(fridge.MILK, 1, step)
+                for key in abilities.PICKLED.values():
+                    abilities.Table(1, key)[10] = step
+        after = core.state()
 
         got = (
             status.of(1, after)[0],
@@ -262,9 +235,9 @@ class SubtableScalingAndParityTest(KernelTestCase):
     def test_noop_writes_skip_revision_and_preserve_type_sensitivity(
         self,
     ) -> None:
-        """各领域无操作写入短路不递增 revision、不产出效果，数值类型变更照常提交"""
+        """各领域无操作写入短路不递增表修订、不产生变更流，数值变更照常提交"""
         base = _base_state(4)
-        with working.based_on(base) as seed:
+        with kernel_data.scratch(base) as seed_w:
             warehouse.set(1, 10)
             fridge.add(fridge.MILK, 1, 20)
             flags.set(1, is_h=True)
@@ -272,11 +245,12 @@ class SubtableScalingAndParityTest(KernelTestCase):
             tallies.set(tallies.SEMEN, 7)
             economy.set_income(12)
             economy.add_traded(1, 9)
-            seeded = core.preview(base, seed.effects())
+            seeded = seed_w.snapshot_with_index()
 
         keys = (*_RULE_KEYS, flags.KEY, body_manage.KEY)
-        with working.based_on(seeded) as buf:
-            rev_before = working.revision(*keys)
+        with kernel_data.scratch(seeded) as w:
+            w.journal.drain_feed()
+            rev_before = w.table_revisions(keys)
             status.add(1, 0, num.Num(0))
             status.set(1, 1, num.Num(1))
             status.replace(1, status.of(1))
@@ -293,14 +267,19 @@ class SubtableScalingAndParityTest(KernelTestCase):
             fridge.add(fridge.MILK, 1, 0)
             flags.set(1, is_h=True)
             body_manage.set(1, 5, 1)
-            self.assertEqual(working.revision(*keys), rev_before)
-            self.assertEqual(buf.effects(), ())
+            self.assertEqual(w.table_revisions(keys), rev_before)
+            self.assertEqual(w.journal.pending_feed_count, 0)
 
             status.set(1, 0, num.from_ratio(1, 2))
             needs.set(1, tired=num.from_ratio(1, 2))
-            effects = buf.effects()
-        after = core.preview(seeded, effects)
-        self.assertEqual(len(effects), 2)
+            rev_after = w.table_revisions(keys)
+            after = w.snapshot_with_index()
+        changed_keys = {
+            k
+            for k, r0, r1 in zip(keys, rev_before, rev_after, strict=True)
+            if r1 != r0
+        }
+        self.assertEqual(changed_keys, {status.KEY, needs.KEY})
         self.assertIs(type(status.of(1, after)[0]), int)
         self.assertIs(type(needs.of(1, after)["tired"]), int)
         self.assertEqual(status.of(1, after)[0], num.from_ratio(1, 2))
@@ -309,22 +288,22 @@ class SubtableScalingAndParityTest(KernelTestCase):
     def test_abilities_copy_tables_shares_persistent_maps(self) -> None:
         """abilities.copy_tables 直接共享持久化 Map 引用，改写目标不影响源角色"""
         base = _base_state(20)
-        with working.based_on(base) as seed:
+        with kernel_data.scratch(base) as seed_w:
             abilities.ability(1).replace({1: 2, 2: 4})
             abilities.experience(1).replace({3: 10})
             abilities.juel(1).replace({4: 20})
-            seeded = core.preview(base, seed.effects())
-        with working.based_on(seeded) as buf:
+            seeded = seed_w.snapshot_with_index()
+        with kernel_data.scratch(seeded) as w:
             abilities.copy_tables(1, 0)
-            after = core.preview(seeded, buf.effects())
+            after = w.snapshot_with_index()
         for key in abilities.PICKLED.values():
             src = core.value(after, "1", key)
             dst = core.value(after, "0", key)
             self.assertTrue(kernel_state_mod.same_map(dst, src))
             self.assertIs(type(dst), kernel_state_mod.PersistentMap)
-        with working.based_on(after) as buf:
+        with kernel_data.scratch(after) as w:
             abilities.talent(0)[0] = 77
-            diverged = core.preview(after, buf.effects())
+            diverged = w.snapshot_with_index()
         self.assertEqual(abilities.talent(0, diverged)[0], 77)
         self.assertEqual(abilities.talent(1, diverged)[0], 0)
 
@@ -340,7 +319,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
                 "7": _identity_record("离场干员"),
             },
         )
-        with working.based_on(base) as buf:
+        with kernel_data.scratch(base) as w:
             status.set(1, 0, num.from_ratio(1, 3))
             inventory.set_item(1, 2, 9)
             abilities.talent(1)[5] = 2
@@ -361,10 +340,10 @@ class SubtableScalingAndParityTest(KernelTestCase):
             body_manage.set(1, 24, 1)
             status.set(7, 0, num.from_int(3))
             abilities.talent(7)[1] = 1
-            saved = core.preview(base, buf.effects())
+            saved = w.snapshot_with_index()
 
         raw = json.dumps(kernel_state.encode(saved), ensure_ascii=False)
-        reconciled = working.reconcile(
+        reconciled = kernel_data.reconcile(
             kernel_state.decode(json.loads(raw), tagged=True)
         )
         self.assertEqual(reconciled, saved)
@@ -406,7 +385,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
             ),
             (num.from_ratio(1, 3), num.from_ratio(5, 2), num.from_ratio(7, 4)),
         )
-        with working.based_on(reconciled) as post:
+        with kernel_data.scratch(reconciled) as w:
             abilities.talent(1)[5] = 3
-            post_after = core.preview(reconciled, post.effects())
+            post_after = w.snapshot_with_index()
         self.assertEqual(abilities.talent(1, post_after)[5], 3)

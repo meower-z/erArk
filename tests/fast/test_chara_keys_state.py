@@ -35,7 +35,7 @@ from Script.Modules.domains import (
 from Script.Modules.domains import relations
 from Script.Modules import load_order
 from Script.Modules.gameplay_resolution import actions
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.save_load import reset
 from tests import chara_key_projection, kernel_data
 from tests.fast.base import FastTestCase
@@ -70,9 +70,9 @@ class CharaKeysStateTest(FastTestCase):
     """角色键的读写、读档导入与快照投影"""
 
     def setUp(self) -> None:
-        """GameState 的读写记在 working.based_on(core.state()) 开的缓冲区里"""
+        """GameState 的读写记在 kernel_data.scratch() 开的缓冲区里"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_round_trip_keeps_types(self) -> None:
         """写进再读出，值与各层类型不变"""
@@ -117,7 +117,7 @@ class CharaKeysStateTest(FastTestCase):
     def test_same_value_not_written(self) -> None:
         """值与类型都相同时不写，类型不同时写"""
         relations.trust.set(1, 3)
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(_store, "put", wraps=_store.put) as put:
             relations.trust.set(1, 3)
             chara_life.borrow_book_id_set.set(1, set())
             self.assertEqual(put.call_count, 0)
@@ -161,7 +161,7 @@ class CharaKeysStateTest(FastTestCase):
             chara_life.borrow_book_id_set.set(1, {5})
         offstage = cast(
             Mapping[str, Mapping[str, core.JSON]],
-            core.value(core.state(), None, working.OFFSTAGE),
+            core.value(core.state(), None, _store.OFFSTAGE),
         )
         self.assertNotIn("1", core.state().characters)
         self.assertEqual(offstage["1"]["social.trust"], 8)
@@ -306,14 +306,14 @@ class CharaKeysStateTest(FastTestCase):
     def test_current_character_keeps_state(self) -> None:
         """当前存档的角色对象：什么也不写"""
         relations.trust.set(1, 8)
-        game = working.get("1", relations.trust.key)
+        game = _store.get("1", relations.trust.key)
         loaded = {"character_data": {1: types.SimpleNamespace(position=[])}}
-        with mock.patch.object(working, "put", wraps=working.put) as put:
+        with mock.patch.object(_store, "put", wraps=_store.put) as put:
             relations.adopt_old_save(loaded)
             chara_life.adopt_old_save(loaded)
             chara_profile.adopt_old_save(loaded)
         self.assertEqual(put.call_count, 0)
-        self.assertEqual(working.get("1", relations.trust.key), game)
+        self.assertEqual(_store.get("1", relations.trust.key), game)
 
     def test_projection_leaves_out_nick_names(self) -> None:
         """角色投影记下这些键，不记 nick_name 与 nick_name_to_pl"""
@@ -349,7 +349,7 @@ class LoadStepsTest(FastTestCase):
         for module, name, fn in (
             (save_handle, "install_save", install),
             (save_handle, "exact_stats", lambda: None),
-            (actions, "project", project),
+            (actions, "project_world", project),
         ):
             self.enterContext(mock.patch.object(module, name, fn))
         self.enterContext(

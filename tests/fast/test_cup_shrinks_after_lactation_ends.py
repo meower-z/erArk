@@ -12,10 +12,8 @@ from typing import TYPE_CHECKING
 
 from Script.Core import num
 from Script.Design import handle_talent
-from Script.Kernel import core
 from Script.Modules.domains import needs, pregnancy
 from Script.Modules.gameplay_resolution import drug_service
-from plugins import working_buffer as working
 from tests.fast.base import FastTestCase
 from tests import chara_abilities as ca, kernel_data
 
@@ -33,7 +31,7 @@ class CupShrinksAfterLactationEndsTest(FastTestCase):
 
     def setUp(self) -> None:
         """
-        造博士。GameState 数据的读写记在 working.based_on(core.state()) 开的缓冲区里
+        造博士。GameState 数据的读写记在 core.world().speculate() 开的缓冲区里
         Keyword arguments:
         无
         Return arguments:
@@ -41,7 +39,7 @@ class CupShrinksAfterLactationEndsTest(FastTestCase):
         """
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def make(self, cid: int, cup: int) -> "identity.Identity":
         """

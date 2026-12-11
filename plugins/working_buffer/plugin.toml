@@ -1,7 +1,0 @@
-id = "working_buffer"
-version = "0.1.0"
-display_name = "事务工作缓冲区"
-description = "在纯函数内核与持久化数据结构之上，提供工作段内的命令式状态缓冲读写、增量暂态快照与提交效果折算"
-
-[python]
-package = "plugins.working_buffer"

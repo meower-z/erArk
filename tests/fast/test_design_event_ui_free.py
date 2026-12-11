@@ -13,9 +13,7 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import game_type
 from Script.Design import character_behavior, event, settle_behavior
-from Script.Kernel import core
 from Script.Modules.domains import activity, identity
-from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
@@ -60,7 +58,6 @@ from Script.Design import event
 from Script.Kernel import core
 from Script.Modules.domains import activity, identity
 from Script.Modules.gameplay_resolution import narrative_hooks
-from plugins import working_buffer as working
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.world import DEFAULT_SCENE, start_time
@@ -87,7 +84,7 @@ with (
     mock.patch.object(game_config, "config_event_status_data", {{{BEHAVIOR!r}: [{MAIN!r}]}}),
     mock.patch.object(event, "_event_index", {{}}),
     mock.patch.object(narrative_hooks, "_stories", [keep]),
-    working.based_on(core.state()),
+    core.world().speculate(),
 ):
     fired = event.handle_event(1, True)
     event.show_event_text(fired)
@@ -150,7 +147,7 @@ class EventTextCase(FastTestCase):
         self.world.chara(NPC, "干员")
         aim(NPC, 0)
         stand(NPC, BEHAVIOR)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.enterContext(
             mock.patch.object(game_config, "config_event", event_table())
         )

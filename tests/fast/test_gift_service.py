@@ -11,11 +11,10 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Design import game_time, handle_premise, second_behavior
-from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, flags, identity
 from Script.Modules.domains import inventory, pregnancy
 from Script.Modules.gameplay_resolution import gift_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.System.Pregnancy_System import egg_handle, pregnancy_constant
 from Script.System.Pregnancy_System import pregnancy_handle
 from Script.UI.Panel import gift_panel
@@ -28,9 +27,8 @@ from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import abilities, identity, inventory
 from Script.Modules.gameplay_resolution import gift_service
-from plugins import working_buffer as working
 target = identity.Identity(1, name="甲")
-with working.based_on(core.state()):
+with core.world().speculate():
     for gift in game_config.config_gift_items.values():
         inventory.set_item(0, gift.item_id, 0)
     inventory.set_item(0, 171, 1)
@@ -62,7 +60,7 @@ class GiftServiceCase(FastTestCase):
         self.world.chara(0, "博士")
         self.target = self.world.chara(1, "干员甲")
         aim(0, 1)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for gift in game_config.config_gift_items.values():
             inventory.set_item(0, gift.item_id, 0)
 

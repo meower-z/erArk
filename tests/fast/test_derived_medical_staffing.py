@@ -32,7 +32,7 @@ from Script.Modules.gameplay_resolution import (
 from Script.Modules.gameplay_resolution import nation_diplomacy_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service
 from Script.Modules.gameplay_resolution import visitor_service
-from plugins import working_buffer as working
+from Script.Modules.domains import _store
 from Script.Modules.gameplay_resolution import work_assignment_service as jobs
 from Script.Modules.save_load import index
 from Script.System.Medical_System import medical_constant as mc
@@ -140,7 +140,7 @@ class DerivedMedicalStaffingTest(StaffCase):
     def setUp(self) -> None:
         """建立当前状态缓冲区并完成四名医生的基础配员初始化"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.staff_up()
 
     def test_field_commission_keeps_specialty(self) -> None:
@@ -245,13 +245,15 @@ class DerivedMedicalStaffingTest(StaffCase):
         """打开经营概览、医生管理与分科分配页时不写入医疗部状态，且过滤无效医生编号"""
         with medical.editing() as m:
             m.doctor_specializations = {CLINIC: {self.key: [1, 9]}}
-        before = working.get(None, medical.KEY)
+        before = _store.get(None, medical.KEY)
+        rev_before = core.world().table_rev(medical.KEY)
         dept.overview_text()
         mgmt.doctor_text()
         for role in (CLINIC, HOSPITAL):
             mgmt.specialty_rows(role)
             mgmt.assign_target(role, self.key)
-        self.assertIs(working.get(None, medical.KEY), before)
+        self.assertEqual(core.world().table_rev(medical.KEY), rev_before)
+        self.assertEqual(_store.get(None, medical.KEY), before)
         self.assertEqual(
             self.specialties(CLINIC), {self.key: [1], GENERAL: [2]}
         )
@@ -300,7 +302,7 @@ class LegacyMedicalSaveTest(StaffCase):
         }
         self.write_v28(lambda d: d["data"][medical.KEY].update(stale))
         save_handle.input_load_save(SLOT)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         doctors, queue = self.staff()
         self.assertEqual(
             doctors,

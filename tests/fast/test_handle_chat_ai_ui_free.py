@@ -24,7 +24,6 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Kernel import core
 from Script.Modules.domains import identity
-from plugins import working_buffer as working
 from tests import chara_abilities, kernel_data
 from tests.chara_activity import aim, place
 from tests.world import DEFAULT_SCENE, start_time
@@ -170,7 +169,7 @@ CASES = [
 ]
 payload["cases"] = {}
 here = os.getcwd()
-with working.based_on(core.state()):
+with core.world().speculate():
     for name, settings, extra in CASES:
         ai.ai_chat_setting = {**BASE, **settings}
         ai.ai_chat_api_key = extra.get("keys", KEYS)

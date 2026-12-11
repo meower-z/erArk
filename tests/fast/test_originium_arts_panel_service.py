@@ -10,11 +10,10 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, modes
 from Script.Modules.gameplay_resolution import originium_arts_panel_service
 from Script.Modules.gameplay_resolution import originium_arts_service as svc
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import originium_arts
 from tests import world
@@ -46,7 +45,7 @@ class ArtMenuCase(FastTestCase):
         """重置测试世界，创建玩家并进入工作集，清空源石技艺素质并关闭调试模式。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         for talent_id in ART_TALENT_IDS:
             abilities.talent(0)[talent_id] = 0
         modes.set_debug(False)

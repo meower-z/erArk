@@ -13,13 +13,13 @@ from unittest import mock
 
 from Script.Config import config_def, game_config
 from Script.Core import constant, num
+from Script.Kernel import core
 from Script.Design import (
     game_time,
     handle_npc_ai,
     handle_premise,
     npc_ai_target_filter,
 )
-from Script.Kernel import core
 from Script.Modules.domains import (
     action_info,
     activity,
@@ -31,7 +31,6 @@ from Script.Modules.domains import (
     needs,
     relations,
 )
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.fast.base import FastTestCase
@@ -173,7 +172,7 @@ class NpcAiGateFilterTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员甲")
         self.world.chara(2, "干员乙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.enterContext(
             mock.patch.object(npc_ai_target_filter, "_target_tier_filters", {})
         )
@@ -199,7 +198,11 @@ class NpcAiGateFilterTest(FastTestCase):
 
     def _set_time(self, dt: datetime.datetime) -> None:
         """设置当前游戏时钟并将角色 1 的行动开始时间同步到该时刻。"""
-        kernel_data.reset_clock(dt, {})
+        m = game_time.minutes(dt)
+        w = core.world()
+        w.set_clock(m)
+        w.set_table(None, "ticked", m)
+        w.set_table(None, "settled_day", game_time.day(m))
         activity.update_behavior(1, start_time=dt)
 
     def _assert_all_tiers_and_winner_match(self, cid: int, label: str) -> None:

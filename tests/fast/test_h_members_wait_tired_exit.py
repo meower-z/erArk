@@ -25,7 +25,6 @@ from Script.Modules.gameplay_resolution import (
     player_reactions,
     time_hooks,
 )
-from plugins import working_buffer as working
 from Script.System.Instruct_System import handle_instruct
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -133,9 +132,9 @@ class HMembersWaitTiredExitTest(FastTestCase):
         self.assertEqual(events.tired_case(AMIYA, before), "group")
         self.assertIsNone(events.tired_case(KALTSIT, before))
 
-        with working.based_on(before) as buf:
+        with kernel_data.scratch(before) as w:
             handle_npc_ai.commit_group_sex_tired_exit(AMIYA)
-            after = core.preview(before, buf.effects())
+            after = w.snapshot_with_index()
 
         self.assertTrue(npc_constraints.is_exiting_group_sex(AMIYA, after))
         self.assertTrue(npc_constraints.is_exiting_group_sex(KALTSIT, after))
@@ -161,10 +160,13 @@ class HMembersWaitTiredExitTest(FastTestCase):
                 TEXAS, constant.Behavior.KISS_H, 6, AMIYA, interrupt=False
             )
 
-        with working.based_on(core.state()) as buf:
+        with (
+            kernel_data.scratch() as w,
+            kernel_data.capture_interrupts() as interrupted_list,
+        ):
             handle_instruct._h_members_wait()
-            interrupted = working.pending_interrupts()
-            after = core.preview(core.state(), buf.effects())
+            interrupted = tuple(interrupted_list)
+            after = w.snapshot_with_index()
 
         self.assertEqual(
             dict(npc_constraints.get(AMIYA, after) or {}),

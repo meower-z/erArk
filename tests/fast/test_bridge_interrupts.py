@@ -18,14 +18,14 @@ from immutables import Map
 
 from Script.Core import constant, num
 from Script.Design import game_time, handle_npc_ai_in_h
-from Script.Kernel import core
+from Script.Kernel import core, schema
+from Script.Modules.domains import _store
 from Script.Modules.domains import needs, roster
 from Script.Modules.gameplay_resolution import (
     npc_reactions,
     player_reactions,
     time_hooks,
 )
-from plugins import working_buffer as working
 from Script.Settle import realtime_settle
 from Script.Modules.load_order import LOAD_ORDER
 from tests.fast.base import FastTestCase
@@ -98,7 +98,9 @@ class BridgeInterruptsTest(FastTestCase):
                 time_hooks.SETTLED_DAY: game_time.day(clock),
             },
         )
-        core.reset_state(working.reconcile(data))
+        w = core.World.from_game_state(data, schema.default_schema())
+        _store.reconcile_world(w)
+        core.reset_world(w)
         for who in roster_ids:
             chara_data.seed(int(who), STANDARD_OUTFIT)
 
@@ -194,7 +196,10 @@ class BridgeInterruptsTest(FastTestCase):
         Return arguments:
         无
         """
-        with working.based_on(core.state()) as buffer:
+        with (
+            kernel_data.scratch(),
+            kernel_data.capture_interrupts() as interrupted,
+        ):
             for member in (2, 3):
                 handle_npc_ai_in_h.handle_unconscious_h_response(
                     0, member, can_continue=False
@@ -208,35 +213,30 @@ class BridgeInterruptsTest(FastTestCase):
                 for behavior_id in player_reactions.planned_behaviors()
                 if behavior_id == constant.Behavior.NO_CONSCIOUS_H_END
             ]
-            effects = buffer.effects()
         self.assertEqual(len(ends), 1, "结束无意识H只排一次")
         self.assertEqual(
-            {e.who for e in effects if isinstance(e, core.Interrupt)},
+            set(interrupted),
             {"0", "2", "3"},
             "玩家与两名成员被打断，交互对象不被打断",
         )
 
     def test_interrupt_of_a_removed_character_is_dropped(self) -> None:
         """
-        干员3在同一步离开名册又被打断时，working 丢弃对她的打断并移除她；
+        干员3在同一步离开名册又被打断时，core.interrupt 静默忽略并移除她；
         已被移出名册的干员再排打断时同样直接作废，不抛错
         Keyword arguments:
         无
         Return arguments:
         无
         """
-        with working.based_on(core.state()) as buffer:
+        with kernel_data.scratch() as w:
             roster.discard(3)
-            working.interrupt(3)
-            effects = buffer.effects()
-        self.assertNotIn(core.Interrupt("3"), effects)
-        self.assertIn(core.RemoveCharacter("3"), effects)
-        self.assertEqual(
-            set(core.preview(core.state(), effects).characters),
-            {"0", "1", "2"},
-        )
+            core.interrupt("3")
+            after = w.snapshot_with_index()
+        self.assertEqual(set(after.characters), {"0", "1", "2"})
         kernel_data.put(roster.discard, 3)
-        with working.based_on(core.state()) as buffer:
-            working.interrupt(3)
-            self.assertEqual(buffer.effects(), ())
+        with kernel_data.scratch() as w:
+            before_writes = w.journal.pending_feed_count
+            core.interrupt("3")
+            self.assertEqual(w.journal.pending_feed_count, before_writes)
         self.assertEqual(set(core.state().characters), {"0", "1", "2"})

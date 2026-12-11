@@ -12,10 +12,8 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Core import constant, get_text
 from Script.Design import map_handle
-from Script.Kernel import core
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import intent, starts
-from plugins import working_buffer as working
 from Script.Modules.npc_action_choice import goals, npc_hook
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.StateMachine import default
@@ -55,7 +53,7 @@ class MoveIntentCase(FastTestCase):
         self.world.scene(ELSEWHERE)
         self.world.chara(0, "博士", position=START)
         self.npc = self.world.chara(1, "干员1", position=START)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.enterContext(
             mock.patch.dict(
                 normal_config.system_setting.draw_setting, {MOVE_INTENT: 1}

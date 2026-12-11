@@ -10,12 +10,10 @@ from typing import Any
 
 from Script.Config import game_config
 from Script.Design import attr_calculation, handle_ability
-from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, chara_life, country
 from Script.Modules.domains import diplomacy, flags, location, relations
 from Script.Modules.domains import roster
 from Script.Modules.gameplay_resolution import nation_diplomacy_service as svc
-from plugins import working_buffer as working
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, run_ui_free
@@ -58,7 +56,6 @@ from Script.Modules.domains import abilities, country, diplomacy, facility
 from Script.Modules.domains import flags, identity, relations, roster, wardrobe
 from Script.Modules.gameplay_resolution import nation_diplomacy_service as svc
 from Script.Modules.gameplay_resolution import ui_hooks
-from plugins import working_buffer as working
 from Script.Modules.save_load import kernel_state
 normal_config.system_setting = attr_calculation.get_system_setting_zero()
 ai = []
@@ -68,7 +65,7 @@ def text_ai(character_id, behavior_id, original, *, translator):
 ui_hooks.on_text_ai(text_ai)
 empty = MappingProxyType({})
 core.reset_state(core.GameState(kernel_state.first_clock(), empty, empty))
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid, name in ((0, "Doctor"), (1, "Envoy"), (2, "Aide")):
         identity.put(identity.Identity(cid, name=name))
         wardrobe.put(cid, attr_calculation.get_cloth_zero())
@@ -123,7 +120,7 @@ class DiplomacyCase(FastTestCase):
         self.world.chara(ENVOY, "干员甲", adv=12)
         self.world.chara(AIDE, "干员乙")
         self.world.chara(STRANGER, "干员丙")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         country.fill()
         relations.birthplace.set(ENVOY, COLUMBIA)
         relations.nation.set(AIDE, MAIN)

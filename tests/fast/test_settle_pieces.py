@@ -14,9 +14,7 @@ from unittest import mock
 
 from Script.Core import constant, num
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import dirty, h_meters, needs, player_ability
-from plugins import working_buffer as working
 from Script.Settle import realtime_settle
 from tests.fast.base import FastTestCase
 from tests import kernel_data
@@ -76,7 +74,7 @@ class SettlePiecesTest(FastTestCase):
         out = {}
         for name, cuts in CUTS.items():
             self.world.reset()
-            with working.based_on(core.state()):
+            with kernel_data.scratch():
                 chara = prepare()
                 self.settle(chara.cid, cuts)
                 out[name] = read(chara)
@@ -180,7 +178,7 @@ class SettlePiecesTest(FastTestCase):
     def test_absorb_and_hunger_on_grid(self) -> None:
         """体内 250 ml、饥饿 100、体力气力全满，5 分钟：吸收 25000，饥饿加 37500 再减 25000"""
         self.npc(constant.Behavior.WAIT)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         with dirty.editing(1) as d:
             d.body_semen[8][1] = num.from_int(250)
         needs.set(1, hunger=num.from_int(100))
@@ -198,7 +196,7 @@ class SettlePiecesTest(FastTestCase):
         """体力剩一半、气力全满，5 分钟：饥饿加 5 * 3/4 * (2 - 50/100) = 45/8"""
         chara = self.npc(constant.Behavior.WAIT)
         kernel_data.set_needs(chara.cid, hit=num.from_int(50))
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         needs.set(1, hunger=num.Num(0))
         with mock.patch("random.randint", return_value=100):
             self.settle(1, [0, 5])

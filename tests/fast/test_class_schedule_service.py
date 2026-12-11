@@ -22,7 +22,6 @@ from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, chara_life, facility, flags
 from Script.Modules.domains import identity, relations, roster, status, wardrobe
-from plugins import working_buffer as working
 from Script.Modules.gameplay_resolution import class_schedule_service as svc
 from Script.Modules.gameplay_resolution import sex_class_plan_service as plan
 from Script.Modules.save_load import kernel_state
@@ -34,7 +33,7 @@ core.reset_state(core.GameState(kernel_state.first_clock(), {}, {}))
 out = payload
 TEACHERS = (101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113)
 NAMES = {0: "Doc", 104: "LongNameTeacherX", 201: "d1", 202: "d2", 203: "d3"}
-with working.based_on(core.state()):
+with core.world().speculate():
     for cid in (0, *TEACHERS, 201, 202, 203, 301):
         identity.put(identity.Identity(cid, name=NAMES.get(cid, f"t{cid}"), sex=1))
         abilities.talent(cid).replace(attr_calculation.get_talent_zero({}))

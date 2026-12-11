@@ -12,11 +12,9 @@ from unittest import mock
 
 from Script.Config import game_config, normal_config
 from Script.Core import constant, num
-from Script.Kernel import core
 from Script.Modules.domains import activity, chara_life, flags, h_state
 from Script.Modules.domains import modes
 from Script.Modules.gameplay_resolution import group_sex_editor_service as svc
-from plugins import working_buffer as working
 from Script.System.Education_System import education_constant
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -36,7 +34,7 @@ class PanelCase(FastTestCase):
         self.world.chara(0, "博士")
         for cid in (1, 2, 3, 4, 5):
             self.world.chara(cid, f"干员{cid}", adv=cid * 11)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         modes.set_group_sex(True)
 
     def tpl(self, name: str = "A") -> list[Any]:
@@ -185,7 +183,7 @@ class TemplateWriteTest(PanelCase):
     def test_reset_unfinish_select_clears_half_filled_slots(self) -> None:
         """验证未完成槽位清理始终作用于模板 A，并随副模板开关决定是否清理模板 B。"""
         for b_on in (False, True):
-            with self.subTest(b_on=b_on), working.based_on(core.state()):
+            with self.subTest(b_on=b_on), kernel_data.scratch():
                 h_state.set(0, all_group_sex_temple_run=b_on)
                 self.fill(mouth=[1, -1], L_hand=[-1, "making_out"])
                 self.fill(R_hand=[2, "making_out"], serve=[[3], -1])

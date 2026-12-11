@@ -12,9 +12,8 @@ from unittest import mock
 
 from Script.Config import character_config
 from Script.Core import game_type, save_handle
-from Script.Kernel import core
 from Script.Modules.domains import country
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.save_load import index
 from Script.Protocol.narrative_payloads import Text
 from tests import legacy_save, npc_templates
@@ -57,7 +56,7 @@ class SaveLeavesOutTest(FastTestCase):
         self.world.stories.clear()
         with (
             mock.patch.object(country, "fill", lambda: None),
-            working.based_on(core.state()),
+            kernel_data.scratch(),
         ):
             save_handle.install_save(SLOT, 1)
         texts = [

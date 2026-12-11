@@ -16,16 +16,14 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, identity, needs, pregnancy
 from Script.Modules.domains import relations
 from Script.Modules.gameplay_resolution import achievement_service, modal_hooks
 from Script.Modules.gameplay_resolution import pregnancy_hooks
-from plugins import working_buffer as working
 from Script.Protocol.modal_prompts import ChoicePrompt, ChoiceResult
 from Script.System.Pregnancy_System import egg_handle
 from Script.System.Pregnancy_System import pregnancy_constant, pregnancy_handle
-from tests import chara_abilities as ca
+from tests import chara_abilities as ca, kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import run_ui_free
 
@@ -142,7 +140,7 @@ class BornCase(FastTestCase):
         super().setUp()
         self.world.chara(0, "博士")
         self.world.chara(MOTHER, "测试母亲", race=self.race)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.asked: list[str] = []
         self.named = 0
         for owner, name, value in (

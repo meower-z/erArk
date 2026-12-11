@@ -14,8 +14,7 @@ from types import SimpleNamespace
 from Script.Config import game_config
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import flags, prison, roster
-from plugins import working_buffer as working
+from Script.Modules.domains import _store, flags, prison, roster
 from Script.Modules.save_load import kernel_state, upgrade
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
@@ -29,7 +28,7 @@ class PrisonStateTest(FastTestCase):
         """放入玩家并打开基于当前状态的缓冲区"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def flagged(self, check_id: str) -> bool:
         """
@@ -123,14 +122,14 @@ class PrisonStateTest(FastTestCase):
         self.assertEqual(prison.setting(1), 2)
         self.assertEqual(prison.setting(4), 1)
 
-        before_p = working.get(None, prison.PRISONERS)
-        before_s = working.get(None, prison.SETTINGS)
+        before_p = _store.get(None, prison.PRISONERS)
+        before_s = _store.get(None, prison.SETTINGS)
         current_missing = prison.adopt_old_save(
             {"rhodes_island": SimpleNamespace()}, upgrade.CURRENT
         )
         self.assertEqual(current_missing, 0)
-        self.assertEqual(working.get(None, prison.PRISONERS), before_p)
-        self.assertEqual(working.get(None, prison.SETTINGS), before_s)
+        self.assertEqual(_store.get(None, prison.PRISONERS), before_p)
+        self.assertEqual(_store.get(None, prison.SETTINGS), before_s)
 
     def test_adopt_wrong_type_counts_missing(self) -> None:
         """旧存档属性类型不符时删掉并计入缺项"""
@@ -147,15 +146,14 @@ class PrisonStateTest(FastTestCase):
     def test_codec_round_trip(self) -> None:
         """两个键经存档编解码往返后值与类型一致"""
         now = game_time.now()
-        with working.based_on(core.state()) as buf:
+        with kernel_data.scratch() as w:
             prison.imprison(30, now, 7)
             prison.reset_settings()
             prison.set_setting(4, 1)
             prison.set_cleaning(True)
             prison.set_tool(2, 1)
             prison.toggle_assistant_behavior("act_1")
-            effects = buf.effects()
-        state = core.preview(core.state(), effects)
+            state = w.snapshot_with_index()
         encoded = kernel_state.encode(state)
         self.assertEqual(encoded["version"], upgrade.CURRENT)
         decoded = kernel_state.decode(encoded, tagged=True)
@@ -197,11 +195,12 @@ class PrisonStateTest(FastTestCase):
 
 
 class PrisonWriteBlockTest(FastTestCase):
-    """缓冲区之外写入关押区键会报错"""
+    """只读守卫内写入关押区键会报错"""
 
-    def test_write_outside_buffer_raises(self) -> None:
-        """未打开 working 缓冲区时写两个键均报 RuntimeError"""
-        with self.assertRaises(RuntimeError):
-            prison.imprison(10, game_time.now(), 0)
-        with self.assertRaises(RuntimeError):
-            prison.set_setting(4, 1)
+    def test_write_inside_readonly_guard_raises(self) -> None:
+        """在 World 只读守卫内写两个键均报 ReadOnlyViolationError"""
+        with core.world().read_only_guard():
+            with self.assertRaises(core.ReadOnlyViolationError):
+                prison.imprison(10, game_time.now(), 0)
+            with self.assertRaises(core.ReadOnlyViolationError):
+                prison.set_setting(4, 1)

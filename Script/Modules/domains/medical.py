@@ -13,6 +13,7 @@ base.medical 存其余的医疗部数据（收费系数、收入、计数、日�
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, cast
+import weakref
 
 from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import _store, medical_patient
@@ -231,23 +232,44 @@ class Medical:
 
 
 _open: list[Medical] = []
-_view: list[Medical] = []
+_view: list[
+    tuple[
+        weakref.ReferenceType[core.World] | None,
+        tuple[int, ...],
+        Medical,
+    ]
+] = []
 
 
 def state() -> Medical:
     """
-    医疗部的数据。在 editing() 块里时为块的 Medical，可以改；块外为按当前缓冲区读出的只读视图，属性赋值报错。
+    医疗部的数据。在 editing() 块里时为块的 Medical，可以改；块外为按当前实时 World 读出的只读视图，属性赋值报错。
     三个键的值没变时块外各次调用给同一个视图
     Return arguments:
     Medical -- 医疗部的数据
     """
     if _open:
         return _open[-1]
-    sources = tuple(_store.get(None, key) for key in (KEY, CLINIC, WARD))
-    if _view and all(map(kernel_state.same_map, _view[0].sources(), sources)):
-        return _view[0]
-    _view[:] = [Medical()]
-    return _view[0]
+    reader = _store.reader()
+    if isinstance(reader, core.World):
+        revs = reader.table_revisions((KEY, CLINIC, WARD))
+        if _view:
+            ref, prev_revs, cached = _view[0]
+            if ref is not None and ref() is reader and prev_revs == revs:
+                return cached
+        built = Medical()
+        _view[:] = [(weakref.ref(reader), revs, built)]
+        return built
+    sources = tuple(
+        _store.get(None, key, reader) for key in (KEY, CLINIC, WARD)
+    )
+    if _view and all(
+        map(kernel_state.same_map, _view[0][2].sources(), sources)
+    ):
+        return _view[0][2]
+    built = Medical(reader)
+    _view[:] = [(None, (), built)]
+    return built
 
 
 def of(game: _store.StateView) -> Medical:

@@ -59,18 +59,15 @@ _derived = derived_registry._derived
 def register_derived(
     key: str,
     rebuild: derived_registry.DerivedRebuilder | None = None,
-    *,
-    world: bool = False,
 ) -> None:
     """
-    登记运行态派生索引键：委托至共享派生登记表，解码与 Reset 后按序重建派生索引，
+    登记运行态派生索引键：委托至共享派生登记表，解码与 Reset 后按序在 World 上就地重建派生索引，
     读档时同步剥离旧存档 data 中可能残留的同名键
     Keyword arguments:
     key -- 存放在运行态派生索引中的键名
-    rebuild -- 解码后的重建回调，为 None 时仅在读档时剥离旧 data 残留
-    world -- 为 True 时将 rebuild 作为就地修改 World 的回调登记
+    rebuild -- 解码后就地修改 World 的重建回调，为 None 时仅在读档时剥离旧 data 残留
     """
-    derived_registry.register_derived(key, rebuild, world=world)
+    derived_registry.register_derived(key, rebuild)
 
 
 def on_settled(fn: Settled) -> Settled:
@@ -213,6 +210,15 @@ def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
 
 
 def _encode_current_world() -> dict[str, Any]:
+    if core.in_pick_draft() or core.in_settlement():
+        committed = core.state()
+        if _world_settled is not None:
+            scratch = core.World.from_game_state(
+                committed, schema.default_schema()
+            )
+            _world_settled(scratch)
+            return encode_world(scratch)
+        return encode(committed if _settled is _as_is else _settled(committed))
     w = core.world()
     if _world_settled is not None:
         if w.read_only_depth == 0:

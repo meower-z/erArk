@@ -40,11 +40,10 @@ character_config.init_character_tem_data()
 map_config.init_map_data()
 from Script.Kernel import core
 from Script.Modules.domains import chara_life, identity, roster
-from plugins import working_buffer as working
 from Script.System.Dormitory_System import common
 from Script.Core import constant
 
-with working.based_on(core.state()):
+with core.world().speculate():
   for adv_id, tem in character_config.character_tem_list.items():
     if tem.Dormitory != "无":
       identity.put(identity.Identity(adv_id))

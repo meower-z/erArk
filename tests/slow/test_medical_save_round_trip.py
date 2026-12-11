@@ -51,7 +51,7 @@ class MedicalSaveRoundTripTest(SlowTestCase):
 
         constant = game("Script.Core.constant")
         save_handle = game("Script.Core.save_handle")
-        working = game("plugins.working_buffer")
+        _store = game("Script.Modules.domains._store")
         medical = game("Script.Modules.domains.medical")
         medical_patient = game("Script.Modules.domains.medical_patient")
         medical_service = game("Script.System.Medical_System.medical_service")
@@ -61,7 +61,7 @@ class MedicalSaveRoundTripTest(SlowTestCase):
             medical_service.settle_medical_department, draw_flag=False
         )
         keys = (medical.KEY, medical.CLINIC, medical.WARD)
-        saved = {key: working.get(None, key) for key in keys}
+        saved = {key: _store.get(None, key) for key in keys}
         saved_fields = typed(medical.state().as_fields())
         self.assertTrue(medical.state().today, "开局后有门诊病人")
         self.assertTrue(medical.state().recent_reports, "结算后有经营日志")
@@ -76,6 +76,6 @@ class MedicalSaveRoundTripTest(SlowTestCase):
             )
         for key in keys:
             self.assertTrue(
-                medical_patient.same(working.get(None, key), saved[key]), key
+                medical_patient.same(_store.get(None, key), saved[key]), key
             )
         self.assertEqual(typed(medical.state().as_fields()), saved_fields)

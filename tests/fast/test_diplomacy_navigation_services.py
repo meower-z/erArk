@@ -17,7 +17,6 @@ from unittest import mock
 from Script.Config import game_config, normal_config
 from Script.Core import get_text, io_init, text_handle
 from Script.Design import game_time
-from Script.Kernel import core
 from Script.Modules.domains import abilities, achievement, activity, country
 from Script.Modules.domains import diplomacy, location, medical, roster
 from Script.Modules.domains import visitor
@@ -25,7 +24,7 @@ from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import diplomacy_service
 from Script.Modules.gameplay_resolution import navigation_service
 from Script.Modules.gameplay_resolution import ui_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Protocol import ScriptedUiPort, StoryPacket, TextOp
 from Script.Protocol import default_first_option
 from Script.Protocol.delta_events import DeltaEntry
@@ -177,7 +176,7 @@ class JudgeDiplomaticPolicyTest(NoticeCase):
         for policy, (scale, share) in cases.items():
             with (
                 self.subTest(policy=policy),
-                working.based_on(core.state()),
+                kernel_data.scratch(),
                 mock.patch.object(
                     random, "uniform", return_value=just * 10
                 ) as uniform,
@@ -221,7 +220,7 @@ class JudgeDiplomaticPolicyTest(NoticeCase):
     def test_vacant_post_or_unset_policy_is_skipped(self) -> None:
         """验证外交官或方针为 0 时跳过结算且不抽随机数，仍发出声望变化为 0 的总结提示"""
         with (
-            working.based_on(core.state()),
+            kernel_data.scratch(),
             mock.patch.object(random, "uniform") as uniform,
         ):
             country.fill()
@@ -249,7 +248,7 @@ class SettleInfectionRateTest(NoticeCase):
     def setUp(self) -> None:
         """在父类基础上打开工作集上下文并补齐各国感染率表"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         country.fill()
 
     def counted(self) -> list[int]:
@@ -328,7 +327,7 @@ class JudgeArriveTest(NoticeCase):
     def setUp(self) -> None:
         """在父类基础上打开工作集上下文"""
         super().setUp()
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
 
     def test_no_move_or_not_yet_due_returns_false(self) -> None:
         """验证未移动或未到抵达时刻时返回 False，状态不变且不发提示"""
@@ -395,7 +394,7 @@ class TkNoticeTest(FastTestCase):
         """创建玩家角色、打开工作集上下文、补齐国家数据，接入记录事件的 ScriptedUiPort 并打桩 NormalDraw 与 WaitDraw 绘制"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         country.fill()
         self.drawn = [
             self.enterContext(mock.patch.object(cls, "draw", autospec=True))

@@ -15,10 +15,9 @@ from unittest import mock
 
 from Script.Core import constant, io_init, num
 from Script.Design import cross_section_image, talk, talk_image
-from Script.Kernel import core
 from Script.Modules.domains import activity, dirty, h_state, pregnancy
 from Script.Modules.gameplay_resolution import ui_hooks
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.tk_ui import callbacks
 from Script.Protocol.narrative_payloads import Image, RichText, StoryPayload
 from Script.Protocol.narrative_payloads import Text
@@ -215,7 +214,7 @@ class ImageHookTest(ImageCase):
     def test_unregistered_hook_draws_nothing(self) -> None:
         """验证未登记图片回调时断面图函数不绘制。"""
         self.enterContext(mock.patch.object(ui_hooks, "_images", []))
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             activity.set_target(0, TARGET)
             cross_section_image.draw_cross_section_image()
         self.assertEqual((self.emitted, self.log), ([], []))
@@ -226,7 +225,7 @@ class CrossSectionTest(ImageCase):
 
     def test_no_target_draws_nothing(self) -> None:
         """验证没有交互对象时 draw_cross_section_image 不发出图片名且不产生绘制记录。"""
-        with working.based_on(core.state()):
+        with kernel_data.scratch():
             activity.set_target(0, 0)
             cross_section_image.draw_cross_section_image()
         self.assertEqual((self.emitted, self.log), ([], []))
@@ -234,7 +233,7 @@ class CrossSectionTest(ImageCase):
     def test_body_state_picks_image(self) -> None:
         """验证 CROSS_SECTIONS 中每组身体状态均选出预期断面图名，且仅在图片回调内由 ImageDraw 绘制。"""
         for body, name in CROSS_SECTIONS:
-            with self.subTest(body=body), working.based_on(core.state()):
+            with self.subTest(body=body), kernel_data.scratch():
                 self.clear()
                 put_body(body)
                 cross_section_image.draw_cross_section_image()

@@ -34,7 +34,6 @@ from Script.Modules.domains import (
 )
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Settle import realtime_settle
-from plugins import working_buffer as working
 from tests import chara_abilities as ca, kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
@@ -119,7 +118,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         """在指定基准状态上用固定抖动因子运行 realtime_settle 参照实现。"""
         st_at_end = replace(base_state, clock=end)
         with (
-            working.based_on(st_at_end),
+            kernel_data.scratch(st_at_end),
             mock.patch("random.randint", return_value=jitter_factor),
         ):
             realtime_settle.character_aotu_change_value(
@@ -159,10 +158,9 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         behave(5, constant.Behavior.WAIT, start_time=start_dt, duration=0)
         behave(6, constant.Behavior.REST, start_time=start_dt, duration=20)
         kernel_data.set_needs(7, drunk=num.from_int(10))
-        with working.based_on(core.state()) as buf:
+        with kernel_data.writing():
             with dirty.editing(8) as d:
                 d.body_semen[8] = ["腹", num.from_int(20), 1, 20]
-            core.reset_state(core.preview(core.state(), buf.effects()))
         raw_id_tbl = core.value(core.state(), None, identity.KEY)
         assert isinstance(raw_id_tbl, Mapping)
         id_tbl = dict(raw_id_tbl)
@@ -234,7 +232,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
     def test_cross_character_needs_write_in_evolve_time_does_not_conflict(
         self,
     ) -> None:
-        """evolve_time 内跨角色通过 working_buffer 修改清醒干员 body.needs 时不触发冲突。"""
+        """evolve_time 内跨角色直接修改清醒干员 body.needs 时不触发冲突。"""
         base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
         self._setup_world_state(base, npc_ids=(1, 2), duration=20)
 

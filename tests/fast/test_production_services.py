@@ -11,13 +11,11 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import basement, game_time
-from Script.Kernel import core
 from Script.Modules.domains import achievement, maintenance, medical
 from Script.Modules.domains import production, warehouse
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import agriculture_service
 from Script.Modules.gameplay_resolution import assembly_service
-from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import SummaryPayload, Text
 from Script.System.Medical_System import medical_core
 from tests import chara_abilities as ca
@@ -58,7 +56,7 @@ class ProductionCase(FastTestCase):
         """初始化玩家角色与工作集缓冲区，检查开局时刻前提并打桩成就结算通知。"""
         super().setUp()
         self.world.chara(0, "博士")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.hour = game_time.now().hour
         self.assertGreaterEqual(self.hour, 4, "前提：开局时刻不早于 4 点")
         self.settled = self.enterContext(

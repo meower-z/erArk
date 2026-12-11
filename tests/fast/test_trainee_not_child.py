@@ -11,9 +11,7 @@
 from Script.Config import game_config
 from Script.Core import constant_promise, num
 from Script.Design import handle_premise
-from Script.Kernel import core
 from Script.Modules.domains import needs
-from plugins import working_buffer as working
 from Script.UI.Panel import gift_panel
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
@@ -53,7 +51,7 @@ class TraineeNotChildTest(FastTestCase):
         self.pl = self.world.chara(0, "博士")
         self.daughter = self.world.chara(1, "女儿")
         kernel_data.put(relations.father_id.set, self.daughter.cid, 0)
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         needs.set(1, hunger=HUNGRY_POINT)
         aim(self.pl.cid, 1)
 

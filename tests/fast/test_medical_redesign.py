@@ -11,7 +11,6 @@ from unittest import mock
 
 from Script.Config import game_config
 from Script.Design import handle_ability
-from Script.Kernel import core
 from Script.Modules.domains import (
     abilities,
     chara_life,
@@ -25,7 +24,7 @@ from Script.Modules.gameplay_resolution import (
     medical_diagnose_treatment as diagnose_tx,
     medical_management_service as mgmt,
 )
-from plugins import working_buffer as working
+from tests import kernel_data
 from Script.Modules.save_load import migrate_medical, upgrade
 from Script.System.Medical_System import (
     log_system,
@@ -50,7 +49,7 @@ class MedicalRedesignTest(FastTestCase):
         self.world.chara(0, "博士")
         self.doc_a = self.world.chara(1, "甲医生")
         self.doc_b = self.world.chara(2, "乙医生")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         facility.set_level(mc.MEDICAL_FACILITY_ID, 5)
         medical_service.init_medical_department_data()
         with medical.editing() as state:

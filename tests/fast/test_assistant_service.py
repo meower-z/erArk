@@ -15,7 +15,6 @@ from Script.Modules import load_order
 from Script.Modules.domains import activity, chara_life, flags, modes
 from Script.Modules.domains import relations, roster, visitor, work
 from Script.Modules.gameplay_resolution import actions, assistant_service
-from plugins import working_buffer as working
 from Script.Protocol.narrative_payloads import Divider, StoryPayload, Text
 from tests import chara_abilities as ca
 from tests import kernel_data
@@ -75,7 +74,7 @@ class AssistantCase(FastTestCase):
         self.world.chara(3, "干员丙")
         self.world.chara(2, "干员乙")
         self.world.chara(1, "干员甲")
-        self.enterContext(working.based_on(core.state()))
+        self.enterContext(kernel_data.scratch())
         self.stories = self.world.stories
         self.home = map_handle.get_map_system_path_str_for_list(HOME)
 
