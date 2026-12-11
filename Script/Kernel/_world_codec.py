@@ -7,9 +7,14 @@
 
 from __future__ import annotations
 
+from array import array
 from typing import TYPE_CHECKING
 
-from Script.Kernel._world_encoding import BufferLayout
+from Script.Kernel._world_encoding import (
+    VM_ABI_VERSION,
+    BufferLayout,
+    VmBufferExport,
+)
 from Script.Kernel._world_store import _ScopeStore
 from Script.Kernel.journal import MissingType
 from Script.Kernel.read_track import Slot
@@ -25,6 +30,7 @@ from Script.Kernel.state import (
     frozen_data,
     same_map,
 )
+from Script.Kernel.world_views import StaleViewError
 
 if TYPE_CHECKING:
     from Script.Kernel._world_base import _WorldBase
@@ -33,8 +39,8 @@ if TYPE_CHECKING:
 
 def export_buffer_views(
     world: _WorldBase,
-) -> tuple[memoryview, memoryview, memoryview, memoryview, BufferLayout]:
-    """导出四条连续 array('q') 列缓冲的只读零拷贝 memoryview 及布局元数据"""
+) -> tuple[memoryview, memoryview, BufferLayout]:
+    """导出两条连续 array('q') 列缓冲的只读零拷贝 memoryview 及布局元数据"""
     cs = world._char_store
     gs = world._global_store
     meta = BufferLayout(
@@ -49,10 +55,58 @@ def export_buffer_views(
     )
     return (
         memoryview(cs.cells).toreadonly(),
-        memoryview(cs.dens).toreadonly(),
         memoryview(gs.cells).toreadonly(),
-        memoryview(gs.dens).toreadonly(),
         meta,
+    )
+
+
+def _buf_view(buf: array[int] | bytearray, writable: bool) -> memoryview:
+    if writable:
+        return memoryview(buf)
+    return memoryview(buf).toreadonly()
+
+
+def export_vm_buffers(
+    world: _WorldBase, *, writable: bool = False
+) -> VmBufferExport:
+    """导出供原生 VM 零拷贝借用的列缓冲与元数据（num_scale 报告当前内联实际比例 1；writable=True 仅开放 6 条数据缓冲且要求可写并持有 lock_buffers）"""
+    if world._detached:
+        raise StaleViewError(
+            "World handle is detached: call core.world() for the active World"
+        )
+    if writable:
+        world._require_writable()
+        if world._buffer_lock_depth <= 0:
+            raise RuntimeError(
+                "vm_buffer_export(writable=True) requires lock_buffers()"
+            )
+    cs = world._char_store
+    gs = world._global_store
+    return VmBufferExport(
+        abi_version=VM_ABI_VERSION,
+        layout_hash=world._layout_hash,
+        num_scale=1,
+        char_stride=cs.stride,
+        char_struct_count=cs.struct_count,
+        global_stride=gs.stride,
+        global_struct_count=gs.struct_count,
+        row_count=len(world._key_to_row),
+        row_limit=world._next_row,
+        capacity=world._capacity,
+        clock=world._clock,
+        sub=world._sub,
+        epoch=world._epoch,
+        roster_epoch=world._roster_epoch,
+        feed_generation=world._journal.feed_generation,
+        char_cells=_buf_view(cs.cells, writable),
+        char_col_present=_buf_view(cs.col_present, writable),
+        char_struct_present=_buf_view(cs.struct_present, writable),
+        global_cells=_buf_view(gs.cells, writable),
+        global_col_present=_buf_view(gs.col_present, writable),
+        global_struct_present=_buf_view(gs.struct_present, writable),
+        rank=memoryview(world._rank).toreadonly(),
+        row_int_keys=memoryview(world._row_int_keys).toreadonly(),
+        journal_feed=world._journal.raw_feed,
     )
 
 

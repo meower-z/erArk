@@ -14,11 +14,17 @@ from contextlib import contextmanager
 from Script.Kernel import _world_codec, _world_structs, _world_undo
 from Script.Kernel._world_base import _WorldBase
 from Script.Kernel._world_encoding import (
+    COL_ABSENT,
+    COL_INLINE,
+    COL_SPILLED,
     I64_MAX,
     I64_MIN,
+    NUM_SCALE,
+    VM_ABI_VERSION,
     AnyNotice,
     BufferLayout,
     EnumInterner,
+    VmBufferExport,
 )
 from Script.Kernel.journal import OBJ_INDEX
 from Script.Kernel.read_track import Slot
@@ -48,13 +54,19 @@ from Script.Kernel.world_views import (
 __all__ = (
     "AnyNotice",
     "BufferLayout",
+    "COL_ABSENT",
+    "COL_INLINE",
+    "COL_SPILLED",
     "ColdValue",
     "EnumInterner",
     "I64_MAX",
     "I64_MIN",
+    "NUM_SCALE",
     "ReadOnlyViolationError",
     "ReadOnlyWorldView",
     "StaleViewError",
+    "VM_ABI_VERSION",
+    "VmBufferExport",
     "World",
     "freeze_cold",
 )
@@ -64,6 +76,44 @@ class World(_WorldBase):
     """由 Schema 驱动的零领域知识列式可变世界，支持事务回滚、投机执行与零拷贝缓冲"""
 
     __slots__ = ()
+
+    @property
+    def rank(self) -> memoryview:
+        """返回各角色行在当前活跃名册中的只读字典序排名视图（非活跃行为 -1）"""
+        return memoryview(self._rank).toreadonly()
+
+    @property
+    def row_int_keys(self) -> memoryview:
+        """返回各角色行解析后的 ASCII 十进制整数键只读视图（非整数或非活跃为 I64_MIN）"""
+        return memoryview(self._row_int_keys).toreadonly()
+
+    @property
+    def roster_epoch(self) -> int:
+        """返回角色增删或名册回滚时单调递增的名册代际号"""
+        return self._roster_epoch
+
+    def reserve(self, capacity: int) -> None:
+        """提前预留至少 capacity 行的连续列缓冲，避免在 lock_buffers 期间触发扩容"""
+        self._require_writable()
+        if type(capacity) is not int or capacity < 0:
+            raise ValueError("capacity must be a non-negative int")
+        if capacity > self._capacity:
+            self._grow_capacity(capacity)
+
+    def buffer_views(
+        self,
+    ) -> tuple[memoryview, memoryview, BufferLayout]:
+        """导出两条连续 array('q') 列缓冲的只读零拷贝 memoryview 及布局元数据"""
+        self._require_writable()
+        if self._journal.mark_depth > 0:
+            raise RuntimeError(
+                "cannot export buffer_views while a journal mark is active"
+            )
+        return _world_codec.export_buffer_views(self)
+
+    def vm_buffer_export(self, *, writable: bool = False) -> VmBufferExport:
+        """导出供原生 VM 零拷贝借用的列式世界缓冲与布局描述符（默认全只读；writable=True 需可写且持有 lock_buffers）"""
+        return _world_codec.export_vm_buffers(self, writable=writable)
 
     @contextmanager
     def lock_buffers(self) -> Generator[None]:
@@ -150,12 +200,6 @@ class World(_WorldBase):
         self._check_active_row(row)
         self._char_store.set_col(row, slot_id, value)
 
-    def set_col_rat(self, row: int, slot_id: int, num: int, den: int) -> None:
-        """以零 Fraction 分配的方式向角色 NUM 列写入约分有理数 num/den"""
-        self._require_writable()
-        self._check_active_row(row)
-        self._char_store.set_col_rat(row, slot_id, num, den)
-
     def delete_col(self, row: int, slot_id: int) -> None:
         """清除角色列的显式存在标记与存储值并记录撤销与变更流"""
         self._require_writable()
@@ -170,11 +214,6 @@ class World(_WorldBase):
         """按 slot_id 写入全局列值并记录撤销与变更流"""
         self._require_writable()
         self._global_store.set_col(0, slot_id, value)
-
-    def set_global_col_rat(self, slot_id: int, num: int, den: int) -> None:
-        """以零 Fraction 分配的方式向全局 NUM 列写入约分有理数 num/den"""
-        self._require_writable()
-        self._global_store.set_col_rat(0, slot_id, num, den)
 
     def delete_global_col(self, slot_id: int) -> None:
         """清除全局列的显式存在标记与存储值并记录撤销与变更流"""
@@ -315,12 +354,12 @@ class World(_WorldBase):
         store.delete_table(row, key)
 
     def apply_scalar_undo(
-        self, lane_tag: int, flat_index: int, old_num: int, old_den: int
+        self, lane_tag: int, flat_index: int, old_cell: int, old_present: int
     ) -> None:
-        """Journal 回滚回调：应用一条 int64 标量撤销记录"""
+        """Journal 回滚回调：应用一条 int64 标量与存在标记撤销记录"""
         self._require_writable()
         _world_undo.apply_world_scalar_undo(
-            self, lane_tag, flat_index, old_num, old_den
+            self, lane_tag, flat_index, old_cell, old_present
         )
 
     def apply_object_undo(

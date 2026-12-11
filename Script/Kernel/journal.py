@@ -1,8 +1,8 @@
 """
 内核事务日志、嵌套标记栈与列变更订阅流
 ======================================
-提供零领域知识的只追加撤销日志（紧凑 int64 标量/有理数撤销通道 + 对象撤销通道）、
-严格 LIFO 校验的嵌套标记栈与确定性去重变更事件流，支撑步事务与投机执行零拷贝回滚。
+提供零领域知识的只追加撤销日志（紧凑 int64 标量与存在标记撤销通道 + 对象撤销通道）、
+严格 LIFO 校验的嵌套标记栈与确定性去重变更事件流，支撑步事务与投机执行回滚。
 """
 
 from __future__ import annotations
@@ -36,20 +36,16 @@ SCOPE_CLOCK = 4
 """ 变更流作用域码：全局时钟或子步变化 """
 
 LANE_CHAR_CELL = 1
-""" 标量撤销通道标签：角色数值列 (num, den) """
+""" 标量撤销通道标签：角色列 (old_cell, old_present) """
 LANE_GLOBAL_CELL = 2
-""" 标量撤销通道标签：全局数值列 (num, den) """
-LANE_CHAR_COL_PRESENT = 3
-""" 标量撤销通道标签：角色列存在标记 """
-LANE_GLOBAL_COL_PRESENT = 4
-""" 标量撤销通道标签：全局列存在标记 """
-LANE_CHAR_STRUCT_PRESENT = 5
+""" 标量撤销通道标签：全局列 (old_cell, old_present) """
+LANE_CHAR_STRUCT_PRESENT = 3
 """ 标量撤销通道标签：角色结构体表存在标记 """
-LANE_GLOBAL_STRUCT_PRESENT = 6
+LANE_GLOBAL_STRUCT_PRESENT = 4
 """ 标量撤销通道标签：全局结构体表存在标记 """
-LANE_CLOCK = 7
+LANE_CLOCK = 5
 """ 标量撤销通道标签：全局时钟 int64 """
-LANE_SUB = 8
+LANE_SUB = 6
 """ 标量撤销通道标签：子步计数 int64 """
 
 OBJ_CHAR_SPILL = 1
@@ -99,9 +95,9 @@ class UndoApplier(Protocol):
     """回滚时接收标量与对象撤销记录的应用器协议"""
 
     def apply_scalar_undo(
-        self, lane_tag: int, flat_index: int, old_num: int, old_den: int
+        self, lane_tag: int, flat_index: int, old_cell: int, old_present: int
     ) -> None:
-        """恢复一条 int64 标量/有理数撤销记录"""
+        """恢复一条 int64 标量与存在标记撤销记录"""
         ...
 
     def apply_object_undo(
@@ -182,17 +178,22 @@ class Journal:
         """变更流发生回滚、清空或重置时的单调代际计数"""
         return self._feed_generation
 
+    @property
+    def raw_feed(self) -> memoryview:
+        """返回底层连续 array('q') 变更流缓冲的只读 memoryview 供原生只读借用"""
+        return memoryview(self._feed).toreadonly()
+
     def record_scalar(
-        self, lane_tag: int, flat_index: int, old_num: int, old_den: int
+        self, lane_tag: int, flat_index: int, old_cell: int, old_present: int
     ) -> None:
-        """向 int64 标量通道追加一条紧凑 4-int64 撤销记录（无 Python 元组分配）"""
+        """向 int64 标量通道追加一条紧凑 4-int64 撤销记录（原子携带列值与存在标记）"""
         if self._replaying:
             return
         buf = self._scalar
         buf.append(lane_tag)
         buf.append(flat_index)
-        buf.append(old_num)
-        buf.append(old_den)
+        buf.append(old_cell)
+        buf.append(old_present)
 
     def record_object(
         self, op_tag: int, index: int, aux: object, old_value: object

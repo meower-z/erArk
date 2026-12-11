@@ -9,16 +9,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from Script.Kernel import _world_structs
-from Script.Kernel._world_encoding import _RemovedCharRecord
+from Script.Kernel._world_encoding import (
+    I64_MIN,
+    _parse_row_int_key,
+    _RemovedCharRecord,
+)
 from Script.Kernel._world_store import _ScopeStore
 from Script.Kernel.effects import Notice
 from Script.Kernel.journal import (
     LANE_CHAR_CELL,
-    LANE_CHAR_COL_PRESENT,
     LANE_CHAR_STRUCT_PRESENT,
     LANE_CLOCK,
     LANE_GLOBAL_CELL,
-    LANE_GLOBAL_COL_PRESENT,
     LANE_GLOBAL_STRUCT_PRESENT,
     LANE_SUB,
     MISSING,
@@ -217,7 +219,6 @@ def snapshot_removed_row(
     return _RemovedCharRecord(
         action=action,
         cells=store.cells[c_start:c_end],
-        dens=store.dens[c_start:c_end],
         col_present=bytes(store.col_present[c_start:c_end]),
         struct_present=bytes(store.struct_present[s_start:s_end]),
         spills=tuple(
@@ -246,7 +247,6 @@ def clear_removed_row(store: _ScopeStore, row: int) -> None:
     c_start = row * store.stride
     for idx in range(c_start, c_start + store.stride):
         store.cells[idx] = 0
-        store.dens[idx] = 0
         store.col_present[idx] = 0
         store.spill.pop(idx, None)
     s_start = row * store.struct_count
@@ -272,7 +272,6 @@ def restore_removed_row(
     c_start = row * store.stride
     c_end = c_start + store.stride
     store.cells[c_start:c_end] = record.cells
-    store.dens[c_start:c_end] = record.dens
     store.col_present[c_start:c_end] = record.col_present
     for idx, sval in record.spills:
         store.spill[idx] = sval
@@ -294,38 +293,36 @@ def restore_removed_row(
 
 
 def apply_world_scalar_undo(
-    world: World, lane_tag: int, flat_index: int, old_num: int, old_den: int
+    world: World,
+    lane_tag: int,
+    flat_index: int,
+    old_cell: int,
+    old_present: int,
 ) -> None:
     """应用一条 Journal int64 标量撤销记录到目标 World"""
     if lane_tag == LANE_CHAR_CELL:
-        world._char_store.cells[flat_index] = old_num
-        world._char_store.dens[flat_index] = old_den
+        world._char_store.cells[flat_index] = old_cell
+        world._char_store.col_present[flat_index] = old_present
         world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
     elif lane_tag == LANE_GLOBAL_CELL:
-        world._global_store.cells[flat_index] = old_num
-        world._global_store.dens[flat_index] = old_den
-        world._global_store.dirty_rows.add(0)
-    elif lane_tag == LANE_CHAR_COL_PRESENT:
-        world._char_store.col_present[flat_index] = old_num
-        world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
-    elif lane_tag == LANE_GLOBAL_COL_PRESENT:
-        world._global_store.col_present[flat_index] = old_num
+        world._global_store.cells[flat_index] = old_cell
+        world._global_store.col_present[flat_index] = old_present
         world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CHAR_STRUCT_PRESENT:
-        world._char_store.struct_present[flat_index] = old_num
+        world._char_store.struct_present[flat_index] = old_cell
         row, sid = divmod(flat_index, world._char_store.struct_count)
         world._char_store.mark_unindexed_dirty(
             row, world._char_store.structs[sid].key
         )
     elif lane_tag == LANE_GLOBAL_STRUCT_PRESENT:
-        world._global_store.struct_present[flat_index] = old_num
+        world._global_store.struct_present[flat_index] = old_cell
         world._global_store.mark_unindexed_dirty(
             0, world._global_store.structs[flat_index].key
         )
     elif lane_tag == LANE_CLOCK:
-        world._clock = old_num
+        world._clock = old_cell
     elif lane_tag == LANE_SUB:
-        world._sub = old_num
+        world._sub = old_cell
     else:
         raise RuntimeError(f"unknown scalar undo lane_tag {lane_tag}")
 
@@ -353,6 +350,8 @@ def apply_world_object_undo(
         world._row_to_key[index] = None
         world._actions[index] = None
         world._rank[index] = -1
+        world._row_int_keys[index] = I64_MIN
+        world._roster_epoch += 1
         if not old_value and index == world._next_row - 1:
             world._next_row -= 1
         else:
@@ -370,6 +369,8 @@ def apply_world_object_undo(
         world._actions[index] = old_value.action
         world._key_to_row[aux] = index
         world._row_to_key[index] = aux
+        world._row_int_keys[index] = _parse_row_int_key(aux)
+        world._roster_epoch += 1
         world._recompute_rank()
         mark_roster_dirty(world, aux, index)
     elif op_tag == OBJ_OUTBOX:

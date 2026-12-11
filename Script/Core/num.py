@@ -3,8 +3,57 @@
 import math
 import random
 from fractions import Fraction
+from typing import Final
+
+SCALE: Final[int] = 10_000
 
 type Num = int | Fraction
+
+
+def div_round(a: int, b: int) -> int:
+    """
+    纯整数四舍六入五成双除法，对任意符号与 round(Fraction(a, b)) 一致
+    Keyword arguments:
+    a -- 分子
+    b -- 分母（为 0 时抛 ZeroDivisionError）
+    Return arguments:
+    int -- 舍入后的整数
+    """
+    if b == 0:
+        raise ZeroDivisionError("division by zero")
+    if b < 0:
+        a = -a
+        b = -b
+    q, r = divmod(a, b)
+    twice = r + r
+    if twice > b or (twice == b and (q & 1)):
+        return q + 1
+    return q
+
+
+def from_int(n: int) -> int:
+    """将未缩放整数转换为四位定点整数"""
+    return n * SCALE
+
+
+def from_ratio(n: int, d: int) -> int:
+    """将精确有理数 n/d 按四舍六入五成双转换为四位定点整数"""
+    return div_round(n * SCALE, d)
+
+
+def mul_ratio(x: int, n: int, d: int) -> int:
+    """按整数比例 n/d 向下取整缩放定点整数"""
+    return (x * n) // d
+
+
+def mul_fp(a: int, b: int) -> int:
+    """两个四位定点整数相乘并向下取整还原尺度"""
+    return (a * b) // SCALE
+
+
+def to_float(x: int) -> float:
+    """将四位定点整数显式反缩放为浮点数"""
+    return x / SCALE
 
 
 def exact(x: int | float | str | Fraction) -> Num:
