@@ -36,6 +36,8 @@ class AccessorKind(StrEnum):
     GLOBAL_STRUCT = "global_struct"
     CHAR_FAMILY = "char_family"
     CLOCK = "clock"
+    FIXED_OP = "fixed_op"
+    IDENTITY_VIEW = "identity_view"
     CONST_TABLE = "const_table"
     SINK = "sink"
     RULE_TABLE = "rule_table"
@@ -51,6 +53,8 @@ _CHAR_ROW_ACCESSORS: frozenset[AccessorKind] = frozenset(
     (
         AccessorKind.CHAR_COL,
         AccessorKind.CHAR_STRUCT,
+        AccessorKind.CHAR_FAMILY,
+        AccessorKind.IDENTITY_VIEW,
         AccessorKind.REF_ROW,
         AccessorKind.CHAR_WRITE,
         AccessorKind.CHAR_DELETE,
@@ -71,6 +75,7 @@ class AccessorPattern:
     key_arg_index: int | None = 1
     value_arg_index: int | None = 1
     clock_op: str = ""
+    fixed_op: str = ""
     const_table_id: int | None = None
     sink_id: int | None = None
     py_fn_id: int | None = None
@@ -80,6 +85,7 @@ class AccessorPattern:
     is_player_ref: bool = False
     is_target_ref: bool = False
     room_cols: frozenset[int] = frozenset()
+    reject_kinds: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         """按访问器种类补齐默认行参数下标，避免与规则键冲突。"""
@@ -115,6 +121,7 @@ class CompileEnv:
     target_col_is_row_index: bool = False
     room_col_slot: int | None = None
     primary_int_key: int | None = None
+    vec_read_py_fn_id: int | None = None
 
     def merged_enum_codes(self) -> dict[str, int]:
         """合并快照与环境中的枚举编码映射，环境绑定优先生效。"""
@@ -149,6 +156,7 @@ class CompileEnv:
             target_col_is_row_index=self.target_col_is_row_index,
             room_col_slot=self.room_col_slot,
             primary_int_key=self.primary_int_key,
+            vec_read_py_fn_id=self.vec_read_py_fn_id,
         )
 
     def bind_accessor(self, pattern: AccessorPattern) -> None:
@@ -163,6 +171,23 @@ class CompileEnv:
         """注册供常量查表指令使用的一维整数查找表。"""
         self.const_tables[table_id] = tuple(int(v) for v in values)
 
+    def register_py_escape(
+        self,
+        qualname: str,
+        *,
+        read_only: bool = True,
+        read_set: ReadSet | None = None,
+    ) -> int:
+        """登记一条只读宿主逃逸规范并返回分配编号，不自动绑定访问器路径。"""
+        py_fn_id = len(self.py_escapes)
+        self.py_escapes[py_fn_id] = PyEscapeSpec(
+            py_fn_id=py_fn_id,
+            qualname=qualname,
+            read_only=read_only,
+            read_set=read_set,
+        )
+        return py_fn_id
+
     def bind_py_escape(
         self,
         expr_path: str,
@@ -171,19 +196,21 @@ class CompileEnv:
         read_only: bool = True,
         read_set: ReadSet | None = None,
         return_type: ValType = ValType.INT,
+        table: str = "",
+        field: str | None = None,
+        row_arg_index: int | None = None,
     ) -> int:
         """注册只读宿主逃逸函数及其访问器绑定，返回分配的编号。"""
-        py_fn_id = len(self.py_escapes)
-        self.py_escapes[py_fn_id] = PyEscapeSpec(
-            py_fn_id=py_fn_id,
-            qualname=qualname,
-            read_only=read_only,
-            read_set=read_set,
+        py_fn_id = self.register_py_escape(
+            qualname, read_only=read_only, read_set=read_set
         )
         self.bind_accessor(
             AccessorPattern(
                 expr_path=expr_path,
                 kind=AccessorKind.PY_ESCAPE,
+                table=table,
+                field=field,
+                row_arg_index=row_arg_index,
                 py_fn_id=py_fn_id,
                 read_only=read_only,
                 declared_read_set=read_set,

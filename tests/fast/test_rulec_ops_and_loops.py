@@ -3,10 +3,15 @@
 import math
 from typing import Any, cast
 
+from Script.Kernel import schema
+from Script.Kernel.world import World
 from plugins.rulec import (
+    AccessorKind,
+    AccessorPattern,
     CompileBlockerError,
     DepClass,
     NUM_SCALE,
+    SchemaSnapshot,
     compile_bundle,
     decode_program,
     encode_program,
@@ -258,3 +263,90 @@ class RulecOpsAndLoopsRegressionTest(FastTestCase):
 
         with self.assertRaises(CompileBlockerError):
             compile_bundle({"bad": bad_loop_type}, env, strict=True)
+
+    def test_inline_fallthrough_binop_order_reject_kinds_and_layout_hash(
+        self,
+    ) -> None:
+        """验证内联隐式返回、二元运算求值序、列类型拒收与布局哈希一致性。"""
+        env = make_reg_env()
+
+        def helper_implicit(cid: int, xs: tuple[int, ...]) -> Any:
+            for x in xs:
+                if cid == x:
+                    return 9
+
+        def tail_caller(row: int) -> Any:
+            if row >= 0:
+                return helper_implicit(row, (1, 2))
+            return 5
+
+        def expr_caller(row: int) -> Any:
+            return 1 + helper_implicit(row, (1, 2))
+
+        def order_helper(row: int, xs: tuple[int, ...]) -> int:
+            acc = 0
+            for x in xs:
+                acc += x
+            return acc + tags.level(row)
+
+        def binop_order(row: int) -> int:
+            return (10 // (row + 1)) + order_helper(row, (1, 2))
+
+        prog = compile_bundle(
+            {
+                "tail": tail_caller,
+                "expr": expr_caller,
+                "order": binop_order,
+            },
+            env,
+            strict=True,
+        )
+        art = prog.artifact
+        self.assertEqual(run_vm(art, 0, [1]), 9)
+        self.assertEqual(run_vm(art, 0, [3]), 0)
+        self.assertEqual(run_vm(art, 1, [1]), 10)
+        self.assertEqual(run_vm(art, 1, [3]), 1)
+        pat_lvl = env.accessors["tags.level"]
+        lvl_slot = env.schema.char_slot(pat_lvl.table, pat_lvl.field).slot_id
+        self.assertEqual(
+            run_vm(art, 2, [0], char_cells={(0, lvl_slot): 10}), 23
+        )
+        ops = [ins.op.name for ins in prog.function("order").instructions]
+        self.assertLess(ops.index("IFLOORDIV"), ops.index("LD_CHAR"))
+
+        reg = schema.Schema()
+        reg.declare_struct(
+            "t.info",
+            "character",
+            {"ts": schema.Time(None), "cnt": schema.Int(0)},
+        )
+        reg.declare_scalar(
+            "g.vec", "global", schema.Vec(schema.ColumnKind.INT, None, ())
+        )
+        world = World(reg)
+        snap = SchemaSnapshot.from_layout(world.layout)
+        with world.vm_buffer_export() as exp:
+            self.assertEqual(snap.layout_hash, exp.layout_hash)
+
+        env_t = make_reg_env()
+        env_t.schema = snap
+        env_t.bind_accessor(
+            AccessorPattern(
+                "metrics.get",
+                AccessorKind.CHAR_COL,
+                table="t.info",
+                field_arg_index=1,
+                reject_kinds=frozenset(("time",)),
+            )
+        )
+
+        def read_time(row: int) -> int:
+            return metrics.get(row, "ts")
+
+        def read_cnt(row: int) -> int:
+            return metrics.get(row, "cnt")
+
+        with self.assertRaises(CompileBlockerError):
+            compile_bundle({"rt": read_time}, env_t, strict=True)
+        ok_prog = compile_bundle({"rc": read_cnt}, env_t, strict=True)
+        self.assertEqual(ok_prog.artifact.layout_hash, snap.layout_hash)

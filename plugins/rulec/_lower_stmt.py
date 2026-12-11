@@ -1,7 +1,7 @@
 """语句级降级与统一返回类型发射助手。"""
 
 import ast
-from typing import Protocol
+from typing import Any, Protocol
 
 from plugins.rulec._frontend_validate import CompileBlockerError
 from plugins.rulec._lower_cfg import (
@@ -21,6 +21,8 @@ from plugins.rulec._lower_ops import (
     row_to_cid,
     unify_vtype,
 )
+from plugins.rulec._lower_views import match_view_alias
+from plugins.rulec.env import CompileEnv
 from plugins.rulec.ir import Instr, Opcode, ValType
 
 
@@ -28,10 +30,12 @@ class StmtCtx(Protocol):
     """语句降级助手依赖的 _Lowerer 最小上下文协议。"""
 
     func_name: str
+    env: CompileEnv
     code: list[Instr]
     pool: ConstPoolBuilder
     alloc: RegAlloc
     loops: list[LoopFrame]
+    view_aliases: dict[str, Any]
     forced_ret_type: ValType | None
     ret_type: ValType | None
     seen_ret_types: list[ValType]
@@ -128,6 +132,11 @@ def lower_stmt_dispatch(ctx: StmtCtx, stmt: ast.stmt) -> None:
             stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
         )
         assert isinstance(target, ast.Name) and stmt.value is not None
+        va = match_view_alias(ctx.env, stmt.value)
+        if va is not None:
+            ctx.view_aliases[target.id] = va
+            return
+        ctx.view_aliases.pop(target.id, None)
         val = ctx.eval_expr(stmt.value)
         dst = ctx.alloc.set_local(target.id, val.vtype, val.origin)
         if dst.reg != val.reg:

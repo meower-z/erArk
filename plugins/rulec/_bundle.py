@@ -2,9 +2,10 @@
 
 import ast
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 import math
+from types import MappingProxyType
 
 from plugins.rulec._frontend_validate import (
     BlockerDiagnostic,
@@ -31,8 +32,10 @@ from plugins.rulec.ir import (
     DepClass,
     FuncFingerprint,
     FuncIR,
+    Instr,
     NO_COMPILED_FN,
     NUM_SCALE,
+    Opcode,
     PROGRAM_FORMAT_VERSION,
     PremiseDesc,
     ProgramArtifact,
@@ -50,6 +53,9 @@ class CompiledProgram:
     artifact: ProgramArtifact
     fn_index: Mapping[str, int]
     blockers: Mapping[str, tuple[BlockerDiagnostic, ...]]
+    rule_py_fn_ids: Mapping[str, int] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def function(self, name: str) -> FuncIR:
         """按规则名返回对应的 FuncIR。"""
@@ -288,8 +294,16 @@ def compile_bundle(
             fir = _cold_func(fn_id, name, exc)
         raw_funcs[fn_id] = fir
         bundle_env.rule_return_types[fn_id] = fir.return_type
-    final_raw = [f for f in raw_funcs if f is not None]
-    analyzed = analyze_dependencies(final_raw, bundle_env.py_escapes)
+    base_py_id = max(bundle_env.py_escapes, default=-1) + 1
+    rule_py_ids = {
+        name: base_py_id + fn_id for fn_id, (name, _) in enumerate(ordered)
+    }
+    final_raw = [
+        replace(f, py_fn_id=base_py_id + f.fn_id)
+        for f in raw_funcs
+        if f is not None
+    ]
+    analyzed = list(analyze_dependencies(final_raw, bundle_env.py_escapes))
     char_defs = _build_col_defaults(
         bundle_env.schema.char_columns.values(), pool
     )
@@ -299,7 +313,36 @@ def compile_bundle(
     premises: list[PremiseDesc] = []
     for prem_id, rname in enumerate(premise_order):
         fir = analyzed[fn_index[rname]]
-        wire_fn = NO_COMPILED_FN if fir.is_cold else fir.fn_id
+        if fir.is_cold:
+            wire_fn = NO_COMPILED_FN
+        elif fir.return_type is ValType.F64:
+            wire_fn = fir.fn_id
+        else:
+            conv = (
+                Opcode.FX_TO_F64
+                if fir.return_type is ValType.NUM
+                else Opcode.I2F
+            )
+            wire_fn = len(analyzed)
+            analyzed.append(
+                FuncIR(
+                    fn_id=wire_fn,
+                    name=f"__prem_f64__{rname}",
+                    arg_count=1,
+                    reg_count=2,
+                    return_type=ValType.F64,
+                    instructions=(
+                        Instr(Opcode.CALL_RULE, 1, 0, 1, fir.fn_id),
+                        Instr(conv, 1, 1),
+                        Instr(Opcode.RET, a=1),
+                    ),
+                    dep_class=fir.dep_class,
+                    read_set=fir.read_set,
+                    static_op_cost=fir.static_op_cost + 3,
+                    callees=(fir.fn_id,),
+                    py_fn_id=fir.py_fn_id,
+                )
+            )
         premises.append(
             PremiseDesc(
                 prem_id=prem_id,
@@ -308,9 +351,10 @@ def compile_bundle(
                 dep_class=fir.dep_class,
             )
         )
+    all_funcs = tuple(analyzed)
     memo_tables = build_memo_tables(
         premises,
-        analyzed,
+        all_funcs,
         char_col_count=len(char_defs),
         global_col_count=len(global_defs),
         calendar=bundle_env.calendar,
@@ -329,7 +373,7 @@ def compile_bundle(
         char_col_defaults=char_defs,
         global_col_defaults=global_defs,
         const_pool=pool.build(),
-        functions=analyzed,
+        functions=all_funcs,
         premises=tuple(premises),
         targets=tuple(targets),
         tiers=tuple(tiers),
@@ -341,5 +385,8 @@ def compile_bundle(
         fingerprints=tuple(fingerprints),
     )
     return CompiledProgram(
-        artifact=artifact, fn_index=fn_index, blockers=blockers
+        artifact=artifact,
+        fn_index=fn_index,
+        blockers=blockers,
+        rule_py_fn_ids=MappingProxyType(rule_py_ids),
     )

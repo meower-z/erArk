@@ -1,7 +1,7 @@
 """访问器模式与结构体下标降级，并导出内建/随机数降级入口。"""
 
 import ast
-from typing import Protocol
+from typing import Any, Protocol
 
 from plugins.rulec._frontend_validate import (
     CompileBlockerError,
@@ -28,6 +28,7 @@ from plugins.rulec.ir import Instr, Opcode, ValType
 __all__ = [
     "LowerCtx",
     "emit_callpy",
+    "emit_callpy_regs",
     "lower_accessor",
     "lower_builtin_or_rng",
     "lower_subscript",
@@ -56,10 +57,12 @@ class LowerCtx(Protocol):
     clock_day: bool
     reads_room: bool
     uses_rng: bool
+    has_untracked_escape: bool
     scans_roster: bool
     callees: list[int]
     call_sites: list[tuple[int, int]]
     py_escapes: list[int]
+    view_aliases: dict[str, Any]
 
     def fail(
         self, node: ast.AST, code: str, msg: str
@@ -86,12 +89,11 @@ def _col_val_type(ctx: LowerCtx, node: ast.AST, meta: ColumnMeta) -> ValType:
         raise ctx.fail(node, "UNSUPPORTED_COLUMN", str(exc)) from exc
 
 
-def emit_callpy(
-    ctx: LowerCtx, py_fn_id: int, args: list[ast.expr], ret_type: ValType
+def emit_callpy_regs(
+    ctx: LowerCtx, py_fn_id: int, vals: list[RegState], ret_type: ValType
 ) -> RegState:
-    """发射带连续参数寄存器块的只读宿主回调指令 CALLPY。"""
+    """用已求值寄存器列表发射只读宿主回调指令 CALLPY 并释放临时实参寄存器。"""
     ctx.py_escapes.append(py_fn_id)
-    vals = [row_to_cid(ctx.code, ctx.alloc, ctx.eval_expr(a)) for a in args]
     base = ctx.alloc.alloc_block(len(vals))
     for i, v in enumerate(vals):
         ctx.code.append(Instr(Opcode.MOV, base + i, v.reg))
@@ -100,6 +102,20 @@ def emit_callpy(
     ctx.code.append(Instr(Opcode.CALLPY, dst.reg, base, len(vals), py_fn_id))
     ctx.alloc.free_block(base, len(vals))
     return dst
+
+
+def emit_callpy(
+    ctx: LowerCtx, py_fn_id: int, args: list[ast.expr], ret_type: ValType
+) -> RegState:
+    """发射带连续参数寄存器块的只读宿主回调指令 CALLPY，支持常量字符串符号编号。"""
+    vals: list[RegState] = []
+    for a in args:
+        if isinstance(a, ast.Constant) and type(a.value) is str:
+            sym_idx = ctx.pool.add_symbol(a.value)
+            vals.append(emit_const(ctx.code, ctx.pool, ctx.alloc, sym_idx))
+        else:
+            vals.append(row_to_cid(ctx.code, ctx.alloc, ctx.eval_expr(a)))
+    return emit_callpy_regs(ctx, py_fn_id, vals, ret_type)
 
 
 def lower_subscript(ctx: LowerCtx, node: ast.Subscript) -> RegState:
@@ -193,6 +209,11 @@ def lower_accessor(
         assert pat.row_arg_index is not None
         row = ctx.to_row(node.args[pat.row_arg_index])
         meta = ctx.env.schema.char_slot(pat.table, _field_arg(ctx, pat, node))
+        if meta.kind.lower() in pat.reject_kinds:
+            ctx.alloc.free_temp(row.reg)
+            raise ctx.fail(
+                node, "UNSUPPORTED_COLUMN", f"{pat.table}.{meta.field}"
+            )
         ctx.record_char_read(row.origin, meta.slot_id)
         dst = ctx.alloc.alloc_temp(_col_val_type(ctx, node, meta))
         ctx.code.append(
@@ -228,8 +249,8 @@ def lower_accessor(
         return dst
     if kind is AccessorKind.CONST_TABLE:
         assert pat.const_table_id is not None
-        vals = ctx.env.const_tables[pat.const_table_id]
-        pool_idx = ctx.pool.add_const_table(pat.const_table_id, vals)
+        tbl_vals = ctx.env.const_tables[pat.const_table_id]
+        pool_idx = ctx.pool.add_const_table(pat.const_table_id, tbl_vals)
         idx_r = ctx.eval_expr(node.args[0])
         dst = ctx.alloc.alloc_temp(ValType.INT)
         ctx.code.append(
@@ -288,6 +309,33 @@ def lower_accessor(
     if kind is AccessorKind.PY_ESCAPE:
         if not pat.read_only or pat.py_fn_id is None:
             raise ctx.fail(node, "UNSAFE_PY_ESCAPE", pat.expr_path)
+        if pat.table:
+            c_meta = ctx.env.schema.char_columns.get((pat.table, pat.field))
+            g_meta = ctx.env.schema.global_columns.get((pat.table, pat.field))
+            if c_meta is not None and pat.row_arg_index is not None:
+                ridx = pat.row_arg_index
+                if ridx >= len(node.args):
+                    raise ctx.fail(node, "BAD_ACCESSOR_ARGS", pat.expr_path)
+                vals: list[RegState] = []
+                for i, a in enumerate(node.args):
+                    if i == ridx:
+                        row = ctx.to_row(a)
+                        ctx.record_char_read(row.origin, c_meta.slot_id)
+                        vals.append(row_to_cid(ctx.code, ctx.alloc, row))
+                    elif isinstance(a, ast.Constant) and type(a.value) is str:
+                        sym = ctx.pool.add_symbol(a.value)
+                        vals.append(
+                            emit_const(ctx.code, ctx.pool, ctx.alloc, sym)
+                        )
+                    else:
+                        vals.append(
+                            row_to_cid(ctx.code, ctx.alloc, ctx.eval_expr(a))
+                        )
+                return emit_callpy_regs(
+                    ctx, pat.py_fn_id, vals, pat.return_type
+                )
+            if g_meta is not None:
+                ctx.global_cols.add(g_meta.slot_id)
         return emit_callpy(ctx, pat.py_fn_id, node.args, pat.return_type)
     if kind is AccessorKind.SINK:
         assert pat.sink_id is not None

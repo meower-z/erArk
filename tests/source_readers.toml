@@ -890,3 +890,13 @@ reads = "Script 与 plugins 下全部 .py 文件的语法树（经 sources.tree�
 used_for = "测试：四位定点连续数值不与未缩放非零字面量直接比较且不直接参与未反缩放真除法"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R111"
+file = "tests/fast/test_vm_layer_purity.py"
+symbol = "VmLayerPurityTest.test_python_shared_layers_are_domain_free"
+mechanism = "ast"
+reads = "Script/Kernel/ 与 plugins/rulec/ 下全部 .py 文件的源码文本，解析语法树提取导入与字符串字面量"
+used_for = "测试：Script/Kernel/ 与 plugins/rulec/ 零领域键、零玩法前缀、零业务导入与零 5 分钟常量"
+when = "test"
+capture = "suite"
