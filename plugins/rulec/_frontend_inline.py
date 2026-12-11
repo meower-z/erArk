@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 import importlib
 import inspect
+import sys
 from typing import Protocol
 
 from plugins.rulec._frontend_validate import (
@@ -307,10 +308,12 @@ def resolve_local_import(
     if stmt.level > 0:
         if not module_name:
             return False
-        parts = module_name.split(".")
-        if stmt.level > len(parts):
+        mod_obj = sys.modules.get(module_name)
+        pkg = getattr(mod_obj, "__package__", None)
+        if pkg is None:
+            pkg = module_name.rpartition(".")[0]
+        if not pkg:
             return False
-        pkg = ".".join(parts[: len(parts) - stmt.level + 1])
     rel = "." * stmt.level + (stmt.module or "")
     try:
         base_mod = importlib.import_module(rel, package=pkg)

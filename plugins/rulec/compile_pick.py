@@ -189,6 +189,7 @@ def build_host_callbacks(
     escape_resolver: (
         Callable[[str, tuple[str, ...]], Callable[..., object] | None] | None
     ) = None,
+    arg0_is_row: bool = True,
 ) -> dict[int, Callable[..., object]]:
     """为 VmEngine 构造完整只读宿主回调表，涵盖声明式逃逸与冷规则回退。"""
     symbols = program.artifact.const_pool.symbols
@@ -208,13 +209,18 @@ def build_host_callbacks(
         fn = rules.get(rname)
         if fn is None:
             continue
+        if not arg0_is_row:
+            callbacks[py_id] = fn
+            continue
 
         def _wrap(
-            row: int,
+            *args: int,
             _fn: Callable[..., object] = fn,
             _r2c: Callable[[int], int] = row_to_cid,
         ) -> object:
-            return _fn(_r2c(row))
+            if not args:
+                return _fn()
+            return _fn(_r2c(args[0]), *args[1:])
 
         callbacks[py_id] = _wrap
     return callbacks

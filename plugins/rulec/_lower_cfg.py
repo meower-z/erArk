@@ -3,7 +3,7 @@
 import ast
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from plugins.rulec._frontend_validate import CompileBlockerError
 from plugins.rulec._lower_ops import (
@@ -16,6 +16,7 @@ from plugins.rulec._lower_ops import (
     unify_origin,
     unify_vtype,
 )
+from plugins.rulec._lower_views import merge_view_aliases
 from plugins.rulec.ir import Instr, Opcode, ValType
 
 
@@ -24,10 +25,13 @@ class LoopFrame:
     """单个活跃 range 循环的跳转补丁列表与头端期望局部变量状态。"""
 
     header_locals: dict[str, RegState]
+    header_views: dict[str, Any] = field(default_factory=dict)
     breaks: list[int] = field(default_factory=list)
     conts: list[int] = field(default_factory=list)
     break_states: list[dict[str, RegState]] = field(default_factory=list)
     cont_states: list[dict[str, RegState]] = field(default_factory=list)
+    break_views: list[dict[str, Any]] = field(default_factory=list)
+    cont_views: list[dict[str, Any]] = field(default_factory=list)
 
 
 class CfgCtx(Protocol):
@@ -38,6 +42,7 @@ class CfgCtx(Protocol):
     pool: ConstPoolBuilder
     alloc: RegAlloc
     loops: list[LoopFrame]
+    view_aliases: dict[str, Any]
 
     def fail(
         self, node: ast.AST, code: str, msg: str
@@ -151,9 +156,11 @@ def lower_if_stmt(ctx: CfgCtx, stmt: ast.If) -> None:
         ctx.alloc.free_temp(creg)
     ctx.alloc.free_temp(cond.reg)
     pre_locals = dict(ctx.alloc.locals)
+    pre_views = dict(ctx.view_aliases)
     for s in stmt.body:
         ctx.lower_stmt(s)
     then_locals = dict(ctx.alloc.locals)
+    then_views = dict(ctx.view_aliases)
     then_falls = not stmts_always_exit(stmt.body)
     if stmt.orelse:
         jmp_then: int | None = None
@@ -162,9 +169,11 @@ def lower_if_stmt(ctx: CfgCtx, stmt: ast.If) -> None:
             jmp_then = len(ctx.code) - 1
         ctx.patch(jz_idx, len(ctx.code))
         ctx.alloc.locals = dict(pre_locals)
+        ctx.view_aliases = dict(pre_views)
         for s in stmt.orelse:
             ctx.lower_stmt(s)
         else_locals = dict(ctx.alloc.locals)
+        else_views = dict(ctx.view_aliases)
         else_falls = not stmts_always_exit(stmt.orelse)
         if then_falls and else_falls:
             merged, then_fixes, else_fixes = _merge_branch_locals(
@@ -180,14 +189,18 @@ def lower_if_stmt(ctx: CfgCtx, stmt: ast.If) -> None:
             elif jmp_then is not None:
                 ctx.patch(jmp_then, len(ctx.code))
             ctx.alloc.locals = merged
+            ctx.view_aliases = merge_view_aliases(then_views, else_views)
         elif then_falls:
             if jmp_then is not None:
                 ctx.patch(jmp_then, len(ctx.code))
             ctx.alloc.locals = then_locals
+            ctx.view_aliases = then_views
         elif else_falls:
             ctx.alloc.locals = else_locals
+            ctx.view_aliases = else_views
         else:
             ctx.alloc.locals = dict(pre_locals)
+            ctx.view_aliases = dict(pre_views)
     else:
         if then_falls:
             merged, then_fixes, pre_fixes = _merge_branch_locals(
@@ -203,9 +216,11 @@ def lower_if_stmt(ctx: CfgCtx, stmt: ast.If) -> None:
             else:
                 ctx.patch(jz_idx, len(ctx.code))
             ctx.alloc.locals = merged
+            ctx.view_aliases = merge_view_aliases(then_views, pre_views)
         else:
             ctx.patch(jz_idx, len(ctx.code))
             ctx.alloc.locals = dict(pre_locals)
+            ctx.view_aliases = dict(pre_views)
 
 
 def _extract_const_step(node: ast.expr) -> int | None:
@@ -309,10 +324,13 @@ def lower_for_range_stmt(ctx: CfgCtx, stmt: ast.For) -> None:
     step = emit_const(ctx.code, ctx.pool, ctx.alloc, step_val)
     cmp_op = Opcode.ILT if step_val > 0 else Opcode.IGT
     ivar = ctx.alloc.set_local(stmt.target.id, ValType.INT)
+    ctx.view_aliases.pop(stmt.target.id, None)
     ctx.code.append(Instr(Opcode.MOV, ivar.reg, start.reg))
     ctx.alloc.free_temp(start.reg)
     pre_entry = dict(ctx.alloc.locals)
+    pre_views = dict(ctx.view_aliases)
     header = dict(pre_entry)
+    header_views = dict(pre_views)
     pre_code_len = len(ctx.code)
     side_snap = ctx.snapshot_side_state()
     for _ in range(8):
@@ -330,24 +348,33 @@ def lower_for_range_stmt(ctx: CfgCtx, stmt: ast.For) -> None:
                     stmt.lineno,
                 )
         ctx.alloc.locals = dict(header)
+        ctx.view_aliases = dict(header_views)
         cond_pc = len(ctx.code)
         cmp_r = ctx.alloc.alloc_temp(ValType.BOOL)
         ctx.code.append(Instr(cmp_op, cmp_r.reg, ivar.reg, stop.reg))
         ctx.code.append(Instr(Opcode.JZ, a=cmp_r.reg, imm=0))
         exit_idx = len(ctx.code) - 1
         ctx.alloc.free_temp(cmp_r.reg)
-        frame = LoopFrame(header_locals=dict(header))
+        frame = LoopFrame(
+            header_locals=dict(header), header_views=dict(header_views)
+        )
         ctx.loops.append(frame)
         for s in stmt.body:
             ctx.lower_stmt(s)
         ctx.loops.pop()
         edges = [*frame.cont_states, *frame.break_states]
+        view_edges = [*frame.cont_views, *frame.break_views]
         body_falls = not stmts_always_exit(stmt.body)
         if body_falls:
             edges.append(dict(ctx.alloc.locals))
+            view_edges.append(dict(ctx.view_aliases))
         new_header, widened = _compute_widened_header(ctx, stmt, header, edges)
-        if widened:
+        new_views = dict(header_views)
+        for ve in view_edges:
+            new_views = merge_view_aliases(new_views, ve)
+        if widened or new_views != header_views:
             header = new_header
+            header_views = new_views
             continue
         if body_falls:
             coerce_to_loop_header(ctx, frame, stmt.lineno)
@@ -361,6 +388,7 @@ def lower_for_range_stmt(ctx: CfgCtx, stmt: ast.For) -> None:
         for bi in frame.breaks:
             ctx.patch(bi, end_pc)
         ctx.alloc.locals = dict(header)
+        ctx.view_aliases = dict(header_views)
         ctx.alloc.free_temp(stop.reg)
         ctx.alloc.free_temp(step.reg)
         return

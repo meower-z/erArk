@@ -100,6 +100,7 @@ class RegAlloc:
         self.fn_name = fn_name
         self.locals: dict[str, RegState] = {}
         self._local_regs: dict[str, int] = {}
+        self._view_regs: dict[str, int] = {}
         self._pinned: set[int] = set()
         self._temps: set[int] = set()
         self.peak: int = 0
@@ -152,6 +153,18 @@ class RegAlloc:
         st = RegState(reg, vtype, origin)
         self.locals[name] = st
         return st
+
+    def alloc_view_reg(
+        self, name: str, vtype: ValType, origin: RowOrigin = RowOrigin.NONE
+    ) -> RegState:
+        """为视图别名分配并复用独立固定寄存器槽位，不暴露到普通局部变量表。"""
+        reg = self._view_regs.get(name)
+        if reg is None:
+            reg = self._first_free()
+            self._view_regs[name] = reg
+        self._check(reg)
+        self._pinned.add(reg)
+        return RegState(reg, vtype, origin)
 
     def alloc_temp(
         self, vtype: ValType, origin: RowOrigin = RowOrigin.NONE

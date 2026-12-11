@@ -347,10 +347,14 @@ def lower_function(
     env: CompileEnv,
     pool: ConstPoolBuilder,
     fn_id: int,
+    *,
+    forced_ret_type: ValType | None = None,
 ) -> FuncIR:
     """将已校验的 ParsedFunc 降级为 FuncIR，必要时自动二遍统一返回类型。"""
-    fir, relower = _Lowerer(parsed, env, pool, fn_id).lower()
-    if relower is not None:
+    fir, relower = _Lowerer(
+        parsed, env, pool, fn_id, forced_ret_type=forced_ret_type
+    ).lower()
+    if relower is not None and forced_ret_type is None:
         fir, _ = _Lowerer(
             parsed, env, pool, fn_id, forced_ret_type=relower
         ).lower()

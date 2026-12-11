@@ -21,7 +21,7 @@ from plugins.rulec._lower_ops import (
     row_to_cid,
     unify_vtype,
 )
-from plugins.rulec._lower_views import match_view_alias
+from plugins.rulec._lower_views import bind_view_alias
 from plugins.rulec.env import CompileEnv
 from plugins.rulec.ir import Instr, Opcode, ValType
 
@@ -132,8 +132,9 @@ def lower_stmt_dispatch(ctx: StmtCtx, stmt: ast.stmt) -> None:
             stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
         )
         assert isinstance(target, ast.Name) and stmt.value is not None
-        va = match_view_alias(ctx.env, stmt.value)
+        va = bind_view_alias(ctx, target.id, stmt.value)
         if va is not None:
+            ctx.alloc.locals.pop(target.id, None)
             ctx.view_aliases[target.id] = va
             return
         ctx.view_aliases.pop(target.id, None)
@@ -172,6 +173,7 @@ def lower_stmt_dispatch(ctx: StmtCtx, stmt: ast.stmt) -> None:
             raise ctx.fail(stmt, "BREAK_OUTSIDE_LOOP", "break")
         frame = ctx.loops[-1]
         frame.break_states.append(dict(ctx.alloc.locals))
+        frame.break_views.append(dict(ctx.view_aliases))
         coerce_to_loop_header(ctx, frame, stmt.lineno)
         ctx.code.append(Instr(Opcode.JMP, imm=0))
         frame.breaks.append(len(ctx.code) - 1)
@@ -180,6 +182,7 @@ def lower_stmt_dispatch(ctx: StmtCtx, stmt: ast.stmt) -> None:
             raise ctx.fail(stmt, "CONTINUE_OUTSIDE_LOOP", "continue")
         frame = ctx.loops[-1]
         frame.cont_states.append(dict(ctx.alloc.locals))
+        frame.cont_views.append(dict(ctx.view_aliases))
         coerce_to_loop_header(ctx, frame, stmt.lineno)
         ctx.code.append(Instr(Opcode.JMP, imm=0))
         frame.conts.append(len(ctx.code) - 1)

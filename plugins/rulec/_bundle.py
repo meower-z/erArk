@@ -32,10 +32,8 @@ from plugins.rulec.ir import (
     DepClass,
     FuncFingerprint,
     FuncIR,
-    Instr,
     NO_COMPILED_FN,
     NUM_SCALE,
-    Opcode,
     PROGRAM_FORMAT_VERSION,
     PremiseDesc,
     ProgramArtifact,
@@ -285,8 +283,15 @@ def compile_bundle(
         raw_funcs[fn_id] = _cold_func(fn_id, name, exc)
     for fn_id in topo_ids:
         name = names_by_id[fn_id]
+        req_ret = ValType.F64 if name in premise_ids else None
         try:
-            fir = lower_function(parsed_map[fn_id], bundle_env, pool, fn_id)
+            fir = lower_function(
+                parsed_map[fn_id],
+                bundle_env,
+                pool,
+                fn_id,
+                forced_ret_type=req_ret,
+            )
         except CompileBlockerError as exc:
             if strict:
                 raise
@@ -313,36 +318,7 @@ def compile_bundle(
     premises: list[PremiseDesc] = []
     for prem_id, rname in enumerate(premise_order):
         fir = analyzed[fn_index[rname]]
-        if fir.is_cold:
-            wire_fn = NO_COMPILED_FN
-        elif fir.return_type is ValType.F64:
-            wire_fn = fir.fn_id
-        else:
-            conv = (
-                Opcode.FX_TO_F64
-                if fir.return_type is ValType.NUM
-                else Opcode.I2F
-            )
-            wire_fn = len(analyzed)
-            analyzed.append(
-                FuncIR(
-                    fn_id=wire_fn,
-                    name=f"__prem_f64__{rname}",
-                    arg_count=1,
-                    reg_count=2,
-                    return_type=ValType.F64,
-                    instructions=(
-                        Instr(Opcode.CALL_RULE, 1, 0, 1, fir.fn_id),
-                        Instr(conv, 1, 1),
-                        Instr(Opcode.RET, a=1),
-                    ),
-                    dep_class=fir.dep_class,
-                    read_set=fir.read_set,
-                    static_op_cost=fir.static_op_cost + 3,
-                    callees=(fir.fn_id,),
-                    py_fn_id=fir.py_fn_id,
-                )
-            )
+        wire_fn = NO_COMPILED_FN if fir.is_cold else fir.fn_id
         premises.append(
             PremiseDesc(
                 prem_id=prem_id,
