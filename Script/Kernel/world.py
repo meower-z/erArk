@@ -79,7 +79,7 @@ __all__ = (
 class World(_WorldBase):
     """由 Schema 驱动的零领域知识列式可变世界，支持事务回滚、投机执行与零拷贝缓冲"""
 
-    __slots__ = ()
+    __slots__ = ("__weakref__",)
 
     @property
     def rank(self) -> memoryview:

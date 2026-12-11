@@ -16,7 +16,7 @@ from Script.Design.handle_premise import (
     handle_premise_place,
     state_views,
 )
-from Script.Kernel import core, read_views, triggers
+from Script.Kernel import core, read_views, state as kernel_state, triggers
 from Script.Modules.domains import (
     action_info,
     activity,
@@ -27,6 +27,7 @@ from Script.Modules.domains import (
     roster,
     scene_state,
 )
+from Script.Modules.gameplay_resolution import view_cache
 from plugins import working_buffer as working
 from Script.System.Education_System import education_constant, schedule_handle
 from tests import chara_abilities as ca
@@ -540,6 +541,51 @@ class ConfigPremisePresortTest(FastTestCase):
             )
         self.assertEqual(w_presorted, w_default)
         self.assertGreater(w_presorted, 0)
+
+    def test_view_cache_invalidates_offstage_writes_and_distinct_snapshots(
+        self,
+    ) -> None:
+        """离场角色写入会令 view_cache 失效，且不同 GameState 快照按对象身份隔离不复用。"""
+        view_cache.clear_cache()
+        calls = 0
+
+        def read_offstage() -> object:
+            nonlocal calls
+            calls += 1
+            return working.get("0", activity.POSITION)
+
+        self.assertIsNotNone(
+            view_cache.cached_query(
+                (activity.POSITION,), ("offstage_pos",), read_offstage
+            )
+        )
+        self.assertEqual(calls, 1)
+        core.world().set_table(
+            None,
+            working.OFFSTAGE,
+            {"0": {activity.POSITION: ("中枢", "走廊")}},
+        )
+        got = view_cache.cached_query(
+            (activity.POSITION,), ("offstage_pos",), read_offstage
+        )
+        self.assertEqual(got, ("中枢", "走廊"))
+        self.assertEqual(calls, 2)
+
+        snap_a = core.GameState(
+            0, index=kernel_state.EMPTY_DATA.set("scene.by_room", "a")
+        )
+        snap_b = core.GameState(
+            0, index=kernel_state.EMPTY_DATA.set("scene.by_room", "b")
+        )
+        with working.based_on(snap_a):
+            res_a = view_cache.cached_query(
+                (activity.POSITION,), ("idx_key",), lambda: dict(snap_a.index)
+            )
+        with working.based_on(snap_b):
+            res_b = view_cache.cached_query(
+                (activity.POSITION,), ("idx_key",), lambda: dict(snap_b.index)
+            )
+        self.assertNotEqual(res_a, res_b)
 
 
 if __name__ == "__main__":

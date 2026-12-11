@@ -9,7 +9,9 @@ decode 必须返回不可原地修改的视图对象。
 """
 
 from collections.abc import Callable
+from fractions import Fraction
 from typing import cast
+import weakref
 
 from Script.Kernel import core, state as kernel_state
 from plugins import working_buffer as working
@@ -17,18 +19,26 @@ from plugins import working_buffer as working
 LIMIT = 4096
 """ 视图缓存最多保留的槽位条目数 """
 
-_SCALAR_TYPES = (int, str, float, bool)
+_SCALAR_TYPES = (int, str, float, bool, Fraction)
 """ 可按同类型值相等复用缓存的不可变标量类型 """
 
 type Slot = tuple[str | None, str, Callable[[core.JSON], object]]
 """ 视图缓存的槽位键：(角色键或 None, 键名, 解码函数) """
 
-_views: dict[Slot, tuple[object, core.JSON, object]] = {}
+_views: dict[
+    Slot,
+    tuple[
+        weakref.ReferenceType[core.World] | None,
+        tuple[int, ...],
+        core.JSON,
+        object,
+    ],
+] = {}
 
 
-def _world_token(
+def _world_key(
     who: str | None, key: str, game: working.StateView | None
-) -> object:
+) -> tuple[core.World, tuple[int, ...]] | None:
     if isinstance(game, core.World):
         world = game
     elif game is None and working.is_live_path():
@@ -36,10 +46,10 @@ def _world_token(
     else:
         return None
     if who is None:
-        return (world, world.table_rev(key))
+        return (world, (world.table_rev(key),))
     if world.has_character(who):
-        return (world, world.roster_epoch, world.table_rev(key))
-    return (world, world.roster_epoch, world.table_rev(working.OFFSTAGE))
+        return (world, (world.roster_epoch, world.table_rev(key)))
+    return (world, (world.roster_epoch, world.table_rev(working.OFFSTAGE)))
 
 
 def _same_raw(a: object, b: object) -> bool:
@@ -80,17 +90,25 @@ def view[V](
     V -- 解码后的只读视图对象
     """
     slot: Slot = (who, key, decode)
-    token = _world_token(who, key, game)
+    world_key = _world_key(who, key, game)
     hit = _views.pop(slot, None)
-    if hit is not None and token is not None and hit[0] == token:
-        _views[slot] = hit
-        return cast(V, hit[2])
+    if hit is not None and world_key is not None:
+        hit_ref, hit_revs, _, hit_view = hit
+        if (
+            hit_ref is not None
+            and hit_ref() is world_key[0]
+            and hit_revs == world_key[1]
+        ):
+            _views[slot] = hit
+            return cast(V, hit_view)
     raw = working.get(who, key, game)
-    if hit is not None and _same_raw(hit[1], raw):
-        entry = (token, raw, hit[2])
+    world_ref = weakref.ref(world_key[0]) if world_key is not None else None
+    revs = world_key[1] if world_key is not None else ()
+    if hit is not None and _same_raw(hit[2], raw):
+        entry = (world_ref, revs, raw, hit[3])
     else:
-        entry = (token, raw, decode(raw))
+        entry = (world_ref, revs, raw, decode(raw))
     _views[slot] = entry
     if len(_views) > LIMIT:
         del _views[next(iter(_views))]
-    return cast(V, entry[2])
+    return cast(V, entry[3])

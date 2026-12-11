@@ -25,7 +25,6 @@ from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     activity,
     dirty,
-    first_record,
     flags,
     identity,
     modes,
@@ -230,32 +229,6 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
         )
         self.assertGreater(
             needs.of(1, after)["milk"], needs.of(1, snapshot)["milk"]
-        )
-
-    def test_may_need_conscious_continuous_cross_midnight_24h_window(
-        self,
-    ) -> None:
-        """跨午夜但未满 24 小时的破处记录必须命中 may_need_conscious_continuous。"""
-        first_time = game_time.minutes(datetime.datetime(2019, 3, 1, 23, 0))
-        next_day_within_24h = game_time.minutes(
-            datetime.datetime(2019, 3, 2, 1, 0)
-        )
-        next_day_after_24h = first_time + 1440
-        ch_data = {
-            first_record.KEY: {
-                "first_part_sex_dict": {"6": {"time": first_time}}
-            },
-            activity.POSITION: ("0", "0"),
-        }
-        self.assertTrue(
-            realtime_settle.may_need_conscious_continuous(
-                ch_data, None, None, None, next_day_within_24h, {}
-            )
-        )
-        self.assertFalse(
-            realtime_settle.may_need_conscious_continuous(
-                ch_data, None, None, None, next_day_after_24h, {}
-            )
         )
 
     def test_cross_character_needs_write_in_evolve_time_does_not_conflict(

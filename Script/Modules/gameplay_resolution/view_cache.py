@@ -8,18 +8,28 @@
 
 from collections.abc import Callable
 from typing import Any, cast
+import weakref
 
 from Script.Kernel import core
 from plugins import working_buffer as working
 
-_cached_scope: object = None
+_cached_kind: int = 0
+_cached_world: weakref.ReferenceType[core.World] | None = None
+_cached_buffer: object = None
+_cached_game: object = None
+_cached_meta: tuple[int, ...] = ()
 _cache: dict[tuple[object, ...], tuple[tuple[int, ...], Any]] = {}
 
 
 def clear_cache() -> None:
     """清空只读视角快照缓存（用于测试隔离或显式重置）。"""
-    global _cached_scope
-    _cached_scope = None
+    global _cached_kind, _cached_world, _cached_buffer
+    global _cached_game, _cached_meta
+    _cached_kind = 0
+    _cached_world = None
+    _cached_buffer = None
+    _cached_game = None
+    _cached_meta = ()
     _cache.clear()
 
 
@@ -37,36 +47,70 @@ def cached_query[T](
     Return arguments:
     T -- 只读查询结果
     """
-    global _cached_scope
+    global _cached_kind, _cached_world, _cached_buffer
+    global _cached_game, _cached_meta
     if working.is_live_path():
         world = core.world()
-        scope: object = (
-            world,
-            world.epoch,
-            world.roster_epoch,
-            world.clock,
+        meta = (world.epoch, world.roster_epoch, world.clock)
+        revs = (
+            *world.table_revisions(deps),
+            world.table_rev(working.OFFSTAGE),
         )
-        revs = world.table_revisions(deps)
+        same_scope = (
+            _cached_kind == 1
+            and _cached_world is not None
+            and _cached_world() is world
+            and _cached_meta == meta
+        )
+        if not same_scope:
+            _cached_kind = 1
+            _cached_world = weakref.ref(world)
+            _cached_buffer = None
+            _cached_game = None
+            _cached_meta = meta
+            _cache.clear()
     else:
         if core.has_read_view() or core.world_read_view() is not None:
             return compute()
-        buffer, game, revs = working.revision(*deps, working.ROSTER_REVISION)
+        buffer, game, revs = working.revision(
+            *deps, working.ROSTER_REVISION, working.OFFSTAGE
+        )
         if isinstance(game, core.World):
-            scope = (
-                buffer,
-                game,
-                game.epoch,
-                game.roster_epoch,
-                game.clock,
+            meta = (game.epoch, game.roster_epoch, game.clock)
+            revs = (
+                *revs,
+                *game.table_revisions(deps),
+                game.table_rev(working.OFFSTAGE),
             )
-            revs = (*revs, *game.table_revisions(deps))
+            same_scope = (
+                _cached_kind == 2
+                and _cached_buffer is buffer
+                and _cached_world is not None
+                and _cached_world() is game
+                and _cached_meta == meta
+            )
+            if not same_scope:
+                _cached_kind = 2
+                _cached_world = weakref.ref(game)
+                _cached_buffer = buffer
+                _cached_game = None
+                _cached_meta = meta
+                _cache.clear()
         elif type(game) is core.GameState:
-            scope = (buffer, game)
+            same_scope = (
+                _cached_kind == 3
+                and _cached_buffer is buffer
+                and _cached_game is game
+            )
+            if not same_scope:
+                _cached_kind = 3
+                _cached_world = None
+                _cached_buffer = buffer
+                _cached_game = game
+                _cached_meta = ()
+                _cache.clear()
         else:
             return compute()
-    if scope != _cached_scope:
-        _cached_scope = scope
-        _cache.clear()
     hit = _cache.get(query_key)
     if hit is not None and hit[0] == revs:
         return cast(T, hit[1])
