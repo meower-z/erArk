@@ -10,7 +10,12 @@ from plugins.rulec._frontend_validate import (
 from plugins.rulec._lower_calls import (
     lower_accessor,
     lower_builtin_or_rng,
-    lower_subscript,
+)
+from plugins.rulec._lower_views import (
+    ViewAlias,
+    lower_attribute,
+    lower_fixed_op,
+    lower_view_subscript,
 )
 from plugins.rulec._lower_cfg import (
     LoopFrame,
@@ -42,7 +47,7 @@ from plugins.rulec._lower_stmt import (
     emit_fallthrough_return,
     lower_stmt_dispatch,
 )
-from plugins.rulec.env import CompileEnv
+from plugins.rulec.env import AccessorKind, CompileEnv
 from plugins.rulec.frontend import DIRECT_RULE_PREFIX, ParsedFunc
 from plugins.rulec.ir import FuncIR, Instr, Opcode, ReadSet, ValType
 
@@ -83,6 +88,7 @@ class _Lowerer:
         self.callees: list[int] = []
         self.call_sites: list[tuple[int, int]] = []
         self.py_escapes: list[int] = []
+        self.view_aliases: dict[str, ViewAlias] = {}
         self.ret_type: ValType | None = forced_ret_type
         self.seen_ret_types: list[ValType] = []
         for idx, arg in enumerate(parsed.args):
@@ -271,7 +277,9 @@ class _Lowerer:
         if isinstance(node, ast.IfExp):
             return lower_ifexp(self, node)
         if isinstance(node, ast.Subscript):
-            return lower_subscript(self, node)
+            return lower_view_subscript(self, node)
+        if isinstance(node, ast.Attribute):
+            return lower_attribute(self, node)
         if isinstance(node, ast.Call):
             return self._eval_call(node)
         raise self.fail(node, "UNSUPPORTED_EXPR", type(node).__name__)
@@ -325,7 +333,10 @@ class _Lowerer:
                 path[len(DIRECT_RULE_PREFIX) :], node.args, node
             )
         if path in self.env.accessors:
-            return lower_accessor(self, self.env.accessors[path], node)
+            pat = self.env.accessors[path]
+            if pat.kind is AccessorKind.FIXED_OP:
+                return lower_fixed_op(self, pat, node)
+            return lower_accessor(self, pat, node)
         if path in self.env.rule_names:
             return self.call_rule(path, node.args, node)
         return lower_builtin_or_rng(self, path, node)
@@ -336,10 +347,14 @@ def lower_function(
     env: CompileEnv,
     pool: ConstPoolBuilder,
     fn_id: int,
+    *,
+    forced_ret_type: ValType | None = None,
 ) -> FuncIR:
     """将已校验的 ParsedFunc 降级为 FuncIR，必要时自动二遍统一返回类型。"""
-    fir, relower = _Lowerer(parsed, env, pool, fn_id).lower()
-    if relower is not None:
+    fir, relower = _Lowerer(
+        parsed, env, pool, fn_id, forced_ret_type=forced_ret_type
+    ).lower()
+    if relower is not None and forced_ret_type is None:
         fir, _ = _Lowerer(
             parsed, env, pool, fn_id, forced_ret_type=relower
         ).lower()

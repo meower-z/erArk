@@ -186,6 +186,16 @@ def resolve_const_expr(
                 return (False, None)
             items.append(v)
         return (True, tuple(items))
+    if isinstance(node, ast.Set):
+        set_items: list[object] = []
+        for elt in node.elts:
+            ok, v = resolve_const_expr(
+                elt, lc, globals_map, runtime_names, env, wrap_callable
+            )
+            if not ok or not is_scalar_const(v):
+                return (False, None)
+            set_items.append(v)
+        return (True, frozenset(set_items))
     if isinstance(node, ast.UnaryOp):
         ok, v = resolve_const_expr(
             node.operand, lc, globals_map, runtime_names, env, wrap_callable
@@ -253,7 +263,12 @@ def validate_expr(node: ast.expr, errs: list[BlockerDiagnostic]) -> None:
         return
     elif isinstance(node, ast.Attribute):
         if dotted_path(node) is None:
-            errs.append(_diag(node, "UNSUPPORTED_ATTR", "dynamic attribute"))
+            if isinstance(node.value, (ast.Call, ast.Attribute)):
+                validate_expr(node.value, errs)
+            else:
+                errs.append(
+                    _diag(node, "UNSUPPORTED_ATTR", "dynamic attribute")
+                )
     elif isinstance(node, ast.UnaryOp):
         if not isinstance(node.op, (ast.UAdd, ast.USub, ast.Not)):
             errs.append(
@@ -345,3 +360,40 @@ def validate_stmts(
             validate_expr(s.value, errs)
         else:
             errs.append(_diag(s, "UNSUPPORTED_STMT", type(s).__name__))
+
+
+def extract_func_def(
+    fn_name: str, tree: ast.Module, expected_argc: int | None
+) -> tuple[tuple[str, ...], list[ast.stmt]]:
+    """校验单函数定义与纯位置参数签名，返回参数名元组与去文档语句体。"""
+    fn_defs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+    if len(fn_defs) != 1:
+        raise CompileBlockerError(
+            fn_name, (BlockerDiagnostic("UNSUPPORTED_DEF", "single def only"),)
+        )
+    fdef = fn_defs[0]
+    if (
+        fdef.args.vararg
+        or fdef.args.kwarg
+        or fdef.args.kwonlyargs
+        or fdef.args.defaults
+    ):
+        raise CompileBlockerError(
+            fn_name,
+            (_diag(fdef, "UNSUPPORTED_SIG", "positional args only"),),
+        )
+    body = list(fdef.body)
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    ):
+        body = body[1:]
+    arg_names = tuple(a.arg for a in (*fdef.args.posonlyargs, *fdef.args.args))
+    if expected_argc is not None and len(arg_names) != expected_argc:
+        raise CompileBlockerError(
+            fn_name,
+            (BlockerDiagnostic("BAD_ARITY", f"expected {expected_argc}"),),
+        )
+    return arg_names, body

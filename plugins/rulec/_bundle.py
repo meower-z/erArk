@@ -2,9 +2,10 @@
 
 import ast
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 import math
+from types import MappingProxyType
 
 from plugins.rulec._frontend_validate import (
     BlockerDiagnostic,
@@ -50,6 +51,9 @@ class CompiledProgram:
     artifact: ProgramArtifact
     fn_index: Mapping[str, int]
     blockers: Mapping[str, tuple[BlockerDiagnostic, ...]]
+    rule_py_fn_ids: Mapping[str, int] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def function(self, name: str) -> FuncIR:
         """按规则名返回对应的 FuncIR。"""
@@ -279,8 +283,15 @@ def compile_bundle(
         raw_funcs[fn_id] = _cold_func(fn_id, name, exc)
     for fn_id in topo_ids:
         name = names_by_id[fn_id]
+        req_ret = ValType.F64 if name in premise_ids else None
         try:
-            fir = lower_function(parsed_map[fn_id], bundle_env, pool, fn_id)
+            fir = lower_function(
+                parsed_map[fn_id],
+                bundle_env,
+                pool,
+                fn_id,
+                forced_ret_type=req_ret,
+            )
         except CompileBlockerError as exc:
             if strict:
                 raise
@@ -288,8 +299,16 @@ def compile_bundle(
             fir = _cold_func(fn_id, name, exc)
         raw_funcs[fn_id] = fir
         bundle_env.rule_return_types[fn_id] = fir.return_type
-    final_raw = [f for f in raw_funcs if f is not None]
-    analyzed = analyze_dependencies(final_raw, bundle_env.py_escapes)
+    base_py_id = max(bundle_env.py_escapes, default=-1) + 1
+    rule_py_ids = {
+        name: base_py_id + fn_id for fn_id, (name, _) in enumerate(ordered)
+    }
+    final_raw = [
+        replace(f, py_fn_id=base_py_id + f.fn_id)
+        for f in raw_funcs
+        if f is not None
+    ]
+    analyzed = list(analyze_dependencies(final_raw, bundle_env.py_escapes))
     char_defs = _build_col_defaults(
         bundle_env.schema.char_columns.values(), pool
     )
@@ -308,9 +327,10 @@ def compile_bundle(
                 dep_class=fir.dep_class,
             )
         )
+    all_funcs = tuple(analyzed)
     memo_tables = build_memo_tables(
         premises,
-        analyzed,
+        all_funcs,
         char_col_count=len(char_defs),
         global_col_count=len(global_defs),
         calendar=bundle_env.calendar,
@@ -329,7 +349,7 @@ def compile_bundle(
         char_col_defaults=char_defs,
         global_col_defaults=global_defs,
         const_pool=pool.build(),
-        functions=analyzed,
+        functions=all_funcs,
         premises=tuple(premises),
         targets=tuple(targets),
         tiers=tuple(tiers),
@@ -341,5 +361,8 @@ def compile_bundle(
         fingerprints=tuple(fingerprints),
     )
     return CompiledProgram(
-        artifact=artifact, fn_index=fn_index, blockers=blockers
+        artifact=artifact,
+        fn_index=fn_index,
+        blockers=blockers,
+        rule_py_fn_ids=MappingProxyType(rule_py_ids),
     )

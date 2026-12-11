@@ -3,7 +3,9 @@
 import ast
 from collections.abc import Callable, Mapping
 from copy import deepcopy
+import importlib
 import inspect
+import sys
 from typing import Protocol
 
 from plugins.rulec._frontend_validate import (
@@ -92,11 +94,14 @@ def _always_returns(stmts: list[ast.stmt]) -> bool:
 
 
 def _returns_to_assign(
-    stmts: list[ast.stmt], ret_var: str
+    stmts: list[ast.stmt], ret_var: str, src: ast.AST
 ) -> list[ast.stmt] | None:
     """将结构化早返回语句序列改写为向结果变量赋值的单出口语句块。"""
     if not stmts:
-        return []
+        tgt = copy_loc(ast.Name(ret_var, ast.Store()), src)
+        return [
+            copy_loc(ast.Assign([tgt], copy_loc(ast.Constant(0), src)), src)
+        ]
     first, rest = stmts[0], stmts[1:]
     if isinstance(first, ast.Return):
         val = (
@@ -110,32 +115,32 @@ def _returns_to_assign(
         b_ret = _always_returns(first.body)
         e_ret = bool(first.orelse) and _always_returns(first.orelse)
         if b_ret and e_ret:
-            tb = _returns_to_assign(first.body, ret_var)
-            eb = _returns_to_assign(first.orelse, ret_var)
+            tb = _returns_to_assign(first.body, ret_var, src)
+            eb = _returns_to_assign(first.orelse, ret_var, src)
             if tb is None or eb is None:
                 return None
             return [copy_loc(ast.If(first.test, tb, eb), first)]
         if b_ret and not first.orelse:
-            tb = _returns_to_assign(first.body, ret_var)
-            eb = _returns_to_assign(rest, ret_var)
+            tb = _returns_to_assign(first.body, ret_var, src)
+            eb = _returns_to_assign(rest, ret_var, src)
             if tb is None or eb is None:
                 return None
             return [copy_loc(ast.If(first.test, tb, eb), first)]
         if b_ret:
-            tb = _returns_to_assign(first.body, ret_var)
-            eb = _returns_to_assign([*first.orelse, *rest], ret_var)
+            tb = _returns_to_assign(first.body, ret_var, src)
+            eb = _returns_to_assign([*first.orelse, *rest], ret_var, src)
             if tb is None or eb is None:
                 return None
             return [copy_loc(ast.If(first.test, tb, eb), first)]
         if e_ret:
-            tb = _returns_to_assign([*first.body, *rest], ret_var)
-            eb = _returns_to_assign(first.orelse, ret_var)
+            tb = _returns_to_assign([*first.body, *rest], ret_var, src)
+            eb = _returns_to_assign(first.orelse, ret_var, src)
             if tb is None or eb is None:
                 return None
             return [copy_loc(ast.If(first.test, tb, eb), first)]
     if _has_return([first]):
         return None
-    tail = _returns_to_assign(rest, ret_var)
+    tail = _returns_to_assign(rest, ret_var, src)
     if tail is None:
         return None
     return [first, *tail]
@@ -209,7 +214,7 @@ def _hoist_expr_calls(
             if not prefix:
                 return copy_loc(ast.Constant(0), node)
             ret_var = f"{prefix}_ret"
-            assigned = _returns_to_assign(body, ret_var)
+            assigned = _returns_to_assign(body, ret_var, node)
             if assigned is not None:
                 prelude.extend(binds)
                 prelude.extend(assigned)
@@ -220,7 +225,26 @@ def _hoist_expr_calls(
         return copy_loc(ast.UnaryOp(node.op, inner), node)
     if isinstance(node, ast.BinOp):
         left = _hoist_expr_calls(ctx, node.left, cur_lc, parse_fn, prelude)
-        right = _hoist_expr_calls(ctx, node.right, cur_lc, parse_fn, prelude)
+        right_pre: list[ast.stmt] = []
+        right = _hoist_expr_calls(ctx, node.right, cur_lc, parse_fn, right_pre)
+        if right_pre:
+            if not isinstance(left, (ast.Constant, ast.Name)):
+                lhs_var = f"{ctx.next_inline_prefix()}lhs"
+                prelude.append(
+                    copy_loc(
+                        ast.Assign(
+                            [
+                                copy_loc(
+                                    ast.Name(lhs_var, ast.Store()), node.left
+                                )
+                            ],
+                            ctx.expr(left, cur_lc),
+                        ),
+                        node.left,
+                    )
+                )
+                left = copy_loc(ast.Name(lhs_var, ast.Load()), node.left)
+            prelude.extend(right_pre)
         return copy_loc(ast.BinOp(left, node.op, right), node)
     return node
 
@@ -239,9 +263,114 @@ def try_inline_return(
         if spec is None:
             return None
         prefix, binds, body = spec
-        return [] if not prefix else [*binds, *body]
+        if not prefix:
+            return []
+        if not _always_returns(body):
+            body = [
+                *body,
+                copy_loc(ast.Return(copy_loc(ast.Constant(0), stmt)), stmt),
+            ]
+        return [*binds, *body]
     prelude: list[ast.stmt] = []
     rewritten = _hoist_expr_calls(ctx, stmt.value, cur_lc, parse_fn, prelude)
     if not prelude:
         return None
     return [*prelude, copy_loc(ast.Return(ctx.expr(rewritten, cur_lc)), stmt)]
+
+
+def resolve_local_import(
+    stmt: ast.Import | ast.ImportFrom,
+    module_name: str | None,
+    cur_lc: dict[str, object],
+    wrap_callable: Callable[[object], object],
+) -> bool:
+    """在编译期解析函数体内的静态导入并将导入符号写入局部常量表。"""
+    if isinstance(stmt, ast.Import):
+        for alias in stmt.names:
+            if alias.name == "*":
+                return False
+            try:
+                mod = importlib.import_module(alias.name)
+            except Exception:
+                return False
+            if alias.asname is not None:
+                cur_lc[alias.asname] = mod
+            else:
+                top = alias.name.split(".", 1)[0]
+                try:
+                    cur_lc[top] = importlib.import_module(top)
+                except Exception:
+                    return False
+        return True
+    if any(alias.name == "*" for alias in stmt.names):
+        return False
+    pkg: str | None = None
+    if stmt.level > 0:
+        if not module_name:
+            return False
+        mod_obj = sys.modules.get(module_name)
+        pkg = getattr(mod_obj, "__package__", None)
+        if pkg is None:
+            pkg = module_name.rpartition(".")[0]
+        if not pkg:
+            return False
+    rel = "." * stmt.level + (stmt.module or "")
+    try:
+        base_mod = importlib.import_module(rel, package=pkg)
+    except Exception:
+        return False
+    for alias in stmt.names:
+        bind_name = alias.asname or alias.name
+        if hasattr(base_mod, alias.name):
+            obj = getattr(base_mod, alias.name)
+        else:
+            full = f"{base_mod.__name__}.{alias.name}"
+            try:
+                obj = importlib.import_module(full)
+            except Exception:
+                return False
+        cur_lc[bind_name] = wrap_callable(obj)
+    return True
+
+
+def desugar_tuple_assign(
+    stmt: ast.Assign,
+    val: ast.expr,
+    next_prefix: Callable[[], str],
+) -> list[ast.stmt] | None:
+    """将等长定元解包赋值拆解为无别名冲突的单目标赋值序列。"""
+    if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Tuple):
+        return None
+    if not isinstance(val, ast.Tuple):
+        return None
+    lhs = stmt.targets[0].elts
+    if len(lhs) != len(val.elts) or not all(
+        isinstance(t, ast.Name) for t in lhs
+    ):
+        return None
+    prefix = next_prefix()
+    temps: list[str] = []
+    out: list[ast.stmt] = []
+    for idx, rhs_expr in enumerate(val.elts):
+        tname = f"{prefix}u{idx}"
+        temps.append(tname)
+        out.append(
+            copy_loc(
+                ast.Assign(
+                    [copy_loc(ast.Name(tname, ast.Store()), stmt)], rhs_expr
+                ),
+                stmt,
+            )
+        )
+    for tgt, tname in zip(lhs, temps, strict=True):
+        assert isinstance(tgt, ast.Name)
+        out.append(
+            copy_loc(
+                ast.Assign(
+                    [copy_loc(ast.Name(tgt.id, ast.Store()), tgt)],
+                    copy_loc(ast.Name(tname, ast.Load()), tgt),
+                ),
+                stmt,
+            )
+        )
+    return out

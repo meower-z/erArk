@@ -7,7 +7,11 @@ from dataclasses import dataclass
 import inspect
 import textwrap
 
-from plugins.rulec._frontend_inline import try_inline_return
+from plugins.rulec._frontend_inline import (
+    desugar_tuple_assign,
+    resolve_local_import,
+    try_inline_return,
+)
 from plugins.rulec._frontend_validate import (
     BlockerDiagnostic,
     CompileBlockerError,
@@ -15,6 +19,7 @@ from plugins.rulec._frontend_validate import (
     copy_loc,
     dotted_path,
     extract_consts,
+    extract_func_def,
     has_loop_jump,
     make_const_node,
     resolve_const_expr,
@@ -51,12 +56,14 @@ class _Specializer:
         globals_map: Mapping[str, object],
         runtime_names: frozenset[str],
         inline_depth: int = 0,
+        module_name: str | None = None,
     ) -> None:
         """初始化特化器，记录编译环境、全局常量表、运行期变量与内联深度。"""
         self.env = env
         self.globals_map = globals_map
         self.runtime_names = runtime_names
         self.inline_depth = inline_depth
+        self.module_name = module_name
         self._inline_seq = 0
         self.diagnostics: list[BlockerDiagnostic] = []
 
@@ -145,6 +152,11 @@ class _Specializer:
                 ),
                 node,
             )
+        if isinstance(node, ast.Attribute):
+            return copy_loc(
+                ast.Attribute(self.expr(node.value, lc), node.attr, node.ctx),
+                node,
+            )
         if isinstance(node, ast.Tuple):
             return copy_loc(
                 ast.Tuple([self.expr(e, lc) for e in node.elts], node.ctx), node
@@ -231,13 +243,22 @@ class _Specializer:
                     continue
                 val = None if s.value is None else self.expr(s.value, cur_lc)
                 out.append(copy_loc(ast.Return(val), s))
+            elif isinstance(s, (ast.Import, ast.ImportFrom)):
+                if not resolve_local_import(
+                    s, self.module_name, cur_lc, self._wrap_callable
+                ):
+                    out.append(s)
             elif isinstance(s, ast.Assign):
                 val = self.expr(s.value, cur_lc)
                 for tgt in s.targets:
                     for n in ast.walk(tgt):
                         if isinstance(n, ast.Name):
                             cur_lc.pop(n.id, None)
-                out.append(copy_loc(ast.Assign(list(s.targets), val), s))
+                unpacked = desugar_tuple_assign(s, val, self.next_inline_prefix)
+                if unpacked is not None:
+                    out.extend(unpacked)
+                else:
+                    out.append(copy_loc(ast.Assign(list(s.targets), val), s))
             elif isinstance(s, ast.AnnAssign):
                 val = None if s.value is None else self.expr(s.value, cur_lc)
                 if isinstance(s.target, ast.Name):
@@ -336,50 +357,19 @@ def parse_function(
         raise CompileBlockerError(
             fn_name, (BlockerDiagnostic("NO_SOURCE", str(exc)),)
         ) from exc
-    tree = ast.parse(src)
-    fn_defs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
-    if len(fn_defs) != 1:
-        raise CompileBlockerError(
-            fn_name, (BlockerDiagnostic("UNSUPPORTED_DEF", "single def only"),)
-        )
-    fdef = fn_defs[0]
-    if (
-        fdef.args.vararg
-        or fdef.args.kwarg
-        or fdef.args.kwonlyargs
-        or fdef.args.defaults
-    ):
-        raise CompileBlockerError(
-            fn_name,
-            (
-                BlockerDiagnostic(
-                    "UNSUPPORTED_SIG",
-                    "positional args only",
-                    fdef.lineno,
-                    fdef.col_offset,
-                ),
-            ),
-        )
-    body_raw = list(fdef.body)
-    if (
-        body_raw
-        and isinstance(body_raw[0], ast.Expr)
-        and isinstance(body_raw[0].value, ast.Constant)
-        and isinstance(body_raw[0].value.value, str)
-    ):
-        body_raw = body_raw[1:]
-    arg_names = tuple(a.arg for a in (*fdef.args.posonlyargs, *fdef.args.args))
-    if _expected_argc is not None and len(arg_names) != _expected_argc:
-        raise CompileBlockerError(
-            fn_name,
-            (BlockerDiagnostic("BAD_ARITY", f"expected {_expected_argc}"),),
-        )
+    arg_names, body_raw = extract_func_def(
+        fn_name, ast.parse(src), _expected_argc
+    )
     init_lc = {arg_names[i]: v for i, v in (_const_pos_args or {}).items()}
     runtime_names = (frozenset(arg_names) - set(init_lc)) | assigned_names(
         body_raw
     )
     spec = _Specializer(
-        env, extract_consts(func, env), runtime_names, _inline_depth
+        env,
+        extract_consts(func, env),
+        runtime_names,
+        _inline_depth,
+        getattr(func, "__module__", None),
     )
     body = spec.stmts(body_raw, init_lc)
     errs = list(spec.diagnostics)
