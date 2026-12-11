@@ -358,6 +358,7 @@ class PluginManifestTest(FastTestCase):
                 "narrative_stream_protocol",
                 "npc_decision_registry",
                 "player_context",
+                "rulec",
                 "walking_movement",
             },
         )
@@ -445,6 +446,7 @@ class PluginManifestTest(FastTestCase):
         for pid, expected_deps in (
             ("event_priority_tier_registry", ()),
             ("action_picker", ()),
+            ("rulec", ()),
             ("working_buffer", ()),
             ("narrative_stream_protocol", ()),
             (

@@ -1,0 +1,8 @@
+id = "rulec"
+version = "0.1.0"
+display_name = "规则编译器"
+description = "领域无关的受限 Python 规则前端、线性扫描寄存器降级器、静态依赖分类器、字节码指纹校验与二进制编解码器"
+dependencies = []
+
+[python]
+package = "plugins.rulec"
