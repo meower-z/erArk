@@ -423,6 +423,7 @@ class _WorldBase(WorldReader):
                     f"action.who {action.who!r} does not match {key!r}"
                 )
             act = frozen_action(action)
+        int_key = _parse_row_int_key(key)
         if self._free_rows:
             row = self._free_rows.pop()
             from_free = True
@@ -434,7 +435,7 @@ class _WorldBase(WorldReader):
             from_free = False
         self._key_to_row[key] = row
         self._row_to_key[row] = key
-        self._row_int_keys[row] = _parse_row_int_key(key)
+        self._row_int_keys[row] = int_key
         self._roster_epoch += 1
         self._actions[row] = act
         self._recompute_rank()

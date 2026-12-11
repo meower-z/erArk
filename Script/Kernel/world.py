@@ -111,10 +111,9 @@ class World(_WorldBase):
             )
         return _world_codec.export_buffer_views(self)
 
-    def vm_buffer_export(self) -> VmBufferExport:
-        """导出供原生 VM 零拷贝借用的列式世界完整缓冲与布局描述符"""
-        self._require_writable()
-        return _world_codec.export_vm_buffers(self)
+    def vm_buffer_export(self, *, writable: bool = False) -> VmBufferExport:
+        """导出供原生 VM 零拷贝借用的列式世界缓冲与布局描述符（默认全只读；writable=True 需可写且持有 lock_buffers）"""
+        return _world_codec.export_vm_buffers(self, writable=writable)
 
     @contextmanager
     def lock_buffers(self) -> Generator[None]:

@@ -179,9 +179,9 @@ class Journal:
         return self._feed_generation
 
     @property
-    def raw_feed(self) -> array[int]:
-        """返回底层连续 array('q') 变更流缓冲供原生只读借用"""
-        return self._feed
+    def raw_feed(self) -> memoryview:
+        """返回底层连续 array('q') 变更流缓冲的只读 memoryview 供原生只读借用"""
+        return memoryview(self._feed).toreadonly()
 
     def record_scalar(
         self, lane_tag: int, flat_index: int, old_cell: int, old_present: int

@@ -46,7 +46,7 @@ I64_MIN = -(1 << 63)
 I64_MAX = (1 << 63) - 1
 """ 有符号 64 位整数上界 """
 NUM_SCALE = 10_000
-""" 四位定点连续数值缩放因子 """
+""" 四位定点连续数值目标缩放因子（待 NUM 列切换定点数后启用，当前 VmBufferExport.num_scale 报告实际内联比例 1） """
 COL_ABSENT = 0
 """ 列三态存在标记：未显式写入，读取回退列默认值 """
 COL_INLINE = 1
@@ -156,7 +156,7 @@ class BufferLayout:
 
 @dataclass(frozen=True, slots=True)
 class VmBufferExport:
-    """供原生 VM 零拷贝借用的列式世界完整缓冲与布局描述符"""
+    """供原生 VM 零拷贝借用的列式世界完整缓冲与布局描述符（num_scale 报告当前内联实际比例；使用完毕需 release 或配合 with 释放视图）"""
 
     abi_version: int
     layout_hash: int
@@ -173,15 +173,33 @@ class VmBufferExport:
     epoch: int
     roster_epoch: int
     feed_generation: int
-    char_cells: array[int]
-    char_col_present: bytearray
-    char_struct_present: bytearray
-    global_cells: array[int]
-    global_col_present: bytearray
-    global_struct_present: bytearray
-    rank: array[int]
-    row_int_keys: array[int]
-    journal_feed: array[int]
+    char_cells: memoryview
+    char_col_present: memoryview
+    char_struct_present: memoryview
+    global_cells: memoryview
+    global_col_present: memoryview
+    global_struct_present: memoryview
+    rank: memoryview
+    row_int_keys: memoryview
+    journal_feed: memoryview
+
+    def release(self) -> None:
+        """释放全部导出缓冲的 memoryview，解除底层数组扩容与变更流追加锁定"""
+        self.char_cells.release()
+        self.char_col_present.release()
+        self.char_struct_present.release()
+        self.global_cells.release()
+        self.global_col_present.release()
+        self.global_struct_present.release()
+        self.rank.release()
+        self.row_int_keys.release()
+        self.journal_feed.release()
+
+    def __enter__(self) -> VmBufferExport:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.release()
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,7 +271,7 @@ class _RemovedCharRecord:
 
 def _parse_row_int_key(key: str) -> int:
     """将规范 ASCII 十进制整数键解析为 i64，非整数、非规范或越界返回 I64_MIN"""
-    if not key or not key.isascii():
+    if not key or len(key) > 20 or not key.isascii():
         return I64_MIN
     body = key[1:] if key[0] == "-" else key
     if not body or not body.isdigit():
@@ -266,12 +284,16 @@ def _parse_row_int_key(key: str) -> int:
     return val
 
 
+def _lp(text: str) -> str:
+    return f"{len(text)}:{text}"
+
+
 def _compute_layout_hash(
     layout: SchemaLayout,
     char_structs: tuple[_StructMeta, ...],
     global_structs: tuple[_StructMeta, ...],
 ) -> int:
-    """计算 SchemaLayout、列类型与结构体表的确定性 64 位布局哈希"""
+    """计算 SchemaLayout、列类型与结构体表的无碰撞确定性 64 位布局哈希"""
     hasher = hashlib.sha256()
     for scope_tag, scope_layout, structs in (
         ("c", layout.character, char_structs),
@@ -284,22 +306,27 @@ def _compute_layout_hash(
                 "" if slot.spec.item_kind is None else slot.spec.item_kind.value
             )
             ml = "" if slot.spec.max_len is None else str(slot.spec.max_len)
-            fld = "" if slot.field is None else slot.field
+            fld = "-" if slot.field is None else _lp(slot.field)
             line = (
-                f"col:{slot.id}:{slot.table}:{fld}:{slot.spec.kind.value}:"
+                f"col:{slot.id}:{_lp(slot.table)}:{fld}:{slot.spec.kind.value}:"
                 f"{ik}:{ml}:{int(slot.sparse)}:{int(slot.fold)}:"
                 f"{int(slot.derived)}\n"
             )
             hasher.update(line.encode("utf-8"))
         for meta in structs:
-            flds = ",".join(f"{k}={sid}" for k, sid in meta.field_slots)
-            line = f"st:{meta.id}:{meta.key}:{flds}:{int(meta.derived)}\n"
+            flds = ",".join(f"{_lp(k)}={sid}" for k, sid in meta.field_slots)
+            line = (
+                f"st:{meta.id}:{_lp(meta.key)}:{len(meta.field_slots)}:"
+                f"{flds}:{int(meta.derived)}\n"
+            )
             hasher.update(line.encode("utf-8"))
         for fslot in scope_layout.families:
-            line = f"fam:{fslot.id}:{fslot.table}:{fslot.spec.kind.value}\n"
+            line = (
+                f"fam:{fslot.id}:{_lp(fslot.table)}:{fslot.spec.kind.value}\n"
+            )
             hasher.update(line.encode("utf-8"))
         for bslot in scope_layout.bags:
-            line = f"bag:{bslot.id}:{bslot.table}\n"
+            line = f"bag:{bslot.id}:{_lp(bslot.table)}\n"
             hasher.update(line.encode("utf-8"))
     return int.from_bytes(hasher.digest()[:8], "little")
 

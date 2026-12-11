@@ -24,34 +24,33 @@ from tests.step_oracle_digest import canonical_digest, diff_states
 
 def _build_test_schema() -> schema.Schema:
     reg = schema.Schema()
+    Si, Sb, St = schema.Int, schema.Bool, schema.Time
+    Se, Sn = schema.Enum, schema.Num
     for key, spec in (
-        ("c.int", schema.Int(7)),
-        ("c.bool", schema.Bool(False)),
-        ("c.time", schema.Time(None)),
-        ("c.enum", schema.Enum("idle", table=("idle", "run"))),
-        ("c.num", schema.Num(0)),
+        ("c.int", Si(7)),
+        ("c.bool", Sb(False)),
+        ("c.time", St(None)),
+        ("c.enum", Se("idle", table=("idle", "run"))),
+        ("c.num", Sn(0)),
         ("c.vec", schema.Vec(schema.ColumnKind.INT, 4, (1, 2))),
     ):
         reg.declare_scalar(key, "character", spec)
-    opt = schema.Int(0)
+    opt = Si(0)
     reg.declare_scalar("c.opt_int", "character", opt, default=None, sparse=True)
-    sf = {
-        "a": schema.Int(1),
-        "b": schema.Bool(True),
-        "r": schema.Num(Fraction(1, 2)),
-    }
+    sf = {"a": Si(1), "b": Sb(True), "r": Sn(Fraction(1, 2))}
     reg.declare_struct("c.sparse", "character", sf, sparse=True)
-    df = {"x": schema.Num(0), "y": schema.Enum(0)}
-    reg.declare_struct("c.dense", "character", df, sparse=False)
-    reg.declare_family("c.fam", "character", schema.Int(0))
+    reg.declare_struct(
+        "c.dense", "character", {"x": Sn(0), "y": Se(0)}, sparse=False
+    )
+    reg.declare_family("c.fam", "character", Si(0))
     reg.declare_bag("c.bag", "character", default=None)
-    reg.declare_scalar("c.derived", "character", schema.Int(0), derived=True)
-    reg.declare_scalar("g.int", "global", schema.Int(0))
-    reg.declare_scalar("g.num", "global", schema.Num(1))
+    reg.declare_scalar("c.derived", "character", Si(0), derived=True)
+    reg.declare_scalar("g.int", "global", Si(0))
+    reg.declare_scalar("g.num", "global", Sn(1))
     reg.declare_scalar("g.opt_int", "global", opt, default=None, sparse=True)
-    gf = {"flag": schema.Bool(False), "stamp": schema.Time(None)}
+    gf = {"flag": Sb(False), "stamp": St(None)}
     reg.declare_struct("g.struct", "global", gf, sparse=True)
-    reg.declare_family("g.fam", "global", schema.Num(0))
+    reg.declare_family("g.fam", "global", Sn(0))
     reg.declare_bag("g.bag", "global", default=kstate.EMPTY_DATA)
     return reg
 
@@ -75,73 +74,60 @@ class KernelWorldTest(FastTestCase):
         self,
     ) -> None:
         """覆盖 7 种列类型、三态 col_present、Fraction/大整数/-0.0 溢出与无损往返"""
-        reg = _build_test_schema()
+        reg, fd = _build_test_schema(), kstate.frozen_data
         big_den = 18_226_196_000
         huge_int = (1 << 80) + 12345
         huge_frac = Fraction(1, (1 << 80) + 7)
-        step_args = kstate.frozen_data({"step": 2})
-        act_a = _make_action("10", "act.walk", args=step_args, start=5, dur=15)
+        a_args = fd({"step": 2})
+        act_a = _make_action("10", "act.walk", args=a_args, start=5, dur=15)
         act_b = _make_action(
             "2", "act.rest", kstate.ActionStatus.INTERRUPTED, dur=10, elapsed=4
         )
         chars = kstate.EMPTY_CHARACTERS.mutate()
-        chars["10"] = kstate.Character(
-            act_a,
-            kstate.frozen_data(
-                {
-                    "c.int": 42,
-                    "c.bool": True,
-                    "c.time": None,
-                    "c.enum": "run",
-                    "c.num": Fraction(7, big_den),
-                    "c.vec": (10, 20, 30),
-                    "c.sparse": {"a": huge_int, "r": Fraction(3, 1)},
-                    "c.dense": {"x": -0.0, "y": 99},
-                    "c.fam": {"k1": 5, "k2": 8},
-                    "c.bag": {"nested": (1, {"z": False})},
-                    "c.unknown_extra": {"keep": (True, 1, 1.0, -0.0)},
-                }
-            ),
-        )
-        chars["2"] = kstate.Character(
-            act_b,
-            kstate.frozen_data(
-                {
-                    "c.int": huge_int,
-                    "c.bool": False,
-                    "c.time": 1440,
-                    "c.enum": 0,
-                    "c.num": huge_frac,
-                    "c.sparse": kstate.EMPTY_DATA,
-                    "c.bag": None,
-                }
-            ),
-        )
+        d10 = {
+            "c.int": 42,
+            "c.bool": True,
+            "c.time": None,
+            "c.enum": "run",
+            "c.num": Fraction(7, big_den),
+            "c.vec": (10, 20, 30),
+            "c.sparse": {"a": huge_int, "r": Fraction(3, 1)},
+            "c.dense": {"x": -0.0, "y": 99},
+            "c.fam": {"k1": 5, "k2": 8},
+            "c.bag": {"nested": (1, {"z": False})},
+            "c.unknown_extra": {"keep": (True, 1, 1.0, -0.0)},
+        }
+        d2 = {
+            "c.int": huge_int,
+            "c.bool": False,
+            "c.time": 1440,
+            "c.enum": 0,
+            "c.num": huge_frac,
+            "c.sparse": kstate.EMPTY_DATA,
+            "c.bag": None,
+        }
+        chars["10"] = kstate.Character(act_a, fd(d10))
+        chars["2"] = kstate.Character(act_b, fd(d2))
+        gd = {
+            "g.int": -999,
+            "g.num": Fraction(5, 6),
+            "g.struct": {"flag": True},
+            "g.fam": {"p": Fraction(11, 13)},
+            "g.bag": {"tag": ("a", "b")},
+            "g.extra_offstage": {"99": {"raw": 1}},
+        }
         game = kstate.GameState(
-            clock=120,
-            characters=chars.finish(),
-            data=kstate.frozen_data(
-                {
-                    "g.int": -999,
-                    "g.num": Fraction(5, 6),
-                    "g.struct": {"flag": True},
-                    "g.fam": {"p": Fraction(11, 13)},
-                    "g.bag": {"tag": ("a", "b")},
-                    "g.extra_offstage": {"99": {"raw": 1}},
-                }
-            ),
-            index=kstate.frozen_data({"derived_only": 123}),
+            120, chars.finish(), fd(gd), fd({"derived_only": 123})
         )
-
-        w = kworld.World.from_game_state(game, reg)
-        eq = self.assertEqual
-        self.assertFalse(hasattr(w, "set_col_rat"))
-        self.assertFalse(hasattr(w, "set_global_col_rat"))
-        self.assertFalse(hasattr(w._char_store, "dens"))
+        w, eq = kworld.World.from_game_state(game, reg), self.assertEqual
+        self.assertFalse(
+            hasattr(w, "set_col_rat")
+            or hasattr(w, "set_global_col_rat")
+            or hasattr(w._char_store, "dens")
+        )
         r10, r2 = w.row_of("10"), w.row_of("2")
         eq((w.character_keys(), w.rank[r10], w.rank[r2]), (("10", "2"), 0, 1))
         eq((w.row_int_keys[r10], w.row_int_keys[r2]), (10, 2))
-
         idx = w.layout.character.column_index
         i_s, n_s = idx[("c.int", None)], idx[("c.num", None)]
         e_s, o_s = idx[("c.enum", None)], idx[("c.opt_int", None)]
@@ -150,22 +136,23 @@ class KernelWorldTest(FastTestCase):
         try:
             b10 = r10 * meta.char_stride
             f_i, f_n = b10 + i_s, b10 + n_s
-            eq(cp[b10 + o_s], kworld.COL_ABSENT)
-            eq((cp[f_i], cells[f_i], cp[f_n]), (1, 42, kworld.COL_SPILLED))
-            eq(w.get_col(r10, n_s), Fraction(7, big_den))
-            eq(w.get_col(r2, n_s), huge_frac)
-            eq(w.get_col(r10, e_s), "run")
+            got_p = (cp[b10 + o_s], cp[f_i], cells[f_i], cp[f_n])
+            eq(got_p, (kworld.COL_ABSENT, 1, 42, kworld.COL_SPILLED))
+            got_v = (
+                w.get_col(r10, n_s),
+                w.get_col(r2, n_s),
+                w.get_col(r10, e_s),
+            )
+            eq(got_v, (Fraction(7, big_den), huge_frac, "run"))
             eq((type(w.get_col(r2, e_s)), w.get_col(r2, e_s)), (int, 0))
             nz = w.get_struct_field("10", "c.dense", "x")
             assert isinstance(nz, float)
-            eq(math.copysign(1.0, nz), -1.0)
             fi = w.get_struct_field("10", "c.sparse", "r")
-            eq((type(fi), fi), (Fraction, Fraction(3)))
-
+            eq((math.copysign(1.0, nz), type(fi)), (-1.0, Fraction))
+            eq(fi, Fraction(3))
             w.set_col(r10, idx[("c.derived", None)], 777)
             rt = w.to_game_state()
-            eq(rt.index, kstate.EMPTY_DATA)
-            eq(diff_states(game, rt), [])
+            eq((rt.index, diff_states(game, rt)), (kstate.EMPTY_DATA, []))
             eq(canonical_digest(rt), canonical_digest(game))
             w.set_col(r10, n_s, 25_000)
             eq((w.get_col(r10, n_s), cells[f_n], cp[f_n]), (25_000, 25_000, 1))
@@ -195,14 +182,20 @@ class KernelWorldTest(FastTestCase):
             w.key_of(rb)
         rz = w.add_character("0")
         eq((rz, w._row_int_keys[rz], w.roster_epoch), (rb, 0, 5))
+        huge_key = "1" + "0" * 4999
         with w.speculate():
             w.remove_character("0")
             rmax = w.add_character(str(kworld.I64_MAX))
             rmin = w.add_character(str(im))
-            eq(w._row_int_keys[rmax], kworld.I64_MAX)
-            eq(w._row_int_keys[rmin], im)
-        eq(w.row_int_keys[rz], 0)
+            rhuge = w.add_character(huge_key)
+            rk = w._row_int_keys
+            eq((rk[rmax], rk[rmin], rk[rhuge]), (kworld.I64_MAX, im, im))
+        eq((w.row_int_keys[rz], w.has_character(huge_key)), (0, False))
         self.assertGreater(w.roster_epoch, 8)
+        with w.transaction():
+            rh = w.add_character(huge_key)
+            eq((w.key_of(rh), w._row_int_keys[rh]), (huge_key, im))
+        eq((w.has_character(huge_key), w._row_int_keys[rh]), (True, im))
 
     def test_journal_nested_marks_transactions_speculate_and_feed(self) -> None:
         """验证嵌套标记严格 LIFO、transaction 提交/异常回滚、speculate 强制回滚与变更流截断"""
@@ -215,15 +208,13 @@ class KernelWorldTest(FastTestCase):
         base = w.snapshot()
         base_digest = canonical_digest(base)
 
-        eq = self.assertEqual
-        m1, m2 = w.journal.mark(), w.journal.mark()
-        with self.assertRaises(ValueError):
-            w.journal.commit_mark(m1)
-        with self.assertRaises(ValueError):
-            w.journal.rollback_to(m1, w)
-        w.journal.commit_mark(m2)
-        w.journal.commit_mark(m1)
-
+        eq, j = self.assertEqual, w.journal
+        m1, m2 = j.mark(), j.mark()
+        for bad in (lambda: j.commit_mark(m1), lambda: j.rollback_to(m1, w)):
+            with self.assertRaises(ValueError):
+                bad()
+        j.commit_mark(m2)
+        j.commit_mark(m1)
         port: effects.HookOnly[int, None] = effects.HookOnly("test.notice")
         with w.speculate():
             w.clock, w.sub = 999, 7
@@ -235,33 +226,28 @@ class KernelWorldTest(FastTestCase):
             w.set_bag("1", "c.bag", {"mut": [1, 2, 3]})
             w.emit_notice(effects.Notice(port, (1,)))
             eq((len(w.outbox), w.get_col(r_new, slot)), (1, 888))
-
-        eq((w.clock, w.sub, w.outbox, w.journal.drain_feed()), (50, 0, [], ()))
         snap = w.snapshot()
+        eq((w.clock, w.sub, w.outbox, j.drain_feed()), (50, 0, [], ()))
         eq((diff_states(base, snap), canonical_digest(snap)), ([], base_digest))
-
         with self.assertRaises(RuntimeError):
             with w.speculate():
                 w.set_col(r0, slot, 333)
                 raise RuntimeError("boom in speculate")
-        eq(w.get_col(r0, slot), 10)
-
         with self.assertRaises(RuntimeError):
             with w.transaction():
                 w.set_col(r0, slot, 444)
                 w.set_struct_field("0", "c.sparse", "a", 99)
                 raise RuntimeError("boom in transaction")
-        eq((w.get_col(r0, slot), w.journal.drain_feed()), (10, ()))
+        eq((w.get_col(r0, slot), j.drain_feed()), (10, ()))
         eq(canonical_digest(w.snapshot()), base_digest)
-
         with w.transaction():
             w.set_col(r0, slot, 77)
             w.set_col(r0, slot, 88)
             w.set_col(r1, slot, 12)
-        eq((w.get_col(r0, slot), w.get_col(r1, slot)), (88, 12))
         sc = journal.SCOPE_CHARACTER
-        eq(w.journal.drain_feed(), ((sc, r0, slot), (sc, r1, slot)))
-        eq(w.journal.drain_feed(), ())
+        eq((w.get_col(r0, slot), w.get_col(r1, slot)), (88, 12))
+        eq(j.drain_feed(), ((sc, r0, slot), (sc, r1, slot)))
+        eq(j.drain_feed(), ())
 
     def test_journal_outer_commit_truncates_undo_and_preserves_feed(
         self,
@@ -280,11 +266,8 @@ class KernelWorldTest(FastTestCase):
                     w.set_bag("0", "c.bag", {"step": step})
                 self.assertEqual((j.mark_depth, j.scalar_record_count), (1, 1))
                 self.assertGreater(j.object_record_count, 0)
-            self.assertEqual(
-                (j.mark_depth, j.scalar_record_count, j.object_record_count),
-                (0, 0, 0),
-            )
-            self.assertEqual(len(j._obj_scalar_pos), 0)
+            sc = (j.mark_depth, j.scalar_record_count, j.object_record_count)
+            self.assertEqual((*sc, len(j._obj_scalar_pos)), (0, 0, 0, 0))
             self.assertGreater(j.pending_feed_count, 0)
         self.assertIn((journal.SCOPE_CHARACTER, r0, slot), j.drain_feed())
         self.assertEqual(j.pending_feed_count, 0)
@@ -329,14 +312,12 @@ class KernelWorldTest(FastTestCase):
         ):
             self.assertIn(ev, mid)
         w.journal.rollback_to(m2, w)
-        self.assertEqual(w.journal.drain_feed(), mid)
-        self.assertEqual((w.get_col(r0, slot), w.clock, w.sub), (1, 0, 0))
-        self.assertFalse(w.has_character("tmp"))
-
+        eq((w.journal.drain_feed(), w.get_col(r0, slot)), (mid, 1))
+        eq((w.clock, w.sub, w.has_character("tmp")), (0, 0, False))
         with w.speculate():
             w.set_col(r0, slot, 123)
             w.set_global_col(g_slot, 456)
-        self.assertEqual(w.journal.drain_feed(), ())
+        eq(w.journal.drain_feed(), ())
 
     def test_scalar_table_default_override_respected(self) -> None:
         """验证 declare_scalar 覆写 default=None 在写入前、删除后与回滚后均生效"""
@@ -345,7 +326,10 @@ class KernelWorldTest(FastTestCase):
         cs = w.layout.character.column_index[("c.opt_int", None)]
         gs = w.layout.global_.column_index[("g.opt_int", None)]
 
-        def read_all() -> tuple[object, object, object, object]:
+        eq = self.assertEqual
+        none4 = (None, None, None, None)
+
+        def read_all() -> tuple[object, ...]:
             return (
                 w.get_col(r0, cs),
                 w.get_table("0", "c.opt_int"),
@@ -353,42 +337,36 @@ class KernelWorldTest(FastTestCase):
                 w.get_table(None, "g.opt_int"),
             )
 
-        none4 = (None, None, None, None)
-        self.assertEqual(read_all(), none4)
+        eq(read_all(), none4)
         w.set_col(r0, cs, 42)
         w.set_global_col(gs, 7)
-        self.assertEqual((w.get_col(r0, cs), w.get_global_col(gs)), (42, 7))
+        eq((w.get_col(r0, cs), w.get_global_col(gs)), (42, 7))
         w.delete_col(r0, cs)
         w.delete_global_col(gs)
-        self.assertEqual(read_all(), none4)
+        eq(read_all(), none4)
         with w.speculate():
             w.set_col(r0, cs, 123)
             w.set_global_col(gs, 456)
-            eq = self.assertEqual
             eq((w.get_col(r0, cs), w.get_global_col(gs)), (123, 456))
-        self.assertEqual(read_all(), none4)
+        eq(read_all(), none4)
 
     def test_struct_undeclared_field_clears_raw_and_rolls_back(self) -> None:
         """验证 set_struct_field 写入未声明字段会清除旧 struct_raw 并支持完整回滚"""
-        w = kworld.World(_build_test_schema())
+        w, eq = kworld.World(_build_test_schema()), self.assertEqual
         w.add_character("0")
         w.set_table("0", "c.sparse", "raw_sentinel")
-        self.assertEqual(w.get_table("0", "c.sparse"), "raw_sentinel")
+        eq(w.get_table("0", "c.sparse"), "raw_sentinel")
         with w.speculate():
             w.set_struct_field("0", "c.sparse", "extra_k", 99)
-            self.assertEqual(w.get_struct_field("0", "c.sparse", "extra_k"), 99)
             view = w.get_table("0", "c.sparse")
             assert isinstance(view, Mapping)
             self.assertTrue(kstate.is_persistent_map(view))
-            self.assertEqual(dict(view), {"extra_k": 99})
-            self.assertEqual(
-                w.to_game_state().characters["0"].data["c.sparse"],
-                kstate.frozen_data({"extra_k": 99}),
-            )
-        self.assertEqual(w.get_table("0", "c.sparse"), "raw_sentinel")
-        self.assertEqual(
-            w.to_game_state().characters["0"].data["c.sparse"], "raw_sentinel"
-        )
+            sp = w.to_game_state().characters["0"].data["c.sparse"]
+            eq(w.get_struct_field("0", "c.sparse", "extra_k"), 99)
+            eq(dict(view), {"extra_k": 99})
+            eq(sp, kstate.frozen_data({"extra_k": 99}))
+        sp_after = w.to_game_state().characters["0"].data["c.sparse"]
+        eq((w.get_table("0", "c.sparse"), sp_after), ("raw_sentinel",) * 2)
         with self.assertRaises(KeyError):
             w.get_struct_field("0", "c.sparse", "extra_k")
 
@@ -427,24 +405,40 @@ class KernelWorldTest(FastTestCase):
         finally:
             c_cells.release()
             g_cells.release()
-        with w.transaction():
-            e = w.vm_buffer_export()
-            eq((e.abi_version, e.num_scale), (1, 10_000))
+        with w.transaction(), w.vm_buffer_export() as e:
+            eq((e.abi_version, e.num_scale, kworld.NUM_SCALE), (1, 1, 10_000))
             eq((e.row_count, e.capacity), (2, 2))
             eq(e.layout_hash, kworld.World(reg)._layout_hash)
             eq(e.roster_epoch, w.roster_epoch)
             eq(e.feed_generation, w.journal.feed_generation)
-            self.assertIs(e.char_cells, w._char_store.cells)
-            self.assertIs(e.char_col_present, w._char_store.col_present)
-            self.assertIs(e.global_cells, w._global_store.cells)
-            self.assertIs(e.row_int_keys, w._row_int_keys)
-            self.assertIs(e.journal_feed, w.journal.raw_feed)
+            flat = r0 * e.char_stride + ns
+            eq((e.char_cells[flat], e.char_col_present[flat]), (240_000, 1))
+            eq(e.global_cells[gns], 123456)
+            eq(tuple(e.row_int_keys[:2]), (0, 1))
+            rf = w.journal.raw_feed
+            try:
+                eq(tuple(e.journal_feed), tuple(rf))
+            finally:
+                rf.release()
         with w.lock_buffers():
             with self.assertRaises(RuntimeError):
                 w.add_character("2")
         w.reserve(4)
         with w.lock_buffers():
             eq(w.key_of(w.add_character("2")), "2")
+
+    def test_layout_hash_separates_colon_delimited_struct_and_field_names(
+        self,
+    ) -> None:
+        """验证 _compute_layout_hash 按长度前缀编码表名与字段名，避免冒号分隔碰撞"""
+        s1, s2 = schema.Schema(), schema.Schema()
+        s1.declare_struct("a", "character", {"b:c": schema.Int(0)}, sparse=True)
+        s2.declare_struct("a:b", "character", {"c": schema.Int(0)}, sparse=True)
+        with (
+            kworld.World(s1).vm_buffer_export() as e1,
+            kworld.World(s2).vm_buffer_export() as e2,
+        ):
+            self.assertNotEqual(e1.layout_hash, e2.layout_hash)
 
     def test_grow_capacity_atomic_on_buffer_error(self) -> None:
         """验证持有 c_cells 或 row_int_keys 触发扩容抛 BufferError 时全部缓冲原子回滚"""

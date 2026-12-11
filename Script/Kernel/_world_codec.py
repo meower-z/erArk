@@ -7,10 +7,10 @@
 
 from __future__ import annotations
 
+from array import array
 from typing import TYPE_CHECKING
 
 from Script.Kernel._world_encoding import (
-    NUM_SCALE,
     VM_ABI_VERSION,
     BufferLayout,
     VmBufferExport,
@@ -30,6 +30,7 @@ from Script.Kernel.state import (
     frozen_data,
     same_map,
 )
+from Script.Kernel.world_views import StaleViewError
 
 if TYPE_CHECKING:
     from Script.Kernel._world_base import _WorldBase
@@ -59,14 +60,32 @@ def export_buffer_views(
     )
 
 
-def export_vm_buffers(world: _WorldBase) -> VmBufferExport:
-    """导出供原生 VM 零拷贝借用的列缓冲、三态位图、行键表与日志变更流描述符"""
+def _buf_view(buf: array[int] | bytearray, writable: bool) -> memoryview:
+    if writable:
+        return memoryview(buf)
+    return memoryview(buf).toreadonly()
+
+
+def export_vm_buffers(
+    world: _WorldBase, *, writable: bool = False
+) -> VmBufferExport:
+    """导出供原生 VM 零拷贝借用的列缓冲与元数据（num_scale 报告当前内联实际比例 1；writable=True 仅开放 6 条数据缓冲且要求可写并持有 lock_buffers）"""
+    if world._detached:
+        raise StaleViewError(
+            "World handle is detached: call core.world() for the active World"
+        )
+    if writable:
+        world._require_writable()
+        if world._buffer_lock_depth <= 0:
+            raise RuntimeError(
+                "vm_buffer_export(writable=True) requires lock_buffers()"
+            )
     cs = world._char_store
     gs = world._global_store
     return VmBufferExport(
         abi_version=VM_ABI_VERSION,
         layout_hash=world._layout_hash,
-        num_scale=NUM_SCALE,
+        num_scale=1,
         char_stride=cs.stride,
         char_struct_count=cs.struct_count,
         global_stride=gs.stride,
@@ -79,14 +98,14 @@ def export_vm_buffers(world: _WorldBase) -> VmBufferExport:
         epoch=world._epoch,
         roster_epoch=world._roster_epoch,
         feed_generation=world._journal.feed_generation,
-        char_cells=cs.cells,
-        char_col_present=cs.col_present,
-        char_struct_present=cs.struct_present,
-        global_cells=gs.cells,
-        global_col_present=gs.col_present,
-        global_struct_present=gs.struct_present,
-        rank=world._rank,
-        row_int_keys=world._row_int_keys,
+        char_cells=_buf_view(cs.cells, writable),
+        char_col_present=_buf_view(cs.col_present, writable),
+        char_struct_present=_buf_view(cs.struct_present, writable),
+        global_cells=_buf_view(gs.cells, writable),
+        global_col_present=_buf_view(gs.col_present, writable),
+        global_struct_present=_buf_view(gs.struct_present, writable),
+        rank=memoryview(world._rank).toreadonly(),
+        row_int_keys=memoryview(world._row_int_keys).toreadonly(),
         journal_feed=world._journal.raw_feed,
     )
 
