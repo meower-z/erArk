@@ -95,6 +95,7 @@ def _commit_reset_world(
     rt._world = world
     rt._schema_table_count = len(rt._schema.tables())
     rt._mark_synced(game, world)
+    rt._legacy_reset_world = True
 
 
 def reset_hook_body(new: GameState, rt: WorldRuntime) -> GameState:
@@ -188,12 +189,13 @@ def run_reset_world(
     except BaseException:
         if pushed_token:
             _reset_state_token.pop()
-        if (
-            mark_id > 0
-            and incoming.journal.mark_depth > 0
-            and incoming.journal._marks[-1].mark_id == mark_id
-        ):
-            incoming.journal.rollback_to(mark_id, incoming)
+        if mark_id > 0:
+            while (
+                incoming.journal.mark_depth > 0
+                and incoming.journal._marks[-1].mark_id >= mark_id
+            ):
+                top_id = incoming.journal._marks[-1].mark_id
+                incoming.journal.rollback_to(top_id, incoming)
         incoming.bump_epoch()
         context.state, context.boundary = before
         context.current_action = before_action

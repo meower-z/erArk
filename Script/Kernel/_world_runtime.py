@@ -49,6 +49,7 @@ class WorldRuntime:
         "_schema_table_count",
         "_read_only_depth",
         "_legacy_rolled_back",
+        "_legacy_reset_world",
     )
 
     def __init__(
@@ -72,6 +73,7 @@ class WorldRuntime:
         self._schema_table_count: int = -1
         self._read_only_depth: int = 0
         self._legacy_rolled_back: bool = False
+        self._legacy_reset_world: bool = False
 
     def active_world_view(self) -> ReadOnlyWorldView | None:
         return self._active_world_view
