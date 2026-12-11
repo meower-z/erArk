@@ -118,6 +118,35 @@ class WorldTest(FastTestCase):
         with self.assertRaises(FixtureError):
             self.world.scene(["没有", "这里"])
 
+    def test_world_changed_detects_flushed_direct_and_index_writes(
+        self,
+    ) -> None:
+        """world_changed 能检出无事务直写并回流后的变化以及仅写派生索引的变化"""
+        self.world.chara(0, "博士")
+        stamp = world.record_world_stamp()
+        self.assertFalse(world.world_changed(stamp))
+
+        w = core.world()
+        epoch_before = w.epoch
+        w.set_table(None, "direct.unwrapped", 1)
+        core.instant()
+        self.assertEqual(w.epoch, epoch_before)
+        self.assertEqual(w.journal.pending_feed_count, 0)
+        self.assertTrue(world.world_changed(stamp))
+
+        stamp_after_direct = world.record_world_stamp()
+        self.assertFalse(world.world_changed(stamp_after_direct))
+
+        w.set_index("derived.probe", {"k": 1})
+        self.assertEqual(w.epoch, epoch_before)
+        self.assertEqual(w.journal.pending_feed_count, 0)
+        self.assertTrue(world.world_changed(stamp_after_direct))
+
+        stamp_after_idx = world.record_world_stamp()
+        self.assertFalse(world.world_changed(stamp_after_idx))
+        w.delete_index("derived.probe")
+        self.assertTrue(world.world_changed(stamp_after_idx))
+
     def test_reset_restores_state(self) -> None:
         """reset 单次重置内核，并恢复角色、仓库、场景、时钟、模板及通用配置（含删掉新增键）"""
         game_time = clock.now()

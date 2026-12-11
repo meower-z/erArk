@@ -223,7 +223,7 @@ class StepOracleRecorder:
             if prev_world is after_w and prev_snap is not None:
                 after = after_w.incremental_snapshot(prev_snap, prev_epoch)
             else:
-                after = after_w.snapshot()
+                after = after_w.snapshot_with_index()
             prev_world = after_w
             prev_snap = after
             prev_epoch = after_w.epoch

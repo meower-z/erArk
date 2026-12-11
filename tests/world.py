@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from typing import Self
 
     from Script.Core import game_type
+    from Script.Kernel import core
     from Script.Protocol import BackendEvent, RenderOp, ScriptedUiPort
     from Script.Protocol import UiRequest, UiResponse
 
@@ -129,31 +130,34 @@ def start_time() -> datetime.datetime:
     return game_time.to_game_time(datetime.datetime(*START_TIME))
 
 
-_left: tuple[object, int, int, object] | None = None
-""" 上一次 act 停下时的 (World, epoch, pending_feed_count, snapshot) """
+type WorldStamp = tuple[core.World, core.GameState]
+""" 活跃 World 句柄与含派生索引的完整快照，用于检测状态是否变化 """
 
 
-def _world_changed() -> bool:
-    """判断当前活跃 World 相对上一次 act 停下时是否发生实质状态变化"""
+def record_world_stamp() -> WorldStamp:
+    """记录当前活跃 World 句柄与含派生索引的完整快照"""
     from Script.Kernel import core
 
-    if _left is None:
-        return True
     w = core.world()
-    prev_w, prev_epoch, prev_feed, prev_snap = _left
+    return (w, w.snapshot_with_index())
+
+
+def world_changed(prev: WorldStamp | None) -> bool:
+    """判断当前活跃 World 相对 prev 标记是否发生任何状态或派生索引变化"""
+    from Script.Kernel import core
+
+    if prev is None:
+        return True
+    prev_w, prev_snap = prev
+    w = core.world()
     if w is not prev_w:
         return True
-    if w.epoch == prev_epoch and w.journal.pending_feed_count == prev_feed:
-        return False
-    return w.snapshot_with_index() != prev_snap
+    cur = w.snapshot_with_index()
+    return cur != prev_snap or cur.index != prev_snap.index
 
 
-def _record_left() -> tuple[object, int, int, object]:
-    """记录当前活跃 World 句柄、epoch、待回流计数与快照"""
-    from Script.Kernel import core
-
-    w = core.world()
-    return (w, w.epoch, w.journal.pending_feed_count, w.snapshot_with_index())
+_left: WorldStamp | None = None
+""" 上一次 act 停下时的 (World, snapshot) 标记 """
 
 
 def act(fn: Callable[[], object]) -> None:
@@ -183,14 +187,14 @@ def act(fn: Callable[[], object]) -> None:
 
     global _left
     core.load(load_order.LOAD_ORDER)
-    if _world_changed():
+    if world_changed(_left):
         core.reset_state(kernel_data.reprojected(core.world()))
     saved, player_pick.chooser = player_pick.chooser, chooser
     try:
         while True:
             core.step()
     except player_pick.LeftGame:
-        _left = _record_left()
+        _left = record_world_stamp()
     finally:
         player_pick.chooser = saved
 

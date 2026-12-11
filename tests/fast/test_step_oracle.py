@@ -394,6 +394,23 @@ class StepOracleRecorderTest(KernelTestCase):
         self.assertEqual(d1, d3)
         self.assertNotEqual(d1, d2)
 
+    def test_recorder_capture_states_keeps_index_on_first_step(self) -> None:
+        """capture_states=True 在首步非增量快照路径上同样保留派生索引 index"""
+        toy = Toy()
+        init_state = dataclasses.replace(
+            game(0, {"a": 1}),
+            index=core.frozen_data({"probe": {"a": 1}}),
+        )
+        self.start(init_state, toy)
+        rec = StepOracleRecorder(capture_states=True)
+        with rec:
+            core.step()
+            core.step()
+        self.assertEqual(len(rec.states), 2)
+        expected = core.frozen_data({"a": 1})
+        self.assertEqual(rec.states[0].index.get("probe"), expected)
+        self.assertEqual(rec.states[1].index.get("probe"), expected)
+
     def test_cli_compare_exit_codes(self) -> None:
         """CLI compare 子命令在轨迹一致时返回 0，存在分歧时返回 1"""
         import contextlib

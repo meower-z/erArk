@@ -86,7 +86,7 @@ def _run_rounds(
     key: str,
     write_fn: Callable[[int], None],
     rounds: int,
-    kept: list[core.GameState] | None = None,
+    kept: list[Mapping[str, int]] | None = None,
 ) -> None:
     core.reset_state(base)
     w = core.world()
@@ -94,10 +94,11 @@ def _run_rounds(
     for idx in range(1, rounds + 1):
         with w.transaction():
             write_fn(idx)
-        after = core.world().snapshot_with_index()
+        core.instant()
+        stored = cast(Mapping[str, int], w.get_table("1", key))
         if kept is not None:
-            kept.append(after)
-        acc += cast(Mapping[str, int], core.value(after, "1", key))["0"]
+            kept.append(stored)
+        acc += stored["0"]
     assert acc == rounds * (rounds + 1) // 2
 
 
@@ -105,7 +106,7 @@ def _measure_alloc(
     base: core.GameState, key: str, write_fn: Callable[[int], None], rounds: int
 ) -> int:
     _run_rounds(base, key, write_fn, 1)
-    kept: list[core.GameState] = []
+    kept: list[Mapping[str, int]] = []
     tracemalloc.start()
     try:
         before, _ = tracemalloc.get_traced_memory()

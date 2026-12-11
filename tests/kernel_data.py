@@ -72,13 +72,11 @@ def writing() -> Generator[None]:
 
 
 @contextlib.contextmanager
-def scratch(
-    base: core.World | core.GameState | None = None,
-) -> Generator[core.World]:
+def scratch(base: core.GameState | None = None) -> Generator[core.World]:
     """
     在当前或指定基线状态上开启投机写入块；块内可写全部领域，退出时自动回滚并还原
     Keyword arguments:
-    base -- 可选基线 World 或 GameState；省略时直接在当前 core.world() 上投机
+    base -- 可选基线 GameState；省略时直接在当前 core.world() 上投机
     Return arguments:
     Iterator -- 活跃列式 World
     """
@@ -86,10 +84,7 @@ def scratch(
 
     prev = core.world().snapshot_with_index()
     if base is not None:
-        snap = (
-            base.snapshot_with_index() if isinstance(base, core.World) else base
-        )
-        core.reset_state(snap)
+        core.reset_state(base)
     w = core.world()
     cm = w.speculate()
     cm.__enter__()
@@ -404,19 +399,19 @@ def reprojected(game: core.World | core.GameState) -> core.GameState:
             for who, c in fresh.characters.items()
         }
     )
-    data_mut = snap.data.mutate()
-    for k, v in fresh.data.items():
-        data_mut[k] = v
+    fresh = replace(fresh, characters=kept)
+    fresh = core.with_data(replace(fresh, data=snap.data), fresh.data)
     left = {
         who: core.frozen_data(data)
         for who in snap.characters
         if who not in fresh.characters and (data := _without_open(snap, who))
     }
     if left:
-        parked = data_mut.get(_store.OFFSTAGE) or core.EMPTY_DATA
+        parked = core.value(fresh, None, _store.OFFSTAGE) or core.EMPTY_DATA
         assert isinstance(parked, Mapping)
-        data_mut[_store.OFFSTAGE] = Map({**parked, **left})
-    fresh = replace(fresh, characters=kept, data=data_mut.finish())
+        fresh = core.with_value(
+            fresh, None, _store.OFFSTAGE, Map({**parked, **left})
+        )
     w = core.World.from_game_state(fresh, schema.default_schema())
     _store.reconcile_world(w)
     return w.snapshot_with_index()
