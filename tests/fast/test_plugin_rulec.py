@@ -155,8 +155,24 @@ def _make_env() -> CompileEnv:
     cm = ColumnMeta
     snap = SchemaSnapshot.from_columns(
         char_cols=(
-            cm(0, "character", "metrics", "hp", "num", 100),
-            cm(1, "character", "metrics", "hp_max", "num", 100),
+            cm(
+                0,
+                "character",
+                "metrics",
+                "hp",
+                "num",
+                100 * NUM_SCALE,
+                NUM_SCALE,
+            ),
+            cm(
+                1,
+                "character",
+                "metrics",
+                "hp_max",
+                "num",
+                100 * NUM_SCALE,
+                NUM_SCALE,
+            ),
             cm(2, "character", "tags", "busy", "bool", False),
             cm(3, "character", "tags", "level", "int", 1),
             cm(4, "character", "state", "kind", "enum", "idle"),

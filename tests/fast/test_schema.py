@@ -59,6 +59,19 @@ class SchemaUnitTest(FastTestCase):
             schema.ColumnSpec(schema.ColumnKind.INT, 0, table="bad")
         with self.assertRaises(ValueError):
             schema.Vec(schema.ColumnKind.INT, -1)
+        scaled = schema.Num(2_400_000, scale=10_000)
+        self.assertEqual((scaled.default, scaled.scale), (2_400_000, 10_000))
+        self.assertEqual(specs[schema.ColumnKind.NUM].scale, 1)
+        with self.assertRaises(ValueError):
+            schema.Num(0, scale=0)
+        with self.assertRaises(ValueError):
+            schema.Num(0, scale=True)
+        with self.assertRaises(TypeError):
+            schema.Num(1.5, scale=10_000)
+        with self.assertRaises(TypeError):
+            schema.Num(Fraction(1, 2), scale=10_000)
+        with self.assertRaises(ValueError):
+            schema.ColumnSpec(schema.ColumnKind.INT, 0, scale=10_000)
 
     def test_declare_shapes_duplicate_rejection_and_verify_keys(self) -> None:
         """验证四种表形态、重复键抛 RuntimeError 与 verify_keys 排序输出"""

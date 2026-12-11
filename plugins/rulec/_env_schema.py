@@ -7,7 +7,7 @@ import hashlib
 import struct
 from typing import Protocol
 
-from plugins.rulec.ir import ValType
+from plugins.rulec.ir import NUM_SCALE, ValType
 
 
 class _ColumnSlotProto(Protocol):
@@ -83,17 +83,30 @@ class ColumnMeta:
     field: str | None
     kind: str
     default: int | bool | float | str | Fraction | None = None
+    scale: int = 1
+
+    def __post_init__(self) -> None:
+        if type(self.scale) is not int or self.scale < 1:
+            raise ValueError(
+                f"column scale must be int >= 1, got {self.scale!r}"
+            )
 
     def val_type(self) -> ValType:
-        """将列类型字符串映射为虚拟机寄存器值类型。"""
+        """将列类型与缩放比例映射为虚拟机寄存器值类型。"""
+        kind = self.kind.lower()
+        if kind == "num":
+            if self.scale == NUM_SCALE:
+                return ValType.NUM
+            if self.scale == 1:
+                return ValType.INT
+            raise ValueError(f"unsupported num column scale {self.scale!r}")
         mapping = {
             "int": ValType.INT,
             "bool": ValType.BOOL,
             "time": ValType.INT,
-            "num": ValType.NUM,
             "enum": ValType.ENUM,
         }
-        val = mapping.get(self.kind.lower())
+        val = mapping.get(kind)
         if val is None:
             raise ValueError(f"unsupported inline column kind {self.kind!r}")
         return val
@@ -114,6 +127,7 @@ def _hash_schema(
             h.update(c.table.encode("utf-8") + b"\x00")
             h.update((c.field or "").encode("utf-8") + b"\x00")
             h.update(c.kind.lower().encode("utf-8") + b"\x00")
+            h.update(str(c.scale).encode("ascii") + b"\x00")
     for tag, fams in ((b"CF", char_fams), (b"GF", global_fams)):
         h.update(tag)
         for name, fid in sorted(fams.items()):
@@ -140,6 +154,14 @@ def _extract_default(
     ):
         return default
     return None
+
+
+def _extract_scale(spec: object) -> int:
+    """从列规格对象提取整数缩放比例，未声明时默认为 1。"""
+    scale = getattr(spec, "scale", 1)
+    if type(scale) is not int or scale < 1:
+        raise ValueError(f"column scale must be int >= 1, got {scale!r}")
+    return scale
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +201,7 @@ class SchemaSnapshot:
                     field=slot.field,
                     kind=_extract_kind(slot.spec),
                     default=_extract_default(slot.spec),
+                    scale=_extract_scale(slot.spec),
                 )
                 dst[(meta.table, meta.field)] = meta
         char_fams = {str(f.table): int(f.id) for f in char_scope.families}

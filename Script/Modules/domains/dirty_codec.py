@@ -42,7 +42,7 @@ SCHEMA_FIELDS: Mapping[str, schema.ColumnSpec] = {
     "enema_capacity": schema.Int(0),
     "semen_flow": schema.Bag(()),
     "penis_dirty_dict": schema.Bag(core.EMPTY_DATA),
-    "absorbed_total_semen": schema.Num(0),
+    "absorbed_total_semen": schema.Num(0, scale=num.SCALE),
     "condom_decoration": schema.Bag(core.EMPTY_DATA),
 }
 """ body.dirty 的声明式字段规格 """

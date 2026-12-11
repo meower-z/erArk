@@ -137,9 +137,9 @@ schema.declare_struct(
     "character",
     {
         "eja_max": schema.Int(0),
-        "eja": schema.Num(0),
+        "eja": schema.Num(0, scale=num.SCALE),
         "semen_max": schema.Int(0),
-        "semen": schema.Num(0),
+        "semen": schema.Num(0, scale=num.SCALE),
         "extra_semen": schema.Int(0),
     },
     default=_DEFAULT_MAP,

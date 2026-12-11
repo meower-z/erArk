@@ -49,6 +49,7 @@ class ColumnSpec:
     table: str | tuple[int | str, ...] | None = None
     item_kind: ColumnKind | None = None
     max_len: int | None = None
+    scale: int = 1
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, ColumnKind):
@@ -68,6 +69,14 @@ class ColumnSpec:
             raise ValueError("table applies only to ENUM")
         if self.table is not None and not isinstance(self.table, str | tuple):
             raise TypeError("ENUM table must be str, tuple, or None")
+        if type(self.scale) is not int or self.scale < 1:
+            raise ValueError("scale must be an exact int >= 1")
+        if self.kind is not ColumnKind.NUM and self.scale != 1:
+            raise ValueError("scale applies only to NUM")
+        if self.scale > 1 and type(self.default) is not int:
+            raise TypeError(
+                f"scaled NUM default must be exact int, got {self.default!r}"
+            )
 
 
 def Int(default: int = 0) -> ColumnSpec:
@@ -102,11 +111,17 @@ def Enum(
     return ColumnSpec(ColumnKind.ENUM, default, table=ft)
 
 
-def Num(default: int | float | Fraction = 0) -> ColumnSpec:
-    """构造数值列规格（精确 int / Fraction，或保留原有 float 默认值）"""
+def Num(default: int | float | Fraction = 0, *, scale: int = 1) -> ColumnSpec:
+    """构造数值列规格（scale == 1 支持 int / Fraction / float；scale > 1 须传入已缩放精确 int）"""
     if type(default) is bool or not isinstance(default, int | float | Fraction):
         raise TypeError(f"Num default must be numeric, got {default!r}")
-    return ColumnSpec(ColumnKind.NUM, default)
+    if type(scale) is not int or scale < 1:
+        raise ValueError("Num scale must be an exact int >= 1")
+    if scale > 1 and type(default) is not int:
+        raise TypeError(
+            f"scaled Num default must be exact int, got {default!r}"
+        )
+    return ColumnSpec(ColumnKind.NUM, default, scale=scale)
 
 
 def Vec(

@@ -164,6 +164,69 @@ class SemenDirtyServiceTest(FastTestCase):
         semen_dirty_service.calculate_semen_flow(0, MOUTH, 0, amount)
         self.assertEqual(dirty.view(0).semen_flow, [])
 
+    def test_scaled_sub_ml_preserves_body12_and_cloth_conservation(
+        self,
+    ) -> None:
+        """验证 scaled=True 传入小于 1ml 的定点增量时身体满足 BODY-12 且服装不静默丢失。"""
+        update = semen_dirty_service.update_semen_dirty
+        half_ml = num.Num(5_000)
+        update(
+            TARGET,
+            MOUTH,
+            0,
+            half_ml,
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        part = dirty.view(TARGET).body_semen[MOUTH]
+        self.assertEqual((part[1], part[3]), (5_000, 1))
+        self.assertGreaterEqual(part[3] * num.SCALE, part[1])
+        update(
+            TARGET,
+            MOUTH,
+            0,
+            half_ml,
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        part = dirty.view(TARGET).body_semen[MOUTH]
+        self.assertEqual((part[1], part[3]), (10_000, 1))
+        self.assertGreaterEqual(part[3] * num.SCALE, part[1])
+        update(
+            TARGET,
+            MOUTH,
+            0,
+            half_ml,
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        part = dirty.view(TARGET).body_semen[MOUTH]
+        self.assertEqual((part[1], part[3]), (15_000, 2))
+        self.assertGreaterEqual(part[3] * num.SCALE, part[1])
+
+        worn = wardrobe.of(TARGET).cloth_wear
+        cloth = min(cid for cid in worn if worn[cid])
+        update(
+            TARGET,
+            cloth,
+            1,
+            half_ml,
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        cpart = dirty.view(TARGET).cloth_semen[cloth]
+        self.assertEqual((cpart[1], cpart[3]), (1, 1))
+        update(
+            TARGET,
+            cloth,
+            1,
+            num.Num(-5_000),
+            update_shoot_position_flag=False,
+            scaled=True,
+        )
+        cpart = dirty.view(TARGET).cloth_semen[cloth]
+        self.assertEqual((cpart[1], cpart[3]), (0, 1))
+
 
 class CommonEjaculationTest(FastTestCase):
     """忍耐判定与通用射精结算（ejaculation_service）的单元测试。"""

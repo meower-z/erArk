@@ -57,7 +57,7 @@ schema.declare_struct(
         "hormone": schema.Bool(False),
         "visual": schema.Bool(False),
         "tactile": schema.Bool(False),
-        "today_sanity_point_cost": schema.Num(0),
+        "today_sanity_point_cost": schema.Num(0, scale=num.SCALE),
         "hypnosis_type": schema.Int(0),
         "air_hypnosis_position": schema.Bag(""),
         "carry_chara_id_in_time_stop": schema.Int(0),

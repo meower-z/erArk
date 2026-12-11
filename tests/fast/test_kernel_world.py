@@ -442,6 +442,14 @@ class KernelWorldTest(FastTestCase):
             kworld.World(s2).vm_buffer_export() as e2,
         ):
             self.assertNotEqual(e1.layout_hash, e2.layout_hash)
+        sc1, sc2 = schema.Schema(), schema.Schema()
+        sc1.declare_scalar("v", "character", schema.Num(0, scale=1))
+        sc2.declare_scalar("v", "character", schema.Num(0, scale=10_000))
+        with (
+            kworld.World(sc1).vm_buffer_export() as e1,
+            kworld.World(sc2).vm_buffer_export() as e2,
+        ):
+            self.assertNotEqual(e1.layout_hash, e2.layout_hash)
 
     def test_grow_capacity_atomic_on_buffer_error(self) -> None:
         """验证持有 c_cells 或 row_int_keys 触发扩容抛 BufferError 时全部缓冲原子回滚"""

@@ -76,6 +76,8 @@ def update_semen_dirty(
                 if semen_count >= 0
                 else -num.whole(num.Num(-semen_count))
             )
+            if part_type != 0 and semen_count != 0 and int_delta == 0:
+                int_delta = 1 if semen_count > 0 else -1
         else:
             body_delta = num.from_int(semen_count)
             int_delta = semen_count
@@ -83,10 +85,19 @@ def update_semen_dirty(
             now_semen_data[1] = num.Num(
                 max(now_semen_data[1] + body_delta, num.Num(0))
             )
+            if body_delta > 0:
+                min_total = (
+                    (now_semen_data[1] + num.SCALE - 1) // num.SCALE
+                    if now_semen_data[1] > 0
+                    else 0
+                )
+                now_semen_data[3] = max(
+                    now_semen_data[3] + int_delta, min_total
+                )
         else:
             now_semen_data[1] = max(now_semen_data[1] + int_delta, 0)
-        if int_delta > 0:
-            now_semen_data[3] += int_delta
+            if int_delta > 0:
+                now_semen_data[3] += int_delta
         now_semen_data[2] = attr_calculation.get_semen_now_level(
             now_semen_data[1], part_cid, part_type
         )

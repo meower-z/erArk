@@ -25,7 +25,7 @@ working.register(KEY, kernel_state.EMPTY_DATA, counts.fold, direct_commit=True)
 schema.declare_family(
     KEY,
     "character",
-    schema.Num(0),
+    schema.Num(0, scale=num.SCALE),
     default=kernel_state.EMPTY_DATA,
     sparse=True,
     fold=True,

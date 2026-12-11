@@ -92,9 +92,9 @@ def _is_continuous_read(
 
 
 def _walk_own_scope(scope: ast.AST) -> list[ast.AST]:
-    """遍历单个作用域内的全部节点，不跨越子函数或类定义边界。"""
+    """按源码正向顺序遍历单个作用域内的全部节点，不跨越子函数或类定义边界。"""
     nodes: list[ast.AST] = []
-    stack = list(ast.iter_child_nodes(scope))
+    stack = list(reversed(list(ast.iter_child_nodes(scope))))
     while stack:
         node = stack.pop()
         if isinstance(
@@ -102,7 +102,7 @@ def _walk_own_scope(scope: ast.AST) -> list[ast.AST]:
         ):
             continue
         nodes.append(node)
-        stack.extend(ast.iter_child_nodes(node))
+        stack.extend(reversed(list(ast.iter_child_nodes(node))))
     return nodes
 
 
@@ -204,6 +204,11 @@ class FixedPointScaleTest(StaticTestCase):
                 "    d = dirty.body_semen_amount(cid, 6) > 5",
                 "    n = needs.of(cid)",
                 '    e = n["urine"] < 240',
+                '    u = n["urine"]',
+                "    g = u < 240",
+                '    x = needs.of(cid)["hit"]',
+                "    y = x",
+                "    h = y > 1",
                 '    t = needs.get(cid, "tired")',
                 "    f = t / 160",
                 "def good(cid):",
@@ -224,6 +229,8 @@ class FixedPointScaleTest(StaticTestCase):
                 "sample.py:4 h_meters.of(cid)['eja'] >= 600",
                 "sample.py:5 dirty.body_semen_amount(cid, 6) > 5",
                 "sample.py:7 n['urine'] < 240",
-                "sample.py:9 t / 160",
+                "sample.py:9 u < 240",
+                "sample.py:12 y > 1",
+                "sample.py:14 t / 160",
             ],
         )
