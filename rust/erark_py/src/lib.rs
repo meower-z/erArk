@@ -45,7 +45,7 @@ use crate::state_bridge::{
     PyRustGameState, PyRustStateBatch, register_action_status_type,
 };
 
-const ABI_VERSION: (u32, u32, u32) = (0, 25, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 26, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 struct PyRefs {
