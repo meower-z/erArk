@@ -3,6 +3,8 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import inspect
+import linecache
+import textwrap
 from types import SimpleNamespace
 
 from plugins.rulec import (
@@ -255,22 +257,48 @@ class RulecPostmergeFixesTest(FastTestCase):
             LoopFrame.__annotations__["header_views"], dict[str, ViewAlias]
         )
 
+    def _compile_dynamic_fn(self, name: str, src: str) -> Callable[..., object]:
+        dedented = textwrap.dedent(src).lstrip("\n")
+        filename = f"<rulec_postmerge_test:{name}>"
+        linecache.cache[filename] = (
+            len(dedented),
+            None,
+            dedented.splitlines(keepends=True),
+            filename,
+        )
+        self.addCleanup(linecache.cache.pop, filename, None)
+        ns: dict[str, object] = dict(globals())
+        exec(compile(dedented, filename, "exec"), ns)
+        fn = ns[name]
+        assert callable(fn)
+        return fn
+
     def test_i04_conditional_local_import_no_stale_fold(self) -> None:
         env = _make_env()
 
-        def cond_import_shadows_global(cid: int) -> int:
-            if cid > 0:
-                from plugins.rulec.ir import NUM_SCALE as GLOBAL_SHADOW
-            return GLOBAL_SHADOW
+        cond_import_shadows_global = self._compile_dynamic_fn(
+            "cond_import_shadows_global",
+            """
+            def cond_import_shadows_global(cid: int) -> int:
+                if cid > 0:
+                    from plugins.rulec.ir import NUM_SCALE as GLOBAL_SHADOW
+                return GLOBAL_SHADOW
+            """,
+        )
 
         with self.assertRaises(CompileBlockerError) as ctx_g:
             compile_bundle({"r": cond_import_shadows_global}, env, strict=True)
         self.assertEqual(ctx_g.exception.diagnostics[0].code, "UNBOUND_NAME")
 
-        def loop_import_shadows_global(cid: int) -> int:
-            for _ in range(view_a.of(cid)["hp"]):
-                from plugins.rulec.ir import NUM_SCALE as GLOBAL_SHADOW
-            return GLOBAL_SHADOW
+        loop_import_shadows_global = self._compile_dynamic_fn(
+            "loop_import_shadows_global",
+            """
+            def loop_import_shadows_global(cid: int) -> int:
+                for _ in range(view_a.of(cid)["hp"]):
+                    from plugins.rulec.ir import NUM_SCALE as GLOBAL_SHADOW
+                return GLOBAL_SHADOW
+            """,
+        )
 
         with self.assertRaises(CompileBlockerError) as ctx_l:
             compile_bundle({"r": loop_import_shadows_global}, env, strict=True)
