@@ -39,7 +39,8 @@ class ResetHost:
     pick_aborted_cls: type[BaseException]
 
 
-_reset_state_token: list[tuple[GameState, GameState, bool]] = []
+type _ResetToken = tuple[GameState, GameState, bool, Collection[str]]
+_reset_state_token: list[_ResetToken] = []
 
 
 def world_snapshot_with_index(world: World) -> GameState:
@@ -99,15 +100,21 @@ def _commit_reset_world(
 
 
 def reset_hook_body(new: GameState, rt: WorldRuntime) -> GameState:
-    """kernel.Reset 本体：未被输入钩子替换对象且 World 已原地修改时物化最新快照给输出钩子"""
+    """kernel.Reset 本体：同步输入钩子对 World 或 GameState 的修改，并返回一致快照给输出钩子"""
     w = rt._world
     if _reset_state_token:
-        incoming_snap, _, _ = _reset_state_token[-1]
-        if new is incoming_snap and w is not None:
-            out = w.snapshot_with_index() if _has_reset_mutations(rt) else new
-            _reset_state_token[-1] = (incoming_snap, out, True)
+        incoming_snap, _, _, actions = _reset_state_token[-1]
+        if w is not None:
+            if new is incoming_snap:
+                out = (
+                    w.snapshot_with_index() if _has_reset_mutations(rt) else new
+                )
+            else:
+                out = check_game(new, actions)
+                sync_world_by_diff(w, w.snapshot_with_index(), out)
+            _reset_state_token[-1] = (incoming_snap, out, True, actions)
             return out
-        _reset_state_token[-1] = (incoming_snap, new, True)
+        _reset_state_token[-1] = (incoming_snap, new, True, actions)
     return new
 
 
@@ -145,10 +152,12 @@ def run_reset_world(
         context.state = context.boundary = incoming_snap
         _install_reset_world(rt, incoming, incoming_snap)
         mark_id = incoming.journal.mark()
-        _reset_state_token.append((incoming_snap, incoming_snap, False))
+        _reset_state_token.append(
+            (incoming_snap, incoming_snap, False, host.actions)
+        )
         pushed_token = True
         returned = host.loop_calls(host.reset_hook, incoming_snap, frozen_why)
-        _, body_snap, body_ran = _reset_state_token.pop()
+        _, body_snap, body_ran, _ = _reset_state_token.pop()
         pushed_token = False
         game = check_game(returned, host.actions)
         check_world_actions(incoming, host.actions)
@@ -164,15 +173,11 @@ def run_reset_world(
             sync_world_by_diff(incoming, incoming_snap, game)
             incoming.journal.commit_mark(mark_id)
             final_game = game
-        elif body_snap is not incoming_snap or returned is not body_snap:
-            sync_world_by_diff(incoming, incoming.snapshot_with_index(), game)
-            if (
-                incoming.journal.mark_depth > 0
-                and incoming.journal._marks[-1].mark_id == mark_id
-            ):
-                incoming.journal.commit_mark(mark_id)
-            final_game = incoming.snapshot_with_index()
         else:
+            if returned is not body_snap:
+                sync_world_by_diff(
+                    incoming, incoming.snapshot_with_index(), game
+                )
             if (
                 incoming.journal.mark_depth > 0
                 and incoming.journal._marks[-1].mark_id == mark_id
@@ -180,7 +185,7 @@ def run_reset_world(
                 incoming.journal.commit_mark(mark_id)
             final_game = (
                 incoming.snapshot_with_index()
-                if _has_reset_mutations(rt)
+                if returned is not body_snap or _has_reset_mutations(rt)
                 else game
             )
         incoming.journal.clear()

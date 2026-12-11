@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from Script.Kernel import _world_legacy
+from Script.Kernel import _world_draft as _wd, _world_legacy
 from Script.Kernel._world_commit import (
     WorldCommitListener as WorldCommitListener,
     WorldCommitTable as WorldCommitTable,
@@ -173,6 +173,7 @@ class WorldRuntime:
             self.on_action_change(before, after, who, act, sub=sub)
 
     def sync_legacy_step_rollback(self, before: GameState) -> None:
+        _wd.discard_active_draft(self)
         self._legacy_rolled_back = True
         if self._world is not None:
             self.commit_reset(before, None, lazy=True)
@@ -191,7 +192,7 @@ class WorldRuntime:
         return (prev_depth, w)
 
     def exit_read_only(self, token: tuple[int, World | None]) -> None:
-        """按 enter_read_only 令牌退出只读保护锁，兼容惰性建世与 reset_state"""
+        """按 enter_read_only 令牌退出只读保护锁，兼容惰性建世、reset_state 与未闭合草稿"""
         prev_depth, w_before = token
         was_active = self._read_only_depth > prev_depth
         if was_active:
@@ -205,6 +206,8 @@ class WorldRuntime:
             and w_before._read_only_depth > 0
         ):
             w_before._read_only_depth -= 1
+        if not was_active:
+            _wd.discard_draft_for_read_only_exit(self, prev_depth)
 
     def call_read_only[R](
         self, state: GameState, sub: int, fn: Any, *args: object
