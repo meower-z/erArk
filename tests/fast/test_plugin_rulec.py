@@ -86,12 +86,15 @@ def _exec_vm(
     clock: int = 0,
     py_handlers: dict[int, Callable[..., int]] | None = None,
     outbox: list[tuple[int, tuple[int, ...]]] | None = None,
+    row_to_cid: dict[int, int] | None = None,
+    cid_to_row: dict[int, int] | None = None,
 ) -> int:
     """Reference interpreter verifying emitted register-VM bytecode semantics."""
     fn = art.functions[fn_id]
     regs = [0] * max(fn.reg_count, len(args), 1)
     regs[: len(args)] = args
     cc, gc, py_map = char_cells or {}, global_cells or {}, py_handlers or {}
+    r2c, c2r = row_to_cid or {}, cid_to_row or {}
     box = outbox if outbox is not None else []
     cp, pc, code = art.const_pool, 0, fn.instructions
     while pc < len(code):
@@ -131,6 +134,8 @@ def _exec_vm(
                 clock=clock,
                 py_handlers=py_map,
                 outbox=box,
+                row_to_cid=r2c,
+                cid_to_row=c2r,
             )
         elif op is Opcode.RET:
             return regs[a]
@@ -139,7 +144,9 @@ def _exec_vm(
         elif op is Opcode.LD_GLOBAL:
             regs[d] = gc.get(imm, 0)
         elif op is Opcode.LD_ROW_OF_CID:
-            regs[d] = regs[a]
+            regs[d] = c2r.get(regs[a], regs[a])
+        elif op is Opcode.LD_CID_OF_ROW:
+            regs[d] = r2c.get(regs[a], regs[a])
         elif op is Opcode.LD_CLOCK:
             regs[d] = clock
         elif op is Opcode.LD_CONST_TBL:
@@ -230,29 +237,31 @@ class RulecCompilerTest(FastTestCase):
             self.assertEqual(got, (v // 3) * 10 + (v % 3) + 7)
 
     def test_fixed_point_num_mixed_with_int_and_float(self) -> None:
-        """Verify NUM SCALE=10_000 arithmetic mixed with int and float."""
+        """Verify pre-scaled NUM SCALE=10_000 int semantics mixed with float."""
         env = _make_env()
 
         def low_hp(row: int) -> int:
             cur = metrics.of(row)["hp"]
             cap = metrics.of(row)["hp_max"]
-            boosted = cur + 5
-            if boosted >= 50 and (cur / cap) < 0.6:
-                return int(cur) + math.floor(boosted)
+            boosted = cur + 5 * NUM_SCALE
+            if boosted >= 50 * NUM_SCALE and (cur / cap) < 0.6:
+                return (cur // NUM_SCALE) + math.floor(boosted // NUM_SCALE)
             return 0
 
         prog = compile_bundle({"low_hp": low_hp}, env, strict=True)
         ops = {ins.op for ins in prog.function("low_hp").instructions}
         need = {
             Opcode.LD_CHAR,
-            Opcode.FX_FROM_INT,
-            Opcode.FX_ADD,
-            Opcode.FX_DIV,
-            Opcode.FX_TO_F64,
-            Opcode.FX_CMP_INT,
-            Opcode.FX_FLOOR,
+            Opcode.IADD,
+            Opcode.IGE,
+            Opcode.I2F,
+            Opcode.FDIV,
+            Opcode.FLT,
+            Opcode.IFLOORDIV,
         }
         self.assertTrue(need.issubset(ops))
+        self.assertNotIn(Opcode.FX_CMP_INT, ops)
+        self.assertNotIn(Opcode.FX_FROM_INT, ops)
         low = {(1, 0): 48 * NUM_SCALE, (1, 1): 100 * NUM_SCALE}
         high = {(1, 0): 70 * NUM_SCALE, (1, 1): 100 * NUM_SCALE}
         self.assertEqual(_exec_vm(prog.artifact, 0, [1], char_cells=low), 101)

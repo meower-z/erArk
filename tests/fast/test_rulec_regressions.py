@@ -90,13 +90,18 @@ def run_vm(
     *,
     char_cells: dict[tuple[int, int], int] | None = None,
     global_cells: dict[int, int] | None = None,
+    row_to_cid: dict[int, int] | None = None,
+    cid_to_row: dict[int, int] | None = None,
 ) -> int:
-    """用于回归测试的精简参考虚拟机解释器，支持读写与跨规则调用。"""
+    """用于回归测试的精简参考虚拟机解释器，支持读写、行键转换与跨规则调用。"""
     fn = art.functions[fn_id]
     regs = [0] * max(fn.reg_count, len(args), 1)
     regs[: len(args)] = args
     cc = char_cells if char_cells is not None else {}
     gc = global_cells if global_cells is not None else {}
+    r2c = row_to_cid if row_to_cid is not None else {}
+    c2r = cid_to_row if cid_to_row is not None else {}
+    cal = art.calendar
     cp, pc, code = art.const_pool, 0, fn.instructions
     while pc < len(code):
         ins = code[pc]
@@ -126,15 +131,42 @@ def run_vm(
             regs[d] = int(regs[a] in cp.int_sets[imm])
         elif op is Opcode.CALL_RULE:
             sub = [regs[a + i] for i in range(b)]
-            regs[d] = run_vm(art, imm, sub, char_cells=cc, global_cells=gc)
+            regs[d] = run_vm(
+                art,
+                imm,
+                sub,
+                char_cells=cc,
+                global_cells=gc,
+                row_to_cid=r2c,
+                cid_to_row=c2r,
+            )
         elif op is Opcode.RET:
             return regs[a]
         elif op is Opcode.LD_CHAR:
-            regs[d] = cc.get((regs[a], imm), 0)
+            default_val = (
+                art.char_col_defaults[imm]
+                if imm < len(art.char_col_defaults)
+                else 0
+            )
+            regs[d] = cc.get((regs[a], imm), default_val)
         elif op is Opcode.LD_GLOBAL:
-            regs[d] = gc.get(imm, 0)
+            default_val = (
+                art.global_col_defaults[imm]
+                if imm < len(art.global_col_defaults)
+                else 0
+            )
+            regs[d] = gc.get(imm, default_val)
         elif op is Opcode.LD_ROW_OF_CID:
-            regs[d] = regs[a]
+            regs[d] = c2r.get(regs[a], regs[a])
+        elif op is Opcode.LD_CID_OF_ROW:
+            regs[d] = r2c.get(regs[a], regs[a])
+        elif op is Opcode.LD_HOUR:
+            regs[d] = (regs[a] // cal.mins_per_hour) % cal.hours_per_day
+        elif op is Opcode.LD_MIN:
+            regs[d] = regs[a] % cal.mins_per_hour
+        elif op is Opcode.LD_DOW:
+            mpd = cal.mins_per_hour * cal.hours_per_day
+            regs[d] = (regs[a] // mpd + cal.day_offset) % cal.days_per_week
         elif op is Opcode.ST_CHAR:
             cc[(regs[a], imm)] = regs[b]
         elif op is Opcode.ST_GLOBAL:
@@ -243,10 +275,10 @@ class RulecCoreRegressionTest(FastTestCase):
         env = make_reg_env()
 
         def write_ok(row: int) -> int:
-            writer.set_hp(row, 5)
+            writer.set_hp(row, 5 * NUM_SCALE)
             writer.set_busy(row, 7)
             writer.set_paused(0.5)
-            writer.set_rate(3)
+            writer.set_rate(3 * NUM_SCALE)
             return 1
 
         prog = compile_bundle({"write_ok": write_ok}, env, strict=True)
@@ -284,7 +316,7 @@ class RulecCoreRegressionTest(FastTestCase):
             return 0.75 if tags.level(row) > 1 else 0.25
 
         def caller_num(row: int) -> int:
-            return int(get_hp(row) + 2)
+            return get_hp(row) + 2 * NUM_SCALE
 
         def get_hp(row: int) -> Any:
             return metrics.hp(row)
@@ -300,12 +332,13 @@ class RulecCoreRegressionTest(FastTestCase):
             strict=True,
         )
         self.assertEqual(prog.function("weight").return_type, ValType.F64)
-        self.assertEqual(prog.function("get_hp").return_type, ValType.NUM)
+        self.assertEqual(prog.function("get_hp").return_type, ValType.INT)
         art = prog.artifact
         self.assertEqual(run_vm(art, 0, [1], char_cells={(1, 2): 5}), 1)
         self.assertEqual(run_vm(art, 0, [1], char_cells={(1, 2): 0}), 0)
         self.assertEqual(
-            run_vm(art, 2, [1], char_cells={(1, 0): 10 * NUM_SCALE}), 12
+            run_vm(art, 2, [1], char_cells={(1, 0): 10 * NUM_SCALE}),
+            12 * NUM_SCALE,
         )
 
         def cyc_a(row: int) -> int:
@@ -334,7 +367,7 @@ class RulecCoreRegressionTest(FastTestCase):
 
         def early_int_then_num(row: int, x: int) -> object:
             if x > 0:
-                return 3
+                return 3 * NUM_SCALE
             return metrics.hp(row)
 
         prog = compile_bundle(
@@ -343,7 +376,7 @@ class RulecCoreRegressionTest(FastTestCase):
             strict=True,
         )
         self.assertEqual(prog.function("f").return_type, ValType.F64)
-        self.assertEqual(prog.function("n").return_type, ValType.NUM)
+        self.assertEqual(prog.function("n").return_type, ValType.INT)
         art = prog.artifact
         self.assertAlmostEqual(i2f(run_vm(art, 0, [0, 1])), 1.0)
         self.assertAlmostEqual(i2f(run_vm(art, 0, [0, 0])), 2.5)
@@ -400,4 +433,101 @@ class RulecCoreRegressionTest(FastTestCase):
         )
         self.assertEqual(
             prog_idx.function("aux").dep_class, DepClass.UNCACHEABLE
+        )
+
+    def test_row_cid_conversions_and_helper_tuple_inlining(self) -> None:
+        """验证 ROW/INT 比较与 CALL_RULE 转换及尾返回常量元组辅助函数展开。"""
+        env = make_reg_env()
+
+        def is_player_or_level_match(cid: int) -> int:
+            if cid == 0:
+                return 0
+            return 1 if tags.level(0) == cid else 0
+
+        def check_player_busy(cid: int) -> int:
+            return 1 if is_busy_rule(0) else 0
+
+        def is_busy_rule(cid: int) -> int:
+            return 1 if tags.busy(cid) else 0
+
+        table = {1: is_busy_rule, 2: is_player_or_level_match}
+
+        def check_combo(cid: int, keys: tuple[int, ...]) -> int:
+            if cid == 0:
+                return 1
+            for k in keys:
+                if not table[k](cid):
+                    return 0
+            return 1
+
+        def combo_self(cid: int) -> int:
+            return check_combo(cid, (1, 2))
+
+        def combo_target(cid: int) -> int:
+            return check_combo(links.target(cid), (1,))
+
+        prog = compile_bundle(
+            {
+                "is_match": is_player_or_level_match,
+                "check_p": check_player_busy,
+                "is_busy": is_busy_rule,
+                "combo_self": combo_self,
+                "combo_target": combo_target,
+            },
+            env,
+            strict=True,
+        )
+        self.assertIn(
+            Opcode.LD_CID_OF_ROW,
+            {i.op for i in prog.function("is_match").instructions},
+        )
+        self.assertIn(
+            Opcode.LD_ROW_OF_CID,
+            {i.op for i in prog.function("check_p").instructions},
+        )
+        self.assertEqual(
+            len(
+                [
+                    i
+                    for i in prog.function("combo_self").instructions
+                    if i.op is Opcode.CALL_RULE
+                ]
+            ),
+            2,
+        )
+        self.assertEqual(prog.function("combo_target").dep_class, DepClass.PAIR)
+        art = prog.artifact
+        r2c = {0: 7, 5: 0}
+        c2r = {7: 0, 0: 5}
+        cc = {(5, 2): 7, (5, 1): 1, (0, 1): 1, (0, 4): 0}
+        self.assertEqual(
+            run_vm(art, 0, [0], char_cells=cc, row_to_cid=r2c, cid_to_row=c2r),
+            1,
+        )
+        self.assertEqual(
+            run_vm(art, 0, [5], char_cells=cc, row_to_cid=r2c, cid_to_row=c2r),
+            0,
+        )
+        self.assertEqual(
+            run_vm(
+                art,
+                1,
+                [0],
+                char_cells={(0, 1): 0, (5, 1): 1},
+                row_to_cid=r2c,
+                cid_to_row=c2r,
+            ),
+            1,
+        )
+        self.assertEqual(
+            run_vm(art, 3, [0], char_cells=cc, row_to_cid=r2c, cid_to_row=c2r),
+            1,
+        )
+        self.assertEqual(
+            run_vm(art, 3, [5], char_cells=cc, row_to_cid=r2c, cid_to_row=c2r),
+            1,
+        )
+        self.assertEqual(
+            run_vm(art, 4, [0], char_cells=cc, row_to_cid=r2c, cid_to_row=c2r),
+            1,
         )

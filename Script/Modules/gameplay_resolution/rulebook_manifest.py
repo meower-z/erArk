@@ -3,12 +3,13 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import hashlib
+import inspect
 import struct
-from types import MappingProxyType
+from types import CodeType, MappingProxyType
 
 from Script.Config import game_config
 from Script.Core import constant
-from Script.Design import game_time, handle_premise
+from Script.Design import game_time, handle_npc_ai, handle_premise
 from Script.Kernel import schema
 from Script.Modules.domains import (
     action_info,
@@ -22,27 +23,15 @@ from Script.Modules.domains import (
     hypnosis,
     location,
     modes,
+    needs,
     official,
     playthrough,
-    pregnancy,
     relations as _rel,
     work,
 )
-from plugins.rulec import (
-    AccessorKind,
-    AccessorPattern,
-    CalendarConfig,
-    CompileEnv,
-    ReadSet,
-    SchemaSnapshot,
-    TargetSpec,
-    TierSpec,
-    ValType,
-    build_req_mask,
-)
+from plugins import rulec
 
 __all__ = (
-    "AI_GATE_PREMISES",
     "MAX_MEMO_PREMISES",
     "RulebookManifest",
     "TIER_PRIORITY_THRESHOLD",
@@ -56,42 +45,25 @@ __all__ = (
 MAX_MEMO_PREMISES: int = 256
 TIER_PRIORITY_THRESHOLD: float = 100.0
 
-AI_GATE_PREMISES: tuple[str, ...] = (
-    "all_entertainment_time",
-    "assistant_salutation_of_ai_disable",
-    "group_sex_mode_on",
-    "have_work",
-    "is_assistant",
-    "masturebate_flag_3",
-    "normal_1",
-    "normal_6",
-    "normal_all",
-    "normal_all_except_special_hypnosis",
-    "unnormal_27",
-    "work_time",
-)
-
 _CHAR_STRUCT_TABLES: tuple[tuple[str, str], ...] = (
     ("flags.of", flags.KEY),
-    ("needs.of", "body.needs"),
-    ("action_info.of", action_info.KEY),
-    ("h_state.of", h_state.KEY),
+    ("needs.of", needs.KEY),
     ("h_meters.of", h_meters.KEY),
     ("hypnosis.of", hypnosis.KEY),
-    ("pregnancy.of", pregnancy.KEY),
-    ("dirty.of", dirty.KEY),
 )
 
 _CHAR_FIELD_GETTERS: tuple[tuple[str, str], ...] = (
     ("flags.get", flags.KEY),
+    ("needs.get", needs.KEY),
     ("action_info.get", action_info.KEY),
     ("h_state.get", h_state.KEY),
+    ("hypnosis.get", hypnosis.KEY),
+    ("dirty.get", dirty.KEY),
 )
 
 _CHAR_COL_ACCESSORS: tuple[tuple[str, str, str | None], ...] = (
     ("activity.behavior_id", activity.BEHAVIOR, "behavior_id"),
-    ("game_time.behavior_start_minutes", activity.BEHAVIOR, "start_time"),
-    ("behavior_start_minutes", activity.BEHAVIOR, "start_time"),
+    ("activity.behavior_start_time", activity.BEHAVIOR, "start_time"),
 )
 
 _CHAR_SCALAR_ACCESSORS: tuple[tuple[str, str], ...] = (
@@ -147,56 +119,84 @@ _HELPER_RULES: tuple[tuple[str, Callable[..., object]], ...] = (
 class RulebookManifest:
     """目标前提规则集、分层目标表与领域无关编译环境的不可变声明清单。"""
 
-    env: CompileEnv
+    env: rulec.CompileEnv
     rules: Mapping[str, Callable[..., object]]
     premise_order: tuple[str, ...]
     target_premise_names: tuple[str, ...]
     gate_premise_names: tuple[str, ...]
     target_names: tuple[str, ...]
-    targets: tuple[TargetSpec, ...]
-    tiers: tuple[TierSpec, ...]
+    targets: tuple[rulec.TargetSpec, ...]
+    tiers: tuple[rulec.TierSpec, ...]
     config_hash: int
+
+
+def _walk_code_premises(
+    code: CodeType,
+    registry: Mapping[str, object],
+    fn_to_prem: Mapping[object, str],
+    found: set[str],
+) -> None:
+    """递归扫描代码对象及其嵌套常量中的直接前提调用与字符串前提键。"""
+    for attr in code.co_names:
+        fn = getattr(handle_premise, attr, None)
+        if fn in fn_to_prem:
+            found.add(fn_to_prem[fn])
+    for item in code.co_consts:
+        if isinstance(item, str) and item in registry:
+            found.add(item)
+        elif isinstance(item, (tuple, frozenset)):
+            found.update(
+                e for e in item if isinstance(e, str) and e in registry
+            )
+        elif isinstance(item, CodeType):
+            _walk_code_premises(item, registry, fn_to_prem, found)
+
+
+def _npc_ai_gate_premises() -> set[str]:
+    """从 handle_npc_ai 决策入口字节码推导全部门控前提名称。"""
+    registry = constant.handle_premise_data
+    fn_to_prem: dict[object, str] = {fn: name for name, fn in registry.items()}
+    found: set[str] = set()
+    for entry in (
+        handle_npc_ai.choose_state_machine,
+        handle_npc_ai.npc_auto_work_or_entertainment,
+    ):
+        _walk_code_premises(entry.__code__, registry, fn_to_prem, found)
+    return found
 
 
 def _auto_ai_extra_premises() -> set[str]:
     """收集工作与娱乐自动 AI 配置项中附带的额外前提名称。"""
-    specs = (
-        *(
-            s
-            for wt in game_config.config_work_type.values()
-            for s in (wt.auto_ai_move, wt.auto_ai_work)
-        ),
-        *(
-            s
-            for et in game_config.config_entertainment.values()
-            for s in (et.auto_ai_move, et.auto_ai_entertainment)
-        ),
+    wt_specs = (
+        s
+        for wt in game_config.config_work_type.values()
+        for s in (wt.auto_ai_move, wt.auto_ai_work)
+    )
+    et_specs = (
+        s
+        for et in game_config.config_entertainment.values()
+        for s in (et.auto_ai_move, et.auto_ai_entertainment)
     )
     return {
-        s.split("|", 1)[1] for s in specs if isinstance(s, str) and "|" in s
+        s.split("|", 1)[1]
+        for s in (*wt_specs, *et_specs)
+        if isinstance(s, str) and "|" in s
     }
 
 
 def collect_target_premise_names() -> tuple[str, ...]:
     """返回目标配置表引用的全部去重排序前提名称。"""
-    return tuple(
-        sorted(
-            {
-                p
-                for ps in game_config.config_target_premise_data.values()
-                for p in ps
-            }
-        )
-    )
+    prems = game_config.config_target_premise_data.values()
+    return tuple(sorted({p for ps in prems for p in ps}))
 
 
 def collect_gate_premise_names() -> tuple[str, ...]:
-    """返回 NPC 决策门控与自动工作娱乐引用的全部去重排序前提名称。"""
-    return tuple(sorted(set(AI_GATE_PREMISES) | _auto_ai_extra_premises()))
+    """返回从 handle_npc_ai 与自动工作娱乐配置推导的全部门控前提名称。"""
+    return tuple(sorted(_npc_ai_gate_premises() | _auto_ai_extra_premises()))
 
 
 def compute_target_config_hash() -> int:
-    """对目标表、前提列表、优先级分层与自动 AI 附加前提计算 64 位哈希。"""
+    """对目标表、前提列表、优先级分层与全部门控前提计算 64 位哈希。"""
     h = hashlib.sha256()
     for tid, cfg in game_config.config_target.items():
         h.update(b"T" + tid.encode("utf-8") + b"\x00")
@@ -207,58 +207,52 @@ def compute_target_config_hash() -> int:
         h.update(b"L" + struct.pack("<i", int(tier_id)))
         for tid in game_config.config_target_type_index[tier_id]:
             h.update(tid.encode("utf-8") + b"\x00")
-    for extra in sorted(_auto_ai_extra_premises()):
-        h.update(b"A" + extra.encode("utf-8") + b"\x00")
+    for gate in collect_gate_premise_names():
+        h.update(b"G" + gate.encode("utf-8") + b"\x00")
     return int.from_bytes(h.digest()[:8], "little")
 
 
-def _bind_accessors(env: CompileEnv, snap: SchemaSnapshot) -> None:
+def _bind_accessors(env: rulec.CompileEnv, snap: rulec.SchemaSnapshot) -> None:
     """将玩法层领域访问器、时钟原语、前提表与只读逃逸绑定到 CompileEnv。"""
-    ap, ak = AccessorPattern, AccessorKind
+    ap, ak = rulec.AccessorPattern, rulec.AccessorKind
+    bind = env.bind_accessor
     for path, table in _CHAR_STRUCT_TABLES:
-        env.bind_accessor(ap(path, ak.CHAR_STRUCT, table=table))
+        bind(ap(path, ak.CHAR_STRUCT, table=table))
     for path, table in _CHAR_FIELD_GETTERS:
-        env.bind_accessor(ap(path, ak.CHAR_COL, table=table, field_arg_index=1))
+        bind(ap(path, ak.CHAR_COL, table=table, field_arg_index=1))
     for path, table, field in _CHAR_COL_ACCESSORS:
-        env.bind_accessor(ap(path, ak.CHAR_COL, table=table, field=field))
+        bind(ap(path, ak.CHAR_COL, table=table, field=field))
     for path, table in _CHAR_SCALAR_ACCESSORS:
-        env.bind_accessor(ap(path, ak.CHAR_COL, table=table))
-    env.bind_accessor(
-        ap(
-            "activity.target",
-            ak.REF_ROW,
-            table=activity.TARGET,
-            is_target_ref=True,
-        )
+        bind(ap(path, ak.CHAR_COL, table=table))
+    t_pat = ap(
+        "activity.target", ak.REF_ROW, table=activity.TARGET, is_target_ref=True
     )
-    for path, table, field in _GLOBAL_COL_ACCESSORS:
-        env.bind_accessor(
-            ap(
-                path,
-                ak.GLOBAL_COL,
-                table=table,
-                field=field,
-                row_arg_index=None,
-            )
-        )
+    bind(t_pat)
+    for path, tbl, fld in _GLOBAL_COL_ACCESSORS:
+        bind(ap(path, ak.GLOBAL_COL, table=tbl, field=fld, row_arg_index=None))
     for path, clock_op in _CLOCK_ACCESSORS:
-        env.bind_accessor(ap(path, ak.CLOCK, clock_op=clock_op))
+        bind(ap(path, ak.CLOCK, clock_op=clock_op))
     for path in ("handle_premise.handle_premise", "handle_premise"):
-        env.bind_accessor(
-            ap(path, ak.RULE_TABLE, field_arg_index=0, row_arg_index=1)
-        )
+        bind(ap(path, ak.RULE_TABLE, field_arg_index=0, row_arg_index=1))
+    g_pat = ap(
+        "state_views.global_work_today_0",
+        ak.RULE_TABLE,
+        field="game_time.judge_work_today",
+        is_player_ref=True,
+    )
+    bind(g_pat)
+    wt_slot = snap.char_slot(_cl.work_type.key).slot_id
+    st_slot = snap.char_slot(activity.BEHAVIOR, "start_time").slot_id
     env.bind_py_escape(
         "_judge_free_daytime",
         "Script.Design.handle_premise.handle_premise_time._judge_free_daytime",
         read_only=True,
-        read_set=ReadSet(
-            self_cols=frozenset((snap.char_slot(_cl.work_type.key).slot_id,)),
-            player_cols=frozenset(
-                (snap.char_slot(activity.BEHAVIOR, "start_time").slot_id,)
-            ),
+        read_set=rulec.ReadSet(
+            self_cols=frozenset((wt_slot,)),
+            player_cols=frozenset((st_slot,)),
             clock_day=True,
         ),
-        return_type=ValType.BOOL,
+        return_type=rulec.ValType.BOOL,
     )
 
 
@@ -267,28 +261,23 @@ def build_compile_env(
     *,
     enum_codes: Mapping[str, int] | None = None,
     config_hash: int | None = None,
-) -> CompileEnv:
+) -> rulec.CompileEnv:
     """构建绑定游戏列布局、历法参数与领域访问器的领域无关 CompileEnv。"""
     resolved = (
         schema.default_schema().column_layout() if layout is None else layout
     )
-    snap = SchemaSnapshot.from_layout(resolved, enum_codes=enum_codes)
-    env = CompileEnv(
+    snap = rulec.SchemaSnapshot.from_layout(resolved, enum_codes=enum_codes)
+    env = rulec.CompileEnv(
         schema=snap,
         pinned_player_cid=0,
         arg0_is_row=True,
         config_hash=(
             compute_target_config_hash() if config_hash is None else config_hash
         ),
-        calendar=CalendarConfig(
-            mins_per_hour=60,
-            hours_per_day=24,
-            days_per_week=7,
-            day_offset=game_time.CLOCK_DOW_OFFSET,
-        ),
+        calendar=rulec.CalendarConfig(60, 24, 7, game_time.CLOCK_DOW_OFFSET),
         target_col_slot=snap.char_slot(activity.TARGET).slot_id,
         target_col_is_row_index=False,
-        room_col_slot=snap.char_slot(activity.POSITION).slot_id,
+        room_col_slot=None,
         primary_int_key=0,
     )
     _bind_accessors(env, snap)
@@ -318,6 +307,7 @@ def _collect_rule_closure(
         cur = queue.pop()
         code = getattr(cur, "__code__", None)
         globs = getattr(cur, "__globals__", None)
+        cur_mod = getattr(cur, "__module__", None)
         if code is None or not isinstance(globs, Mapping):
             continue
         for gname in code.co_names:
@@ -327,8 +317,15 @@ def _collect_rule_closure(
                 if not callable(cand) or cand in visited:
                     continue
                 pname = fn_to_prem.get(cand)
-                if pname is not None and pname not in rules:
-                    rules[pname] = cand
+                if pname is not None:
+                    visited.add(cand)
+                    if pname not in rules:
+                        rules[pname] = cand
+                    queue.append(cand)
+                elif (
+                    inspect.isfunction(cand)
+                    and getattr(cand, "__module__", None) == cur_mod
+                ):
                     visited.add(cand)
                     queue.append(cand)
     return rules
@@ -336,17 +333,21 @@ def _collect_rule_closure(
 
 def _make_target_specs(
     target_names: tuple[str, ...], prem_id: Mapping[str, int]
-) -> tuple[TargetSpec, ...]:
+) -> tuple[rulec.TargetSpec, ...]:
     """将全部目标配置构造为带排序秩与预计算 req_mask 的 TargetSpec 元组。"""
     s_rank = {tid: r for r, tid in enumerate(sorted(target_names))}
-    out: list[TargetSpec] = []
+    out: list[rulec.TargetSpec] = []
     for i, tid in enumerate(target_names):
         cfg = game_config.config_target[tid]
-        prems = game_config.sorted_target_premises(tid)
-        pids = tuple(prem_id[p] for p in prems)
-        mask = build_req_mask(pids)
-        sm_id = int(cfg.state_machine_id)
-        out.append(TargetSpec(i, sm_id, s_rank[tid], mask, pids))
+        pids = tuple(
+            prem_id[p] for p in game_config.sorted_target_premises(tid)
+        )
+        mask = rulec.build_req_mask(pids)
+        out.append(
+            rulec.TargetSpec(
+                i, int(cfg.state_machine_id), s_rank[tid], mask, pids
+            )
+        )
     return tuple(out)
 
 
@@ -355,7 +356,7 @@ def build_target_manifest(
     *,
     enum_codes: Mapping[str, int] | None = None,
 ) -> RulebookManifest:
-    """构建覆盖全部目标前提、AI 门控前提与 14 层目标表的声明式规则清单。"""
+    """构建覆盖全部目标前提、门控前提与优先级分层目标表的声明式清单。"""
     cfg_hash = compute_target_config_hash()
     env = build_compile_env(layout, enum_codes=enum_codes, config_hash=cfg_hash)
     target_prems = collect_target_premise_names()
@@ -369,7 +370,7 @@ def build_target_manifest(
     t_idx = {tid: i for i, tid in enumerate(t_names)}
     tier_map = game_config.config_target_type_index
     tiers = tuple(
-        TierSpec(
+        rulec.TierSpec(
             int(tid),
             tuple(t_idx[t] for t in tier_map[tid]),
             TIER_PRIORITY_THRESHOLD,

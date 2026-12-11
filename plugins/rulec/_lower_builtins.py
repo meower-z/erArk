@@ -12,6 +12,7 @@ from plugins.rulec._lower_ops import (
     emit_const,
     emit_floor,
     emit_int_trunc,
+    row_to_cid,
 )
 from plugins.rulec.ir import Instr, Opcode, ValType
 
@@ -39,8 +40,8 @@ def lower_builtin_or_rng(
 ) -> RegState:
     """降级受支持的标量内建函数与 MT19937 随机数原语调用。"""
     if path in ("min", "max") and len(node.args) == 2:
-        a = ctx.eval_expr(node.args[0])
-        b = ctx.eval_expr(node.args[1])
+        a = row_to_cid(ctx.code, ctx.alloc, ctx.eval_expr(node.args[0]))
+        b = row_to_cid(ctx.code, ctx.alloc, ctx.eval_expr(node.args[1]))
         if a.vtype is ValType.F64 or b.vtype is ValType.F64:
             a = coerce(
                 ctx.code, ctx.alloc, a, ValType.F64, ctx.func_name, node.lineno
@@ -85,7 +86,7 @@ def lower_builtin_or_rng(
         ctx.alloc.free_temp(b.reg)
         return dst
     if path == "abs" and len(node.args) == 1:
-        a = ctx.eval_expr(node.args[0])
+        a = row_to_cid(ctx.code, ctx.alloc, ctx.eval_expr(node.args[0]))
         dst = ctx.alloc.alloc_temp(a.vtype)
         if a.vtype is ValType.F64:
             zero = emit_const(ctx.code, ctx.pool, ctx.alloc, 0.0)
@@ -107,7 +108,7 @@ def lower_builtin_or_rng(
             ctx.func_name,
             node.lineno,
         )
-    if path in ("math.floor", "num.whole") and len(node.args) == 1:
+    if path == "math.floor" and len(node.args) == 1:
         return emit_floor(
             ctx.code,
             ctx.alloc,

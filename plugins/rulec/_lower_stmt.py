@@ -18,6 +18,7 @@ from plugins.rulec._lower_ops import (
     emit_binop,
     emit_const,
     needs_coerce,
+    row_to_cid,
     unify_vtype,
 )
 from plugins.rulec.ir import Instr, Opcode, ValType
@@ -75,7 +76,7 @@ def lower_return_stmt(ctx: StmtCtx, stmt: ast.Return) -> None:
     val = (
         emit_const(ctx.code, ctx.pool, ctx.alloc, 0)
         if stmt.value is None
-        else ctx.eval_expr(stmt.value)
+        else row_to_cid(ctx.code, ctx.alloc, ctx.eval_expr(stmt.value))
     )
     if ctx.forced_ret_type is not None:
         if needs_coerce(val.vtype, ctx.forced_ret_type):

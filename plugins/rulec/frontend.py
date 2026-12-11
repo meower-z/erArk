@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import inspect
 import textwrap
 
+from plugins.rulec._frontend_inline import try_inline_return
 from plugins.rulec._frontend_validate import (
     BlockerDiagnostic,
     CompileBlockerError,
@@ -49,11 +50,14 @@ class _Specializer:
         env: CompileEnv,
         globals_map: Mapping[str, object],
         runtime_names: frozenset[str],
+        inline_depth: int = 0,
     ) -> None:
-        """初始化特化器，记录编译环境、全局常量表与运行期变量集合。"""
+        """初始化特化器，记录编译环境、全局常量表、运行期变量与内联深度。"""
         self.env = env
         self.globals_map = globals_map
         self.runtime_names = runtime_names
+        self.inline_depth = inline_depth
+        self._inline_seq = 0
         self.diagnostics: list[BlockerDiagnostic] = []
 
     def _err(self, node: ast.AST, code: str, msg: str) -> None:
@@ -221,6 +225,10 @@ class _Specializer:
             elif isinstance(s, ast.For):
                 out.extend(self._for(s, cur_lc))
             elif isinstance(s, ast.Return):
+                inlined = try_inline_return(self, s, cur_lc, parse_function)
+                if inlined is not None:
+                    out.extend(inlined)
+                    continue
                 val = None if s.value is None else self.expr(s.value, cur_lc)
                 out.append(copy_loc(ast.Return(val), s))
             elif isinstance(s, ast.Assign):
@@ -304,12 +312,21 @@ class _Specializer:
         cur_lc.pop(s.target.id, None)
         return unrolled
 
+    def next_inline_prefix(self) -> str:
+        """为一次尾返回辅助函数内联分配唯一局部变量前缀。"""
+        prefix = f"__inl{self.inline_depth}_{self._inline_seq}_"
+        self._inline_seq += 1
+        return prefix
+
 
 def parse_function(
     func: Callable[..., object],
     env: CompileEnv,
     *,
     name: str | None = None,
+    _const_pos_args: Mapping[int, object] | None = None,
+    _expected_argc: int | None = None,
+    _inline_depth: int = 0,
 ) -> ParsedFunc:
     """解析、特化并校验受限 Python 函数，返回 ParsedFunc。"""
     fn_name = name or str(getattr(func, "__name__", "<rule>"))
@@ -352,9 +369,19 @@ def parse_function(
     ):
         body_raw = body_raw[1:]
     arg_names = tuple(a.arg for a in (*fdef.args.posonlyargs, *fdef.args.args))
-    runtime_names = frozenset(arg_names) | assigned_names(body_raw)
-    spec = _Specializer(env, extract_consts(func, env), runtime_names)
-    body = spec.stmts(body_raw, {})
+    if _expected_argc is not None and len(arg_names) != _expected_argc:
+        raise CompileBlockerError(
+            fn_name,
+            (BlockerDiagnostic("BAD_ARITY", f"expected {_expected_argc}"),),
+        )
+    init_lc = {arg_names[i]: v for i, v in (_const_pos_args or {}).items()}
+    runtime_names = (frozenset(arg_names) - set(init_lc)) | assigned_names(
+        body_raw
+    )
+    spec = _Specializer(
+        env, extract_consts(func, env), runtime_names, _inline_depth
+    )
+    body = spec.stmts(body_raw, init_lc)
     errs = list(spec.diagnostics)
     validate_stmts(body, errs)
     if errs:

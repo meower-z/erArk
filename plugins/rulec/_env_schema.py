@@ -96,9 +96,13 @@ class ColumnMeta:
         kind = self.kind.lower()
         if kind == "num":
             if self.scale == NUM_SCALE:
-                return ValType.NUM
-            if self.scale == 1:
                 return ValType.INT
+            if self.scale == 1:
+                if self.default is None or type(self.default) is int:
+                    return ValType.INT
+                raise ValueError(
+                    f"non-int default {self.default!r} on scale=1 num column"
+                )
             raise ValueError(f"unsupported num column scale {self.scale!r}")
         mapping = {
             "int": ValType.INT,

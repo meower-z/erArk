@@ -15,8 +15,14 @@ from plugins.rulec._lower_ops import (
     RowOrigin,
     coerce_store,
     emit_const,
+    row_to_cid,
 )
-from plugins.rulec.env import AccessorKind, AccessorPattern, CompileEnv
+from plugins.rulec.env import (
+    AccessorKind,
+    AccessorPattern,
+    ColumnMeta,
+    CompileEnv,
+)
 from plugins.rulec.ir import Instr, Opcode, ValType
 
 __all__ = [
@@ -72,12 +78,20 @@ class LowerCtx(Protocol):
     ) -> RegState: ...
 
 
+def _col_val_type(ctx: LowerCtx, node: ast.AST, meta: ColumnMeta) -> ValType:
+    """解析列槽位的虚拟机值类型，不可内联列转为编译阻断异常。"""
+    try:
+        return meta.val_type()
+    except ValueError as exc:
+        raise ctx.fail(node, "UNSUPPORTED_COLUMN", str(exc)) from exc
+
+
 def emit_callpy(
     ctx: LowerCtx, py_fn_id: int, args: list[ast.expr], ret_type: ValType
 ) -> RegState:
     """发射带连续参数寄存器块的只读宿主回调指令 CALLPY。"""
     ctx.py_escapes.append(py_fn_id)
-    vals = [ctx.eval_expr(a) for a in args]
+    vals = [row_to_cid(ctx.code, ctx.alloc, ctx.eval_expr(a)) for a in args]
     base = ctx.alloc.alloc_block(len(vals))
     for i, v in enumerate(vals):
         ctx.code.append(Instr(Opcode.MOV, base + i, v.reg))
@@ -106,7 +120,7 @@ def lower_subscript(ctx: LowerCtx, node: ast.Subscript) -> RegState:
             row = ctx.to_row(node.value.args[pat.row_arg_index])
             meta = ctx.env.schema.char_slot(pat.table, field_name)
             ctx.record_char_read(row.origin, meta.slot_id)
-            dst = ctx.alloc.alloc_temp(meta.val_type())
+            dst = ctx.alloc.alloc_temp(_col_val_type(ctx, node, meta))
             ctx.code.append(
                 Instr(Opcode.LD_CHAR, dst.reg, row.reg, imm=meta.slot_id)
             )
@@ -115,7 +129,7 @@ def lower_subscript(ctx: LowerCtx, node: ast.Subscript) -> RegState:
         if pat is not None and pat.kind is AccessorKind.GLOBAL_STRUCT:
             meta = ctx.env.schema.global_slot(pat.table, field_name)
             ctx.global_cols.add(meta.slot_id)
-            dst = ctx.alloc.alloc_temp(meta.val_type())
+            dst = ctx.alloc.alloc_temp(_col_val_type(ctx, node, meta))
             ctx.code.append(Instr(Opcode.LD_GLOBAL, dst.reg, imm=meta.slot_id))
             return dst
     raise ctx.fail(node, "UNSUPPORTED_SUBSCRIPT", "unregistered subscript")
@@ -180,7 +194,7 @@ def lower_accessor(
         row = ctx.to_row(node.args[pat.row_arg_index])
         meta = ctx.env.schema.char_slot(pat.table, _field_arg(ctx, pat, node))
         ctx.record_char_read(row.origin, meta.slot_id)
-        dst = ctx.alloc.alloc_temp(meta.val_type())
+        dst = ctx.alloc.alloc_temp(_col_val_type(ctx, node, meta))
         ctx.code.append(
             Instr(Opcode.LD_CHAR, dst.reg, row.reg, imm=meta.slot_id)
         )
@@ -189,7 +203,7 @@ def lower_accessor(
     if kind is AccessorKind.GLOBAL_COL:
         meta = ctx.env.schema.global_slot(pat.table, _field_arg(ctx, pat, node))
         ctx.global_cols.add(meta.slot_id)
-        dst = ctx.alloc.alloc_temp(meta.val_type())
+        dst = ctx.alloc.alloc_temp(_col_val_type(ctx, node, meta))
         ctx.code.append(Instr(Opcode.LD_GLOBAL, dst.reg, imm=meta.slot_id))
         return dst
     if kind is AccessorKind.CHAR_FAMILY:
@@ -232,16 +246,29 @@ def lower_accessor(
             return emit_callpy(ctx, pat.py_fn_id, node.args, pat.return_type)
         return emit_const(ctx.code, ctx.pool, ctx.alloc, 1)
     if kind is AccessorKind.RULE_TABLE:
-        fidx = 0 if pat.field_arg_index is None else pat.field_arg_index
-        ridx = 1 if pat.row_arg_index is None else pat.row_arg_index
-        if fidx == ridx or fidx >= len(node.args) or ridx >= len(node.args):
-            raise ctx.fail(node, "BAD_ACCESSOR_ARGS", pat.expr_path)
-        knode = node.args[fidx]
-        if not (isinstance(knode, ast.Constant) and type(knode.value) is str):
-            raise ctx.fail(node, "DYNAMIC_RULE_KEY", pat.expr_path)
-        rname = knode.value
+        if pat.field is not None:
+            rname = pat.field
+            if pat.is_player_ref:
+                rarg: ast.expr = ast.Constant(ctx.env.pinned_player_cid)
+            else:
+                ridx = 0 if pat.row_arg_index is None else pat.row_arg_index
+                if ridx >= len(node.args):
+                    raise ctx.fail(node, "BAD_ACCESSOR_ARGS", pat.expr_path)
+                rarg = node.args[ridx]
+        else:
+            fidx = 0 if pat.field_arg_index is None else pat.field_arg_index
+            ridx = 1 if pat.row_arg_index is None else pat.row_arg_index
+            if fidx == ridx or fidx >= len(node.args) or ridx >= len(node.args):
+                raise ctx.fail(node, "BAD_ACCESSOR_ARGS", pat.expr_path)
+            knode = node.args[fidx]
+            if not (
+                isinstance(knode, ast.Constant) and type(knode.value) is str
+            ):
+                raise ctx.fail(node, "DYNAMIC_RULE_KEY", pat.expr_path)
+            rname = knode.value
+            rarg = node.args[ridx]
         if rname in ctx.env.premise_ids:
-            row = ctx.to_row(node.args[ridx])
+            row = ctx.to_row(rarg)
             if rname in ctx.env.rule_names:
                 rid = ctx.env.rule_names[rname]
                 ctx.callees.append(rid)
@@ -257,7 +284,7 @@ def lower_accessor(
             )
             ctx.alloc.free_temp(row.reg)
             return dst
-        return ctx.call_rule(rname, [node.args[ridx]], node)
+        return ctx.call_rule(rname, [rarg], node)
     if kind is AccessorKind.PY_ESCAPE:
         if not pat.read_only or pat.py_fn_id is None:
             raise ctx.fail(node, "UNSAFE_PY_ESCAPE", pat.expr_path)
@@ -282,7 +309,7 @@ def lower_accessor(
             ctx.pool,
             ctx.alloc,
             raw_val,
-            meta.val_type(),
+            _col_val_type(ctx, node, meta),
             ctx.func_name,
             node.lineno,
         )
@@ -300,7 +327,7 @@ def lower_accessor(
             ctx.pool,
             ctx.alloc,
             raw_val,
-            meta.val_type(),
+            _col_val_type(ctx, node, meta),
             ctx.func_name,
             node.lineno,
         )

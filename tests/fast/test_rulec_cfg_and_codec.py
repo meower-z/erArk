@@ -15,6 +15,7 @@ from plugins.rulec import (
     CmpOp,
     CodecError,
     ColumnMeta,
+    CompileBlockerError,
     CompileEnv,
     DepClass,
     Instr,
@@ -356,8 +357,29 @@ class RulecDepsCodecRegressionTest(FastTestCase):
             art.char_col_defaults[snap.char_slot("raw_num").slot_id], 200
         )
         self.assertEqual(
-            art.char_col_defaults[snap.char_slot("spilled_num").slot_id], 0
+            art.char_col_defaults[snap.char_slot("spilled_num").slot_id], -1
         )
+        with self.assertRaises(ValueError):
+            snap.char_slot("spilled_num").val_type()
+        env.bind_accessor(
+            AccessorPattern(
+                "state.spilled",
+                AccessorKind.CHAR_COL,
+                table="spilled_num",
+                field=None,
+            )
+        )
+
+        def read_spilled(row: int) -> int:
+            return 1 if state.spilled(row) < 0 else 0
+
+        with self.assertRaises(CompileBlockerError) as ctx:
+            compile_bundle({"rs": read_spilled}, env, strict=True)
+        self.assertEqual(
+            ctx.exception.diagnostics[0].code, "UNSUPPORTED_COLUMN"
+        )
+        soft_spilled = compile_bundle({"rs": read_spilled}, env, strict=False)
+        self.assertTrue(soft_spilled.function("rs").is_cold)
         frac_snap = SchemaSnapshot.from_columns(
             char_cols=(
                 ColumnMeta(
@@ -430,13 +452,21 @@ class RulecDepsCodecRegressionTest(FastTestCase):
         )
         absorbed = snap.char_slot("body.dirty", "absorbed_total_semen")
         office = snap.global_slot("base.office_work")
+        eff = snap.global_slot("base.effectiveness")
         storage = snap.global_slot("base.power_storage")
+        last_inf = snap.global_slot(
+            "world.country", "last_week_all_country_infection_rate"
+        )
         for meta in (hunger, tired, eja, sanity_cost, absorbed):
             self.assertEqual(meta.scale, NUM_SCALE)
-            self.assertEqual(meta.val_type(), ValType.NUM)
-        for meta in (office, storage):
+            self.assertEqual(meta.val_type(), ValType.INT)
+        for meta in (office, eff):
             self.assertEqual(meta.scale, 1)
             self.assertEqual(meta.val_type(), ValType.INT)
+        for meta in (storage, last_inf):
+            self.assertEqual(meta.scale, 1)
+            with self.assertRaises(ValueError):
+                meta.val_type()
         status_spec = schema.default_schema().table("body.status").value
         self.assertIsNotNone(status_spec)
         assert status_spec is not None
@@ -451,7 +481,9 @@ class RulecDepsCodecRegressionTest(FastTestCase):
         self.assertEqual(art.char_col_defaults[hunger.slot_id], 2_400_000)
         self.assertEqual(art.char_col_defaults[tired.slot_id], 0)
         self.assertEqual(art.global_col_defaults[office.slot_id], 200)
+        self.assertEqual(art.global_col_defaults[eff.slot_id], 100)
         self.assertEqual(art.global_col_defaults[storage.slot_id], 0)
+        self.assertEqual(art.global_col_defaults[last_inf.slot_id], -1)
         s1, s2 = schema.Schema(), schema.Schema()
         s1.declare_scalar("v", "character", schema.Num(0, scale=1))
         s2.declare_scalar("v", "character", schema.Num(0, scale=NUM_SCALE))

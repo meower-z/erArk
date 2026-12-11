@@ -12,6 +12,7 @@ from plugins.rulec._lower_ops import (
     emit_const,
     emit_inplace_coerce,
     needs_coerce,
+    row_to_cid,
     unify_origin,
     unify_vtype,
 )
@@ -43,6 +44,7 @@ def lower_unary(ctx: ExprCtx, node: ast.UnaryOp) -> RegState:
     if isinstance(node.op, ast.UAdd):
         return val
     if isinstance(node.op, ast.USub):
+        val = row_to_cid(ctx.code, ctx.alloc, val)
         dst = ctx.alloc.alloc_temp(val.vtype)
         if val.vtype is ValType.F64:
             zero = emit_const(ctx.code, ctx.pool, ctx.alloc, 0.0)
@@ -148,13 +150,20 @@ def _lower_range_in(
         raise ctx.fail(
             node, "UNSUPPORTED_RANGE_BOUND", "range bounds must be int"
         )
-    if lhs.vtype in (ValType.INT, ValType.BOOL):
+    if lhs.vtype in (ValType.INT, ValType.BOOL, ValType.ROW):
+        if lhs.vtype is ValType.ROW:
+            chk = ctx.alloc.alloc_temp(ValType.INT)
+            ctx.code.append(Instr(Opcode.LD_CID_OF_ROW, chk.reg, lhs.reg))
+        else:
+            chk = lhs
         ge = ctx.alloc.alloc_temp(ValType.BOOL)
         lt = ctx.alloc.alloc_temp(ValType.BOOL)
-        ctx.code.append(Instr(Opcode.IGE, ge.reg, lhs.reg, lo.reg))
-        ctx.code.append(Instr(Opcode.ILT, lt.reg, lhs.reg, hi.reg))
+        ctx.code.append(Instr(Opcode.IGE, ge.reg, chk.reg, lo.reg))
+        ctx.code.append(Instr(Opcode.ILT, lt.reg, chk.reg, hi.reg))
         dst = ctx.alloc.alloc_temp(ValType.BOOL)
         ctx.code.append(Instr(Opcode.IMUL, dst.reg, ge.reg, lt.reg))
+        if chk.reg != lhs.reg:
+            ctx.alloc.free_temp(chk.reg)
         for reg in (lo.reg, hi.reg, ge.reg, lt.reg):
             ctx.alloc.free_temp(reg)
     elif lhs.vtype is ValType.NUM:
@@ -207,12 +216,19 @@ def _lower_tuple_in(
     node: ast.Compare,
 ) -> RegState:
     """降级 x in (常量元组) 成员测试，严格匹配左值类型并缩放 NUM 常量。"""
-    if lhs.vtype in (ValType.F64, ValType.ROW):
+    if lhs.vtype is ValType.F64:
         raise ctx.fail(
             node,
             "UNSUPPORTED_IN_TYPE",
             f"in set unsupported for {lhs.vtype.name}",
         )
+    chk_reg = lhs.reg
+    own_chk = False
+    if lhs.vtype is ValType.ROW:
+        chk_tmp = ctx.alloc.alloc_temp(ValType.INT)
+        ctx.code.append(Instr(Opcode.LD_CID_OF_ROW, chk_tmp.reg, lhs.reg))
+        chk_reg = chk_tmp.reg
+        own_chk = True
     items: list[int] = []
     for elt in comp.elts:
         if not isinstance(elt, ast.Constant):
@@ -240,10 +256,12 @@ def _lower_tuple_in(
         Instr(
             Opcode.IN_CONST_SET,
             dst.reg,
-            lhs.reg,
+            chk_reg,
             imm=ctx.pool.add_int_set(items),
         )
     )
+    if own_chk:
+        ctx.alloc.free_temp(chk_reg)
     if negated:
         ctx.code.append(Instr(Opcode.INOT, dst.reg, dst.reg))
     return dst

@@ -31,6 +31,7 @@ from plugins.rulec._lower_ops import (
     emit_binop,
     emit_const,
     needs_coerce,
+    row_to_cid,
 )
 from plugins.rulec._lower_state import (
     LowerSideSnap,
@@ -159,6 +160,10 @@ class _Lowerer:
 
     def truthy_reg(self, rs: RegState) -> tuple[int, bool]:
         """返回用于条件跳转的整数真值寄存器及调用方是否需要释放该寄存器。"""
+        if rs.vtype is ValType.ROW:
+            tmp = self.alloc.alloc_temp(ValType.INT)
+            self.code.append(Instr(Opcode.LD_CID_OF_ROW, tmp.reg, rs.reg))
+            return (tmp.reg, True)
         if rs.vtype is ValType.F64:
             zero = emit_const(self.code, self.pool, self.alloc, 0.0)
             tmp = self.alloc.alloc_temp(ValType.BOOL)
@@ -279,7 +284,14 @@ class _Lowerer:
         if target_id is None:
             raise self.fail(node, "UNKNOWN_RULE", rule_name)
         self.callees.append(target_id)
-        vals = [self.eval_expr(a) for a in args]
+        vals: list[RegState] = []
+        for idx, a in enumerate(args):
+            if idx == 0 and self.env.arg0_is_row:
+                vals.append(self.to_row(a))
+            else:
+                vals.append(
+                    row_to_cid(self.code, self.alloc, self.eval_expr(a))
+                )
         arg0_origin = RowOrigin.UNKNOWN
         if vals:
             if vals[0].vtype is ValType.ROW:

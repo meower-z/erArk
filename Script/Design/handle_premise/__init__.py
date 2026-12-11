@@ -1047,10 +1047,7 @@ def handle_normal_all(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for index in (1, 2, 3, 4, 5, 6, 7):
-        if not _NORMAL_HANDLERS[index](character_id):
-            return 0
-    return 1
+    return _check_normal_combo(character_id, (1, 2, 3, 4, 5, 6, 7))
 
 
 @add_premise(constant_promise.Premise.NORMAL_1_2_4)
@@ -1473,10 +1470,7 @@ def handle_normal_1267(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for index in (1, 2, 6, 7):
-        if not _NORMAL_HANDLERS[index](character_id):
-            return 0
-    return 1
+    return _check_normal_combo(character_id, (1, 2, 6, 7))
 
 
 @add_premise(constant_promise.Premise.NORMAL_123467)
@@ -1494,10 +1488,7 @@ def handle_normal_123467(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for index in (1, 2, 3, 4, 6, 7):
-        if not _NORMAL_HANDLERS[index](character_id):
-            return 0
-    return 1
+    return _check_normal_combo(character_id, (1, 2, 3, 4, 6, 7))
 
 
 @add_premise(constant_promise.Premise.T_NORMAL_1)
@@ -1563,10 +1554,7 @@ def handle_unnormal_2(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for index in (2,):
-        if not _NORMAL_HANDLERS[index](character_id):
-            return 1
-    return 0
+    return _check_unnormal_combo(character_id, (2,))
 
 
 @add_premise(constant_promise.Premise.UNNORMAL_27)
@@ -1580,10 +1568,7 @@ def handle_unnormal_27(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    for index in (2, 7):
-        if not _NORMAL_HANDLERS[index](character_id):
-            return 1
-    return 0
+    return _check_unnormal_combo(character_id, (2, 7))
 
 
 @add_premise(constant_promise.Premise.T_NORMAL_5_6)

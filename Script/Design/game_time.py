@@ -16,7 +16,6 @@ from Script.Config import game_config
 from Script.Kernel import core
 from Script.Modules.domains import activity
 from plugins import seasonal_calendar as _sc
-from plugins import working_buffer as working
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -223,14 +222,6 @@ def clock_day_of_week(m: int | None = None) -> int:
     if m is None:
         m = core.clock()
     return (m // MINUTES_PER_DAY + CLOCK_DOW_OFFSET) % 7
-
-
-def behavior_start_minutes(character_id: int) -> int:
-    """角色当前行为开始时刻的内核时钟分钟数；未设置开始时间时返回 0。"""
-    raw = working.get_field(
-        str(character_id), activity.BEHAVIOR, "start_time", 0
-    )
-    return raw if isinstance(raw, int) else 0
 
 
 def get_season_month(month: int) -> int:
@@ -686,14 +677,14 @@ def _moon_phase_of_day(year: int, month: int, day: int) -> int:
 
 def judge_work_today(character_id: int) -> int:
     """校验角色今日是否需要工作（周一到周六为1，周日为0）。"""
-    if clock_day_of_week(behavior_start_minutes(character_id)) < 6:
+    if clock_day_of_week(activity.behavior_start_time(character_id)) < 6:
         return 1
     return 0
 
 
 def judge_entertainment_time(character_id: int) -> int:
     """校验当前娱乐时间段（0不在，1早，2午，3晚）。"""
-    now_hour = clock_hour(behavior_start_minutes(character_id))
+    now_hour = clock_hour(activity.behavior_start_time(character_id))
     if 9 <= now_hour < 12:
         return 1
     elif 14 <= now_hour < 18:
