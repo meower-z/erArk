@@ -278,7 +278,7 @@ class RulecCoreRegressionTest(FastTestCase):
         def caller_num(row: int) -> int:
             return int(get_hp(row) + 2)
 
-        def get_hp(row: int) -> object:
+        def get_hp(row: int) -> Any:
             return metrics.hp(row)
 
         prog = compile_bundle(
@@ -378,9 +378,18 @@ class RulecCoreRegressionTest(FastTestCase):
             {i.op for i in prog.function("direct").instructions},
         )
         env_idx = make_reg_env(target_is_row_index=True)
-        prog_idx = compile_bundle({"direct": direct_ref}, env_idx, strict=True)
+        prog_idx = compile_bundle(
+            {"direct": direct_ref, "aux": aux_ref}, env_idx, strict=True
+        )
         self.assertNotIn(
             Opcode.LD_ROW_OF_CID,
             {i.op for i in prog_idx.function("direct").instructions},
         )
         self.assertEqual(prog_idx.function("direct").dep_class, DepClass.PAIR)
+        self.assertIn(
+            Opcode.LD_ROW_OF_CID,
+            {i.op for i in prog_idx.function("aux").instructions},
+        )
+        self.assertEqual(
+            prog_idx.function("aux").dep_class, DepClass.UNCACHEABLE
+        )

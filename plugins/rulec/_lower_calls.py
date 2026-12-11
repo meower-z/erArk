@@ -154,7 +154,7 @@ def _lower_ref_row(
     else:
         ctx.scans_roster = True
         out_origin = RowOrigin.UNKNOWN
-    if ctx.env.target_col_is_row_index:
+    if pat.is_target_ref and ctx.env.target_col_is_row_index:
         dst = ctx.alloc.alloc_temp(ValType.ROW, out_origin)
         ctx.code.append(
             Instr(Opcode.LD_CHAR, dst.reg, row.reg, imm=meta.slot_id)

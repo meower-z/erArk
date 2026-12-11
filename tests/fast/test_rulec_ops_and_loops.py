@@ -39,13 +39,28 @@ class RulecOpsAndLoopsRegressionTest(FastTestCase):
                 total += m
             return total
 
+        def nested_unroll_mut(row: int) -> int:
+            total = 0
+            for outer in (1, 2):
+                for inner in (10, 20):
+                    outer = outer + inner
+                total = total + outer
+            return total
+
         prog = compile_bundle(
-            {"ifexp": mix_ifexp, "loop": reassign_loop}, env, strict=True
+            {
+                "ifexp": mix_ifexp,
+                "loop": reassign_loop,
+                "nested": nested_unroll_mut,
+            },
+            env,
+            strict=True,
         )
         art = prog.artifact
         self.assertAlmostEqual(i2f(run_vm(art, 0, [0, 1])), 4.5)
         self.assertAlmostEqual(i2f(run_vm(art, 0, [0, 0])), 6.5)
         self.assertEqual(run_vm(art, 1, [0, 10]), 50)
+        self.assertEqual(run_vm(art, 2, [0]), 63)
 
     def test_i08_i09_negative_range_and_implicit_fallthrough(self) -> None:
         """验证负步长 range 倒序循环、零/动态步长拒绝与末尾隐式返回。"""
@@ -59,11 +74,11 @@ class RulecOpsAndLoopsRegressionTest(FastTestCase):
                 s += 100
             return s
 
-        def cond_ret_int(row: int, x: int) -> int:
+        def cond_ret_int(row: int, x: int) -> int | None:
             if x > 0:
                 return 7
 
-        def cond_ret_f64(row: int, x: int) -> float:
+        def cond_ret_f64(row: int, x: int) -> float | None:
             if x > 0:
                 return 2.5
 

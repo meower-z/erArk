@@ -295,7 +295,8 @@ class _Specializer:
             if isinstance(seq, frozenset)
             else seq
         )
-        unrolled: list[ast.stmt] = []
+        mut = (set(cur_lc) - {s.target.id}) & assigned_names(s.body)
+        unrolled: list[ast.stmt] = self._materialize(mut, cur_lc, s)
         for elem in ordered:
             sub = dict(cur_lc)
             sub[s.target.id] = elem

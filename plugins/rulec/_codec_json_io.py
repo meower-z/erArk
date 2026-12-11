@@ -41,7 +41,7 @@ def opt_int(v: object, label: str) -> int | None:
 
 def req_num(v: object, label: str) -> float:
     """校验对象为非布尔数值并转为 float。"""
-    if type(v) not in (int, float):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
         raise CodecError(f"expected float for {label}")
     return float(v)
 
