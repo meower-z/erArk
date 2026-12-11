@@ -103,19 +103,6 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"abilities has no op {op}")
 
 
-def _require_writable() -> core.World:
-    w = core.world()
-    if w.read_only_depth > 0:
-        raise core.ReadOnlyViolationError(
-            "World is read-only inside read_only_guard"
-        )
-    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
-        return w
-    raise RuntimeError(
-        "GameState data is written outside a step, a pick or a Reset"
-    )
-
-
 for _key in PICKLED.values():
     schema.declare_family(
         _key,
@@ -161,19 +148,13 @@ class Table(MutableMapping[int, int]):
 
     def __setitem__(self, tid: int, value: int) -> None:
         """把编号 tid 的数值写成 value，表里没有这一项时加上"""
-        _require_writable()
-        subkey = str(tid)
-        cur = cast(Mapping[str, int], _store.get(self._who, self._key))
-        if subkey in cur and _same_int(cur[subkey], value):
-            return
-        _store.set_family_entry(self._who, self._key, subkey, value)
+        _store.set_family_entry(self._who, self._key, str(tid), value)
 
     def __delitem__(self, tid: int) -> None:
         """去掉编号 tid，表里没有时报 KeyError"""
         subkey = str(tid)
         if subkey not in self._raw():
             raise KeyError(tid)
-        _require_writable()
         _store.delete_family_entry(self._who, self._key, subkey)
 
     def __iter__(self) -> Iterator[int]:
@@ -221,12 +202,10 @@ class Table(MutableMapping[int, int]):
         Keyword arguments:
         values -- 编号到数值
         """
-        _require_writable()
         cur = _store.get(self._who, self._key)
         table = {str(tid): value for tid, value in values.items()}
         updated = fold(cur, "set", cast(core.JSON, table))
-        if updated is not cur:
-            _store.put(self._who, self._key, updated)
+        _store.put(self._who, self._key, updated)
 
     def replace(self, values: Mapping[int, int]) -> None:
         """
@@ -234,7 +213,6 @@ class Table(MutableMapping[int, int]):
         Keyword arguments:
         values -- 编号到数值
         """
-        _require_writable()
         target: core.JSON
         if isinstance(values, Table):
             target = cast(core.JSON, values._raw())
@@ -247,8 +225,7 @@ class Table(MutableMapping[int, int]):
             target = batch.finish()
         cur = _store.get(self._who, self._key)
         updated = fold(cur, "replace", target)
-        if updated is not cur:
-            _store.put(self._who, self._key, updated)
+        _store.put(self._who, self._key, updated)
 
 
 class _KeysView(KeysView[int]):
@@ -380,11 +357,9 @@ def clear(cid: int) -> None:
     Keyword arguments:
     cid -- 角色id
     """
-    _require_writable()
     who = str(cid)
     for key in PICKLED.values():
-        if _store.get(who, key):
-            _store.put(who, key, kernel_state.EMPTY_DATA)
+        _store.put(who, key, kernel_state.EMPTY_DATA)
 
 
 def copy_tables(old_cid: int, new_cid: int) -> None:
@@ -394,14 +369,12 @@ def copy_tables(old_cid: int, new_cid: int) -> None:
     old_cid -- 抄出的角色id
     new_cid -- 抄入的角色id
     """
-    _require_writable()
     src, dst = str(old_cid), str(new_cid)
     for key in PICKLED.values():
         src_val = _store.get(src, key)
         cur_dst = _store.get(dst, key)
         updated = fold(cur_dst, "replace", src_val)
-        if updated is not cur_dst:
-            _store.put(dst, key, updated)
+        _store.put(dst, key, updated)
 
 
 def carry(cids: list[int], game: _store.StateView) -> dict[str, core.JSON]:

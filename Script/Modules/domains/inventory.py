@@ -172,7 +172,6 @@ def replace_foods(
     )
     old = _bag_entries(_bag(cid))
     if not _store.same(old, stored):
-        counts.require_writable()
         _store.put(str(cid), FOODS, cast(core.JSON, stored))
 
 
@@ -225,6 +224,5 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
             replace_items(cid, table)
     for cid, bag in counts.taken(loaded_dict, PICKLED_FOODS):
         if bag:
-            counts.require_writable()
             stored = tuple((str(u), kitchen.record(f)) for u, f in bag.items())
             _store.put(str(cid), FOODS, cast(core.JSON, stored))

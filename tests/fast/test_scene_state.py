@@ -433,16 +433,18 @@ class SceneStateTest(FastTestCase):
                 "set_family_entry",
                 "delete_family_entry",
                 "delete_table",
-                "park_character",
-                "unpark_character",
             )
         }
-        saved_roster_req = roster._writable_world
+        saved_roster = {
+            attr: getattr(roster, attr)
+            for attr in ("add_character", "remove_character", "forget")
+        }
 
         def restore_store() -> None:
             for attr, fn in saved_store.items():
                 setattr(_store, attr, fn)
-            roster._writable_world = saved_roster_req
+            for attr, fn in saved_roster.items():
+                setattr(roster, attr, fn)
 
         self.addCleanup(restore_store)
         kernel_project.auto_commit_outside_step(outside_step_keys())

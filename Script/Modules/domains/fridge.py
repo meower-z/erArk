@@ -108,19 +108,6 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{KEY} has no op {op}")
 
 
-def _require_writable() -> core.World:
-    w = core.world()
-    if w.read_only_depth > 0:
-        raise core.ReadOnlyViolationError(
-            "World is read-only inside read_only_guard"
-        )
-    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
-        return w
-    raise RuntimeError(
-        "GameState data is written outside a step, a pick or a Reset"
-    )
-
-
 schema.declare_struct(
     KEY,
     "global",
@@ -135,7 +122,7 @@ schema.declare_struct(
 
 
 def _write_kind(kind: str, new_inner: core.JSON) -> None:
-    w = _require_writable()
+    w = _store.writable_world()
     if w.has_table(None, KEY):
         _store.set_field(None, KEY, kind, new_inner)
         return
@@ -195,7 +182,7 @@ def add(kind: str, character_id: int, by: int) -> None:
 
 
 def _set(kind: str, new: Mapping[int, int]) -> None:
-    _require_writable()
+    _store.writable_world()
     stored: core.JSON = (
         kernel_state.EMPTY_DATA
         if not new

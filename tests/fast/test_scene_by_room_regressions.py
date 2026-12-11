@@ -340,15 +340,14 @@ class SceneByRoomWorldRegressionTest(FastTestCase):
             "set_family_entry",
             "delete_family_entry",
             "delete_table",
-            "park_character",
-            "unpark_character",
         ):
             self.enterContext(
                 mock.patch.object(_store, attr, getattr(_store, attr))
             )
-        self.enterContext(
-            mock.patch.object(roster, "_writable_world", roster._writable_world)
-        )
+        for attr in ("add_character", "remove_character", "forget"):
+            self.enterContext(
+                mock.patch.object(roster, attr, getattr(roster, attr))
+            )
         kernel_project.auto_commit_outside_step(outside_step_keys())
         activity.set_position(1, ROOM_C)
         self.assertEqual(scene_state.occupants(ROOM_C_PATH), (1,))

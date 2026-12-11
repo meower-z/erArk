@@ -62,7 +62,8 @@ def auto_commit_outside_step(keys: Collection[str]) -> None:
             return False
         w = core.world()
         return (
-            not core.in_settlement()
+            w.read_only_depth == 0
+            and not core.in_settlement()
             and not core.in_pick_draft()
             and w.journal.mark_depth == 0
         )
@@ -87,44 +88,28 @@ def auto_commit_outside_step(keys: Collection[str]) -> None:
     ):
         setattr(_store, attr, wrapped_store(getattr(_store, attr)))
 
-    def wrapped_require(
-        raw: Callable[[], core.World], domain_keys: frozenset[str]
-    ) -> Callable[[], core.World]:
-        def check() -> core.World:
-            if _in_step or not (domain_keys & allowed):
-                return raw()
-            w = core.world()
-            if w.read_only_depth > 0:
-                return raw()
-            return w
-
-        return check
-
     if "roster.forbidden" in allowed or "roster.names" in allowed:
-        roster._writable_world = wrapped_require(
-            roster._writable_world,
-            frozenset({roster.FORBIDDEN, roster.NAMES}),
-        )
 
         def wrapped_roster(raw: Callable[..., None]) -> Callable[..., None]:
-            def mutate(
-                world: core.World, who: str, *args: Any, **kwargs: Any
-            ) -> None:
+            def mutate(*args: Any, **kwargs: Any) -> None:
+                w = core.world()
                 if (
                     _in_step
+                    or w.read_only_depth > 0
                     or core.in_settlement()
                     or core.in_pick_draft()
-                    or world.journal.mark_depth > 0
+                    or w.journal.mark_depth > 0
                 ):
-                    raw(world, who, *args, **kwargs)
+                    raw(*args, **kwargs)
                     return
                 with kernel_data.writing():
-                    raw(world, who, *args, **kwargs)
+                    raw(*args, **kwargs)
 
             return mutate
 
-        _store.park_character = wrapped_roster(_store.park_character)
-        _store.unpark_character = wrapped_roster(_store.unpark_character)
+        roster.add_character = wrapped_roster(roster.add_character)
+        roster.remove_character = wrapped_roster(roster.remove_character)
+        roster.forget = wrapped_roster(roster.forget)
 
 
 def domain(name: str) -> Any:

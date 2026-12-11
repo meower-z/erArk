@@ -54,37 +54,22 @@ schema.declare_scalar(
 )
 
 
-def _writable_world() -> core.World:
-    w = core.world()
-    if w.read_only_depth > 0:
-        raise core.ReadOnlyViolationError(
-            "World is locked read-only: mutation is forbidden"
-        )
-    if not (
-        core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0
-    ):
-        raise RuntimeError(
-            "World data is written outside a step, a pick or a Reset"
-        )
-    return w
-
-
 def add_character(who: str) -> None:
     """校验资格并将角色加入当前活跃 World，同时从 roster.offstage 取回其停放数据"""
-    w = _writable_world()
+    w = _store.writable_world()
     _check_eligible(who)
     _store.unpark_character(w, who)
 
 
 def remove_character(who: str) -> None:
     """将角色移出当前活跃 World；仍具身份时将其持久化数据停放到 roster.offstage"""
-    w = _writable_world()
+    w = _store.writable_world()
     _store.park_character(w, who, keep_data=who in identity.records(w))
 
 
 def forget(cid: int) -> None:
     """从当前活跃 World 的 roster.offstage 中彻底清除指定离场角色的停放记录"""
-    w = _writable_world()
+    w = _store.writable_world()
     _store.forget_offstage(w, str(cid))
 
 

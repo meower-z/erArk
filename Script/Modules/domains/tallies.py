@@ -92,19 +92,6 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{KEY} has no op {op}")
 
 
-def _require_writable() -> core.World:
-    w = core.world()
-    if w.read_only_depth > 0:
-        raise core.ReadOnlyViolationError(
-            "World is read-only inside read_only_guard"
-        )
-    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
-        return w
-    raise RuntimeError(
-        "GameState data is written outside a step, a pick or a Reset"
-    )
-
-
 schema.declare_family(
     KEY,
     "global",
@@ -135,7 +122,6 @@ def add(name: str, by: int) -> None:
     by -- 加的量，可以为负
     """
     if by != 0:
-        _require_writable()
         table = cast(Mapping[str, int], _store.get(None, KEY))
         _store.set_family_entry(None, KEY, name, table.get(name, 0) + by)
 
@@ -148,7 +134,6 @@ def set(name: str, value: int) -> None:
     value -- 新值
     """
     if get(name) != value:
-        _require_writable()
         _store.set_family_entry(None, KEY, name, value)
 
 
@@ -176,15 +161,8 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     count = 0
     for old, name in PICKLED.items():
         if old in attrs:
-            _require_writable()
-            val = attrs.pop(old)
-            table = cast(Mapping[str, int], _store.get(None, KEY))
-            if not (
-                name in table
-                and type(table[name]) is type(val)
-                and table[name] == val
-            ):
-                _store.set_family_entry(None, KEY, name, val)
+            _store.set_family_entry(None, KEY, name, attrs[old])
+            attrs.pop(old)
         elif version < 13:
             count += 1
     return count

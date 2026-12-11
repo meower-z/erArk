@@ -23,8 +23,7 @@ from Script.Modules.gameplay_resolution import narrative_hooks
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 from Script.System.Pregnancy_System import pregnancy_constant
 from Script.Config import game_config
-from Script.Kernel import core
-from Script.Modules.domains import _store, activity, dirty, h_state, hypnosis
+from Script.Modules.domains import activity, dirty, h_state, hypnosis
 from Script.Modules.gameplay_resolution import born_service
 from Script.Modules.domains import abilities, chara_life, growth, npc_template
 from Script.Modules.domains import pregnancy, relations, roster, work
@@ -1032,7 +1031,7 @@ def get_suspected_abnormal_daughter_list() -> list:
 
 def remove_abnormal_daughter(character_id: int) -> bool:
     """
-    把一名疑似误入本存档的女儿从在编名册与身份表里移除，用 _store.forget_offstage 丢掉她停放的数据，
+    把一名疑似误入本存档的女儿从在编名册与身份表里移除，用 roster.forget 丢掉她停放的数据，
     并清掉别处对她的引用。只移除 judge_suspected_abnormal_daughter 判定为真的角色
     Keyword arguments:
     character_id -- 要移除的角色id
@@ -1046,7 +1045,7 @@ def remove_abnormal_daughter(character_id: int) -> bool:
         return False
     roster.discard(character_id)
     identity.discard(character_id)
-    _store.forget_offstage(core.world(), str(character_id))
+    roster.forget(character_id)
     npc_template.remove(character_id)
     # 清掉其他角色对她的引用：血缘子女名单与当前交互对象
     for other_data in identity.table().values():

@@ -39,6 +39,7 @@ from Script.Modules.domains import (
     visitor,
     wardrobe,
 )
+from Script.Modules.npc_action_choice import goals
 from tests.fast.base import FastTestCase
 
 DT4A_FILES = frozenset(
@@ -329,12 +330,39 @@ class Dt4bDomainsDirectWorldTest(FastTestCase):
                 roster.reconcile(w)
             w.set_table(None, _store.OFFSTAGE, core.EMPTY_DATA)
 
-        with self.assertRaisesRegex(RuntimeError, "outside a step"):
-            roster.add_character("2")
-        with self.assertRaisesRegex(RuntimeError, "outside a step"):
-            roster.remove_character("1")
-        with self.assertRaisesRegex(RuntimeError, "outside a step"):
-            roster.forget(2)
+        idle_writes = (
+            lambda: roster.add_character("2"),
+            lambda: roster.remove_character("1"),
+            lambda: roster.forget(2),
+            lambda: roster.forbid(9),
+            lambda: roster.set_names(("idle_leak",)),
+            lambda: identity.put(identity.Identity(cid=9, name="越界")),
+            lambda: flags.set(1, sleep=True),
+            lambda: location.set_move(9, datetime.datetime(2026, 9, 7, 9, 0)),
+            lambda: modes.set_debug(True),
+            lambda: country.set_reputation(1, 5.0),
+            lambda: relations.set_favor(1, 0, 99),
+            lambda: goals.set_wait(1, 5, interrupt=False),
+            lambda: _store.put(None, modes.DEBUG, True),
+            lambda: _store.delete_table("1", flags.KEY),
+            lambda: _store.set_field("1", flags.KEY, "sleep", True),
+            lambda: _store.delete_field("1", flags.KEY, "sleep"),
+            lambda: _store.set_family_entry(
+                "1", relations.favorability.key, "0", 99
+            ),
+            lambda: _store.delete_family_entry(
+                "1", relations.favorability.key, "0"
+            ),
+        )
+        for write in idle_writes:
+            with self.assertRaisesRegex(RuntimeError, "outside a step"):
+                write()
+        self.assertNotIn(9, roster.forbidden())
+        self.assertNotIn("idle_leak", roster.names())
+        self.assertIsNone(identity.get(9))
+        self.assertFalse(flags.get(1, "sleep"))
+        self.assertFalse(modes.debug())
+        self.assertIsNone(goals.get(1))
 
         with w.read_only_guard():
             with self.assertRaises(core.ReadOnlyViolationError):

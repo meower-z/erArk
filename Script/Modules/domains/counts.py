@@ -165,20 +165,6 @@ def stored(table: Mapping[int, int]) -> core.StateData:
     return batch.finish()
 
 
-def require_writable() -> core.World:
-    """校验当前处于可写结算、选择草稿或活跃事务上下文并返回实时 World"""
-    w = core.world()
-    if w.read_only_depth > 0:
-        raise core.ReadOnlyViolationError(
-            "World is read-only inside read_only_guard"
-        )
-    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
-        return w
-    raise RuntimeError(
-        "GameState data is written outside a step, a pick or a Reset"
-    )
-
-
 def record(who: str, key: str, op: str, operand: core.JSON) -> None:
     """
     直接对实时 World 的数值表执行一次局部更新；无实际变化时短路跳过
@@ -188,7 +174,6 @@ def record(who: str, key: str, op: str, operand: core.JSON) -> None:
     op -- 操作名，见 fold
     operand -- 操作数，见 fold
     """
-    require_writable()
     cur = _store.get(who, key)
     table = cast(Mapping[str, int], cur)
     if op == "add":
@@ -200,38 +185,28 @@ def record(who: str, key: str, op: str, operand: core.JSON) -> None:
             value = min(args["max"], value)
         if "min" in args:
             value = max(args["min"], value)
-        if _same_num(prev, value):
-            return
         _store.set_family_entry(who, key, subkey, value)
         return
     if op == "set":
         updates = cast(Mapping[str, int], operand)
         if len(updates) == 1:
             ((subkey, val),) = updates.items()
-            if subkey in table and _same_num(table[subkey], val):
-                return
             _store.set_family_entry(who, key, subkey, val)
             return
         updated = fold(cur, "set", operand)
-        if updated is not cur:
-            _store.put(who, key, updated)
+        _store.put(who, key, updated)
         return
     if op == "drop":
         keys = cast(tuple[str, ...], operand)
         if len(keys) == 1:
-            subkey = keys[0]
-            if subkey not in table:
-                return
-            _store.delete_family_entry(who, key, subkey)
+            _store.delete_family_entry(who, key, keys[0])
             return
         updated = fold(cur, "drop", operand)
-        if updated is not cur:
-            _store.put(who, key, updated)
+        _store.put(who, key, updated)
         return
     if op == "replace":
         updated = fold(cur, "replace", operand)
-        if updated is not cur:
-            _store.put(who, key, updated)
+        _store.put(who, key, updated)
         return
     raise ValueError(f"no table op {op}")
 

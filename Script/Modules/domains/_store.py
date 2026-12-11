@@ -161,6 +161,20 @@ def get(
     return raw
 
 
+def writable_world() -> core.World:
+    """校验当前处于可写结算、选择草稿或活跃事务上下文并返回实时 World"""
+    w = core.world()
+    if w.read_only_depth > 0:
+        raise core.ReadOnlyViolationError(
+            "World is read-only inside read_only_guard"
+        )
+    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
+        return w
+    raise RuntimeError(
+        "GameState data is written outside a step, a pick or a Reset"
+    )
+
+
 def put(
     who: str | None,
     key: str,
@@ -169,7 +183,7 @@ def put(
     default: object = _UNSET,
 ) -> None:
     """冻结并整表写入当前活跃 World（离场角色写入 roster.offstage），值未变时短路跳过"""
-    w = core.world()
+    w = writable_world()
     frozen_new = core.frozen(new)
     fallback = (
         default_for(key) if default is _UNSET else cast(core.JSON, default)
@@ -188,7 +202,7 @@ def put(
 
 def delete_table(who: str | None, key: str) -> None:
     """从当前活跃 World 或 roster.offstage 移除指定表"""
-    w = core.world()
+    w = writable_world()
     if who is None or w.has_character(who):
         w.delete_table(who, key)
         return
@@ -227,7 +241,7 @@ def get_field(
 
 def set_field(who: str | None, key: str, field: str, value: core.JSON) -> None:
     """按列直写结构体单字段（离场角色以 O(log N) 更新 roster.offstage 内结构体映射）"""
-    w = core.world()
+    w = writable_world()
     frozen_val = core.frozen(value)
     if who is None or w.has_character(who):
         if w.has_table(who, key):
@@ -260,7 +274,7 @@ def set_field(who: str | None, key: str, field: str, value: core.JSON) -> None:
 
 def delete_field(who: str | None, key: str, field: str) -> None:
     """清除结构体表的单个字段（离场角色同步更新 roster.offstage 对应映射）"""
-    w = core.world()
+    w = writable_world()
     if who is None or w.has_character(who):
         w.delete_struct_field(who, key, field)
         return
@@ -278,9 +292,17 @@ def set_family_entry(
     who: str | None, key: str, subkey: str, value: core.JSON
 ) -> None:
     """以 O(log N) 更新族表单个子键（离场角色同步更新 roster.offstage 对应族表映射）"""
-    w = core.world()
+    w = writable_world()
     frozen_val = core.frozen(value)
     if who is None or w.has_character(who):
+        if w.has_table(who, key):
+            raw = w.get_table(who, key)
+            if (
+                isinstance(raw, Mapping)
+                and subkey in raw
+                and same(raw[subkey], frozen_val)
+            ):
+                return
         w.set_family_entry(who, key, subkey, frozen_val)
         return
     raw = _offstage_get(w, who, key)
@@ -289,6 +311,8 @@ def set_family_entry(
         if isinstance(raw, Mapping)
         else kernel_state.EMPTY_DATA
     )
+    if subkey in base and same(base[subkey], frozen_val):
+        return
     _offstage_set_key(
         w, who, key, kernel_state.map_set(base, subkey, frozen_val)
     )
@@ -296,7 +320,7 @@ def set_family_entry(
 
 def delete_family_entry(who: str | None, key: str, subkey: str) -> None:
     """以 O(log N) 删除族表单个子键（离场角色同步更新 roster.offstage 对应族表映射）"""
-    w = core.world()
+    w = writable_world()
     if who is None or w.has_character(who):
         w.delete_family_entry(who, key, subkey)
         return

@@ -123,19 +123,6 @@ def fold_traded(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{TRADED} has no op {op}")
 
 
-def _require_writable() -> core.World:
-    w = core.world()
-    if w.read_only_depth > 0:
-        raise core.ReadOnlyViolationError(
-            "World is read-only inside read_only_guard"
-        )
-    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
-        return w
-    raise RuntimeError(
-        "GameState data is written outside a step, a pick or a Reset"
-    )
-
-
 schema.declare_scalar(INCOME, "global", schema.Int(0), fold=True)
 schema.declare_scalar(SHOPS, "global", schema.Vec(schema.ColumnKind.ENUM))
 schema.declare_family(SHELVES, "global", schema.Bag(kernel_state.EMPTY_DATA))
@@ -162,11 +149,9 @@ def add_income(amount: int) -> None:
     Keyword arguments:
     amount -- 金额
     """
-    _require_writable()
     old = _store.get(None, INCOME)
     updated = fold_income(old, "add", amount)
-    if updated is not old:
-        _store.put(None, INCOME, updated)
+    _store.put(None, INCOME, updated)
 
 
 def set_income(amount: int) -> None:
@@ -175,11 +160,9 @@ def set_income(amount: int) -> None:
     Keyword arguments:
     amount -- 金额
     """
-    _require_writable()
     old = _store.get(None, INCOME)
     updated = fold_income(old, "set", amount)
-    if updated is not old:
-        _store.put(None, INCOME, updated)
+    _store.put(None, INCOME, updated)
 
 
 def shops_open(game: _store.StateView | None = None) -> tuple[str, ...]:
@@ -199,7 +182,6 @@ def open_shop(name: str) -> None:
     Keyword arguments:
     name -- 商店名
     """
-    _require_writable()
     _store.put(None, SHOPS, (*shops_open(), name))
 
 
@@ -246,13 +228,7 @@ def stock(shop: int | str, foods: Shelf) -> None:
     shop -- 餐馆id或 STALL
     foods -- 食谱id的字符串 -> 食物uid的字符串 -> 品质
     """
-    _require_writable()
-    shelves = shelf_table()
-    key = str(shop)
-    frozen_foods = core.frozen(cast(core.JSON, foods))
-    if key in shelves and _store.same(shelves[key], frozen_foods):
-        return
-    _store.set_family_entry(None, SHELVES, key, frozen_foods)
+    _store.set_family_entry(None, SHELVES, str(shop), cast(core.JSON, foods))
 
 
 def food(recipe: str, uid: str, quality: int) -> game_type.Food:
@@ -315,7 +291,6 @@ def set_supply_demand(table: Mapping[int, float]) -> None:
     Keyword arguments:
     table -- 资源id到供需系数
     """
-    _require_writable()
     batch = kernel_state.MapBatch()
     for rid, value in table.items():
         batch[str(rid)] = value
@@ -341,11 +316,8 @@ def add_traded(rid: int, quantity: int) -> None:
     rid -- 资源id
     quantity -- 数量
     """
-    _require_writable()
     table = cast(Mapping[str, int], _store.get(None, TRADED))
     resource = str(rid)
-    if quantity == 0 and resource in table and type(table[resource]) is int:
-        return
     _store.set_family_entry(
         None, TRADED, resource, table.get(resource, 0) + quantity
     )
@@ -357,12 +329,10 @@ def set_traded(counts: Mapping[int, int]) -> None:
     Keyword arguments:
     counts -- 资源id到新值
     """
-    _require_writable()
     old = _store.get(None, TRADED)
     operand = {str(rid): count for rid, count in counts.items()}
     updated = fold_traded(old, "set", cast(core.JSON, operand))
-    if updated is not old:
-        _store.put(None, TRADED, updated)
+    _store.put(None, TRADED, updated)
 
 
 def main_traders(game: _store.StateView | None = None) -> dict[str, int]:
@@ -406,14 +376,6 @@ def set_main_trader(res_type: str, chara_id: int) -> None:
     res_type -- 资源类型
     chara_id -- 角色id，0 为清空
     """
-    _require_writable()
-    stored = cast(Mapping[str, int], _store.get(None, TRADERS))
-    if (
-        res_type in stored
-        and type(stored[res_type]) is type(chara_id)
-        and stored[res_type] == chara_id
-    ):
-        return
     _store.set_family_entry(None, TRADERS, res_type, chara_id)
 
 
@@ -432,7 +394,6 @@ def drop_invalid_traders() -> None:
     }
     updated = _update_int_map(stored, updates)
     if updated is not stored:
-        _require_writable()
         _store.put(None, TRADERS, updated)
 
 
@@ -449,7 +410,6 @@ def remap_traders(old_to_new: Mapping[int, int]) -> None:
     }
     updated = _update_int_map(stored, updates)
     if updated is not stored:
-        _require_writable()
         _store.put(None, TRADERS, updated)
 
 
@@ -505,10 +465,6 @@ def set_auto_trade(rid: int, setting: Mapping[str, bool | int]) -> None:
     rid -- 资源id
     setting -- 设置
     """
-    _require_writable()
-    table = cast(Mapping[str, core.JSON], _store.get(None, AUTO_TRADE))
-    key = str(rid)
-    frozen_setting = core.frozen(cast(core.JSON, setting))
-    if key in table and _store.same(table[key], frozen_setting):
-        return
-    _store.set_family_entry(None, AUTO_TRADE, key, frozen_setting)
+    _store.set_family_entry(
+        None, AUTO_TRADE, str(rid), cast(core.JSON, setting)
+    )

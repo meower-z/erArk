@@ -79,19 +79,6 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{KEY} has no op {op}")
 
 
-def _require_writable() -> core.World:
-    w = core.world()
-    if w.read_only_depth > 0:
-        raise core.ReadOnlyViolationError(
-            "World is read-only inside read_only_guard"
-        )
-    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
-        return w
-    raise RuntimeError(
-        "GameState data is written outside a step, a pick or a Reset"
-    )
-
-
 schema.declare_family(
     KEY,
     "global",
@@ -139,12 +126,9 @@ def add(rid: int, by: int) -> None:
     rid -- 资源id
     by -- 加的量，可以为负
     """
-    _require_writable()
     table = _stored(None)
     key = str(rid)
     prev = table[key]
-    if by == 0 and type(by) is int and type(prev) is int:
-        return
     _store.set_family_entry(None, KEY, key, prev + by)
 
 
@@ -154,12 +138,10 @@ def set_all(values: Mapping[int, int]) -> None:
     Keyword arguments:
     values -- 资源id到新库存
     """
-    _require_writable()
     old = _store.get(None, KEY)
     operand = {str(rid): value for rid, value in values.items()}
     updated = fold(old, "set", cast(core.JSON, operand))
-    if updated is not old:
-        _store.put(None, KEY, updated)
+    _store.put(None, KEY, updated)
 
 
 def set(rid: int, value: int) -> None:
@@ -169,12 +151,7 @@ def set(rid: int, value: int) -> None:
     rid -- 资源id
     value -- 新库存
     """
-    _require_writable()
-    table = _stored(None)
-    key = str(rid)
-    if key in table and type(table[key]) is type(value) and table[key] == value:
-        return
-    _store.set_family_entry(None, KEY, key, value)
+    _store.set_family_entry(None, KEY, str(rid), value)
 
 
 def ensure(rid: int) -> None:
@@ -214,7 +191,6 @@ def set_extra_modules(value: int) -> None:
     Keyword arguments:
     value -- 模块数
     """
-    _require_writable()
     _store.put(None, MODULES, value)
 
 
@@ -227,8 +203,7 @@ def capacity(game: _store.StateView | None = None) -> int:
     int -- 每种资源的库存上限
     """
     return (
-        facility.effect(get_text._("仓储区"), cast(core.GameState | None, game))
-        + extra_modules(game) * 200
+        facility.effect(get_text._("仓储区"), game) + extra_modules(game) * 200
     )
 
 

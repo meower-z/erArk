@@ -155,7 +155,12 @@ class SingleSourceRosterTest(FastTestCase):
         rejoin_carried = cast(
             Mapping[str, Any], rejoin.exception.action.action_data
         )["effects"]
-        self.assertIn({"op": "add_character", "who": "2"}, rejoin_carried)
+        self.assertTrue(
+            any(
+                eff.get("op") == "add_character" and eff.get("who") == "2"
+                for eff in rejoin_carried
+            )
+        )
         with kernel_data.scratch(core.state()):
             core.replay_pick_draft(rejoin_carried, ())
             joined = core.world().snapshot_with_index()

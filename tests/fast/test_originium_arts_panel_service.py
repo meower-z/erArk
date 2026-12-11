@@ -104,9 +104,10 @@ class ArtMenuServiceTest(ArtMenuCase):
         for when, debug, keys in cases:
             with self.subTest(when=str(when), debug=debug):
                 world.set_clock(when)
-                modes.set_debug(debug)
-                entries = panel_svc.menu_entries()
-                self.assertEqual([e.key for e in entries], keys)
+                with kernel_data.scratch():
+                    modes.set_debug(debug)
+                    entries = panel_svc.menu_entries()
+                    self.assertEqual([e.key for e in entries], keys)
 
     def test_group_names_join_owned_talents_and_price_visual(self) -> None:
         """验证各能力系已持有素质名拼接规则（含首项未持有时的前导分隔符）及视觉系每小时理智消耗。"""

@@ -368,8 +368,9 @@ class PureContractAndSeverityTest(FastTestCase):
         base = build_bulk_game(clock, active_count=2, offstage_count=2)
         w = core.World.from_game_state(base, schema.default_schema())
         with mock.patch.object(core, "world", return_value=w):
-            _store.put("3", activity.TARGET, 1)
-            _store.forget_offstage(w, "3")
+            with w.transaction():
+                _store.put("3", activity.TARGET, 1)
+                _store.forget_offstage(w, "3")
             snap = materialize_live_game()
         self.assertNotIn("3", snap.characters)
         off = snap.data.get(_store.OFFSTAGE)

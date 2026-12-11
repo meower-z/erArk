@@ -9,7 +9,7 @@ _maintain_cloth_see 作为 @core.on_world_commit 提交期维护钩子，仅在 
 """
 
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import cast
 
 from Script.Kernel import core
 from Script.Modules.domains import (
@@ -42,7 +42,7 @@ def _seen_for(
         return {}
     xray = bool(
         player_ability.get(0, "visual", game)
-        and abilities.talent(0, cast(Any, game)).get(307, 0)
+        and abilities.talent(0, game).get(307, 0)
     )
     return {
         part: xray or not wear[part - 1] for part in UNDERWEAR if wear[part]
@@ -100,7 +100,7 @@ def _maintain_cloth_see(
     ):
         return
     updates = (
-        _seen_for(wardrobe.of(cid, cast(Any, world)), world)
+        _seen_for(wardrobe.of(cid, world), world)
         if seen is _DEFAULT_SEEN
         else seen(cid)
     )

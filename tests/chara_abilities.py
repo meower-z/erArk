@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any
 from tests.kernel_project import identity
 
 if TYPE_CHECKING:
-    from Script.Kernel import core
     from Script.Modules.domains.abilities import Table
 
 _committing: type[Table] | None = None
@@ -106,18 +105,10 @@ def auto_commit_outside_step() -> None:
     """
     允许 abilities 的四张表在内核单步之外直接写入并同步至内核状态。
     """
-    from Script.Kernel import core
     from Script.Modules.domains import abilities
+    from tests import kernel_project
 
-    raw_check = abilities._require_writable
-
-    def check() -> core.World:
-        w = core.world()
-        if w.read_only_depth > 0:
-            return raw_check()
-        return w
-
-    abilities._require_writable = check
+    kernel_project.auto_commit_outside_step(abilities.PICKLED.values())
 
 
 def project(state: dict[str, object]) -> None:

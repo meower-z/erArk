@@ -165,19 +165,6 @@ def fold(old: core.JSON, op: str, operand: core.JSON) -> core.JSON:
     raise ValueError(f"{KEY} has no op {op}")
 
 
-def _require_writable() -> core.World:
-    w = core.world()
-    if w.read_only_depth > 0:
-        raise core.ReadOnlyViolationError(
-            "World is read-only inside read_only_guard"
-        )
-    if core.in_settlement() or core.in_pick_draft() or w.journal.mark_depth > 0:
-        return w
-    raise RuntimeError(
-        "GameState data is written outside a step, a pick or a Reset"
-    )
-
-
 schema.declare_struct(
     KEY,
     "character",
@@ -279,7 +266,7 @@ def add(
     max -- 上限，None 时不夹
     min -- 下限，None 时不夹
     """
-    w = _require_writable()
+    w = _store.writable_world()
     who = str(cid)
     default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
     prev = cast(int, _store.get_field(who, KEY, stat, default))
@@ -309,7 +296,7 @@ def set(cid: int, **values: Unpack[NeedsUpdate]) -> None:
     cid -- 角色id
     values -- 需求项到新值
     """
-    w = _require_writable()
+    w = _store.writable_world()
     if not values:
         return
     who = str(cid)
@@ -350,12 +337,7 @@ def note_woken(cid: int, by: int) -> None:
     cid -- 被吵醒的角色id
     by -- 产生动静的角色id
     """
-    stored = cast(Mapping[str, int], _store.get(None, NOISE))
-    key = str(cid)
-    if key in stored and type(stored[key]) is type(by) and stored[key] == by:
-        return
-    _require_writable()
-    _store.set_family_entry(None, NOISE, key, by)
+    _store.set_family_entry(None, NOISE, str(cid), by)
 
 
 def take_woken(cid: int) -> int:
@@ -370,14 +352,12 @@ def take_woken(cid: int) -> int:
     key = str(cid)
     if key not in stored:
         raise KeyError(cid)
-    _require_writable()
     by = stored[key]
     _store.delete_family_entry(None, NOISE, key)
     return by
 
 
 def _put_woken(woken: Mapping[int, int]) -> None:
-    _require_writable()
     if not woken:
         _store.put(None, NOISE, kernel_state.EMPTY_DATA)
         return

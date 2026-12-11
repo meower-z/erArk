@@ -52,60 +52,75 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
         core.reset_world(w)
         self.assertIs(core.world(), w)
 
-        _store.set_field("1", flags.KEY, "be_bound", True)
-        self.assertIs(_store.get_field("1", flags.KEY, "be_bound", False), True)
-        self.assertIs(
-            _store.get_field(
-                "1", flags.KEY, "be_bound", False, w.read_only_view()
-            ),
-            True,
-        )
-        self.assertEqual(
-            _store.get_field("1", flags.KEY, "undeclared_flag", "fallback"),
-            "fallback",
-        )
-        _store.set_family_entry("1", "body.status", "10", 50_000)
-        self.assertEqual(
-            cast(dict[str, Any], _store.get("1", "body.status")).get("10"),
-            50_000,
-        )
-        _store.delete_family_entry("1", "body.status", "10")
-        self.assertNotIn("10", cast(Any, _store.get("1", "body.status")))
+        with w.transaction():
+            _store.set_field("1", flags.KEY, "be_bound", True)
+            self.assertIs(
+                _store.get_field("1", flags.KEY, "be_bound", False), True
+            )
+            self.assertIs(
+                _store.get_field(
+                    "1", flags.KEY, "be_bound", False, w.read_only_view()
+                ),
+                True,
+            )
+            self.assertEqual(
+                _store.get_field("1", flags.KEY, "undeclared_flag", "fallback"),
+                "fallback",
+            )
+            _store.set_family_entry("1", "body.status", "10", 50_000)
+            self.assertEqual(
+                cast(dict[str, Any], _store.get("1", "body.status")).get("10"),
+                50_000,
+            )
+            _store.delete_family_entry("1", "body.status", "10")
+            self.assertNotIn("10", cast(Any, _store.get("1", "body.status")))
 
-        _store.park_character(w, "1")
-        self.assertFalse(_store.has_character("1", w))
-        self.assertIs(_store.get_field("1", flags.KEY, "be_bound", False), True)
+            _store.park_character(w, "1")
+            self.assertFalse(_store.has_character("1", w))
+            self.assertIs(
+                _store.get_field("1", flags.KEY, "be_bound", False), True
+            )
 
-        _store.set_field("1", flags.KEY, "be_bound", False)
-        self.assertIs(_store.get_field("1", flags.KEY, "be_bound", True), False)
-        _store.set_field("2", needs.KEY, "hit_max", 1200)
-        self.assertEqual(_store.get_field("2", needs.KEY, "hit_max", 0), 1200)
+            _store.set_field("1", flags.KEY, "be_bound", False)
+            self.assertIs(
+                _store.get_field("1", flags.KEY, "be_bound", True), False
+            )
+            _store.set_field("2", needs.KEY, "hit_max", 1200)
+            self.assertEqual(
+                _store.get_field("2", needs.KEY, "hit_max", 0), 1200
+            )
 
-        _store.unpark_character(w, "1")
-        self.assertTrue(_store.has_character("1", w))
-        self.assertIs(_store.get_field("1", flags.KEY, "be_bound", True), False)
+            _store.unpark_character(w, "1")
+            self.assertTrue(_store.has_character("1", w))
+            self.assertIs(
+                _store.get_field("1", flags.KEY, "be_bound", True), False
+            )
 
-        _store.put(
-            None, identity.KEY, {"0": {"name": "博士"}, "1": {"name": "A"}}
-        )
-        _store.reconcile_world(
-            w,
-            lambda who, world: who
-            in cast(Any, _store.stored_value(None, identity.KEY, world) or {}),
-        )
-        off = _store.stored_value(None, _store.OFFSTAGE, w)
-        self.assertIsInstance(off, kernel_state_mod.PersistentMap)
-        self.assertNotIn("2", cast(Any, off))
+            _store.put(
+                None, identity.KEY, {"0": {"name": "博士"}, "1": {"name": "A"}}
+            )
+            _store.reconcile_world(
+                w,
+                lambda who, world: who
+                in cast(
+                    Any, _store.stored_value(None, identity.KEY, world) or {}
+                ),
+            )
+            off = _store.stored_value(None, _store.OFFSTAGE, w)
+            self.assertIsInstance(off, kernel_state_mod.PersistentMap)
+            self.assertNotIn("2", cast(Any, off))
 
-        _store.set_field("3", needs.KEY, "hit_max", 500)
-        _store.forget_offstage(w, "3")
-        self.assertEqual(_store.get_field("3", needs.KEY, "hit_max", 0), 0)
+            _store.set_field("3", needs.KEY, "hit_max", 500)
+            _store.forget_offstage(w, "3")
+            self.assertEqual(_store.get_field("3", needs.KEY, "hit_max", 0), 0)
 
-        w.set_table(
-            None, _store.OFFSTAGE, core.frozen_data({"1": {flags.KEY: {}}})
-        )
-        with self.assertRaisesRegex(RuntimeError, "in two places"):
-            _store.reconcile_world(w)
+            w.set_table(
+                None,
+                _store.OFFSTAGE,
+                core.frozen_data({"1": {flags.KEY: {}}}),
+            )
+            with self.assertRaisesRegex(RuntimeError, "in two places"):
+                _store.reconcile_world(w)
 
     def test_direct_world_save_load_bijection_and_world_settled_slot(
         self,
