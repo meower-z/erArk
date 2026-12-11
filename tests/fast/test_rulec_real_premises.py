@@ -6,6 +6,8 @@ from collections.abc import Callable
 import datetime
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from types import ModuleType
 from typing import Any
@@ -156,6 +158,50 @@ class RulecRealPremisesTest(FastTestCase):
             self.assertEqual(
                 decoded.layout_hash, report.program.artifact.layout_hash
             )
+
+    def test_build_rules_cli_subprocess_matches_live_world_layout(
+        self,
+    ) -> None:
+        """独立子进程执行 tools/build_rules.py 产出完整后端布局哈希并可被 live VmEngine 执行。"""
+        manifest, report, _ = self._cached_compile()
+        script = build_rules_tool.ROOT / "tools" / "build_rules.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            out_bin = Path(tmp) / "rulebook.bin"
+            proc = subprocess.run(
+                [sys.executable, str(script), "-o", str(out_bin)],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"build_rules CLI failed:\n"
+                f"stdout={proc.stdout}\nstderr={proc.stderr}",
+            )
+            cli_bytes = out_bin.read_bytes()
+        decoded = decode_program(cli_bytes)
+        w = core.world()
+        with w.vm_buffer_export() as exp:
+            self.assertEqual(decoded.layout_hash, exp.layout_hash)
+        self.assertEqual(cli_bytes, report.erar_bytes)
+        mod = _native.load_native()
+        if mod is not None:
+            self.world.chara(0, "博士")
+            self.world.chara(1, "阿米娅")
+            w_live = core.world()
+            vm_prog = mod.VmProgram.from_bytes(cli_bytes)
+            eng = mod.VmEngine(vm_prog)
+            cbs = compile_pick.build_host_callbacks(
+                report.program,
+                manifest.rules,
+                row_to_cid=lambda r: int(core.world().key_of(r)),
+                escape_resolver=resolve_escape_callback,
+            )
+            status, _ = eng.eval_premise(w_live, 0, w_live.row_of("1"), cbs)
+            self.assertEqual(status, "Completed")
+            self._assert_zero_deopts(eng)
 
     def _assert_all_premises_match(
         self,

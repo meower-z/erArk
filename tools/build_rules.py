@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+import importlib
 import os
 from pathlib import Path
 import sys
@@ -50,6 +51,7 @@ def build_rules(
 ) -> object:
     """编译真实目标与门控前提规则集，校验原生覆盖门槛并可选写出产物。"""
     _ensure_game_config_loaded()
+    importlib.import_module("Script.Modules.backend_load_order")
     from Script.Modules.gameplay_resolution import rulebook_manifest as rm
     from plugins.rulec import compile_pick
 
