@@ -18,16 +18,12 @@ pub const COL_INLINE: u8 = 1;
 /// Tri-state column presence tag: value spilled to host side table (`DeoptSpill`).
 pub const COL_SPILLED: u8 = 2;
 
-/// Binary struct presence tag: struct table absent on this row (matches `_world_store.py`).
+/// Tri-state struct presence tag: struct table absent on this row (matches `_world_store.py`).
 pub const STRUCT_ABSENT: u8 = 0;
-/// Binary struct presence tag: struct table present on this row (matches `_world_store.py`).
+/// Tri-state struct presence tag: struct table present as mapping on this row (matches `_world_store.py`).
 pub const STRUCT_PRESENT: u8 = 1;
-
-/// Return true iff `tag` is a valid binary struct presence byte (`STRUCT_ABSENT` or `STRUCT_PRESENT`).
-#[inline]
-pub const fn is_valid_struct_present(tag: u8) -> bool {
-    tag == STRUCT_ABSENT || tag == STRUCT_PRESENT
-}
+/// Tri-state struct presence tag: struct table holds a host-side raw value (`DeoptSpill` on inline write).
+pub const STRUCT_RAW: u8 = 2;
 
 /// Journal change-feed scope codes matching `Script/Kernel/journal.py`.
 pub const SCOPE_GLOBAL: i64 = 0;
@@ -198,8 +194,9 @@ pub enum HostCallResult {
 ///   denominator slice).
 /// - `char_col_present` / `global_col_present` use tri-state tags (`COL_ABSENT`, `COL_INLINE`,
 ///   `COL_SPILLED`).
-/// - `char_struct_present` / `global_struct_present` use binary tags (`STRUCT_ABSENT = 0`,
-///   `STRUCT_PRESENT = 1`) matching `Script/Kernel/_world_store.py`.
+/// - `char_struct_present` / `global_struct_present` use tri-state tags (`STRUCT_ABSENT = 0`,
+///   `STRUCT_PRESENT = 1`, `STRUCT_RAW = 2`) matching `Script/Kernel/_world_store.py` and
+///   `Script/Kernel/_world_structs.py`.
 /// - `char_col_to_struct` / `global_col_to_struct` map each column slot to `-1` (non-struct)
 ///   or `0..*_struct_count` (owning struct index), or are empty when `*_struct_count == 0`.
 #[derive(Debug, Clone, Copy)]

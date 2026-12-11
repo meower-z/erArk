@@ -1,9 +1,9 @@
 use std::cmp::Ordering;
 
 use erark_vm::abi::{
-    is_valid_struct_present, YieldReason, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_CLOCK,
-    LANE_GLOBAL_CELL, LANE_GLOBAL_STRUCT_PRESENT, LANE_SUB, SCOPE_ACTION, SCOPE_CHARACTER,
-    SCOPE_CLOCK, SCOPE_GLOBAL, SCOPE_ROSTER, STRUCT_ABSENT, STRUCT_PRESENT,
+    YieldReason, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_CLOCK, LANE_GLOBAL_CELL,
+    LANE_GLOBAL_STRUCT_PRESENT, LANE_SUB, SCOPE_ACTION, SCOPE_CHARACTER, SCOPE_CLOCK, SCOPE_GLOBAL,
+    SCOPE_ROSTER, STRUCT_ABSENT, STRUCT_PRESENT, STRUCT_RAW,
 };
 use erark_vm::fixed::{
     f64_to_i64_trunc, fx_add, fx_cmp_fx, fx_cmp_int, fx_div, fx_floor, fx_from_int, fx_mul,
@@ -177,7 +177,5 @@ fn journal_abi_constants_match_python_journal_contract() {
 
     assert_eq!(STRUCT_ABSENT, 0);
     assert_eq!(STRUCT_PRESENT, 1);
-    assert!(is_valid_struct_present(STRUCT_ABSENT));
-    assert!(is_valid_struct_present(STRUCT_PRESENT));
-    assert!(!is_valid_struct_present(2));
+    assert_eq!(STRUCT_RAW, 2);
 }

@@ -11,6 +11,7 @@ test = false
 [dependencies]
 condition_filter = { path = "../../plugins/condition_filter" }
 erark_core = { path = "../erark_core" }
+erark_vm = { path = "../erark_vm" }
 expr = { path = "../../plugins/expr" }
 graph = { path = "../../plugins/graph" }
 num-bigint = "0.4"

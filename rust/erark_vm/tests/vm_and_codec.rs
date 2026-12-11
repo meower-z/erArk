@@ -2,9 +2,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use erark_vm::abi::{
-    HostCallResult, WorldSlicesMut, WorldView, YieldReason, ABI_VERSION, COL_ABSENT, COL_INLINE,
-    COL_SPILLED, I64_MISSING_KEY, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT, LANE_GLOBAL_CELL,
-    LANE_GLOBAL_STRUCT_PRESENT, NUM_SCALE, SCOPE_CHARACTER, STRUCT_ABSENT, STRUCT_PRESENT,
+    HostCallResult, ScalarUndo, WorldSlicesMut, WorldView, YieldReason, ABI_VERSION, COL_ABSENT,
+    COL_INLINE, COL_SPILLED, I64_MISSING_KEY, LANE_CHAR_CELL, LANE_CHAR_STRUCT_PRESENT,
+    LANE_GLOBAL_CELL, LANE_GLOBAL_STRUCT_PRESENT, NUM_SCALE, SCOPE_CHARACTER, STRUCT_ABSENT,
+    STRUCT_PRESENT, STRUCT_RAW,
 };
 use erark_vm::isa::{CmpOp, Instr, Opcode};
 use erark_vm::memo::{mask_set, DepClass, MemoInvalidationTables, EMPTY_MASK};
@@ -1505,13 +1506,13 @@ fn st_char_and_st_global_update_struct_present_and_rollback_restores_zero() {
     assert_eq!(engine.undo_log.len(), 4);
     assert_eq!(engine.undo_log[0].lane_tag, LANE_CHAR_STRUCT_PRESENT);
     assert_eq!(engine.undo_log[0].flat_index, 2);
-    assert_eq!(engine.undo_log[0].old_cell, 0);
-    assert_eq!(engine.undo_log[0].old_present, STRUCT_ABSENT as i64);
+    assert_eq!(engine.undo_log[0].old_cell, STRUCT_ABSENT as i64);
+    assert_eq!(engine.undo_log[0].old_present, 0);
     assert_eq!(engine.undo_log[1].lane_tag, LANE_CHAR_CELL);
     assert_eq!(engine.undo_log[2].lane_tag, LANE_GLOBAL_STRUCT_PRESENT);
     assert_eq!(engine.undo_log[2].flat_index, 0);
-    assert_eq!(engine.undo_log[2].old_cell, 0);
-    assert_eq!(engine.undo_log[2].old_present, STRUCT_ABSENT as i64);
+    assert_eq!(engine.undo_log[2].old_cell, STRUCT_ABSENT as i64);
+    assert_eq!(engine.undo_log[2].old_present, 0);
     assert_eq!(engine.undo_log[3].lane_tag, LANE_GLOBAL_CELL);
 
     // Second write when already STRUCT_PRESENT does NOT emit duplicate struct_present undo
@@ -1540,9 +1541,33 @@ fn st_char_and_st_global_update_struct_present_and_rollback_restores_zero() {
     assert_eq!(world.global_struct_present[0], STRUCT_ABSENT);
     assert!(engine.undo_log.is_empty());
 
-    // 4. Corrupt non-binary struct_present tag (e.g. 2) traps cleanly without mutating cells
-    world.char_struct_present[2] = 2;
+    // 4. Host-side STRUCT_RAW tag (2) deopts with DeoptSpill without mutating cells;
+    //    corrupt tag (3) traps with DeoptTrap.
+    world.char_struct_present[2] = STRUCT_RAW;
     world.char_cells[1 * 3 + 1] = 123;
+    {
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[1]);
+        assert_eq!(out.reason, YieldReason::DeoptSpill);
+    }
+    assert_eq!(world.char_cells[1 * 3 + 1], 123);
+    assert_eq!(world.char_struct_present[2], STRUCT_RAW);
+
+    world.char_struct_present[2] = STRUCT_ABSENT;
+    world.global_struct_present[0] = STRUCT_RAW;
+    world.global_cells[1] = 321;
+    {
+        let mut host = world.host();
+        let out = engine.exec_func(&prog, &mut host, 0, &[1]);
+        assert_eq!(out.reason, YieldReason::DeoptSpill);
+    }
+    assert_eq!(world.char_struct_present[2], STRUCT_ABSENT);
+    assert_eq!(world.char_cells[1 * 3 + 1], 123);
+    assert_eq!(world.global_cells[1], 321);
+    assert_eq!(world.global_struct_present[0], STRUCT_RAW);
+    world.global_struct_present[0] = STRUCT_ABSENT;
+
+    world.char_struct_present[2] = 3;
     {
         let mut host = world.host();
         let out = engine.exec_func(&prog, &mut host, 0, &[1]);
@@ -1854,4 +1879,121 @@ fn read_only_world_host_and_call_py_rng_and_revalidation() {
     dyn_host.corrupt_on_call = true;
     let corrupt_out = engine.exec_func(&prog, &mut dyn_host, 2, &[0, 0]);
     assert_eq!(corrupt_out.reason, YieldReason::DeoptTrap);
+}
+
+#[test]
+fn call_py_rejects_host_world_mutations_without_clobbering_writes() {
+    let mut prog = VmProgram {
+        layout_hash: 0xDEAD_BEEF_CAFE_0001,
+        char_col_defaults: vec![0, 0],
+        ..VmProgram::default()
+    };
+
+    // fn 0: CallPy(50, [r0]), Ret result
+    let fn0 = vec![
+        Instr::new(Opcode::CallPy, 1, 0, 1, 50),
+        Instr::new(Opcode::Ret, 0, 1, 0, 0),
+    ];
+    // fn 1: StChar(r0, slot 0, 10), CallPy(50, [r0]), if r1 != 0 trap, Ret result
+    let fn1 = vec![
+        Instr::new(Opcode::Ldi, 2, 0, 0, 10),
+        Instr::new(Opcode::StChar, 0, 0, 2, 0),
+        Instr::new(Opcode::CallPy, 3, 0, 1, 50),
+        Instr::new(Opcode::Jz, 0, 1, 0, 1),
+        Instr::new(Opcode::Deopt, 0, 0, 0, YieldReason::DeoptTrap as i32),
+        Instr::new(Opcode::Ret, 0, 3, 0, 0),
+    ];
+
+    let o1 = fn0.len();
+    prog.code.extend(fn0);
+    prog.code.extend(fn1);
+    prog.functions.push(make_func(0, "ro_callpy", 1, 4, 0, o1));
+    prog.functions
+        .push(make_func(1, "rw_callpy", 2, 4, o1, prog.code.len() - o1));
+
+    struct MutatingHost {
+        world: MiniWorld,
+        mutate_in_call: bool,
+    }
+
+    impl VmHost for MutatingHost {
+        fn world_view(&self) -> WorldView<'_> {
+            self.world.view()
+        }
+
+        fn world_slices_mut(&mut self) -> Option<WorldSlicesMut<'_>> {
+            Some(WorldSlicesMut {
+                char_cells: &mut self.world.char_cells,
+                char_col_present: &mut self.world.char_col_present,
+                char_struct_present: &mut self.world.char_struct_present,
+                global_cells: &mut self.world.global_cells,
+                global_col_present: &mut self.world.global_col_present,
+                global_struct_present: &mut self.world.global_struct_present,
+            })
+        }
+
+        fn call_py(&mut self, _py_fn_id: u32, _args: &[i64], rng: &mut Mt19937) -> HostCallResult {
+            let drawn = rng.randbelow(100).unwrap() as i64;
+            if self.mutate_in_call {
+                self.world.char_cells[0] = 20;
+                self.world.char_col_present[0] = COL_INLINE;
+                self.world.char_cells[1] = 30;
+                self.world.char_col_present[1] = COL_INLINE;
+                self.world.journal_feed.extend_from_slice(&[SCOPE_CHARACTER, 0, 0]);
+            }
+            HostCallResult::Int(drawn)
+        }
+    }
+
+    // 1. No prior VM writes + host mutates world during call_py -> DeoptTrap (rolls back RNG)
+    let mut engine = VmEngine::for_program(&prog, 9);
+    let mut host = MutatingHost {
+        world: MiniWorld::new(2, 2, 0),
+        mutate_in_call: true,
+    };
+    let rng_before = engine.rng.getstate();
+    let out_ro = engine.exec_func(&prog, &mut host, 0, &[0]);
+    assert_eq!(out_ro.reason, YieldReason::DeoptTrap);
+    assert_eq!(engine.rng.getstate(), rng_before);
+
+    // 2. Prior VM write + host mutates world during call_py -> StructuralMutation,
+    //    must NOT run rollback_to and overwrite host's write (20) with stale VM old value (0).
+    let mut engine = VmEngine::for_program(&prog, 9);
+    let mut host = MutatingHost {
+        world: MiniWorld::new(2, 2, 0),
+        mutate_in_call: true,
+    };
+    let out_rw = engine.exec_func(&prog, &mut host, 1, &[0, 0]);
+    assert_eq!(out_rw.reason, YieldReason::StructuralMutation);
+    assert_eq!(host.world.char_cells[0], 20);
+    assert_eq!(host.world.char_cells[1], 30);
+
+    // 3. Prior VM write + read-only call_py + later trap -> cleanly rolls back both write & RNG.
+    let mut engine = VmEngine::for_program(&prog, 9);
+    let mut host = MutatingHost {
+        world: MiniWorld::new(2, 2, 0),
+        mutate_in_call: false,
+    };
+    let rng_before = engine.rng.getstate();
+    let out_trap = engine.exec_func(&prog, &mut host, 1, &[0, 1]);
+    assert_eq!(out_trap.reason, YieldReason::DeoptTrap);
+    assert_eq!(host.world.char_cells[0], 0);
+    assert_eq!(host.world.char_col_present[0], COL_ABSENT);
+    assert_eq!(engine.rng.getstate(), rng_before);
+
+    // 4. Verify ScalarUndo layout for struct_present matches Journal._scalar (old_cell holds tag).
+    let rec_c = ScalarUndo {
+        lane_tag: LANE_CHAR_STRUCT_PRESENT,
+        flat_index: 0,
+        old_cell: STRUCT_PRESENT as i64,
+        old_present: 0,
+    };
+    assert_eq!(rec_c.to_words(), [LANE_CHAR_STRUCT_PRESENT, 0, 1, 0]);
+    let rec_g = ScalarUndo {
+        lane_tag: LANE_GLOBAL_STRUCT_PRESENT,
+        flat_index: 0,
+        old_cell: STRUCT_PRESENT as i64,
+        old_present: 0,
+    };
+    assert_eq!(rec_g.to_words(), [LANE_GLOBAL_STRUCT_PRESENT, 0, 1, 0]);
 }

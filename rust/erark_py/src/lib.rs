@@ -3,10 +3,12 @@ mod condition_filter_bridge;
 mod engine_bridge;
 mod expr_bridge;
 mod graph_bridge;
+mod rng_bridge;
 mod runtime_bridge;
 mod sampling_bridge;
 mod seasonal_calendar_bridge;
 mod state_bridge;
+mod vm_bridge;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -33,6 +35,7 @@ use crate::expr_bridge::{
     expr_register_map_patch_rule, expr_register_time_elapse_hook,
 };
 use crate::graph_bridge::dijkstra_shortest_paths;
+use crate::rng_bridge::PyMt19937Rng;
 use crate::runtime_bridge::{
     PyActionSchedulerCore, PyEventTableCore, PyHookIndex, PyPluginLifecycleCore,
     PyTriggerTrackerCore,
@@ -44,8 +47,9 @@ use crate::state_bridge::{
     PyCharactersMutation, PyCharactersValuesView, PyCommitRouter, PyRustAction, PyRustCharacter,
     PyRustGameState, PyRustStateBatch, register_action_status_type,
 };
+use crate::vm_bridge::{PyVmEngine, PyVmProgram};
 
-const ABI_VERSION: (u32, u32, u32) = (0, 26, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 27, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 struct PyRefs {
@@ -1165,6 +1169,9 @@ fn _erark_rust(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRustSamplingRng>()?;
     m.add_class::<PyRustWeightedDistribution>()?;
     m.add_class::<PyRustSeasonalCalendar>()?;
+    m.add_class::<PyMt19937Rng>()?;
+    m.add_class::<PyVmProgram>()?;
+    m.add_class::<PyVmEngine>()?;
     m.add_function(wrap_pyfunction!(dijkstra_shortest_paths, m)?)?;
     m.add_function(wrap_pyfunction!(apply_map_updates, m)?)?;
     m.add_function(wrap_pyfunction!(diff_map_keys, m)?)?;

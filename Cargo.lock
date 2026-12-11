@@ -58,6 +58,7 @@ version = "0.1.0"
 dependencies = [
  "condition_filter",
  "erark_core",
+ "erark_vm",
  "expr",
  "graph",
  "num-bigint",

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from array import array
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from Script.Kernel._world_encoding import (
@@ -67,10 +68,31 @@ def _buf_view(buf: array[int] | bytearray, writable: bool) -> memoryview:
     return memoryview(buf).toreadonly()
 
 
+@dataclass(frozen=True, slots=True)
+class _GuardedVmBufferExport(VmBufferExport):
+    """持有 World 只读锁与缓冲锁直至 release 的零拷贝导出描述符"""
+
+    _world: _WorldBase = field(repr=False, compare=False)
+    _released: bool = field(default=False, repr=False, compare=False)
+
+    def release(self) -> None:
+        try:
+            VmBufferExport.release(self)
+        finally:
+            if not self._released:
+                object.__setattr__(self, "_released", True)
+                self._world._read_only_depth -= 1
+                self._world._buffer_lock_depth -= 1
+
+    def __del__(self) -> None:
+        if not getattr(self, "_released", True):
+            self.release()
+
+
 def export_vm_buffers(
     world: _WorldBase, *, writable: bool = False
 ) -> VmBufferExport:
-    """导出供原生 VM 零拷贝借用的列缓冲与元数据（num_scale = NUM_SCALE 仅适用于 spec.scale == NUM_SCALE 的定点列，spec.scale == 1 的列内联存未缩放整数、浮点溢出；writable=True 仅开放 6 条数据缓冲且要求可写并持有 lock_buffers）"""
+    """导出供原生 VM 零拷贝借用的列缓冲与元数据，持有期间自动加只读与缓冲锁直至 release"""
     if world._detached:
         raise StaleViewError(
             "World handle is detached: call core.world() for the active World"
@@ -83,7 +105,7 @@ def export_vm_buffers(
             )
     cs = world._char_store
     gs = world._global_store
-    return VmBufferExport(
+    exp = _GuardedVmBufferExport(
         abi_version=VM_ABI_VERSION,
         layout_hash=world._layout_hash,
         num_scale=NUM_SCALE,
@@ -108,7 +130,11 @@ def export_vm_buffers(
         rank=memoryview(world._rank).toreadonly(),
         row_int_keys=memoryview(world._row_int_keys).toreadonly(),
         journal_feed=world._journal.raw_feed,
+        _world=world,
     )
+    world._read_only_depth += 1
+    world._buffer_lock_depth += 1
+    return exp
 
 
 def build_row_data(store: _ScopeStore, row: int) -> StateData:
