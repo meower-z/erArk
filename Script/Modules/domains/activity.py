@@ -122,7 +122,7 @@ gift_child_id = BehaviorField[int]("gift_child_id")
 
 def behavior_start_time(cid: int, game: _store.StateView | None = None) -> int:
     """读取角色当前行为开始时刻的内核时钟分钟数；未设置时返回 0"""
-    raw = _store.get_field(str(cid), BEHAVIOR, "start_time", 0, game)
+    raw = start_datetime.field.get(str(cid), game)
     return raw if type(raw) is int else 0
 
 

@@ -141,6 +141,12 @@ schema.declare_family(
 )
 
 
+_FIELDS = {
+    name: _store.Field(KEY, name, default)
+    for name, default in _DEFAULT_MAP.items()
+}
+
+
 def of(cid: int, game: _store.StateView | None = None) -> Needs:
     """
     角色的生理需求
@@ -171,8 +177,7 @@ def get(cid: int, stat: str, game: _store.StateView | None = None) -> int: ...
 
 def get(cid: int, stat: str, game: _store.StateView | None = None) -> int:
     """读取角色的单项生理需求（实时 World / 只读视图按列直读）"""
-    default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
-    return cast(int, _store.get_field(str(cid), KEY, stat, default, game))
+    return cast(int, _FIELDS[stat].get(str(cid), game))
 
 
 @overload
@@ -215,14 +220,14 @@ def add(
     min -- 下限，None 时不夹
     """
     who = str(cid)
-    default = cast(Mapping[str, core.JSON], DEFAULT)[stat]
-    prev = cast(int, _store.get_field(who, KEY, stat, default))
+    field = _FIELDS[stat]
+    prev = cast(int, field.get(who))
     value = prev + by
     if max is not None and value > max:
         value = max
     if min is not None and value < min:
         value = min
-    _store.set_field(who, KEY, stat, value)
+    field.set(who, value)
 
 
 def set(cid: int, **values: Unpack[NeedsUpdate]) -> None:
@@ -234,7 +239,7 @@ def set(cid: int, **values: Unpack[NeedsUpdate]) -> None:
     """
     who = str(cid)
     for stat, val in cast(Mapping[str, int], values).items():
-        _store.set_field(who, KEY, stat, val)
+        _store.set_field(who, KEY, _FIELDS.get(stat, stat), val)
 
 
 def noise_woken() -> dict[int, int]:

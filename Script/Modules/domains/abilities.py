@@ -112,6 +112,7 @@ for _key in PICKLED.values():
         sparse=True,
         fold=True,
     )
+    _store.bind_family(_key)
 
 
 class Table(MutableMapping[int, int]):

@@ -145,6 +145,11 @@ schema.declare_struct(
 )
 
 
+_FIELDS = {
+    name: _store.Field(KEY, name, default) for name, default in DEFAULTS.items()
+}
+
+
 def of(
     cid: int, game: _store.StateView | None = None
 ) -> Mapping[str, bool | int]:
@@ -199,10 +204,7 @@ def get(
     Return arguments:
     bool | int -- 标记值
     """
-    default = DEFAULTS[name]
-    return cast(
-        bool | int, _store.get_field(str(cid), KEY, name, default, game)
-    )
+    return cast(bool | int, _FIELDS[name].get(str(cid), game))
 
 
 def set(cid: int, **values: int) -> None:
@@ -219,7 +221,7 @@ def set(cid: int, **values: int) -> None:
     for name, raw_val in values.items():
         val = _coerce(name, raw_val)
         default = DEFAULTS[name]
-        cur = _store.get_field(who, KEY, name, default)
+        cur = _FIELDS[name].get(who)
         if type(cur) is type(val) and cur == val:
             continue
         changed.append((name, val, default))
@@ -227,7 +229,7 @@ def set(cid: int, **values: int) -> None:
         if val == default:
             _store.delete_field(who, KEY, name)
         else:
-            _store.set_field(who, KEY, name, val)
+            _FIELDS[name].set(who, val)
 
 
 def reset(cid: int) -> None:
