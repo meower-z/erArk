@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 from Script.Kernel._native import load_native
+from Script.Kernel._world_boundary import State, freeze
 from Script.Kernel.read_track import (
     Slot,
     _collect_writes,
@@ -272,8 +273,8 @@ class CommitHookTable:
 
 
 def build_delta(
-    before: GameState,
-    after: GameState,
+    before: State,
+    after: State,
     changed_slots: set[Slot],
     roster_touched: set[str],
     scan_fallback: bool,
@@ -291,6 +292,7 @@ def build_delta(
         elif tag in ("g", "gs"):
             global_set.add(slot[1])
     if scan_fallback:
+        before, after = freeze(before), freeze(after)
         before_chars = before.characters
         after_chars = after.characters
         if not same_map(before_chars, after_chars):
@@ -311,10 +313,10 @@ def build_delta(
     )
 
 
-def run_maintainers(
+def run_maintainers[S: State](
     table: CommitHookTable,
-    before: GameState,
-    after: GameState,
+    before: State,
+    after: S,
     changed_slots: set[Slot],
     roster_touched: set[str],
     needs_rebuild: bool,
@@ -323,7 +325,7 @@ def run_maintainers(
     track_writes: bool,
     *,
     cause: CommitCause = "direct",
-) -> tuple[GameState, bool, bool]:
+) -> tuple[S | GameState, bool, bool]:
     """在效果轮次末尾依次运行命中的已载入派生维护钩子，并把其写入槽合并进 changed_slots"""
     if not table.has_loaded():
         return after, needs_rebuild, trig_needs_rebuild
@@ -338,7 +340,8 @@ def run_maintainers(
     maintainers = table.match(delta)
     if not maintainers:
         return after, needs_rebuild, trig_needs_rebuild
-    current = after
+    before = freeze(before)
+    current = freeze(after)
     for fn in maintainers:
         data_frame = (
             begin_data_only_scope(current.characters)
@@ -377,10 +380,10 @@ def run_maintainers(
     return current, needs_rebuild, trig_needs_rebuild
 
 
-def transition_snapshot(
+def transition_snapshot[S: State](
     table: CommitHookTable | None,
-    before: GameState,
-    after: GameState,
+    before: State,
+    after: S,
     changed_slots: set[Slot],
     roster_touched: set[str],
     *,
@@ -389,7 +392,7 @@ def transition_snapshot(
     track_sched: bool = False,
     track_writes: bool = False,
     cause: CommitCause = "direct",
-) -> tuple[GameState, bool, bool]:
+) -> tuple[S | GameState, bool, bool]:
     """统一快照提交入口：按改动槽与名册增量执行已载入派生维护钩子并同步写槽与调度标记"""
     if table is None or not table.has_loaded():
         return after, needs_rebuild, trig_needs_rebuild

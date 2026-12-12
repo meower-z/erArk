@@ -226,11 +226,18 @@ class VmBridgeTest(FastTestCase):
             eq(eng.drain_outbox(), [(7, [r0, 555])])
         eq((w.get_col(r0, si), w.get_global_col(gf)), (42, 99))
         snap0, ep0 = w.incremental_snapshot(None, 0), w.bump_epoch()
+        from Script.Kernel._world_boundary import Boundary
+
+        w.journal.retain_undo = True
+        before = Boundary(w)
         got_w = eng.exec_func(w, 6, [r0, 888], writable=True)[:2]
         eq(got_w, ("Completed", 888))
         snap1 = w.incremental_snapshot(snap0, ep0)
         got_s = (snap1.characters["10"].data["c.int"], snap1.data["g.flag"])
         eq(got_s, (888, 888))
+        previous = before.freeze()
+        eq(previous.characters["10"].data["c.int"], 42)
+        eq(previous.data["g.flag"], 99)
 
     def test_invariant_i7_and_i12_callpy_buffers_and_readonly(self) -> None:
         """不变量 I7/I12：借用扩容抛 BufferError；CALLPY 释放缓冲、强制只读并恢复深度"""

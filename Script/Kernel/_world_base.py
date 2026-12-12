@@ -47,6 +47,7 @@ from Script.Kernel.state import (
     EMPTY_DATA,
     Action,
     ActionStatus,
+    GameState,
     StateData,
     frozen_action,
 )
@@ -85,6 +86,7 @@ class _WorldBase(WorldReader):
         "_actions",
         "_char_store",
         "_global_store",
+        "_last_snapshot",
         "_dirty_base_epoch",
         "_global_dirty_epoch",
         "_dirty_action_rows",
@@ -163,6 +165,7 @@ class _WorldBase(WorldReader):
         self._layout_hash: int = _compute_layout_hash(
             layout, self._char_store.structs, self._global_store.structs
         )
+        self._last_snapshot: tuple[GameState | None, int] = (None, -1)
         self._dirty_base_epoch, self._global_dirty_epoch = 0, -1
         self._dirty_action_rows: set[int] = set()
         self._dirty_roster_keys: set[str] = set()
@@ -295,7 +298,7 @@ class _WorldBase(WorldReader):
         old = self._clock
         if old == value:
             return
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             if I64_MIN <= old <= I64_MAX:
                 self._journal.record_scalar(LANE_CLOCK, 0, old, 0)
             else:
@@ -311,7 +314,7 @@ class _WorldBase(WorldReader):
         old = self._sub
         if old == value:
             return
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             if I64_MIN <= old <= I64_MAX:
                 self._journal.record_scalar(LANE_SUB, 0, old, 0)
             else:
@@ -398,7 +401,7 @@ class _WorldBase(WorldReader):
             )
         frozen_act = frozen_action(action)
         old_act = self._actions[row]
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             self._journal.record_object(OBJ_ACTION, row, 0, old_act)
         self._actions[row] = frozen_act
         self._dirty_action_rows.add(row)
@@ -440,7 +443,7 @@ class _WorldBase(WorldReader):
         self._actions[row] = act
         self._recompute_rank()
         _world_undo.mark_roster_dirty(self, key, row)
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             self._journal.record_object(OBJ_ADD_CHAR, row, key, from_free)
         self._journal.record_change(SCOPE_ROSTER, row, 0)
         return row
@@ -451,7 +454,7 @@ class _WorldBase(WorldReader):
         row = self._key_to_row[key]
         canonical_key = self._row_to_key[row]
         assert canonical_key is not None
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             act = self._actions[row]
             assert act is not None
             record = _world_undo.snapshot_removed_row(

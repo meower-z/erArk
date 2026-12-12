@@ -12,12 +12,16 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from Script.Kernel import _world_draft as _wd
-from Script.Kernel._world_codec import world_snapshot_from_slots
+from Script.Kernel._world_boundary import (
+    Boundary,
+    State,
+    collect_field_slots,
+    freeze,
+)
 from Script.Kernel._world_commit import (
     apply_commit_hooks_to_world,
     apply_slots_to_world,
     collect_feed_slots,
-    collect_field_slots,
     static_slots_for_spec,
     sync_world_by_diff,
 )
@@ -34,10 +38,8 @@ if TYPE_CHECKING:
     from Script.Kernel._world_runtime import WorldRuntime
     from Script.Kernel.plugins import EventTable
 
-type _EffectDelta = tuple[set[str], bool, set[Slot], set[str], bool]
 
-
-def ensure_world(rt: WorldRuntime, state: GameState, *, sub: int = 0) -> World:
+def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
     """确保返回与给定 state 及最新 Schema 同步的实时 World 实例"""
     table_count = len(rt._schema.tables())
     w = rt._world
@@ -66,13 +68,14 @@ def ensure_world(rt: WorldRuntime, state: GameState, *, sub: int = 0) -> World:
     if w is not None:
         w.bump_epoch()
         w.mark_detached()
-    fresh = World.from_game_state(state, rt._schema)
+    base = freeze(state)
+    fresh = World.from_game_state(base, rt._schema)
     if sub != 0:
         fresh.set_sub(sub)
         fresh.journal.clear()
         fresh._clear_dirty()
     if pending_state is not None:
-        sync_world_by_diff(fresh, state, pending_state)
+        sync_world_by_diff(fresh, base, pending_state)
         if pending_index is not None:
             fresh._index = pending_index
             fresh._index_written = pending_index_written
@@ -80,6 +83,12 @@ def ensure_world(rt: WorldRuntime, state: GameState, *, sub: int = 0) -> World:
             fresh._dirty_index_slots.update(pending_index_slots)
         if pending_sub != sub:
             fresh.set_sub(pending_sub)
+    if isinstance(state, Boundary):
+        state.world = fresh
+        state.snapshot = base
+        fresh.journal.retain_undo = True
+        state.position = (0, 0)
+        state._old = None
     fresh._read_only_depth = rt._read_only_depth
     rt._world = fresh
     rt._synced_state = state
@@ -100,6 +109,11 @@ def try_legacy_step(
     """未启用持久 World 特性时执行 Rust 快速路径步循环，并在步内触达 World 时收尾"""
     if engine is None or rt.needs_world_step(event_table, events):
         return False
+    if isinstance(context.state, Boundary):
+        context.state = context.boundary = context.state.freeze()
+        if rt._world is not None:
+            rt._world.journal.retain_undo = False
+            rt._mark_synced(context.state, rt._world)
     rt._legacy_rolled_back = False
     rt._legacy_reset_world = False
     try:
@@ -170,16 +184,13 @@ def absorb_world_writes(
     changed_slots, action_touched = collect_feed_slots(
         w, feed, char_unindexed, glob_unindexed, roster_keys
     )
-    if not evicted and w._epoch == rt._synced_epoch:
-        after = world_snapshot_from_slots(
-            w, before, changed_slots, roster_keys, action_touched
-        )
-    else:
-        after = w.incremental_snapshot(before, rt._synced_epoch)
     changed_slots.update(index_slots)
     extra_tables: set[str] = set(glob_unindexed)
     for tbls in char_unindexed.values():
         extra_tables.update(tbls)
+    after: State = (
+        Boundary(w) if isinstance(before, Boundary) else w.snapshot_with_index()
+    )
     after, sched_rebuild, trig_rebuild, maintainer_feed = (
         apply_commit_hooks_to_world(
             rt._commit_hooks,
@@ -217,7 +228,7 @@ def finish_world_sync(
     context: Any,
     w: World,
     before: GameState,
-    after: GameState,
+    after: State,
     all_roster: frozenset[str],
     hint_tables: frozenset[str],
     cause: CommitCause,
@@ -260,7 +271,7 @@ def sync_legacy_after_effects(
     w = rt._world
     if w is None or rt._synced_state is after:
         return
-    base = rt._synced_state if rt._synced_state is not None else before
+    base = freeze(rt._synced_state) if rt._synced_state is not None else before
     w.journal.clear_feed()
     clear_pending_flush(w)
     diff_roster, diff_tables = sync_world_by_diff(w, base, after)
@@ -277,57 +288,52 @@ def sync_legacy_after_effects(
     )
 
 
-def sync_effects_delta(
-    rt: WorldRuntime,
-    context: Any,
-    before: GameState,
-    after: GameState,
-    delta: _EffectDelta,
-    cause: CommitCause,
-    ends: set[str],
-) -> None:
-    """按 O(changed_keys) 将单轮效果增量同步进实时 World 并派发 on_world_commit 监听器"""
-    touched, needs_rebuild, changed_slots, roster_touched, trig_rebuild = delta
-    if (
-        before is after
-        and not changed_slots
-        and not roster_touched
-        and not touched
-    ):
-        return
-    w = rt.ensure_world(before, sub=context.sub)
-    w.journal.clear_feed()
-    clear_pending_flush(w)
-    hint_tables: frozenset[str] = frozenset()
-    if needs_rebuild or trig_rebuild:
-        diff_roster, diff_tables = sync_world_by_diff(w, before, after)
-        all_roster = frozenset(roster_touched | diff_roster)
-        hint_tables = frozenset(diff_tables)
-    else:
-        apply_slots_to_world(w, after, touched, changed_slots, roster_touched)
-        all_roster = frozenset(roster_touched)
-    finish_world_sync(
-        rt, context, w, before, after, all_roster, hint_tables, cause, ends
-    )
-
-
 def commit_round(
     rt: WorldRuntime,
     context: Any,
     before: GameState,
     result: tuple[GameState, set[str], bool, set[Slot], set[str], bool],
     cause: CommitCause,
-    ends: Any,
+    ends: set[str],
     engine: Any,
 ) -> None:
-    """将一轮效果应用结果写回上下文状态、调度器、触发器索引并按需同步至 World"""
     after, touched, needs_rebuild, changed, roster, trig_rebuild = result
-    context.state = after
-    context.scheduler.apply_delta(before, after, touched, needs_rebuild, ends)
-    context.triggers.apply_delta(before, after, changed, roster, trig_rebuild)
+    if before is after and not changed and not roster and not touched:
+        return
+    previous = context.state
+    current: State = after
+    w = None
+    tables: set[str] = set()
     if rt.should_sync(engine):
-        delta = (touched, needs_rebuild, changed, roster, trig_rebuild)
-        rt.sync_effects_delta(context, before, after, delta, cause, ends)
+        w = rt.ensure_world(previous, sub=context.sub)
+        w.journal.clear_feed()
+        clear_pending_flush(w)
+        if needs_rebuild or trig_rebuild:
+            diff_roster, tables = sync_world_by_diff(w, before, after)
+            roster.update(diff_roster)
+        else:
+            apply_slots_to_world(w, after, touched, changed, roster)
+        if isinstance(previous, Boundary):
+            current = Boundary(w, after)
+    context.state = current
+    context.scheduler.apply_delta(
+        previous, current, touched, needs_rebuild, ends
+    )
+    context.triggers.apply_delta(
+        previous, current, changed, roster, trig_rebuild
+    )
+    if w is not None:
+        finish_world_sync(
+            rt,
+            context,
+            w,
+            before,
+            current,
+            frozenset(roster),
+            frozenset(tables),
+            cause,
+            ends,
+        )
 
 
 def sync_derived_live(rt: WorldRuntime) -> None:
@@ -441,7 +447,7 @@ def eval_world_trigger(
     rt: WorldRuntime,
     spec: EventSpec,
     who: str | None,
-    game: GameState,
+    game: State,
     sub: int = 0,
 ) -> tuple[object, set[Slot]]:
     """在只读保护锁下求值 World 原生触发器，并返回 (触发数据, 精确触达槽集合)"""

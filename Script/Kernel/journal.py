@@ -145,6 +145,8 @@ class Journal:
         "_replaying",
         "_feed_generation",
         "_row_watchers",
+        "retain_undo",
+        "undo_generation",
     )
 
     def __init__(self) -> None:
@@ -160,6 +162,25 @@ class Journal:
         self._row_watchers: WeakValueDictionary[int, WeakSet[RowChanges]] = (
             WeakValueDictionary()
         )
+        self.retain_undo = False
+        self.undo_generation = 0
+
+    @property
+    def recording(self) -> bool:
+        return self.retain_undo or bool(self._marks)
+
+    def position(self) -> tuple[int, int]:
+        return len(self._scalar), len(self._obj)
+
+    def rewind_copy(
+        self, position: tuple[int, int], applier: UndoApplier
+    ) -> None:
+        replay = Journal()
+        replay._scalar = self._scalar[:]
+        replay._obj = self._obj[:]
+        replay._obj_scalar_pos = self._obj_scalar_pos[:]
+        replay._marks.append(_Mark(0, *position, 0))
+        replay.rollback_to(0, applier)
 
     def watch_row(self, row_id: int) -> RowChanges:
         return RowChanges(self._row_watchers.setdefault(row_id, WeakSet()))
@@ -262,7 +283,12 @@ class Journal:
                 f"LIFO violation: expected mark {top_id}, got {mark_id}"
             )
         self._marks.pop()
+        if not self.recording:
+            self.discard_undo()
+
+    def discard_undo(self) -> None:
         if not self._marks:
+            self.undo_generation += 1
             del self._scalar[:]
             self._obj.clear()
             del self._obj_scalar_pos[:]
@@ -344,6 +370,7 @@ class Journal:
         if mark.drained_feed:
             self._feed.extend(mark.drained_feed)
         self._feed_generation += 1
+        self.undo_generation += 1
         self._replaying = prev_replaying
 
     def peek_feed_from(
@@ -398,4 +425,5 @@ class Journal:
         del self._obj_scalar_pos[:]
         del self._feed[:]
         self._feed_generation += 1
+        self.undo_generation += 1
         self._marks.clear()

@@ -16,6 +16,7 @@ from heapq import heapify, heappop, heappush
 from typing import Any, Literal, overload
 
 from Script.Kernel._native import load_native
+from Script.Kernel._world_boundary import Boundary, State, has_character
 from Script.Kernel.read_track import (
     CLOCK,
     GLOBAL_ALL,
@@ -188,7 +189,7 @@ class TriggerTracker:
         self._py_candidates: set[CheckId] = set()
         self._heap: list[tuple[int, int, Any, str, CheckId]] = []
         self._always: set[CheckId] = set()
-        self._py_synced_state: GameState | None = None
+        self._py_synced_state: State | None = None
         self._py_events_snapshot: tuple[str, ...] = ()
         self._py_specs: tuple[EventSpec, ...] = ()
         self._per_protagonist: tuple[int, ...] = ()
@@ -206,13 +207,13 @@ class TriggerTracker:
         self._py_use_core = value
 
     @property
-    def _synced_state(self) -> GameState | None:
+    def _synced_state(self) -> State | None:
         if self._core is not None:
             return self._core.synced_state
         return self._py_synced_state
 
     @_synced_state.setter
-    def _synced_state(self, value: GameState | None) -> None:
+    def _synced_state(self, value: State | None) -> None:
         if self._core is not None:
             self._core.synced_state = value
         else:
@@ -306,7 +307,7 @@ class TriggerTracker:
         self._specs = ()
         self._per_protagonist = ()
 
-    def _is_synced(self, game: GameState, events: Sequence[str]) -> bool:
+    def _is_synced(self, game: State, events: Sequence[str]) -> bool:
         if self._synced_state is not game:
             return False
         if isinstance(events, ActiveEvents):
@@ -443,7 +444,7 @@ class TriggerTracker:
 
     def rebuild(
         self,
-        game: GameState,
+        game: State,
         events: Sequence[str],
         specs: Mapping[str, EventSpec],
     ) -> None:
@@ -469,7 +470,11 @@ class TriggerTracker:
         self._events_snapshot = snapshot
         self._specs = resolved
         self._per_protagonist = per_p
-        chars = game.characters
+        chars = (
+            game.world.character_keys()
+            if isinstance(game, Boundary)
+            else game.characters
+        )
         needs_py_slots = any(
             spec.world_trigger is not None
             and spec.scope == "global"
@@ -538,7 +543,7 @@ class TriggerTracker:
         self._heap = heap
         self._synced_state = game
 
-    def on_clock_change(self, before: GameState, after: GameState) -> None:
+    def on_clock_change(self, before: State, after: State) -> None:
         """时钟变化时仅唤醒订阅了时钟槽的检查项"""
         if self._synced_state is not before:
             self._synced_state = None
@@ -550,9 +555,7 @@ class TriggerTracker:
                 self._mark_slot(CLOCK)
         self._synced_state = after
 
-    def on_action_change(
-        self, before: GameState, after: GameState, who: str
-    ) -> None:
+    def on_action_change(self, before: State, after: State, who: str) -> None:
         """单角色行动变更时仅唤醒订阅了该角色行动槽的检查项"""
         if self._synced_state is not before:
             self._synced_state = None
@@ -566,8 +569,8 @@ class TriggerTracker:
 
     def apply_delta(
         self,
-        before: GameState,
-        after: GameState,
+        before: State,
+        after: State,
         changed_slots: set[Slot],
         roster_touched: set[str],
         needs_rebuild: bool,
@@ -582,11 +585,9 @@ class TriggerTracker:
         if self._core is not None and self._use_core:
             roster_changes: list[tuple[str, bool, bool]] = []
             if roster_touched:
-                before_chars = before.characters
-                after_chars = after.characters
                 for who in roster_touched:
-                    in_before = who in before_chars
-                    in_after = who in after_chars
+                    in_before = has_character(before, who)
+                    in_after = has_character(after, who)
                     roster_changes.append((who, in_before, in_after))
                     if in_after and self._ext_order_events:
                         for idx, key_fn in self._ext_order_events:
@@ -651,28 +652,26 @@ class TriggerTracker:
             self._mark_slot(ACTIONS_ALL)
             for k in self._ct_keys:
                 self._mark_slot(("ct", k))
-            before_chars = before.characters
-            after_chars = after.characters
             for who in roster_touched:
                 self._mark_slot(("e", who))
                 self._mark_slot(("a", who))
                 self._mark_slot(("ca", who))
-                if who in before_chars:
+                if has_character(before, who):
                     for idx in self._per_protagonist:
                         self._drop_check((idx, who))
-                if who in after_chars:
+                if has_character(after, who):
                     for idx in self._per_protagonist:
                         self._enqueue((idx, who))
         self._synced_state = after
         self._maybe_compact()
 
-    def next_firing(
+    def next_firing[S: State](
         self,
-        game: GameState,
+        game: S,
         events: Sequence[str],
         specs: Mapping[str, EventSpec],
         eval_check: Callable[
-            [EventSpec, str | None, GameState], tuple[object, set[Slot]]
+            [EventSpec, str | None, S], tuple[object, set[Slot]]
         ],
     ) -> tuple[CheckId, EventSpec, object] | None:
         """按优先级逐个惰性求值候选集；假则移出，真则立刻停手返回待触发事件"""
@@ -709,16 +708,15 @@ class TriggerTracker:
         self,
         check_id: CheckId,
         spec: EventSpec,
-        post_game: GameState,
+        post_game: State,
         post_data: object,
         post_reads: set[Slot],
     ) -> None:
         """事件结算并完成 EventStillTrue 复查后，用最新状态刷新该检查项的依赖与候选状态"""
         if self._synced_state is not post_game:
             return
-        if (
-            spec.scope == "per-protagonist"
-            and check_id[1] not in post_game.characters
+        if spec.scope == "per-protagonist" and not has_character(
+            post_game, check_id[1]
         ):
             return
         if self._core is not None and self._use_core:

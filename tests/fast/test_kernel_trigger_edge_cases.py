@@ -49,9 +49,9 @@ class TriggerTrackerFollowupsTest(KernelTestCase):
         def fire_and_replay() -> bool:
             fired = orig_fire()
             self.assertTrue(fired)
-            self.assertEqual(core.value(core._context.state, "a", key), 2)
+            self.assertEqual(core.value(core.live_state(), "a", key), 2)
             core._context.boundary = core._context.state
-            self.assertIs(core.read_state(), core._context.state)
+            self.assertIs(core.read_state(), core.live_state())
             self.assertEqual(core.value(core.read_state(), "a", key), 2)
             core._loop_calls(core.apply_effects, core._resolve(on_replay, True))
             return fired
@@ -71,7 +71,7 @@ class TriggerTrackerFollowupsTest(KernelTestCase):
         with self.assertRaisesRegex(RuntimeError, "boom"):
             core.step()
         self.assertIsNone(core._context.read_view)
-        self.assertIs(core.read_state(), core._context.boundary)
+        self.assertIs(core.read_state(), core.state())
 
     def test_trigger_mixing_arg_and_core_state_re_evaluates_and_recovers(
         self,

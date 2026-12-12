@@ -48,7 +48,7 @@ class EventPurityTest(SlowTestCase):
             return (fp[0], fp[2], fp[3])
 
         def check_conditions() -> bool:
-            game_state = core._context.state
+            game_state = core.state()
             before = pick_guard.fingerprint()
             held = False
             for name in core._events:
@@ -64,7 +64,7 @@ class EventPurityTest(SlowTestCase):
             if len(checked) >= STATES or not check_conditions():
                 return original()
             fired: list[tuple[str, object]] = []
-            game_state = core._context.state
+            game_state = core.state()
             for name in core._events:
                 data = core._trigger(name, game_state)
                 if data is not None:

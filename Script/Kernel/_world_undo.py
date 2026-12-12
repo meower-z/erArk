@@ -195,6 +195,8 @@ def archive_dirty_and_bump_epoch(world: _WorldBase) -> int:
     if d_rows or a_rows or r_keys:
         if len(world._dirty_history) == _DIRTY_HISTORY_LIMIT:
             world._dirty_base_epoch = world._dirty_history.popleft()[0] + 1
+            if world._last_snapshot[1] < world._dirty_base_epoch:
+                world._last_snapshot = None, -1
         world._dirty_history.append(
             (cur, frozenset(d_rows), frozenset(a_rows), frozenset(r_keys))
         )

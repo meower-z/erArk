@@ -381,7 +381,7 @@ class KernelWorldRuntimeFixesTest(KernelTestCase):
             reg.declare_scalar("c.added2", "character", schema.Int(2))
             act = core.Action("a", core.idle.name, None, 0, 3)
             after_act = core.with_action(before, "a", act)
-            core._world_rt.on_action_change(
+            core._world_rt.sync_legacy_action_change(
                 before, after_act, "a", act, sub=core._context.sub
             )
             self.assertEqual(core.world().sub, 4)
@@ -390,7 +390,7 @@ class KernelWorldRuntimeFixesTest(KernelTestCase):
             after_clk = core.GameState(
                 2, after_act.characters, after_act.data, after_act.index
             )
-            core._world_rt.on_clock_advance(
+            core._world_rt.sync_legacy_clock_advance(
                 after_act, after_clk, [], sub=core._context.sub
             )
             self.assertEqual(core.world().sub, 4)
@@ -405,22 +405,22 @@ class KernelWorldRuntimeFixesTest(KernelTestCase):
         w = core.world()
         with w.speculate():
             core._apply_effects((core.StateChange("a", k, 1, 2),), "direct")
-            self.assertEqual(core._context.state.characters["a"].data[k], 2)
+            self.assertEqual(core.live_state().characters["a"].data[k], 2)
             self.assertEqual(w.get_table("a", k), 2)
         self.assertEqual(w.get_table("a", k), 1)
         self.assertEqual(core.state().characters["a"].data[k], 1)
-        self.assertEqual(core._context.state, w.to_game_state())
+        self.assertEqual(core.live_state(), w.to_game_state())
 
         with self.assertRaisesRegex(RuntimeError, "abort_tx"):
             with w.transaction():
                 w.set_table("a", k, 3)
                 w.journal.clear_feed()
                 core._apply_effects((core.StateChange("a", k, 1, 4),), "direct")
-                self.assertEqual(core._context.state.characters["a"].data[k], 4)
+                self.assertEqual(core.live_state().characters["a"].data[k], 4)
                 raise RuntimeError("abort_tx")
         self.assertEqual(w.get_table("a", k), 1)
         self.assertEqual(core.state().characters["a"].data[k], 1)
-        self.assertEqual(core._context.state, w.to_game_state())
+        self.assertEqual(core.live_state(), w.to_game_state())
 
     def test_mid_block_epoch_bump_and_snapshot_preserves_rollback_dirty(
         self,

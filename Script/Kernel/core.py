@@ -8,13 +8,19 @@ step() 每次结算一件事，次序见 _step。一步抛出异常时，step() 
 
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast, overload
 
 from Script.Kernel import _world_draft as _wd, _world_reset as _wr
-from Script.Kernel._core_engine import build_rust_engine as _build_rust_engine
+from Script.Kernel._core_engine import (
+    Phase as Phase,
+    _RunContext,
+    build_rust_engine as _build_rust_engine,
+)
+from Script.Kernel._world_legacy import commit_round as _commit_round
 from Script.Kernel._native import load_native
+from Script.Kernel._world_boundary import State, freeze, has_character, stored
 from Script.Kernel._world_commit import sync_world_by_diff as sync_world_by_diff
 from Script.Kernel._world_draft import (
     PickDraft as PickDraft,
@@ -44,6 +50,7 @@ from Script.Kernel.effects import (
     RemoveCharacter as RemoveCharacter,
     StateChange as StateChange,
     apply_round as _apply_round,
+    apply_world_effects as _apply_world_effects,
     is_effect as _is_effect,
 )
 from Script.Kernel.hooks import (
@@ -106,24 +113,6 @@ from Script.Kernel.world_views import (
     StaleViewError as StaleViewError,
     WorldReader as WorldReader,
 )
-
-type Phase = Literal["idle", "pick", "settle"]
-
-
-@dataclass(slots=True)
-class _RunContext:
-    state: GameState
-    boundary: GameState
-    read_view: TrackedGameState | None = None
-    phase: Phase = "idle"
-    dead: list[tuple[object, ...]] = field(default_factory=list)
-    sub: int = 0
-    unsettled: int = 0
-    commit_cause: CommitCause = "direct"
-    current_action: Action | None = None
-    current_time_window: tuple[int, int] | None = None
-    scheduler: ActionScheduler = field(default_factory=ActionScheduler)
-    triggers: TriggerTracker = field(default_factory=TriggerTracker)
 
 
 class DroppedChanges(RuntimeError):
@@ -392,16 +381,32 @@ def state() -> GameState:
         view.mark_untracked()
     else:
         _world_rt.flush_if_idle(_context, _ends)
-    return _context.boundary
+    return freeze(_context.boundary)
 
 
-def read_state() -> GameState:
-    """供工作集读取当前状态；处于事件触发器求值期间返回自动读追踪视图"""
+def _read_boundary() -> State:
     view: Any = _context.read_view
     if view is not None:
         return view
     _world_rt.flush_if_idle(_context, _ends)
     return _context.boundary
+
+
+def read_state() -> GameState:
+    """供工作集读取当前状态；处于事件触发器求值期间返回自动读追踪视图"""
+    return freeze(_read_boundary())
+
+
+def boundary_has_character(who: str) -> bool:
+    return has_character(_read_boundary(), who)
+
+
+def boundary_missing(who: str | None, key: str) -> bool:
+    return stored(_read_boundary(), who, key, presence_only=True) is None
+
+
+def boundary_value(who: str | None, key: str) -> JSON:
+    return stored(_read_boundary(), who, key)
 
 
 def world() -> World:
@@ -419,7 +424,7 @@ def read_only_world() -> ReadOnlyWorldView:
 
 def clock() -> int:
     """读取当前时钟（分钟）；处于事件触发器求值期间自动记录时钟读槽"""
-    return read_state().clock
+    return _read_boundary().clock
 
 
 def _swap_read_view(
@@ -432,8 +437,7 @@ def _swap_read_view(
 
 def instant() -> tuple[int, int]:
     """返回当前时刻 (分钟, 这一分钟里的第几步)"""
-    _world_rt.flush_if_idle(_context, _ends)
-    return (_context.boundary.clock, _context.sub)
+    return (clock(), _context.sub)
 
 
 def live_state() -> GameState:
@@ -576,14 +580,7 @@ def pick_next_action(who: str) -> Action:
 
 
 def _set_action(who: str, act: Action) -> None:
-    before = _context.state
-    _context.state = with_action(before, who, act)
-    _context.scheduler.on_action_change(before, _context.state, who, act, _ends)
-    _context.triggers.on_action_change(before, _context.state, who)
-    if _engine is None or _world_rt.has_world():
-        _world_rt.on_action_change(
-            before, _context.state, who, act, sub=_context.sub
-        )
+    _world_rt.set_action(_context, who, act, _ends)
 
 
 @hook_only("kernel.StartAction")
@@ -748,9 +745,17 @@ def apply_effects(effects: Effects) -> bool:
     _context.commit_cause = "direct"
     try:
         _world_rt.flush_direct_writes(_context, _ends, cause)
-        before = _context.state
-        result = _round_tracked(before, effects, track=True, cause=cause)
-        _world_rt.commit_round(_context, before, result, cause, _ends, _engine)
+        current = _context.state
+        if effects and _apply_world_effects(
+            current, effects, _owners, idle.name
+        ):
+            _world_rt.flush_direct_writes(_context, _ends, cause)
+        elif effects:
+            before = freeze(current)
+            result = _round_tracked(before, effects, track=True, cause=cause)
+            _commit_round(
+                _world_rt, _context, before, result, cause, _ends, _engine
+            )
         if (
             _NATIVE_EFFECT_BATCH is None
             or not isinstance(effects, _NATIVE_EFFECT_BATCH)
@@ -939,7 +944,7 @@ def trigger[D](ev: Event[D]) -> HookOnly[*tuple[Any, ...], D | None]:
 
 
 def _eval_trigger_check(
-    spec: EventSpec, who: str | None, game: GameState
+    spec: EventSpec, who: str | None, game: State
 ) -> tuple[object, set[Slot]]:
     if (
         spec.world_trigger is not None
@@ -948,7 +953,7 @@ def _eval_trigger_check(
     ):
         return _world_rt.eval_world_trigger(spec, who, game, _context.sub)
     return _world_rt.call_trigger_read_only(
-        _eval_check, spec, who, game, _send, _swap_read_view
+        _eval_check, spec, who, freeze(game), _send, _swap_read_view
     )
 
 
@@ -965,9 +970,8 @@ def _fire_event() -> bool:
     check_id, spec, data = found
     _apply_effects(_resolve(Event[object](spec.name), data), "event")
     post_game = _context.state
-    if (
-        spec.scope == "per-protagonist"
-        and check_id[1] not in post_game.characters
+    if spec.scope == "per-protagonist" and not has_character(
+        post_game, check_id[1]
     ):
         return True
     post_data, post_reads = _eval_trigger_check(spec, check_id[1], post_game)
@@ -1022,18 +1026,7 @@ def _step() -> None:
             f"clamp_time_elapse returned {clamped_end!r}, "
             f"expected int in [{game.clock}, {next_end}]"
         )
-    before_elapse = _context.state
-    after_clock = replace(before_elapse, clock=clamped_end)
-    _context.state, expired = _context.scheduler.on_clock_change(
-        before_elapse, after_clock, _ends
-    )
-    _world_rt.on_clock_advance(
-        before_elapse, _context.state, expired, sub=_context.sub
-    )
-    _context.triggers.on_clock_change(before_elapse, _context.state)
-    for who in expired:
-        _context.triggers.on_action_change(_context.state, _context.state, who)
-    _context.boundary = _context.state
+    _world_rt.advance_clock(_context, clamped_end, _ends)
     _context.current_time_window = (game.clock, clamped_end)
     try:
         elapsed = _resolve(time_elapse, game.clock, clamped_end)
@@ -1053,13 +1046,14 @@ def _end_one() -> bool:
     ready_who = _context.scheduler.peek_ready_end(game, _ends)
     if ready_who is None:
         return False
-    act = game.characters[ready_who].action
+    act = world().action(ready_who)
     if act.status is not ActionStatus.INTERRUPTED:
         act = replace(act, status=ActionStatus.FINISHED)
     _context.current_action = act
     try:
         effects = _resolve(end_action, act)
-        _set_action(ready_who, replace(act, end_settled=True))
+        if world().has_character(ready_who):
+            _set_action(ready_who, replace(act, end_settled=True))
         _apply_effects(effects, "action_end")
     finally:
         _context.current_action = None
@@ -1112,8 +1106,8 @@ def step() -> None:
     _world_rt.flush_if_idle(_context, _ends)
     if _world_rt.try_legacy_step(_engine, _context, _event_table, _events):
         return
-    before = _context.boundary = _context.state
-    w, mark = _world_rt.begin_step(before, _context.sub)
+    before, mark = _world_rt.begin_step(_context)
+    w = before.world
     try:
         _step()
         _world_rt.flush_direct_writes(_context, _ends, "direct")

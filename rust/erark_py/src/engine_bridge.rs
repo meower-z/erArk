@@ -2407,6 +2407,13 @@ impl PyKernelEngine {
         ends: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let before = self.bindings.ctx_state(py)?;
+        if !before.is_instance(self.bindings.game_state_cls.bind(py))? {
+            self.bindings
+                .core_module
+                .bind(py)
+                .call_method1(intern!(py, "_set_action"), (who_s, act))?;
+            return Ok(());
+        }
         let (after, rust_act_meta) = if let (Ok(rs), Ok(ra)) = (
             before.downcast::<PyRustGameState>(),
             act.downcast::<PyRustAction>(),

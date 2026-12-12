@@ -1091,11 +1091,7 @@ fn flush_journal_logs(
         for ev in &feed_log {
             journal.call_method1("record_change", (ev.scope_code, ev.row_id, ev.slot_id))?;
         }
-        let mark_depth: usize = journal
-            .getattr("mark_depth")
-            .and_then(|v| v.extract())
-            .unwrap_or(0);
-        if mark_depth > 0 {
+        if journal.getattr("recording")?.is_truthy()? {
             for rec in &undo_log {
                 journal.call_method1(
                     "record_scalar",

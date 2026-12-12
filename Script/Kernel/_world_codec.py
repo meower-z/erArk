@@ -19,7 +19,6 @@ from Script.Kernel._world_encoding import (
 )
 from Script.Kernel._world_store import _ScopeStore
 from Script.Kernel.journal import MissingType
-from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import Schema, default_schema
 from Script.Kernel.state import (
     EMPTY_CHARACTERS,
@@ -27,7 +26,6 @@ from Script.Kernel.state import (
     JSON,
     Character,
     GameState,
-    MapBatch,
     StateData,
     frozen_data,
     same_map,
@@ -316,113 +314,6 @@ def world_incremental_snapshot(
     global_data = (
         build_row_data(world._global_store, 0)
         if global_dirty
-        else prev_state.data
-    )
-    return GameState(world._clock, chars, global_data, index)
-
-
-def _patch_row_tables(
-    store: _ScopeStore, row: int, prev: StateData, tables: list[str]
-) -> StateData:
-    batch = MapBatch(prev)
-    for tbl in tables:
-        if store.has_table(row, tbl):
-            batch[tbl] = store.get_table(row, tbl)
-        else:
-            batch.pop(tbl, None)
-    return batch.finish()
-
-
-def world_snapshot_from_slots(
-    world: World,
-    prev_state: GameState,
-    changed_slots: set[Slot],
-    roster_keys: set[str],
-    action_touched: set[str],
-) -> GameState:
-    """按本轮变更槽集合以 O(changed_tables log |T|) 增量物化 GameState 快照"""
-    index = world._index if world._index_written else prev_state.index
-    char_store = world._char_store
-    glob_store = world._global_store
-    char_derived = char_store.derived_tables
-    glob_derived = glob_store.derived_tables
-    char_tables: dict[str, list[str]] = {}
-    glob_tables: list[str] = []
-    for slot in changed_slots:
-        tag = slot[0]
-        if tag == "c":
-            who, tbl = slot[1], slot[2]
-            if who in roster_keys or tbl in char_derived:
-                continue
-            bucket = char_tables.get(who)
-            if bucket is None:
-                char_tables[who] = [tbl]
-            else:
-                bucket.append(tbl)
-        elif tag == "g":
-            tbl = slot[1]
-            if tbl not in glob_derived:
-                glob_tables.append(tbl)
-
-    clock_changed = world._clock != prev_state.clock
-    index_changed = not same_map(prev_state.index, index)
-    if (
-        not char_tables
-        and not glob_tables
-        and not roster_keys
-        and not action_touched
-    ):
-        if not clock_changed and not index_changed:
-            return prev_state
-        return GameState(
-            world._clock, prev_state.characters, prev_state.data, index
-        )
-
-    chars = prev_state.characters
-    if char_tables or roster_keys or action_touched:
-        chars_mut = chars.mutate()
-        key_to_row = world._key_to_row
-        actions = world._actions
-        for who in roster_keys:
-            row = key_to_row.get(who)
-            if row is None:
-                if who in chars_mut:
-                    del chars_mut[who]
-            else:
-                act = actions[row]
-                assert act is not None
-                chars_mut[who] = Character(act, build_row_data(char_store, row))
-        for who, tbls in char_tables.items():
-            row = key_to_row.get(who)
-            if row is None:
-                continue
-            act = actions[row]
-            assert act is not None
-            prev_ch = chars.get(who)
-            data = (
-                build_row_data(char_store, row)
-                if prev_ch is None
-                else _patch_row_tables(char_store, row, prev_ch.data, tbls)
-            )
-            chars_mut[who] = Character(act, data)
-        for who in action_touched:
-            if who in roster_keys or who in char_tables:
-                continue
-            row = key_to_row.get(who)
-            if row is None:
-                continue
-            act = actions[row]
-            assert act is not None
-            prev_ch = chars.get(who)
-            if prev_ch is None:
-                chars_mut[who] = Character(act, build_row_data(char_store, row))
-            else:
-                chars_mut[who] = Character(act, prev_ch.data)
-        chars = chars_mut.finish()
-
-    global_data = (
-        _patch_row_tables(glob_store, 0, prev_state.data, glob_tables)
-        if glob_tables
         else prev_state.data
     )
     return GameState(world._clock, chars, global_data, index)

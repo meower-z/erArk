@@ -11,13 +11,14 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from Script.Kernel import _world_draft as _wd, _world_legacy
+from Script.Kernel._world_boundary import Boundary, State, freeze
 from Script.Kernel._world_commit import (
     WorldCommitListener as WorldCommitListener,
     WorldCommitTable as WorldCommitTable,
 )
 from Script.Kernel._world_undo import clear_pending_flush
 from Script.Kernel.commit_hooks import CommitCause, CommitHookTable
-from Script.Kernel.read_track import Slot
+from Script.Kernel.read_track import Slot, with_action
 from Script.Kernel.schema import Schema
 from Script.Kernel.state import Action, GameState
 from Script.Kernel.triggers import EventSpec
@@ -27,8 +28,7 @@ from Script.Kernel.world_views import ReadOnlyWorldView
 if TYPE_CHECKING:
     from Script.Kernel.plugins import EventTable
 
-type _WorldHandle = tuple[World | None, GameState | None, int, int, int, int]
-type _EffectDelta = tuple[set[str], bool, set[Slot], set[str], bool]
+type _WorldHandle = tuple[World | None, State | None, int, int, int, int]
 
 
 class WorldRuntime:
@@ -63,7 +63,7 @@ class WorldRuntime:
         self._commit_table = commit_table
         self._commit_hooks = commit_hooks
         self._world: World | None = None
-        self._synced_state: GameState | None = None
+        self._synced_state: State | None = None
         self._synced_epoch: int = 0
         self._synced_feed_len: int = 0
         self._derived_sync_cursor: int = 0
@@ -82,12 +82,12 @@ class WorldRuntime:
         """同步派生索引并返回反映实时 World 尚未回流写入的当前不可变 GameState"""
         if context.read_view is not None:
             context.read_view.mark_untracked()
-            return context.boundary
+            return freeze(context.boundary)
         w = self._world
         if w is None or not self._has_pending_flush():
-            return context.state
+            return freeze(context.state)
         self.sync_derived_live()
-        return w.incremental_snapshot(context.state, self._synced_epoch)
+        return w.incremental_snapshot(*w._last_snapshot)
 
     def _reset_derived_tracking(self, w: World | None = None) -> None:
         self._derived_sync_cursor = 0
@@ -151,34 +151,13 @@ class WorldRuntime:
         if self._world is not None:
             self.flush_direct_writes(context, ends, "direct")
 
-    def sync_legacy_clock_advance(
-        self,
-        before: GameState,
-        after: GameState,
-        expired: list[str],
-        sub: int = 0,
-    ) -> None:
-        if self._world is not None:
-            self.on_clock_advance(before, after, expired, sub=sub)
-
-    def sync_legacy_action_change(
-        self,
-        before: GameState,
-        after: GameState,
-        who: str,
-        act: Action,
-        sub: int = 0,
-    ) -> None:
-        if self._world is not None:
-            self.on_action_change(before, after, who, act, sub=sub)
-
-    def sync_legacy_step_rollback(self, before: GameState) -> None:
+    def sync_legacy_step_rollback(self, before: State) -> None:
         _wd.discard_active_draft(self)
         self._legacy_rolled_back = True
         if self._world is not None:
-            self.commit_reset(before, None, lazy=True)
+            self.commit_reset(freeze(before), None, lazy=True)
 
-    def ensure_world(self, state: GameState, *, sub: int = 0) -> World:
+    def ensure_world(self, state: State, *, sub: int = 0) -> World:
         """确保返回与给定 state 及最新 Schema 同步的实时 World 实例"""
         return _world_legacy.ensure_world(self, state, sub=sub)
 
@@ -210,7 +189,7 @@ class WorldRuntime:
             _wd.discard_draft_for_read_only_exit(self, prev_depth)
 
     def call_read_only[R](
-        self, state: GameState, sub: int, fn: Any, *args: object
+        self, state: State, sub: int, fn: Any, *args: object
     ) -> R:
         """在当前同步 World 只读保护锁下执行回调，兼容 pick 内 reset_state 换入新世界"""
         self.ensure_world(state, sub=sub)
@@ -289,36 +268,90 @@ class WorldRuntime:
         self._schema_table_count = len(self._schema.tables())
         return fresh
 
-    def begin_step(self, before: GameState, sub: int) -> tuple[World, int]:
+    def _activate(self, context: Any, w: World) -> None:
+        before = context.state
+        if isinstance(before, Boundary):
+            return
+        w.journal.retain_undo = True
+        context.state = self._synced_state = Boundary(w, before)
+        w._last_snapshot = before, self._synced_epoch
+        for cache in (context.scheduler, context.triggers):
+            if cache._synced_state is before:
+                cache._synced_state = context.state
+
+    def begin_step(self, context: Any) -> tuple[Boundary, int]:
         """在步开始时同步实时 World、清空残留变更流与待回流标记并压入步事务标记"""
-        w = self.ensure_world(before, sub=sub)
+        w = self.ensure_world(context.state, sub=context.sub)
+        self._activate(context, w)
+        context.boundary = context.state
         w.journal.clear_feed()
         clear_pending_flush(w)
-        self._synced_feed_len = 0
-        self._reset_derived_tracking(w)
-        self._synced_epoch = w.epoch
-        return w, w.journal.mark()
+        self._mark_synced(context.state, w)
+        return context.state, w.journal.mark()
 
-    def _mark_synced(self, state: GameState, w: World) -> None:
+    def set_action(
+        self, context: Any, who: str, act: Action, ends: set[str]
+    ) -> None:
+        before = context.state
+        w = self.ensure_world(before, sub=context.sub)
+        if isinstance(before, GameState):
+            after = with_action(before, who, act)
+            self.sync_legacy_action_change(
+                before, after, who, act, sub=context.sub
+            )
+        else:
+            pending = self._has_pending_flush()
+            w.set_action(who, act)
+            after = Boundary(w)
+            if pending:
+                after.position = before.position
+                after.pending_action = act
+            else:
+                w.journal.clear_feed()
+        context.state = self._synced_state = after
+        context.scheduler.on_action_change(before, after, who, act, ends)
+        context.triggers.on_action_change(before, after, who)
+
+    def advance_clock(self, context: Any, end: int, ends: set[str]) -> None:
+        before = context.state
+        w = before.world
+        w.set_clock(end)
+        after, expired = context.scheduler.on_clock_change(
+            before, Boundary(w), ends
+        )
+        w.journal.clear_feed()
+        w.bump_epoch()
+        self._mark_synced(after, w)
+        context.triggers.on_clock_change(before, after)
+        for who in expired:
+            context.triggers.on_action_change(after, after, who)
+        context.boundary = context.state = after
+
+    def _mark_synced(self, state: State, w: World) -> None:
         self._synced_state = state
         self._synced_epoch = w.epoch
         self._synced_feed_len = 0
         self._reset_derived_tracking(w)
 
     def commit_step(
-        self, w: World, mark: int, after: GameState, new_sub: int
+        self, w: World, mark: int, after: State, new_sub: int
     ) -> None:
         """步成功结束时写入子步、提交步事务标记、排空变更流并递增 epoch"""
         if self._world is not w:
             return
         w.set_sub(new_sub)
         w.journal.commit_mark(mark)
+        w.journal.discard_undo()
+        if isinstance(after, Boundary):
+            after.rebase()
+            if after.snapshot is not None and not w.journal.has_active_marks:
+                w._last_snapshot = after.snapshot, w.epoch
         w.journal.clear_feed()
         clear_pending_flush(w)
         w.bump_epoch()
         self._mark_synced(after, w)
 
-    def rollback_step(self, w: World, mark: int, before: GameState) -> None:
+    def rollback_step(self, w: World, mark: int, before: State) -> None:
         """步异常失败时经 Journal 精确回滚实时 World 并递增 epoch"""
         if self._world is w:
             w.journal.rollback_to(mark, w)
@@ -327,7 +360,7 @@ class WorldRuntime:
             w.bump_epoch()
             self._mark_synced(before, w)
         else:
-            self.commit_reset(before, None)
+            self.commit_reset(freeze(before), None)
 
     def _has_pending_flush(self) -> bool:
         w = self._world
@@ -341,16 +374,17 @@ class WorldRuntime:
             )
         )
 
-    def on_action_change(
+    def sync_legacy_action_change(
         self,
         before: GameState,
         after: GameState,
         who: str,
         act: Action,
-        *,
         sub: int = 0,
     ) -> None:
         """同步单角色行动变更到实时 World，保留尚未回流的直接写入变更流"""
+        if self._world is None:
+            return
         w = self.ensure_world(before, sub=sub)
         if not w.has_character(who):
             self._synced_state = after
@@ -362,15 +396,16 @@ class WorldRuntime:
             self._synced_feed_len = 0
         self._synced_state = after
 
-    def on_clock_advance(
+    def sync_legacy_clock_advance(
         self,
         before: GameState,
         after: GameState,
         expired: list[str],
-        *,
         sub: int = 0,
     ) -> None:
         """时间流逝推进时钟与批量过期无结束函数行动，并递增 epoch 令夹紧期视图过期"""
+        if self._world is None:
+            return
         w = self.ensure_world(before, sub=sub)
         w.set_clock(after.clock)
         for who in expired:
@@ -406,22 +441,15 @@ class WorldRuntime:
             or not self._has_pending_flush()
         ):
             return
+        w = self._world
+        assert w is not None
+        if not w.journal.has_active_marks:
+            self._activate(context, w)
         self.flush_direct_writes(context, ends, "direct")
         context.boundary = context.state
-
-    def sync_effects_delta(
-        self,
-        context: Any,
-        before: GameState,
-        after: GameState,
-        delta: _EffectDelta,
-        cause: CommitCause,
-        ends: set[str],
-    ) -> None:
-        """按 O(changed_keys) 将单轮效果增量同步进实时 World 并派发 on_world_commit 监听器"""
-        _world_legacy.sync_effects_delta(
-            self, context, before, after, delta, cause, ends
-        )
+        if isinstance(context.state, Boundary):
+            context.state.world.journal.discard_undo()
+            context.state.rebase()
 
     def sync_derived_live(self) -> None:
         """在不排空步变更流的前提下，将未同步的直接写入增量同步至实时 World 派生索引"""
@@ -461,22 +489,8 @@ class WorldRuntime:
             cause,
         )
 
-    def commit_round(
-        self,
-        context: Any,
-        before: GameState,
-        result: tuple[GameState, set[str], bool, set[Slot], set[str], bool],
-        cause: CommitCause,
-        ends: Any,
-        engine: Any,
-    ) -> None:
-        """提交一轮效果结果至上下文、调度器、触发器索引与 World"""
-        _world_legacy.commit_round(
-            self, context, before, result, cause, ends, engine
-        )
-
     def eval_world_trigger(
-        self, spec: EventSpec, who: str | None, game: GameState, sub: int = 0
+        self, spec: EventSpec, who: str | None, game: State, sub: int = 0
     ) -> tuple[object, set[Slot]]:
         """在只读保护锁下求值 World 原生触发器，并返回 (触发数据, 精确触达槽集合)"""
         return _world_legacy.eval_world_trigger(self, spec, who, game, sub)

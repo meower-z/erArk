@@ -211,7 +211,7 @@ class _ScopeStore:
         flat_st = row * self.struct_count + sid
         old = self.struct_present[flat_st]
         if old != flag:
-            if self._journal.mark_depth > 0:
+            if self._journal.recording:
                 self._journal.record_scalar(
                     self.tags.lane_struct_present, flat_st, old, 0
                 )
@@ -252,27 +252,25 @@ class _ScopeStore:
                 self._set_struct_present(row, sid, 1)
                 if flat_st in self.struct_raw:
                     old_raw = self.struct_raw.pop(flat_st)
-                    if journal.mark_depth > 0:
+                    if journal.recording:
                         journal.record_object(
                             tags.obj_struct_raw, flat_st, 0, old_raw
                         )
         flat = row * self.stride + slot_id
         old_cell = self.cells[flat]
         old_present = self.col_present[flat]
-        if journal.mark_depth > 0 and (
-            old_cell != cell or old_present != present
-        ):
+        if journal.recording and (old_cell != cell or old_present != present):
             journal.record_scalar(tags.lane_cell, flat, old_cell, old_present)
         self.cells[flat] = cell
         self.set_presence(flat, present)
         old_spill = self.spill.get(flat, MISSING)
         if isinstance(spill_val, MissingType):
             if not isinstance(old_spill, MissingType):
-                if journal.mark_depth > 0:
+                if journal.recording:
                     journal.record_object(tags.obj_spill, flat, 0, old_spill)
                 del self.spill[flat]
         else:
-            if journal.mark_depth > 0:
+            if journal.recording:
                 journal.record_object(tags.obj_spill, flat, 0, old_spill)
             self.spill[flat] = spill_val
         journal.record_change(tags.scope_code, row, slot_id)
@@ -323,7 +321,7 @@ class _ScopeStore:
             return
         tags = self.tags
         journal = self._journal
-        if journal.mark_depth > 0:
+        if journal.recording:
             if old_cell != 0 or old_present != COL_ABSENT:
                 journal.record_scalar(
                     tags.lane_cell, flat, old_cell, old_present
@@ -348,7 +346,7 @@ class _ScopeStore:
         table: str,
     ) -> None:
         old = slots[flat]
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             self._journal.record_object(obj_tag, flat, 0, old)
         slots[flat] = value
         self.dirty_rows.add(row)
@@ -434,7 +432,7 @@ class _ScopeStore:
         frozen_val = freeze_cold(value)
         extras = self.extras[row]
         old = MISSING if extras is None else extras.get(fixed_key, MISSING)
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             self._journal.record_object(
                 self.tags.obj_extra, row, fixed_key, old
             )
@@ -483,7 +481,7 @@ class _ScopeStore:
             old = extras.pop(fixed_key)
             if not extras:
                 self.extras[row] = None
-            if self._journal.mark_depth > 0:
+            if self._journal.recording:
                 self._journal.record_object(
                     self.tags.obj_extra, row, fixed_key, old
                 )

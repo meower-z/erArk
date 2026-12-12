@@ -69,21 +69,27 @@ def _current_view(game: _store.StateView | None) -> _store.StateView:
     return _store.reader(None)
 
 
-def ticked(game: _store.StateView | None = None) -> int:
+def ticked(
+    game: _store.StateView | None = None, *, at_boundary: bool = False
+) -> int:
     """
     上一次连续时间演化结算到的时钟；未记录时返回当前时钟
     Keyword arguments:
     game -- GameState 或只读世界视图，缺省时读取当前只读状态
+    at_boundary -- 未指定视图时读取本步结算前的值
     Return arguments:
     int -- 内核时钟上的分钟数
     """
-    current = _current_view(game)
-    raw = (
-        cast(Any, current).get_table(None, TICKED)
-        if isinstance(current, core.WorldReader)
-        else core.value(current, None, TICKED)
-    )
-    return raw if type(raw) is int else current.clock
+    current = None if game is None and at_boundary else _current_view(game)
+    if current is None:
+        raw = core.boundary_value(None, TICKED)
+    elif isinstance(current, core.WorldReader):
+        raw = cast(Any, current).get_table(None, TICKED)
+    else:
+        raw = core.value(current, None, TICKED)
+    if type(raw) is int:
+        return raw
+    return core.clock() if current is None else current.clock
 
 
 def settled_day(game: _store.StateView | None = None) -> int:
