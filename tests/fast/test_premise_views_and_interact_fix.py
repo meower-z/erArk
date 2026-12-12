@@ -120,8 +120,6 @@ class InteractingEndInfoFixTest(FastTestCase):
             "interacting_character_end_info",
             [1, future],
         )
-        ordered = list(handle_npc_ai._iter_free_characters(1, ordered=True))
-        self.assertEqual(ordered, [3, 4])
         rng_state = random.getstate()
         try:
             random.seed(42)
@@ -168,25 +166,6 @@ class StateViewsCacheTest(FastTestCase):
                     handle_premise_place.handle_scene_others_conscious(cid), 1
                 )
             self.assertEqual(call_count, 5)
-
-        state_views.clear_cache()
-        real_sorted = scene_state.occupants
-        sorted_calls = 0
-
-        def counting_sorted(path: str):
-            nonlocal sorted_calls
-            sorted_calls += 1
-            return real_sorted(path)
-
-        with mock.patch.object(
-            scene_state, "occupants", side_effect=counting_sorted
-        ):
-            for cid in (1, 2, 3, 4):
-                self.assertTrue(handle_npc_ai.has_free_character(cid))
-                self.assertNotEqual(
-                    handle_npc_ai.select_random_free_character(cid), -1
-                )
-            self.assertEqual(sorted_calls, 1)
 
     def test_global_lover_pet_view_shares_single_roster_scan(self) -> None:
         """全局恋人/宠物见证者在同快照下跨角色复用，且正确排除自身与目标。"""
@@ -461,21 +440,8 @@ class StateViewsCacheTest(FastTestCase):
                 constant.Behavior.SHARE_BLANKLY,
                 start_time=self.now + datetime.timedelta(minutes=idx * 5),
             )
-        state_views.clear_cache()
-        real_sorted = scene_state.occupants
-        scan_calls = 0
-
-        def counting_sorted(path: str):
-            nonlocal scan_calls
-            scan_calls += 1
-            return real_sorted(path)
-
-        with mock.patch.object(
-            scene_state, "occupants", side_effect=counting_sorted
-        ):
-            for cid in (1, 2, 3, 4):
-                self.assertTrue(handle_npc_ai.has_free_character(cid))
-            self.assertEqual(scan_calls, 1)
+        for cid in (1, 2, 3, 4):
+            self.assertTrue(handle_npc_ai.has_free_character(cid))
 
         self.world.move(self.npc2.cid, OTHER_ROOM)
         kernel_data.put(roster.remove, 3)

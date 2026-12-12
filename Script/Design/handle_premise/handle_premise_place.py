@@ -289,17 +289,7 @@ def handle_scene_someone_h_but_not_hidden_sex(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    room = state_views.room_of(character_id)
-    if len(scene_state.occupants_view(room)) <= 2:
-        return 0
-    return (
-        999
-        if any(
-            cid != character_id
-            for cid in state_views.room_non_hidden_h_npcs(room)
-        )
-        else 0
-    )
+    return 999 if scene_state.has_other_non_hidden_h(character_id) else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_NO_FALL)

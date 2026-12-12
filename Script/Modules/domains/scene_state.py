@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from Script.Core import constant
 from Script.Kernel import core, journal, schema, state as kernel_state
-from Script.Modules.domains import _store, activity, roster
+from Script.Modules.domains import _store, activity, room_interaction, roster
 from Script.Modules.domains.room_set import (
     EMPTY_OCCUPANTS as EMPTY_OCCUPANTS,
     EMPTY_ROOM_SET as _EMPTY_ROOM_SET,
@@ -89,7 +89,8 @@ def _active_position(
 
 def _build_room_indices(
     state: _store.StateView,
-) -> tuple[core.StateData, core.StateData]:
+) -> tuple[core.StateData, core.StateData, core.StateData]:
+    interactions: dict[str, room_interaction.Room] = {}
     grouped: dict[str, kernel_state.MapBatch] = {}
     char_rooms = kernel_state.MapBatch()
     for cid in _active_ids(state):
@@ -98,6 +99,10 @@ def _build_room_indices(
             continue
         key = str(cid)
         char_rooms[key] = room
+        before = interactions.get(room, room_interaction.Room())
+        after = before.update(cid, state)
+        if after is not before:
+            interactions[room] = after
         batch = grouped.get(room)
         if batch is None:
             batch = kernel_state.MapBatch()
@@ -106,7 +111,11 @@ def _build_room_indices(
     by_room = kernel_state.MapBatch()
     for room, batch in grouped.items():
         by_room[room] = cast(core.JSON, batch.finish())
-    return by_room.finish(), char_rooms.finish()
+    return (
+        by_room.finish(),
+        char_rooms.finish(),
+        kernel_state.frozen_data(interactions),
+    )
 
 
 def _closed(game: _store.StateView | None) -> Mapping[str, int]:
@@ -234,6 +243,25 @@ def room_occupants_sorted(
     return occupants(os.sep.join(activity.position_tuple(cid, game)), game)
 
 
+def interactions(cid: int) -> room_interaction.Room:
+    state = _resolve_state(None)
+    path = os.sep.join(activity.position_tuple(cid, state))
+    index = _read_index(state, room_interaction.INDEX)
+    if isinstance(index, Mapping):
+        return room_interaction.lookup(index, path)
+    room = room_interaction.Room()
+    for who in occupants_view(path, state):
+        room = room.update(who, state)
+    return room
+
+
+def has_other_non_hidden_h(cid: int) -> bool:
+    if len(room_occupants(cid)) <= 2:
+        return False
+    visible = interactions(cid).visible
+    return len(visible) > (str(cid) in visible)
+
+
 def rooms_with(
     cid: int, game: _store.StateView | None = None
 ) -> tuple[str, ...]:
@@ -277,23 +305,39 @@ def rebuild_world(world: core.World) -> None:
     """在 World 上就地重建 BY_ROOM 与 CHAR_ROOM 派生房间索引，无地图数据的最小世界原样返回"""
     if not _has_location_data_world(world) and world.get_index(BY_ROOM) is None:
         return
-    by_room, char_room = _build_room_indices(world)
+    _rebuild_indices(world)
+
+
+def _rebuild_indices(world: core.World) -> None:
+    by_room, char_room, interaction = _build_room_indices(world)
     world.set_index(BY_ROOM, by_room)
     world.set_index(CHAR_ROOM, char_room)
+    world.set_index(room_interaction.INDEX, interaction)
 
 
 def rebuild_state(game: core.GameState) -> core.GameState:
     """返回基于给定 GameState 正向位置与在编名册重建 GameState.index 房间索引后的新状态"""
-    by_room, char_room = _build_room_indices(game)
+    by_room, char_room, interaction = _build_room_indices(game)
     with_rooms = core.with_index(game, BY_ROOM, by_room)
-    return core.with_index(with_rooms, CHAR_ROOM, char_room)
+    with_rooms = core.with_index(with_rooms, CHAR_ROOM, char_room)
+    return core.with_index(with_rooms, room_interaction.INDEX, interaction)
 
 
 derived_registry.register_derived(BY_ROOM, rebuild_world)
+derived_registry.register_derived(room_interaction.INDEX)
+
+
+@core.on_load
+def _on_load() -> None:
+    rebuild_world(core.world())
 
 
 @core.on_world_commit(
-    tables=(activity.POSITION, _store.OFFSTAGE),
+    tables=(
+        activity.POSITION,
+        _store.OFFSTAGE,
+        *(table for table, _ in room_interaction.COLUMNS),
+    ),
     roster=True,
 )
 def _maintain_by_room(
@@ -303,9 +347,9 @@ def _maintain_by_room(
     _cause: core.CommitCause,
 ) -> None:
     """提交期增量维护 World 派生索引 BY_ROOM：按本轮位置与名册变更流以 O(dirty) 更新受影响房间"""
-    pos_slot = world.layout.character.column_index.get(
-        (activity.POSITION, None), -1
-    )
+    columns = world.layout.character.column_index
+    slots = {columns.get(field) for field in room_interaction.COLUMNS}
+    slots.add(columns.get((activity.POSITION, None)))
     offstage_bag = world.layout.global_.bag_index.get(_store.OFFSTAGE)
     offstage_slot = (
         len(world.layout.global_.columns)
@@ -317,7 +361,7 @@ def _maintain_by_room(
     touched: set[int] = set()
     offstage_touched = False
     for scope_code, row_id, slot_id in feed:
-        if scope_code == journal.SCOPE_CHARACTER and slot_id == pos_slot:
+        if scope_code == journal.SCOPE_CHARACTER and slot_id in slots:
             try:
                 who = world.key_of(row_id)
             except (IndexError, KeyError):
@@ -338,13 +382,24 @@ def _maintain_by_room(
         return
     raw_by_room = world.get_index(BY_ROOM)
     raw_char_room = world.get_index(CHAR_ROOM)
-    if not kernel_state.is_persistent_map(
-        raw_by_room
-    ) or not kernel_state.is_persistent_map(raw_char_room):
-        by_room, char_room = _build_room_indices(world)
-        world.set_index(BY_ROOM, by_room)
-        world.set_index(CHAR_ROOM, char_room)
+    raw_interaction = world.get_index(room_interaction.INDEX)
+    if not all(
+        kernel_state.is_persistent_map(value)
+        for value in (raw_by_room, raw_char_room, raw_interaction)
+    ):
+        _rebuild_indices(world)
         return
+    interaction = cast(core.StateData, raw_interaction)
+    changed: dict[str, room_interaction.Room] = {}
+
+    def update(room: str, cid: int, source: core.World | None) -> None:
+        before = changed.get(room)
+        if before is None:
+            before = room_interaction.lookup(interaction, room)
+        after = before.update(cid, source)
+        if after is not before:
+            changed[room] = after
+
     current = cast(_RoomMap, raw_by_room)
     char_map = cast(Mapping[str, str], raw_char_room)
     deltas: list[tuple[int, str | None, str | None]] = []
@@ -353,6 +408,18 @@ def _maintain_by_room(
         new_room = room_of(cid, world)
         if old_room != new_room:
             deltas.append((cid, old_room, new_room))
+            if old_room is not None:
+                update(old_room, cid, None)
+        if new_room is not None:
+            update(new_room, cid, world)
+    if changed:
+        world.update_index_map(
+            room_interaction.INDEX,
+            {
+                path: room if room.visible or room.tree else core.DELETE
+                for path, room in changed.items()
+            },
+        )
     if not deltas:
         return
     room_occ = _apply_room_delta(current, deltas)

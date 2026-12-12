@@ -6,22 +6,30 @@
 以及同场景空闲可交互角色筛选的边界行为与细粒度读追踪。
 """
 
+import datetime
 import os
 import random
+from unittest import mock
 
 from Script.Core import constant, constant_promise, num
-from Script.Design import handle_npc_ai, handle_premise
+from Script.Design import game_time, handle_npc_ai, handle_premise
+from Script.Design.npc_ai_target_filter import TargetSnapshot
 from Script.Design.handle_premise import handle_premise_H, handle_premise_place
 from Script.Kernel import core, read_views, triggers
 from Script.Modules.domains import (
+    action_info,
+    activity,
     flags,
     h_state,
     needs,
     relations,
+    room_set,
+    roster,
     scene_state,
     status,
     wardrobe,
 )
+from Script.Modules.save_load import kernel_state
 from Script.Settle import realtime_settle
 from tests import chara_abilities as ca
 from tests import kernel_data
@@ -261,3 +269,119 @@ class RoomQuerySemanticsTest(FastTestCase):
         self.assertNotIn(read_views.UNTRACKED, reads)
         self.assertNotIn(read_views.CLOCK, reads)
         self.assertNotIn(read_views.ROSTER, reads)
+
+    def _check_draw(self, who: int, allowed: list[int]) -> None:
+        rng = random.Random()
+        rng.setstate(random.getstate())
+        self.assertEqual(handle_npc_ai.has_free_character(who), bool(allowed))
+        for _ in range(8):
+            expected = rng.choice(allowed) if allowed else -1
+            self.assertEqual(
+                handle_npc_ai.select_random_free_character(who), expected
+            )
+        self.assertEqual(random.getstate(), rng.getstate())
+
+    def test_interaction_deadlines_follow_initiator_and_rollback(self) -> None:
+        self.world.chara(71, "丁", position=ROOM)
+        now = game_time.now()
+        later = now + datetime.timedelta(minutes=2)
+        end = "interacting_character_end_info"
+        with kernel_data.writing():
+            for cid in (0, 1, 2, 3, 71):
+                activity.set_position(cid, ROOM)
+                action_info.set(cid, end, [99, later])
+            activity.update_behavior(1, start_time=now)
+            action_info.set(1, end, [1, later])
+            self._check_draw(1, [])
+            action_info.set(3, end, [1, later])
+            self._check_draw(1, [3])
+            action_info.set(71, end, [99, now])
+            self._check_draw(1, [3, 71])
+            activity.update_behavior(1, start_time=later)
+            self._check_draw(1, [0, 2, 3, 71])
+        with kernel_data.scratch():
+            activity.update_behavior(1, start_time=now)
+            activity.set_position(3, OTHER_ROOM)
+            self._check_draw(1, [71])
+            flags.set(71, is_h=True)
+            self._check_draw(1, [])
+        self._check_draw(1, [0, 2, 3, 71])
+        encoded = kernel_state.encode(core.world())
+        core.reset_state(kernel_state.decode(encoded, tagged=True))
+        self._check_draw(1, [0, 2, 3, 71])
+        kernel_data.put(activity.update_behavior, 1, start_time=now)
+        self._check_draw(1, [3, 71])
+
+    def test_visible_npcs_follow_roster_and_exclude_self(self) -> None:
+        def check(who: int, expected: bool) -> None:
+            self.assertEqual(
+                TargetSnapshot(who, {}).scene_has_other_non_hidden_h, expected
+            )
+            self.assertEqual(
+                handle_premise_place.handle_scene_someone_h_but_not_hidden_sex(
+                    who
+                ),
+                999 if expected else 0,
+            )
+
+        with kernel_data.writing():
+            flags.set(0, is_h=True)
+            flags.set(1, is_h=True)
+            check(0, False)
+            activity.set_position(2, ROOM)
+            check(1, False)
+            check(2, True)
+            flags.set(1, hidden_sex_mode=1)
+            check(2, False)
+            flags.set(2, is_h=True)
+            check(1, True)
+            roster.remove(2)
+            check(1, False)
+            roster.add(2)
+            check(1, True)
+
+    def test_unrelated_commits_do_not_rescan_room(self) -> None:
+        self.world.move(2, ROOM)
+        self.world.move(3, ROOM)
+        with (
+            mock.patch.object(
+                room_set.RoomOccupants, "__iter__", side_effect=AssertionError
+            ),
+            mock.patch.object(
+                scene_state, "occupants", side_effect=AssertionError
+            ),
+        ):
+            for cid in (1, 2, 3):
+                kernel_data.put(needs.set, 0, hunger=num.from_int(cid))
+                self.assertFalse(
+                    TargetSnapshot(cid, {}).scene_has_other_non_hidden_h
+                )
+                self._check_draw(cid, [i for i in range(4) if i != cid])
+
+    def test_offstage_player_and_preview_keep_distinct_pools(self) -> None:
+        with kernel_data.writing():
+            if core.world().has_character("0"):
+                roster.remove_character("0")
+            flags.set(0, hidden_sex_mode=3)
+            self._check_draw(1, [])
+            flags.set(0, hidden_sex_mode=2)
+            self._check_draw(1, [0])
+            flags.set(3, is_h=True)
+
+        base = core.world().snapshot_with_index()
+        move = core.StateChange(
+            "2", activity.POSITION, tuple(OTHER_ROOM), tuple(ROOM)
+        )
+        moved = core.preview(base, (move,))
+
+        def send(_name: str, _args: tuple[object, ...]) -> object:
+            return True if handle_npc_ai.has_free_character(2) else None
+
+        spec = triggers.EventSpec("test.scene_interact", "global")
+        for snapshot, expected in ((moved, True), (base, None)):
+            result, reads = triggers.eval_check(
+                spec, None, snapshot, send, core._swap_read_view
+            )
+            self.assertEqual(result, expected)
+            self.assertNotIn(read_views.UNTRACKED, reads)
+        self._check_draw(1, [0])
