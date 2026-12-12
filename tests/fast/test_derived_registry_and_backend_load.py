@@ -31,17 +31,19 @@ from tests.ui_free_subprocess import run_ui_free
 HEADLESS_BACKEND_LOAD = """
 from Script.Kernel import core
 from Script.Modules import backend_load_order
-from Script.Modules.domains import roster, scene_state, waiting_talk
+from Script.Modules.domains import room_interaction, roster, scene_state, waiting_talk
 from Script.Modules.gameplay_resolution import derived_registry
 from Script.Modules.save_load import kernel_state, reset
 
 core.load(backend_load_order.BACKEND_LOAD_ORDER)
+expected = frozenset({
+    roster.ACTIVE_INDEX, scene_state.BY_ROOM, room_interaction.INDEX,
+    room_interaction.LOCATIONS, waiting_talk.INDEX
+})
 payload["scene_by_room_registered"] = (
-    derived_registry.derived_keys()
-    == frozenset({roster.ACTIVE_INDEX, scene_state.BY_ROOM, waiting_talk.INDEX})
-    and frozenset(kernel_state._derived)
-    == frozenset({roster.ACTIVE_INDEX, scene_state.BY_ROOM, waiting_talk.INDEX})
+    derived_registry.derived_keys() == frozenset(kernel_state._derived) == expected
 )
+payload["interaction_loaded"] = room_interaction.__name__ in core.loaded_plugins()
 payload["reset_is_last"] = backend_load_order.BACKEND_LOAD_ORDER[-1] is reset
 
 def rebuild_summary(world: core.World) -> None:
@@ -80,6 +82,7 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
             child.payload,
             {
                 "scene_by_room_registered": True,
+                "interaction_loaded": True,
                 "reset_is_last": True,
                 "omitted_on_encode": True,
                 "rebuilt_value": 1,

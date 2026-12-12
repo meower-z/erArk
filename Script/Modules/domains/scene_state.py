@@ -292,17 +292,22 @@ def rebuild_state(game: core.GameState) -> core.GameState:
 derived_registry.register_derived(BY_ROOM, rebuild_world)
 
 
-@core.on_world_commit(
-    tables=(activity.POSITION, _store.OFFSTAGE),
-    roster=True,
-)
-def _maintain_by_room(
+@core.on_load
+def _on_load() -> None:
+    rebuild_world(core.world())
+
+
+@core.on_unload
+def _on_unload() -> None:
+    core.world().delete_index(BY_ROOM)
+    core.world().delete_index(CHAR_ROOM)
+
+
+def location_changes(
     world: core.World,
     feed: tuple[tuple[int, int, int], ...],
     roster_touched: frozenset[str],
-    _cause: core.CommitCause,
-) -> None:
-    """提交期增量维护 World 派生索引 BY_ROOM：按本轮位置与名册变更流以 O(dirty) 更新受影响房间"""
+) -> set[int]:
     pos_slot = world.layout.character.column_index.get(
         (activity.POSITION, None), -1
     )
@@ -334,6 +339,21 @@ def _maintain_by_room(
             touched.add(cid)
     if offstage_touched and not world.has_character("0"):
         touched.add(0)
+    return touched
+
+
+@core.on_world_commit(
+    tables=(activity.POSITION, _store.OFFSTAGE),
+    roster=True,
+)
+def _maintain_by_room(
+    world: core.World,
+    feed: tuple[tuple[int, int, int], ...],
+    roster_touched: frozenset[str],
+    _cause: core.CommitCause,
+) -> None:
+    """提交期增量维护 World 派生索引 BY_ROOM：按本轮位置与名册变更流以 O(dirty) 更新受影响房间"""
+    touched = location_changes(world, feed, roster_touched)
     if not touched:
         return
     raw_by_room = world.get_index(BY_ROOM)

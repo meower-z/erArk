@@ -72,21 +72,6 @@ def room_h_npcs(room: str) -> tuple[int, ...]:
     )
 
 
-def room_non_hidden_h_npcs(room: str) -> tuple[int, ...]:
-    """返回房间内处于非隐奸 H 状态的非玩家干员见证者（最多 2 人）。"""
-    return _cached_query(
-        _DEPS_ROOM_FLAGS,
-        ("room_non_hidden_h", room),
-        lambda: _collect_witnesses(
-            room,
-            2,
-            lambda cid: cid != 0
-            and bool(flags.get(cid, "is_h"))
-            and flags.get(cid, "hidden_sex_mode") == 0,
-        ),
-    )
-
-
 def room_conscious_awake_npcs(room: str) -> tuple[int, ...]:
     """返回房间内有意识且未睡眠的非玩家干员见证者（最多 3 人）。"""
     sleep_id = constant.Behavior.SLEEP

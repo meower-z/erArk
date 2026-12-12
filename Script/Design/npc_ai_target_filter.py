@@ -6,7 +6,6 @@ from typing import Any
 from Script.Config import game_config
 from Script.Core import constant, num
 from Script.Design import game_time, handle_premise
-from Script.Design.handle_premise import state_views
 from Script.Design.npc_ai_target_tier import TargetTier
 from Script.Modules.domains import (
     action_info,
@@ -18,7 +17,7 @@ from Script.Modules.domains import (
     needs,
     physical_exam,
     relations,
-    scene_state,
+    room_interaction,
 )
 from plugins.condition_filter import (
     AttrEq,
@@ -277,13 +276,7 @@ class TargetSnapshot:
     @property
     def scene_has_other_non_hidden_h(self) -> bool:
         """返回同房间是否有除自己外正在非隐奸 H 的角色且房间人数大于 2。"""
-        room = state_views.room_of(self.character_id)
-        if len(scene_state.occupants_view(room)) <= 2:
-            return False
-        return any(
-            cid != self.character_id
-            for cid in state_views.room_non_hidden_h_npcs(room)
-        )
+        return room_interaction.has_other_non_hidden_h(self.character_id)
 
     @property
     def work_type(self) -> int:
