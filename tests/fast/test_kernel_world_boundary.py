@@ -38,6 +38,44 @@ class WorldBoundaryTest(KernelTestCase):
         self.assertNotIn("lookup", core.live_state().index)
         self.assertNotIn("lookup", core.state().index)
 
+    def test_rolled_back_index_is_absent_during_and_after_step(self) -> None:
+        toy = Toy()
+
+        @core.on_world_commit(roster=True)
+        @toy.own
+        def record(*args):
+            pass
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who):
+            return core.Intercept(core.new_action(core.idle, who, 1))
+
+        @toy.input_hook(core.start_action)
+        def start(_act):
+            w = core.world()
+            if w.has_table(None, "count"):
+                w.set_table(None, "count", 2)
+                before = core.state()
+                self.assertEqual(before.data["count"], 1)
+                self.assertNotIn("lookup", before.index)
+            return core.Intercept(())
+
+        for rewrite in (False, True):
+            with self.subTest(rewrite=rewrite):
+                self.start(game(0, {"1": 0}), toy)
+                core.step()
+                w = core.world()
+                if rewrite:
+                    w.set_table(None, "count", 1)
+                    self.assertEqual(core.state().data["count"], 1)
+                with w.speculate():
+                    w.set_index("lookup", "1")
+                    self.assertEqual(core.state().index["lookup"], "1")
+                core.step()
+                self.assertNotIn("lookup", core.state().index)
+                if rewrite:
+                    self.assertEqual(core.state().data["count"], 2)
+
     def test_explicit_none_survives_spill_and_field_round_trip(self) -> None:
         toy = Toy()
         reg = schema.Schema()
