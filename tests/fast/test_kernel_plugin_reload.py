@@ -6,6 +6,7 @@
 以及空闲会话边界的卸载与再挂载全流程。
 """
 
+import operator
 from collections.abc import Callable
 from unittest import mock
 
@@ -30,6 +31,59 @@ def _record(
 
 class KernelPluginReloadTest(KernelTestCase):
     """内核插件事件过滤、卸载清理与生命周期切换测试"""
+
+    def test_unchanged_events_skip_name_scans_until_reload(self) -> None:
+        toy = Toy()
+        checks: list[str] = []
+
+        def check(g: core.GameState) -> core.JSON:
+            checks.append("old")
+            return g.data.get("missing")
+
+        toy.input_hook(core.clamp_time_elapse)(
+            lambda start, _end: core.Intercept(start + 1)
+        )
+        ev = toy.event("Watched", check)(lambda _: ())
+        self.start(game(0, {"a": 10}), toy)
+        core.step()
+        self.assertEqual(checks, ["old"])
+        with mock.patch.multiple(
+            type(core._events),
+            __iter__=mock.Mock(side_effect=AssertionError),
+            __getitem__=mock.Mock(side_effect=AssertionError),
+        ):
+            core.step()
+        self.assertEqual(core.world().clock, 2)
+        self.assertEqual(checks, ["old"])
+
+        core.event(ev.name, lambda _g: checks.append("new"))(
+            toy.own(lambda _: ())
+        )
+        core.step()
+        self.assertEqual(checks, ["old", "new"])
+
+    def test_read_only_events_and_mutable_overrides(self) -> None:
+        first, second = Toy(), Toy()
+        checks: list[str] = []
+        a = first.event("A", lambda _: checks.append("a"))(lambda _: ())
+        b = second.event("B", lambda _: checks.append("b"))(lambda _: ())
+        self.start(game(0, {"a": 10}), first)
+        active = core._events
+        self.assertFalse(core._fire_event())
+        self.assertRaises(
+            TypeError, operator.setitem, active, slice(None), [b.name]
+        )
+        names = [b.name]
+        with mock.patch.object(core, "_events", names):
+            self.assertFalse(core._fire_event())
+            names[:] = [a.name]
+            self.assertFalse(core._fire_event())
+            names.clear()
+            self.assertFalse(core._fire_event())
+            core.load((second.module,))
+        self.assertEqual(list(active), [b.name])
+        self.assertFalse(core._fire_event())
+        self.assertEqual(checks, ["a", "b", "a", "b"])
 
     def test_event_hook_and_commit_filtering_across_reload_and_remount(
         self,

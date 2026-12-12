@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from Script.Kernel._native import load_native
-from Script.Kernel.triggers import EventSpec
+from Script.Kernel.triggers import ActiveEvents, EventSpec
 
 _rust = load_native()
 
@@ -26,7 +26,7 @@ class EventTable:
     ) -> None:
         """初始化空的事件规格表、模块索引与活跃事件列表"""
         self.specs: dict[str, EventSpec] = {}
-        self.active: list[str] = []
+        self._active = ActiveEvents()
         self._core: Any = None if _rust is None else _rust.EventTableCore()
         self._by_module: dict[str, list[str]] = {}
         self._owners: dict[str, str] = {}
@@ -34,12 +34,14 @@ class EventTable:
         self._on_loaded_change = on_loaded_change
         self._world_trigger_count: int = 0
 
-    def _refresh_world_trigger_count(self) -> None:
+    @property
+    def active(self) -> Sequence[str]:
+        return self._active
+
+    def _set_active(self, names: list[str]) -> None:
+        self._active._names = tuple(names)
         self._world_trigger_count = sum(
-            1
-            for name in self.active
-            if (spec := self.specs.get(name)) is not None
-            and spec.world_trigger is not None
+            self.specs[name].world_trigger is not None for name in names
         )
 
     @property
@@ -49,8 +51,8 @@ class EventTable:
 
     def has_world_triggers_for(self, events: Sequence[str]) -> bool:
         """判断指定事件列表是否含 world_trigger；常规活跃表为 O(1)"""
-        if events is self.active:
-            return self._world_trigger_count > 0
+        if events is self._active:
+            return self.has_world_triggers
         return any(
             (spec := self.specs.get(name)) is not None
             and spec.world_trigger is not None
@@ -61,36 +63,31 @@ class EventTable:
         """在 module 名下登记或更新事件规格，涉及已载入模块时立刻重编并通知失效"""
         self.specs[name] = spec
         if self._core is not None:
-            if self._core.add(name, module, spec.priority):
-                self.active[:] = self._core.active()
-                self._refresh_world_trigger_count()
-                if self._on_loaded_change is not None:
-                    self._on_loaded_change()
-            return
-        prev_owner = self._owners.get(name)
-        if prev_owner is not None and prev_owner != module:
-            self._by_module[prev_owner].remove(name)
-        self._owners[name] = module
-        bucket = self._by_module.setdefault(module, [])
-        if name not in bucket:
-            bucket.append(name)
-        if module in self._plugins or (
-            prev_owner is not None and prev_owner in self._plugins
-        ):
-            self._compile()
-            self._refresh_world_trigger_count()
-            if self._on_loaded_change is not None:
-                self._on_loaded_change()
+            if not self._core.add(name, module, spec.priority):
+                return
+            self._set_active(self._core.active())
+        else:
+            prev_owner = self._owners.get(name)
+            if prev_owner is not None and prev_owner != module:
+                self._by_module[prev_owner].remove(name)
+            self._owners[name] = module
+            bucket = self._by_module.setdefault(module, [])
+            if name not in bucket:
+                bucket.append(name)
+            if module not in self._plugins and prev_owner not in self._plugins:
+                return
+            self._set_active(self._compile())
+        if self._on_loaded_change is not None:
+            self._on_loaded_change()
 
     def load(self, plugins: tuple[str, ...]) -> None:
         """按由内到外的模块名顺序原地重编活跃事件列表"""
         self._plugins = plugins
-        if self._core is not None:
-            self.active[:] = self._core.load(plugins)
-            self._refresh_world_trigger_count()
-            return
-        self._compile()
-        self._refresh_world_trigger_count()
+        self._set_active(
+            self._core.load(plugins)
+            if self._core is not None
+            else self._compile()
+        )
 
     def is_loaded(self, module: str) -> bool:
         """模块名是否处于当前事件表的载入列表中"""
@@ -98,7 +95,7 @@ class EventTable:
             return bool(self._core.is_loaded(module))
         return module in self._plugins
 
-    def _compile(self) -> None:
+    def _compile(self) -> list[str]:
         compiled: list[str] = []
         seen: set[str] = set()
         for module in self._plugins:
@@ -107,7 +104,7 @@ class EventTable:
                     seen.add(name)
                     compiled.append(name)
         compiled.sort(key=lambda name: self.specs[name].priority, reverse=True)
-        self.active[:] = compiled
+        return compiled
 
 
 class PluginLifecycle:

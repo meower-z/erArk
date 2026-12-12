@@ -43,7 +43,7 @@ use crate::state_bridge::{
 };
 use crate::vm_bridge::{PyVmEngine, PyVmProgram};
 
-const ABI_VERSION: (u32, u32, u32) = (0, 29, 0);
+const ABI_VERSION: (u32, u32, u32) = (0, 30, 0);
 pub(crate) const MAX_RECURSION_DEPTH: usize = 256;
 
 struct PyRefs {

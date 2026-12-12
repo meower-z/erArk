@@ -838,7 +838,7 @@ type Trigger[D] = Callable[[GameState], D | None]
 type ProtagonistTrigger[D] = Callable[[GameState, str], D | None]
 type WorldTrigger[D] = Callable[[ReadOnlyWorldView], D | None]
 type ProtagonistWorldTrigger[D] = Callable[[ReadOnlyWorldView, str], D | None]
-_events: list[str] = _event_table.active
+_events: Sequence[str] = _event_table.active
 _event_specs: dict[str, EventSpec] = _event_table.specs
 
 
