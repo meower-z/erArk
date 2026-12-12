@@ -259,7 +259,7 @@ def second_behavior_effect(
     # 检测是否与玩家处于同一位置，进行必须显示和必须结算的二段行为处理
     if activity.position(character_id) != activity.position(
         0
-    ) and activity.behavior(character_id).move_src != activity.position(0):
+    ) and activity.move_src(character_id) != activity.position(0):
         if leading_notices:
             must_show_set = set(activity.must_show(character_id))
             for sid in list(leading_notices):

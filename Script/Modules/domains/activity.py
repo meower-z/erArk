@@ -20,6 +20,7 @@ target_as 在块内临时覆盖角色的交互对象，不论是否给出 game�
 读档时 adopt_old_save 把旧存档角色对象上的这十个属性写进这些键。
 """
 
+import datetime
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import cache as memoised
@@ -31,8 +32,10 @@ from Script.Core import game_type
 from Script.Kernel import core
 from Script.Modules.domains import _store
 from Script.Modules.domains.activity_record import (
+    BEHAVIOR,
     EVENT_DEFAULT,
     Behavior,
+    BehaviorField,
     Event,
     declare_schemas,
     record,
@@ -41,7 +44,6 @@ from Script.Modules.gameplay_resolution import readonly
 
 STATE = "activity.state"
 LAST = "activity.last_behaviors"
-BEHAVIOR = "activity.behavior"
 SECOND = "activity.second_behavior"
 MUST_SETTLE = "activity.must_settle"
 MUST_SHOW = "activity.must_show"
@@ -95,14 +97,27 @@ def behavior(cid: int, game: _store.StateView | None = None) -> Behavior:
     return Behavior(_get(cid, BEHAVIOR, game))
 
 
-def behavior_id(cid: int, game: _store.StateView | None = None) -> str:
-    """读取角色当前行为 id（实时 World / 只读视图按列直读）"""
-    return cast(
-        str,
-        _store.get_field(
-            str(cid), BEHAVIOR, "behavior_id", "share_blankly", game
-        ),
-    )
+start_datetime = BehaviorField[datetime.datetime]("start_time")
+duration = BehaviorField[int]("duration")
+behavior_id = BehaviorField[str]("behavior_id")
+move_target = BehaviorField[list[str]]("move_target")
+move_src = BehaviorField[list[str]]("move_src")
+move_final_target = BehaviorField[list[str]]("move_final_target")
+target_food = BehaviorField[game_type.Food]("target_food")
+make_food_time = BehaviorField[int]("make_food_time")
+make_food_count = BehaviorField[int]("make_food_count")
+pan_name = BehaviorField[str]("pan_name")
+socks_name = BehaviorField[str]("socks_name")
+book_id = BehaviorField[int]("book_id")
+book_name = BehaviorField[str]("book_name")
+milk_ml = BehaviorField[int]("milk_ml")
+urine_ml = BehaviorField[int]("urine_ml")
+h_interrupt_chara_name = BehaviorField[str]("h_interrupt_chara_name")
+board_game_type = BehaviorField[int]("board_game_type")
+board_game_ai_difficulty = BehaviorField[int]("board_game_ai_difficulty")
+gift_id = BehaviorField[int]("gift_id")
+gift_egg_id = BehaviorField[int]("gift_egg_id")
+gift_child_id = BehaviorField[int]("gift_child_id")
 
 
 def behavior_start_time(cid: int, game: _store.StateView | None = None) -> int:
@@ -119,8 +134,9 @@ def update_behavior(cid: int, **fields: object) -> None:
     cid -- 角色id
     fields -- 字段名到新值，名字与类型同 game_type.Behavior
     """
-    old = _get(cid, BEHAVIOR, None)
-    _store.put(str(cid), BEHAVIOR, record(old, fields, Behavior))
+    _store.update_sparse(
+        str(cid), BEHAVIOR, record({}, fields, Behavior), fields
+    )
 
 
 def set_behavior(cid: int, **fields: object) -> None:

@@ -309,7 +309,7 @@ def get_upcoming_teaching(
     # 教师反查只认教师岗（Plan 31 §3.10），与 get_now_teaching 同口径
     if not judge_schedule_teacher(character_id):
         return None
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     for period, (hour, minute) in enumerate(game_time.CLASS_PERIOD_START):
         start_time = now_time.replace(
             hour=hour, minute=minute, second=0, microsecond=0
@@ -440,9 +440,7 @@ def get_period_left_minute(
           把授课 / 听课 / 自习 / 个人式课的时长截到本节结束，下一节就能按时换教室
     """
     now_time = (
-        from_time
-        or activity.behavior(character_id).start_time
-        or game_time.now()
+        from_time or activity.start_datetime(character_id) or game_time.now()
     )
     period = game_time.get_class_period_by_time(now_time)
     if period == -1:
@@ -468,7 +466,7 @@ def get_now_course(character_id: int) -> dict | None:
     period = game_time.get_class_period(character_id)
     if period == -1:
         return None
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     return get_course_at(character_id, now_time, period)
 
 
@@ -490,7 +488,7 @@ def get_upcoming_course(
     """
     import datetime
 
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     for period, (hour, minute) in enumerate(game_time.CLASS_PERIOD_START):
         start_time = now_time.replace(
             hour=hour, minute=minute, second=0, microsecond=0
@@ -589,7 +587,7 @@ def get_now_teaching(character_id: int) -> dict | None:
     period = game_time.get_class_period(character_id)
     if period == -1:
         return None
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     cell = get_teacher_cell(character_id, now_time.weekday(), period)
     if cell is None:
         return None

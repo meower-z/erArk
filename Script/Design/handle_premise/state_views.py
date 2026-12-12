@@ -98,7 +98,7 @@ def room_conscious_awake_npcs(room: str) -> tuple[int, ...]:
             3,
             lambda cid: cid != 0
             and not flags.get(cid, "unconscious_h")
-            and activity.behavior(cid).behavior_id != sleep_id,
+            and activity.behavior_id(cid) != sleep_id,
         ),
     )
 
@@ -133,7 +133,7 @@ def room_has_sleeping_npc(room: str) -> bool:
         _DEPS_ROOM_BEHAVIOR,
         ("room_sleeping_npc", room),
         lambda: any(
-            cid != 0 and activity.behavior(cid).behavior_id == sleep_id
+            cid != 0 and activity.behavior_id(cid) == sleep_id
             for cid in scene_state.occupants_view(room)
         ),
     )
@@ -148,8 +148,7 @@ def room_masturbating_npcs(room: str) -> tuple[int, ...]:
         lambda: _collect_witnesses(
             room,
             2,
-            lambda cid: cid != 0
-            and activity.behavior(cid).behavior_id == mast_id,
+            lambda cid: cid != 0 and activity.behavior_id(cid) == mast_id,
         ),
     )
 

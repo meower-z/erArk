@@ -246,7 +246,7 @@ def settle_absent(character_id: int, by_skip: bool = False) -> bool:
     Return arguments:
     bool -- 是否真的记上了；同一节已记过缺课、已记了出勤、不在节次内为 False
     """
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     period = game_time.get_class_period(character_id)
     if period == -1:
         return False
@@ -280,7 +280,7 @@ def judge_must_attend_sex_class(
     from Script.System.Education_System import sex_class_handle
 
     if now_time is None:
-        now_time = activity.behavior(character_id).start_time or game_time.now()
+        now_time = activity.start_datetime(character_id) or game_time.now()
     period = game_time.get_class_period_by_time(now_time)
     if period == -1:
         return False
@@ -373,7 +373,7 @@ def get_pending_sex_classroom(character_id: int) -> str:
     """
     if chara_life.work_type(character_id) != STUDENT_WORK_TYPE:
         return ""
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     return get_next_sex_class(character_id, now_time)[1]
 
 
@@ -396,7 +396,7 @@ def get_course_stage(character_id: int) -> int:
     """
     if chara_life.work_type(character_id) != STUDENT_WORK_TYPE:
         return education_constant.COURSE_STAGE_NONE
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     # 预到岗优先于本节的一切（原 find_character_target 里排在上课判定之前）
     pending_class, pending_classroom = get_next_sex_class(
         character_id, now_time
@@ -531,7 +531,7 @@ def judge_attend_running_sex_class_here(character_id: int) -> bool:
     classroom = running_class.get("classroom", "")
     if not classroom or not judge_in_scene(character_id, classroom):
         return False
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     # 待赴、已被玩家提前开讲的那一节（Plan 26 §3.5）
     pending_class, pending_classroom = get_next_sex_class(
         character_id, now_time
@@ -590,7 +590,7 @@ def roll_skip_class(
     if rate <= 0:
         return False
     if now_time is None:
-        now_time = activity.behavior(character_id).start_time or game_time.now()
+        now_time = activity.start_datetime(character_id) or game_time.now()
     growth_data = growth.of(character_id)
     if (
         growth_data is not None
@@ -627,7 +627,7 @@ def judge_skip_class_today(
     if growth_data is None or not growth_data.skip_class_flag:
         return False
     if now_time is None:
-        now_time = activity.behavior(character_id).start_time or game_time.now()
+        now_time = activity.start_datetime(character_id) or game_time.now()
     return growth_data.skip_class_day == now_time.toordinal()
 
 
@@ -657,12 +657,12 @@ def judge_student_pullable(student_id: int) -> bool:
     if (
         flags.get(student_id, "is_h")
         or flags.get(student_id, "sleep")
-        or activity.behavior(student_id).behavior_id == constant.Behavior.SLEEP
+        or activity.behavior_id(student_id) == constant.Behavior.SLEEP
     ):
         return False
     if judge_skip_class_today(student_id):
         return False
-    return activity.behavior(student_id).behavior_id != constant.Behavior.REST
+    return activity.behavior_id(student_id) != constant.Behavior.REST
 
 
 def judge_student_join_class(
@@ -691,7 +691,7 @@ def judge_student_join_class(
 
     if not judge_student_pullable(student_id):
         return False
-    student_start_time = activity.behavior(student_id).start_time
+    student_start_time = activity.start_datetime(student_id)
     if (
         now_time is not None
         and student_start_time is not None
@@ -763,19 +763,19 @@ def get_student_leave_time(character_id: int) -> datetime.datetime | None:
         return None
     if flags.get(character_id, "is_h") or flags.get(character_id, "sleep"):
         return None
-    behavior_id = activity.behavior(character_id).behavior_id
+    behavior_id = activity.behavior_id(character_id)
     if behavior_id not in game_config.config_behavior:
         return None
     behavior_tag = game_config.config_behavior[behavior_id].tag
     if "工作" not in behavior_tag and "娱乐" not in behavior_tag:
         return None
-    start_time = activity.behavior(character_id).start_time
-    if start_time is None or activity.behavior(character_id).duration <= 0:
+    start_time = activity.start_datetime(character_id)
+    if start_time is None or activity.duration(character_id) <= 0:
         return None
     if not handle_premise.handle_normal_all(character_id):
         return None
     end_time = start_time + datetime.timedelta(
-        minutes=activity.behavior(character_id).duration
+        minutes=activity.duration(character_id)
     )
     now_scene_str = map_handle.get_map_system_path_str_for_list(
         activity.position(character_id)

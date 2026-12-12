@@ -170,7 +170,7 @@ class SeeUndressButtonList:
     def chose_button(self) -> None:
         """玩家点击了选项：脱衣在行动开始时进行"""
         player_pick.choose(
-            activity.behavior(0).behavior_id,
+            activity.behavior_id(0),
             5,
             kind="undress",
             args={"choice": self.button_id},

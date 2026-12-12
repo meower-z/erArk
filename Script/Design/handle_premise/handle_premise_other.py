@@ -161,7 +161,7 @@ def handle_have_moved(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time: datetime.datetime = activity.behavior(character_id).start_time
+    now_time: datetime.datetime = activity.start_datetime(character_id)
     last_move_time = action_info.get(character_id, "last_move_time")
     # 不同天，或同一天里已到了下一个小时
     if now_time.day != last_move_time.day:
@@ -254,7 +254,7 @@ def handle_have_not_wake_up(character_id: int) -> int:
     wake_up_time = action_info.get(character_id, "wake_time")
     if (
         wake_up_time.day != now_time.day
-        and wake_up_time.day != activity.behavior(character_id).start_time.day
+        and wake_up_time.day != activity.start_datetime(character_id).day
     ):
         return 1
     return 0
@@ -317,7 +317,7 @@ def handle_self_have_conscious_h_today(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time = activity.behavior(character_id).start_time
+    now_time = activity.start_datetime(character_id)
     last_conscious_h_time = action_info.get(
         character_id, "last_conscious_h_time"
     )
@@ -351,7 +351,7 @@ def handle_self_have_unconscious_h_today(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    now_time = activity.behavior(character_id).start_time
+    now_time = activity.start_datetime(character_id)
     last_unconscious_h_time = action_info.get(
         character_id, "last_unconscious_h_time"
     )
@@ -3270,7 +3270,7 @@ def handle_action_sleep(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).behavior_id == constant.Behavior.SLEEP:
+    if activity.behavior_id(character_id) == constant.Behavior.SLEEP:
         return 1
     return 0
 
@@ -3284,7 +3284,7 @@ def handle_action_not_sleep(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).behavior_id == constant.Behavior.SLEEP:
+    if activity.behavior_id(character_id) == constant.Behavior.SLEEP:
         return 0
     return 1
 
@@ -3299,10 +3299,7 @@ def handle_t_action_sleep(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if (
-        activity.behavior(target_data.cid).behavior_id
-        == constant.Behavior.SLEEP
-    ):
+    if activity.behavior_id(target_data.cid) == constant.Behavior.SLEEP:
         return 1
     return 0
 
@@ -3317,10 +3314,7 @@ def handle_t_action_not_sleep(character_id: int) -> int:
     int -- 权重
     """
     target_data = identity.of(activity.target(character_id))
-    if (
-        activity.behavior(target_data.cid).behavior_id
-        == constant.Behavior.SLEEP
-    ):
+    if activity.behavior_id(target_data.cid) == constant.Behavior.SLEEP:
         return 0
     return 1
 
@@ -3334,7 +3328,7 @@ def handle_action_rest(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).behavior_id == constant.Behavior.REST:
+    if activity.behavior_id(character_id) == constant.Behavior.REST:
         return 1
     return 0
 
@@ -3362,7 +3356,7 @@ def handle_action_move(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).behavior_id == constant.Behavior.MOVE:
+    if activity.behavior_id(character_id) == constant.Behavior.MOVE:
         return 1
     return 0
 
@@ -3390,7 +3384,7 @@ def handle_pl_action_move(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(0).move_final_target != []:
+    if activity.move_final_target(0) != []:
         return 1
     return 0
 
@@ -3444,12 +3438,9 @@ def handle_action_work_or_entertainment(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if (
-        activity.behavior(character_id).behavior_id
-        in game_config.config_behavior
-    ):
+    if activity.behavior_id(character_id) in game_config.config_behavior:
         behavior_data = game_config.config_behavior[
-            activity.behavior(character_id).behavior_id
+            activity.behavior_id(character_id)
         ]
         if "工作" in behavior_data.tag or "娱乐" in behavior_data.tag:
             return 1

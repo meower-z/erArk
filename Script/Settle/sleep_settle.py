@@ -220,7 +220,7 @@ def refresh_temp_semen_max() -> None:
     meters = h_meters.of(0)
     now_semen = num.whole(meters["semen"])
     # 需要睡眠时长至少大于等于6h
-    if now_semen and activity.behavior(0).duration >= 360:
+    if now_semen and activity.duration(0) >= 360:
         # 最大额外精液量为正常上限的4倍
         limit = meters["semen_max"] * 4
         new_extra = min(meters["extra_semen"] + now_semen // 2, limit)

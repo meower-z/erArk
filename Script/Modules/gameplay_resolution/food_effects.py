@@ -29,7 +29,7 @@ def calculate_food_effects(
     Return arguments:
     tuple[int, int] -- (state_add, hpmp_add)，依次为状态值增量与体力气力增量
     """
-    now_food = activity.behavior(character_id).target_food
+    now_food = activity.target_food(character_id)
     food_quality = now_food.quality if now_food is not None else 1
     if food_quality > 8:
         food_quality = 1

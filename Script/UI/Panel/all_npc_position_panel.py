@@ -325,15 +325,15 @@ class MoveSonPanel:
         now_draw_text += f":{scene_position_str}   "
 
         behavior_text = game_config.config_behavior[
-            activity.behavior(character_data.cid).behavior_id
+            activity.behavior_id(character_data.cid)
         ].name
         # 如果是在移动，则输出目的地
         # BUG 需要查明在什么情况下会导致虽然在移动但是move_final_target为空
         if behavior_text == _("移动") and len(
-            activity.behavior(character_data.cid).move_final_target
+            activity.move_final_target(character_data.cid)
         ):
             now_draw_text += _("移动目的地:{0}").format(
-                activity.behavior(character_data.cid).move_final_target[-1]
+                activity.move_final_target(character_data.cid)[-1]
             )
         # 否则输出状态
         else:

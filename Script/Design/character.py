@@ -146,9 +146,9 @@ def judge_character_time_over_24(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    start_time: datetime.datetime = activity.behavior(character_id).start_time
+    start_time: datetime.datetime = activity.start_datetime(character_id)
     end_time = game_time.get_sub_date(
-        minute=activity.behavior(character_id).duration, old_date=start_time
+        minute=activity.duration(character_id), old_date=start_time
     )
 
     if end_time.day != start_time.day:

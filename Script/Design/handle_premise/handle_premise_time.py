@@ -669,9 +669,9 @@ def handle_still_30_minutes_before_end(character_id: int) -> int:
     int -- 权重
     """
     # 当前角色的行为时间
-    start_time = activity.behavior(character_id).start_time
+    start_time = activity.start_datetime(character_id)
     end_time = game_time.get_sub_date(
-        minute=activity.behavior(character_id).duration, old_date=start_time
+        minute=activity.duration(character_id), old_date=start_time
     )
     now_time = game_time.now()
     true_add_time = int((now_time - end_time).total_seconds() / 60)
@@ -694,9 +694,9 @@ def handle_chara_behavior_end_time_lateer_than_game_time(
     int -- 权重
     """
     # 当前角色的行为时间
-    start_time = activity.behavior(character_id).start_time
+    start_time = activity.start_datetime(character_id)
     end_time = game_time.get_sub_date(
-        minute=activity.behavior(character_id).duration, old_date=start_time
+        minute=activity.duration(character_id), old_date=start_time
     )
     now_time = game_time.now()
     if game_time.judge_date_big_or_small(end_time, now_time) == 1:

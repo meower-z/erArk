@@ -80,6 +80,7 @@ def auto_commit_outside_step(keys: Collection[str]) -> None:
 
     for attr in (
         "put",
+        "update_sparse",
         "set_field",
         "delete_field",
         "set_family_entry",

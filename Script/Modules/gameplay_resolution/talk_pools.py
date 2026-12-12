@@ -324,7 +324,7 @@ def build_talk_snapshot(
         character_id,
         target_id,
         behavior_id,
-        activity.behavior(character_id).behavior_id,
+        activity.behavior_id(character_id),
         c_adv,
         t_adv,
         vers.get(c_adv, 0) if c_adv else 0,

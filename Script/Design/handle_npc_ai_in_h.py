@@ -80,8 +80,7 @@ def judge_character_h_obscenity_unconscious(
         if (
             len(history.recent())
             and history.recent()[-1] in special_end_list
-            and activity.behavior(character_id).behavior_id
-            not in special_end_list
+            and activity.behavior_id(character_id) not in special_end_list
         ):
             default.handle_both_h_state_reset(
                 0,
@@ -121,8 +120,7 @@ def judge_character_h_obscenity_unconscious(
             flags.get(character_id, "is_h")
             or hypnosis.of(character_id)["blockhead"]
         )
-        and activity.behavior(character_id).behavior_id
-        != constant.Behavior.SLEEP
+        and activity.behavior_id(character_id) != constant.Behavior.SLEEP
         and handle_premise.handle_normal_6(character_id)
         and handle_premise.handle_group_sex_mode_on(character_id)
         and (

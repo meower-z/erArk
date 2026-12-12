@@ -113,12 +113,15 @@ _TARGET_COLUMNS: dict[str, tuple[str, str | None]] = {
     "dormitory_admin_phase": (chara_life.dormitory_admin_phase.key, None),
 }
 
-_BEHAVIOR_CHECKS: dict[str, Callable[[activity.Behavior], bool]] = {
-    "move_not_finish": lambda b: bool(b.move_final_target),
-    "is_sleeping": lambda b: b.behavior_id == constant.Behavior.SLEEP,
-    "is_sleep_time": lambda b: b.start_time.hour in _SLEEP_HOURS,
-    "is_shower_time": lambda b: b.start_time.hour in _SHOWER_HOURS,
-    "is_eat_time": lambda b: b.start_time.hour in _EAT_HOURS,
+_BEHAVIOR_CHECKS: dict[str, Callable[[int], bool]] = {
+    "move_not_finish": lambda cid: bool(activity.move_final_target(cid)),
+    "is_sleeping": lambda cid: activity.behavior_id(cid)
+    == constant.Behavior.SLEEP,
+    "is_sleep_time": lambda cid: activity.start_datetime(cid).hour
+    in _SLEEP_HOURS,
+    "is_shower_time": lambda cid: activity.start_datetime(cid).hour
+    in _SHOWER_HOURS,
+    "is_eat_time": lambda cid: activity.start_datetime(cid).hour in _EAT_HOURS,
 }
 
 _SHARED_PRED_PREMISES = (
@@ -232,7 +235,6 @@ class TargetSnapshot:
     __slots__ = (
         "character_id",
         "premise_data",
-        "_behavior",
     )
 
     def __init__(
@@ -241,13 +243,6 @@ class TargetSnapshot:
         """构造单次 AI 选目标决策的惰性快照，绑定本轮共享的 premise_data。"""
         self.character_id = character_id
         self.premise_data = premise_data
-        self._behavior: activity.Behavior | None = None
-
-    def _get_behavior(self) -> activity.Behavior:
-        """惰性读取并缓存角色行为状态（本轮最多读一次 working）。"""
-        if self._behavior is None:
-            self._behavior = activity.behavior(self.character_id)
-        return self._behavior
 
     def __getattr__(self, name: str) -> Any:
         """按需分派标记、生理需求与行为类条件属性，由 ConditionFilter 的 attr_cache 缓存。"""
@@ -258,7 +253,7 @@ class TargetSnapshot:
             key, check = need
             return check(needs.get(self.character_id, key))
         if (beh_fn := _BEHAVIOR_CHECKS.get(name)) is not None:
-            return beh_fn(self._get_behavior())
+            return beh_fn(self.character_id)
         raise AttributeError(name)
 
     @property
@@ -275,7 +270,8 @@ class TargetSnapshot:
         wake_up_time = action_info.get(self.character_id, "wake_time")
         return (
             wake_up_time.day != now_time.day
-            and wake_up_time.day != self._get_behavior().start_time.day
+            and wake_up_time.day
+            != activity.start_datetime(self.character_id).day
         )
 
     @property

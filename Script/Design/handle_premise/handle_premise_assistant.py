@@ -2,6 +2,7 @@
 
 from types import FunctionType
 from Script.Core import constant_promise, get_text
+from Script.Design import game_time
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import activity, flags, relations
 
@@ -167,12 +168,12 @@ def handle_assistant_send_food_of_ai_disable(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if not relations.assistant_services(character_id)[4]:
+    service = relations.assistant_services(character_id)[4]
+    if not service:
         return 1
-    if relations.assistant_services(character_id)[4] in {
-        1,
-        2,
-    } and activity.behavior(character_id).start_time.hour in {7, 8, 18, 19}:
+    if service in {1, 2} and game_time.clock_hour(
+        activity.behavior_start_time(character_id)
+    ) in {7, 8, 18, 19}:
         return 1
     return 0
 
@@ -189,7 +190,8 @@ def handle_assistant_send_food_1_able(character_id: int) -> int:
     if (
         relations.assistant_services(character_id)[4] == 1
         and flags.get(character_id, "help_buy_food") == 0
-        and activity.behavior(character_id).start_time.hour in {12, 13}
+        and game_time.clock_hour(activity.behavior_start_time(character_id))
+        in {12, 13}
     ):
         return 1
     return 0
@@ -209,7 +211,8 @@ def handle_assistant_send_food_2_able(character_id: int) -> int:
     service = relations.assistant_services(character_id)[4]
     if service == 3 or (
         service == 2
-        and activity.behavior(character_id).start_time.hour in {12, 13}
+        and game_time.clock_hour(activity.behavior_start_time(character_id))
+        in {12, 13}
     ):
         return 1
     return 0

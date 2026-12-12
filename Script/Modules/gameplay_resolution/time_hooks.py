@@ -132,15 +132,15 @@ def settle_time_stop_action() -> None:
     character_data = identity.get(0, game)
     if character_data is None or activity.dead(character_data.cid):
         return
-    behavior = activity.behavior(0)
+    duration = activity.duration(0)
     if (
-        game_time.minutes(behavior.start_time) == game.clock
-        and behavior.duration > 0
+        game_time.minutes(activity.start_datetime(0)) == game.clock
+        and duration > 0
     ):
         from Script.Settle import realtime_settle
 
         since_dt = game_time.at(game.clock)
-        until_dt = game_time.at(game.clock + behavior.duration)
+        until_dt = game_time.at(game.clock + duration)
         realtime_settle.character_aotu_change_value(0, until_dt, since_dt)
         realtime_settle.change_character_persistent_state(0)
         _wake_the_woken()

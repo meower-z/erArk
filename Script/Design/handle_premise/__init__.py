@@ -105,7 +105,7 @@ def get_weight_from_premise_dict(
     """
 
     target_character_id = activity.target(character_id)
-    behavior_id = activity.behavior(character_id).behavior_id
+    behavior_id = activity.behavior_id(character_id)
     now_weight: float = 0  # 总权重
     now_premise_data = {}  # 记录已经计算过的前提
     if calculated_premise_dict:
@@ -242,7 +242,7 @@ def get_player_manual_teach_course(character_id: int) -> tuple | None:
 
     if character_id != 0:
         return None
-    if activity.behavior(character_id).behavior_id != constant.Behavior.TEACH:
+    if activity.behavior_id(character_id) != constant.Behavior.TEACH:
         return None
     return (
         schedule_handle.get_course_type_by_position(
@@ -269,18 +269,13 @@ def get_listen_manual_teach_course(character_id: int) -> tuple | None:
 
     if character_id == 0 or not identity.exists(character_id):
         return None
-    if (
-        activity.behavior(character_id).behavior_id
-        != constant.Behavior.ATTENT_CLASS
-    ):
+    if activity.behavior_id(character_id) != constant.Behavior.ATTENT_CLASS:
         return None
-    if activity.behavior(0).behavior_id != constant.Behavior.TEACH:
+    if activity.behavior_id(0) != constant.Behavior.TEACH:
         return None
-    if (
-        activity.position(character_id) != activity.position(0)
-        or activity.behavior(character_id).start_time
-        != activity.behavior(0).start_time
-    ):
+    if activity.position(character_id) != activity.position(
+        0
+    ) or activity.start_datetime(character_id) != activity.start_datetime(0):
         return None
     if schedule_handle.get_now_teaching(0) is not None:
         return None
@@ -462,9 +457,7 @@ def handle_comprehensive_value_premise(
         final_value = abilities.ability(final_character_id).get(type_son_id, 0)
     elif premise_all_value_list[1][0] == "T":
         if "Time" in premise_all_value_list[1]:
-            final_value = activity.behavior(
-                final_character_data.cid
-            ).start_time.hour
+            final_value = activity.start_datetime(final_character_data.cid).hour
         else:
             final_value = abilities.talent(final_character_id).get(
                 type_son_id, 0
@@ -522,10 +515,7 @@ def handle_comprehensive_value_premise(
             )
         # 礼物前提
         elif "Gift" in premise_all_value_list[1]:
-            if (
-                activity.behavior(final_character_data.cid).gift_id
-                == type_son_id
-            ):
+            if activity.gift_id(final_character_data.cid) == type_son_id:
                 return 1
             else:
                 return 0

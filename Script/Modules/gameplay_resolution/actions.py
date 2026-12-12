@@ -164,17 +164,19 @@ def target_left(who: str) -> core.Effects:
     return (core.Interrupt(who),)
 
 
-def _intent_of(behavior: activity.Behavior) -> intent.Intent:
-    """
-    角色的当前行为写成意图（新游戏、没有内核状态的旧存档）
-    Keyword arguments:
-    behavior -- 读出的当前行为
-    Return arguments:
-    Intent -- 行为id与分钟数
-    """
-    return intent.Intent(
-        behavior_id=behavior.behavior_id, minutes=int(behavior.duration)
+def _project_action(who: str, clock: int) -> core.Action:
+    cid = int(who)
+    start = activity.start_datetime(cid)
+    behavior_id = activity.behavior_id(cid)
+    duration = int(activity.duration(cid))
+    act = core.Action(
+        who,
+        intent.action_id_for(behavior_id),
+        {"behavior_id": behavior_id, "minutes": duration},
+        minutes(start) if start.year > 1 else clock,
+        duration,
     )
+    return _idle(act) if who == PLAYER else act
 
 
 def state_from_cache(
@@ -201,19 +203,7 @@ def state_from_cache(
     ]
     characters_mut = core.EMPTY_CHARACTERS.mutate()
     for who in (PLAYER, *npcs):
-        behavior = activity.behavior(int(who))
-        start = clock
-        if behavior.start_time.year > 1:
-            start = minutes(behavior.start_time)
-        act = core.Action(
-            who,
-            intent.action_id_for(behavior.behavior_id),
-            cast(core.JSON, dict(_intent_of(behavior))),
-            start,
-            int(behavior.duration),
-        )
-        if who == PLAYER:
-            act = _idle(act)
+        act = _project_action(who, clock)
         held = existing[who].data if who in existing else core.EMPTY_DATA
         characters_mut[who] = core.Character(act, held)
     data: core.StateData = Map(
@@ -254,19 +244,7 @@ def world_from_cache(world: core.World, clock: int | None = None) -> core.World:
         if who not in keep:
             world.remove_character(who)
     for who in (PLAYER, *npcs):
-        behavior = activity.behavior(int(who))
-        start = target_clock
-        if behavior.start_time.year > 1:
-            start = minutes(behavior.start_time)
-        act = core.Action(
-            who,
-            intent.action_id_for(behavior.behavior_id),
-            cast(core.JSON, dict(_intent_of(behavior))),
-            start,
-            int(behavior.duration),
-        )
-        if who == PLAYER:
-            act = _idle(act)
+        act = _project_action(who, target_clock)
         if world.has_character(who):
             world.set_action(who, act)
         else:
@@ -295,12 +273,12 @@ def drifted() -> list[int]:
             or act.end_time <= world.clock
         ):
             continue
-        behavior = activity.behavior(int(who))
+        cid = int(who)
         if (
-            minutes(behavior.start_time) != act.start
-            or behavior.duration != act.duration
+            minutes(activity.start_datetime(cid)) != act.start
+            or activity.duration(cid) != act.duration
         ):
-            found.append(int(who))
+            found.append(cid)
     found.sort()
     return found
 

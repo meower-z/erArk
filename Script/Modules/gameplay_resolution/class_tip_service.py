@@ -86,7 +86,7 @@ def get_now_class_tip(character_id: int) -> tuple[bool, str] | None:
                 get_course_text(now_course), period + 1
             )
 
-    behavior_id = activity.behavior(character_id).behavior_id
+    behavior_id = activity.behavior_id(character_id)
     if behavior_id == constant.Behavior.TEACH:
         teaching = schedule_handle.get_now_teaching(character_id)
         if teaching is not None:
@@ -165,7 +165,7 @@ def get_now_class_tip(character_id: int) -> tuple[bool, str] | None:
             and now_course["course_type"]
             not in education_constant.CLASSROOM_COURSE_TYPE_SET
         ):
-            now_time = activity.behavior(character_id).start_time
+            now_time = activity.start_datetime(character_id)
             if (
                 behavior_id == constant.Behavior.REST
                 or flags.get(character_id, "is_h")

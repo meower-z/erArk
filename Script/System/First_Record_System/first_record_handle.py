@@ -95,7 +95,7 @@ def get_semen_source_text(character_id: int) -> str:
         return h_mode_text
     # 非H时从进食上下文取精液食物名（玩家喂食时食物挂在玩家的行为上，二段结算与进食结算同帧、target_food未被重置）
     for now_chara_id in (character_id, 0):
-        now_food = activity.behavior(now_chara_id).target_food
+        now_food = activity.target_food(now_chara_id)
         if now_food is not None and getattr(
             now_food, "special_seasoning", 0
         ) in (

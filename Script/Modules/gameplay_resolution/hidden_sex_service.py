@@ -152,7 +152,7 @@ def settle_hidden_value_by_action(
     返回:
         None
     """
-    now_behavior_id = activity.behavior(character_id).behavior_id
+    now_behavior_id = activity.behavior_id(character_id)
     behavior_data = game_config.config_behavior[now_behavior_id]
     if add_flag is None:
         add_flag = False
@@ -165,7 +165,7 @@ def settle_hidden_value_by_action(
         if now_behavior_id == constant.Behavior.CARRY_MOVE:
             add_flag = True
     if now_duration == 0:
-        now_duration = activity.behavior(character_id).duration
+        now_duration = activity.duration(character_id)
     mode_adjust: float = 1
     if handle_premise.handle_hidden_sex_mode_1(character_id):
         mode_adjust = 2

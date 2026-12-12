@@ -105,7 +105,7 @@ class _CommonTalkSession:
         ):
             activity.set_target(0, character_id)
         target_id = activity.target(0)
-        action_behavior_id = activity.behavior(0).behavior_id
+        action_behavior_id = activity.behavior_id(0)
         need_unconscious = bool(
             handle_premise.handle_unconscious_flag_ge_1(target_id)
         ) and not bool(handle_premise.handle_unconscious_flag_4(target_id))
