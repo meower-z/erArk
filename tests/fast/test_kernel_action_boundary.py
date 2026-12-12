@@ -88,6 +88,7 @@ class ActionBoundaryTest(KernelTestCase):
         @toy.action("increment")
         def increment(action):
             old = core.world().get_table(None, key)
+            assert isinstance(old, int)
             return (core.StateChange(None, key, old, old + 1),)
 
         @toy.input_hook(core.pick_next_action)
@@ -99,6 +100,6 @@ class ActionBoundaryTest(KernelTestCase):
         with patch.object(
             _world_codec, "world_to_game_state", side_effect=AssertionError
         ):
-            for step in range(160):
+            for __ in range(160):
                 core.step()
         self.assertEqual(checks, list(range(81)))
