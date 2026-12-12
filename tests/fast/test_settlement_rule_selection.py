@@ -172,3 +172,18 @@ class SettlementRuleSelectionTest(FastTestCase):
             notify.assert_called_once()
         talent = abilities.talent(1)
         self.assertEqual([talent[key] for key in (201, 202, 203)], [0, 1, 0])
+
+    def test_repeated_count_only_updates_affected_part(self) -> None:
+        from Script.Settle import Second_effect
+
+        with mock.patch.dict(
+            game_config.config_character_state_type_data, {0: mock.Mock()}
+        ):
+            Second_effect._bump_orgasm_count(1, 4)
+            Second_effect._bump_orgasm_count(1, 4)
+        with h_state.editing(1) as hs:
+            self.assertEqual(hs.orgasm_count[4], [2, 2])
+            Second_effect._bump_orgasm_count(1, 5)
+            self.assertEqual(hs.orgasm_count[5], [1, 1])
+            self.assertEqual(hs.orgasm_count[6], [0, 0])
+        self.assertEqual(h_state.orgasm_count_totals(1), (3, 3))

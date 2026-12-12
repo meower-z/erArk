@@ -29,9 +29,10 @@ from Script.Modules.gameplay_resolution import narrative_hooks
 
 
 def _bump_orgasm_count(character_id: int, part_id: int) -> None:
-    with h_state.editing(character_id) as hs:
-        hs.orgasm_count[part_id][0] += 1
-        hs.orgasm_count[part_id][1] += 1
+    with h_state.editing(character_id, sparse=True) as hs:
+        counts = hs.orgasm_count.setdefault(part_id, [0, 0])
+        counts[0] += 1
+        counts[1] += 1
 
 
 _: FunctionType = get_text._
