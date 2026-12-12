@@ -5,7 +5,7 @@ from Script.Core import game_type, num
 from Script.Design import game_time, handle_talent, settle_behavior
 from Script.Modules.domains import abilities, h_state, status
 from Script.Modules.gameplay_resolution import achievement_service
-from Script.Settle import orgasm_settle
+from Script.Settle import common_default, orgasm_settle
 from tests import chara_activity, kernel_data
 from tests.fast.base import FastTestCase
 
@@ -16,6 +16,24 @@ class SettlementRuleSelectionTest(FastTestCase):
         self.world.chara(0)
         self.world.chara(1)
         self.enterContext(kernel_data.scratch())
+
+    def test_single_state_ignores_unrelated_definitions(self) -> None:
+        states = game_config.config_character_state
+        with (
+            mock.patch.object(
+                game_config, "config_character_state", mock.Mock(get=states.get)
+            ),
+            mock.patch.object(
+                common_default, "chara_feel_state_adjust", return_value=2
+            ),
+            mock.patch.object(
+                common_default, "chara_base_state_adjust", return_value=1
+            ),
+        ):
+            for sid, expected in ((0, 60), (8, 30)):
+                status.set(1, sid, num.Num(0))
+                common_default.base_chara_state_common_settle(1, 0, sid)
+                self.assertEqual(status.of(1)[sid], num.from_int(expected))
 
     def test_extra_feel_after_reloading_character_states(self) -> None:
         self.addCleanup(game_config.load_character_state_data)
