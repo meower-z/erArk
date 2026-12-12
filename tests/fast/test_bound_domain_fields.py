@@ -3,6 +3,7 @@ from unittest import mock
 
 from Script.Kernel import core, read_track, schema
 from Script.Modules.domains import _store, abilities, activity, flags, needs
+from tests import chara_abilities
 from tests.fast.base import FastTestCase
 
 
@@ -75,6 +76,20 @@ class BoundDomainFieldsTest(FastTestCase):
         self.assertEqual(held.copy(), {})
         self.assertEqual(needs.get(1, "hit_max"), 0)
         self.assertEqual(activity.duration(1), 0)
+
+    def test_ability_writes_use_the_scoped_transaction(self) -> None:
+        core.reset_world(world_with_character(schema.default_schema()))
+        held = abilities.talent(1)
+        with self.assertRaises(RuntimeError):
+            held[7] = 4
+        with mock.patch.dict(vars(_store)):
+            chara_abilities.auto_commit_outside_step()
+            held[7] = 4
+            self.assertEqual(held[7], 4)
+            del held[7]
+            self.assertNotIn(7, held)
+        with self.assertRaises(RuntimeError):
+            held[7] = 8
 
     def test_tracking_guard_staleness_and_noop_writes(self) -> None:
         w = world_with_character(schema.default_schema())

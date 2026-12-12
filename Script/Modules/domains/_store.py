@@ -46,18 +46,11 @@ class Field(world_access.Field):
         set_field(who, self.key, self, value)
 
 
-class Family(world_access.Family):
-    __slots__ = ()
+_families: dict[str, world_access.Family] = {}
 
-    def set(self, who: str, subkey: str, value: core.JSON) -> None:
-        w = writable_world()
-        if not self.update(w, who, subkey, core.frozen(value)):
-            set_family_entry(who, self.key, subkey, value)
 
-    def delete(self, who: str, subkey: str) -> None:
-        w = writable_world()
-        if not self.update(w, who, subkey, MISSING):
-            delete_family_entry(who, self.key, subkey)
+def bind_family(key: str) -> None:
+    _families[key] = world_access.Family(key)
 
 
 def default_for(key: str) -> core.JSON:
@@ -111,25 +104,24 @@ def _offstage_delete_key(w: core.World, who: str, key: str) -> None:
 
 def get(
     who: str | None,
-    key: str | world_access.Family,
+    key: str,
     game: StateView | None = None,
     *,
     default: object = _UNSET,
 ) -> core.JSON:
     """读取指定表值（缺失时回退显式 default 或 Schema 声明默认值）"""
-    if isinstance(key, world_access.Family):
+    if (family := _families.get(key)) is not None:
         game = reader(game)
         if type(game) is core.World and who is not None:
-            value = key.read(game, who)
+            value = family.read(game, who)
             if not isinstance(value, MissingType):
                 if value is not None:
                     return value
                 return (
-                    default_for(key.key)
+                    default_for(key)
                     if default is _UNSET
                     else cast(core.JSON, default)
                 )
-        key = key.key
     raw = stored_value(who, key, game)
     if raw is None:
         return (
@@ -327,6 +319,9 @@ def set_family_entry(
     """以 O(log N) 更新族表单个子键（离场角色同步更新 roster.offstage 对应族表映射）"""
     w = writable_world()
     frozen_val = core.frozen(value)
+    if who is not None and (family := _families.get(key)) is not None:
+        if family.update(w, who, subkey, frozen_val):
+            return
     if who is None or w.has_character(who):
         if w.has_table(who, key):
             raw = w.get_table(who, key)
@@ -354,6 +349,9 @@ def set_family_entry(
 def delete_family_entry(who: str | None, key: str, subkey: str) -> None:
     """以 O(log N) 删除族表单个子键（离场角色同步更新 roster.offstage 对应族表映射）"""
     w = writable_world()
+    if who is not None and (family := _families.get(key)) is not None:
+        if family.update(w, who, subkey, MISSING):
+            return
     if who is None or w.has_character(who):
         w.delete_family_entry(who, key, subkey)
         return
