@@ -4,13 +4,6 @@
 LOAD_ORDER 由内到外列出各模块的文件。core.load 之后，内核只调用内核自己与这里列出的文件登记的钩子。
 输入钩子由外到内调用，输出钩子由内到外调用。
 一个输入钩子截下调用（Intercept）时，内层的钩子都不调用，只调用更外层的模块的输出钩子。
-domains 的 medical、power、needs、pregnancy、abilities、facility、economy、work、warehouse、production、
-kitchen、commission、location、visitor、recruit、official、diplomacy、dormitory、library、playthrough、
-country、modes、bookmarks、achievement、history、plan、entertainment、tallies、fridge、prison、
-education、maintenance、physical_exam、flags、action_info、player_ability、player_collection、roster、
-npc_template、growth、status、inventory、wardrobe、body_manage、h_meters、h_state、dirty、hypnosis、
-first_record、relations、chara_life、chara_profile、activity、identity 与 scene_state 排在最内，
-其中 roster 与 scene_state 经 @core.on_world_commit 维护派生索引。
 各领域模块在导入期通过 schema.declare_* 声明状态表，运行时经 domains._store 直接读写实时 World。
 PickNextAction 上的输入钩子由外到内是：save_load 的自动存档、player_reactions、tk_ui 的玩家选择、npc_reactions。
 内核本体给出 1 分钟的 Idle，npc_action_choice 的输出钩子把干员的 Idle 换成要开始的行动。
