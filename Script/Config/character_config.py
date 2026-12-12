@@ -89,6 +89,7 @@ def init_character_tem_data() -> None:
             now_tem.Talk_Size = int((sum(talk_sizes.values()) / 1024) + 1)
             # print(f"debug name = {find_name}, talk_sizes = {talk_sizes}, now_tem.Talk_Size = {now_tem.Talk_Size}")
         character_tem_list[now_tem.AdvNpc] = now_tem
+    game_config.rebuild_clothing_choices()
 
 
 def find_files_and_get_size(directory: str, character: str) -> dict[str, int]:

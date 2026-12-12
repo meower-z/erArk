@@ -3,6 +3,7 @@
 import os
 from collections.abc import Callable, Collection, Sequence
 from Script.Config import config_def
+from Script.Config.clothing_choices import ClothingChoices
 from Script.Core import json_handle, get_text, game_type
 
 data_path = os.path.join("data", "data.json")
@@ -75,15 +76,9 @@ config_character_state_level: dict[int, config_def.Character_State_Level] = {}
 """ 角色状态等级配置 """
 config_pleasure_relations: dict[int, config_def.Pleasure_Relations] = {}
 """ 快感关系配置数据 """
-# config_clothing_suit: Dict[int, config_def.ClothingSuit] = {}
-# """ 衣服套装配置列表 """
-# config_clothing_suit_data: Dict[int, Dict[int, Set]] = {}
-# """
-# 衣服套装搭配数据
-# 套装编号:性别id:服装集合
-# """
 config_clothing_tem: dict[int, config_def.ClothingTem] = {}
 """ 服装模板配置数据 """
+clothing_choices = ClothingChoices(config_clothing_tem)
 config_clothing_type: dict[int, config_def.ClothingType] = {}
 """ 衣服种类配置数据 """
 config_clothing_type_volume: dict[int, list] = {}
@@ -1038,17 +1033,9 @@ def load_pleasure_relations() -> None:
         config_pleasure_relations[now_tem.cid] = now_tem
 
 
-# def load_clothing_suit():
-#     """载入衣服套装配置数据"""
-#     now_data = config_data["ClothingSuit"]
-#     translate_data(now_data)
-#     for tem_data in now_data["data"]:
-#         now_tem = config_def.ClothingSuit()
-#         now_tem.__dict__ = tem_data
-#         config_clothing_suit[now_tem.cid] = now_tem
-#         config_clothing_suit_data.setdefault(now_tem.suit_type, {})
-#         config_clothing_suit_data[now_tem.suit_type].setdefault(now_tem.sex, set())
-#         config_clothing_suit_data[now_tem.suit_type][now_tem.sex].add(now_tem.clothing_id)
+def rebuild_clothing_choices() -> None:
+    global clothing_choices
+    clothing_choices = ClothingChoices(config_clothing_tem)
 
 
 def load_clothing_tem() -> None:
@@ -1059,6 +1046,7 @@ def load_clothing_tem() -> None:
         now_tem = config_def.ClothingTem()
         now_tem.__dict__ = tem_data
         config_clothing_tem[now_tem.cid] = now_tem
+    rebuild_clothing_choices()
 
 
 def load_clothing_type() -> None:

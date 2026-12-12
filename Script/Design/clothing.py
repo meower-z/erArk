@@ -4,6 +4,7 @@ import random
 from types import FunctionType
 from Script.Core import get_text
 from Script.Config import game_config
+from Script.Config.clothing_choices import ClothingPool
 from Script.Design import attr_calculation, handle_premise, map_handle
 from Script.Modules.domains import abilities, activity, dirty, prison, wardrobe
 from Script.Modules.domains import npc_template
@@ -251,17 +252,19 @@ def get_random_underwear() -> tuple[int, int]:
     Return arguments:
     无
     """
-    bra_list = []
-    pan_list = []
-    for cloth_id in game_config.config_clothing_tem:
-        cloth = game_config.config_clothing_tem[cloth_id]
-        if cloth.clothing_type == 6:
-            bra_list.append(cloth_id)
-        elif cloth.clothing_type == 9:
-            pan_list.append(cloth_id)
-    bra_id = random.choice(bra_list)
-    pan_id = random.choice(pan_list)
-    return bra_id, pan_id
+    parts = game_config.clothing_choices.by_part
+    return random.choice(parts[6]), random.choice(parts[9])
+
+
+def _draw(
+    adv: int, pool: ClothingPool, extra: ClothingPool | None = None
+) -> int:
+    size = pool.count(adv)
+    total = size + (extra.count(adv) if extra is not None else 0)
+    position = random.choice(range(total))
+    if extra is not None and position >= size:
+        return extra.at(adv, position - size)
+    return pool.at(adv, position)
 
 
 def get_underwear(
@@ -276,84 +279,33 @@ def get_underwear(
     无
     """
     talent = abilities.talent(character_id)
-    character_data = identity.of(character_id)
-    # 60,幼女,61,萝莉,62,少女,63,成年,64,长生者
-
-    # 遍历全衣服，以下分别是正常/童装/情趣的胸衣和内裤
-    bra_nor_list = []
-    bra_loli_list = []
-    bra_H_list = []
-    pan_nor_list = []
-    pan_loli_list = []
-    pan_H_list = []
-    for cloth_id in game_config.config_clothing_tem:
-        cloth = game_config.config_clothing_tem[cloth_id]
-        # 跳过非自己的衣服
-        if cloth.npc != 0 and cloth.npc != character_data.adv:
-            continue
-        if cloth.clothing_type == 6:
-            if cloth.tag == 0:
-                bra_nor_list.append(cloth_id)
-            elif cloth.tag == 1:
-                bra_loli_list.append(cloth_id)
-            elif cloth.tag == 2:
-                bra_H_list.append(cloth_id)
-        elif cloth.clothing_type == 9:
-            if cloth.tag == 0:
-                pan_nor_list.append(cloth_id)
-            elif cloth.tag == 1:
-                pan_loli_list.append(cloth_id)
-            elif cloth.tag == 2:
-                pan_H_list.append(cloth_id)
-
-    # 解锁了情趣内衣的情况下，对2级攻略以上的角色增加情趣内衣
-    character_fall_level = attr_calculation.get_character_fall_level(
-        character_id
-    )
-    if character_fall_level >= 2:
+    adv = identity.of(character_id).adv
+    pools = game_config.clothing_choices.underwear
+    unlocked = False
+    if attr_calculation.get_character_fall_level(character_id) >= 2:
         from Script.Modules.domains import player_collection
 
-        if player_collection.bonus(102):
-            bra_nor_list += bra_H_list
-            pan_nor_list += pan_H_list
+        unlocked = player_collection.bonus(102)
 
-    # 判断是否需要穿，包括是否已穿和part_flag限制
-    if (
-        not len(wardrobe.of(character_id).cloth_wear[6])  # 当前没有穿胸衣
-        and part_flag != 2  # 本次穿胸衣
-        and len(bra_nor_list)  # 有可穿的胸衣
-        and not handle_premise.handle_ask_not_wear_corset(
+    for part, skip_flag in ((6, 2), (9, 1)):
+        if wardrobe.of(character_id).cloth_wear[part] or part_flag == skip_flag:
+            continue
+        normal = pools[part, 0]
+        special = pools[part, 2]
+        extra = special if unlocked else None
+        if not normal.count(adv) and not (extra and extra.count(adv)):
+            continue
+        if part == 6 and handle_premise.handle_ask_not_wear_corset(
             character_id
-        )  # 没有禁止穿胸衣
-    ):
-        # 随机选择胸衣和内裤
-        # 指定类别
-        if type_cid == 2 and len(bra_H_list):
-            bra_id = random.choice(bra_H_list)
-            wardrobe.append(character_id, "cloth_wear", 6, bra_id)
-        # 童装：幼女
+        ):
+            continue
+        if type_cid == 2 and special.count(adv):
+            cloth_id = _draw(adv, special)
         elif talent[102]:
-            bra_id = random.choice(bra_loli_list)
-            wardrobe.append(character_id, "cloth_wear", 6, bra_id)
-        # 正常
+            cloth_id = _draw(adv, pools[part, 1])
         else:
-            bra_id = random.choice(bra_nor_list)
-            wardrobe.append(character_id, "cloth_wear", 6, bra_id)
-
-    if (
-        not len(wardrobe.of(character_id).cloth_wear[9])  # 当前没有穿内裤
-        and part_flag != 1  # 本次穿内裤
-        and len(pan_nor_list)  # 有可穿的内裤
-    ):
-        if type_cid == 2 and len(pan_H_list):
-            pan_id = random.choice(pan_H_list)
-            wardrobe.append(character_id, "cloth_wear", 9, pan_id)
-        elif talent[102]:
-            pan_id = random.choice(pan_loli_list)
-            wardrobe.append(character_id, "cloth_wear", 9, pan_id)
-        else:
-            pan_id = random.choice(pan_nor_list)
-            wardrobe.append(character_id, "cloth_wear", 9, pan_id)
+            cloth_id = _draw(adv, normal, extra)
+        wardrobe.append(character_id, "cloth_wear", part, cloth_id)
 
 
 def get_socks(character_id: int) -> None:
@@ -364,22 +316,9 @@ def get_socks(character_id: int) -> None:
     Return arguments:
     无
     """
-    character_data = identity.of(character_id)
-
-    # 遍历全衣服
-    socks_list = []
-    for cloth_id in game_config.config_clothing_tem:
-        cloth = game_config.config_clothing_tem[cloth_id]
-        # 跳过非自己的衣服
-        if cloth.npc != 0 and cloth.npc != character_data.adv:
-            continue
-        if cloth.clothing_type == 10:
-            socks_list.append(cloth_id)
-
-    # 清空旧袜子
+    adv = identity.of(character_id).adv
     wardrobe.set_part(character_id, "cloth_wear", 10, [])
-    # 随机穿袜子
-    socks_id = random.choice(socks_list)
+    socks_id = _draw(adv, game_config.clothing_choices.socks)
     wardrobe.append(character_id, "cloth_wear", 10, socks_id)
 
 
