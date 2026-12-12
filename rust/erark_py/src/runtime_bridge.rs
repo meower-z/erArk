@@ -74,6 +74,15 @@ fn py_to_slot(obj: &Bound<'_, PyAny>) -> PyResult<Slot> {
             Arc::from(tup.get_item(1)?.extract::<&str>()?),
             Arc::from(tup.get_item(2)?.extract::<&str>()?),
         )),
+        ("cf", 4) => Ok(Slot::CharField(
+            Arc::from(tup.get_item(1)?.extract::<&str>()?),
+            Arc::from(tup.get_item(2)?.extract::<&str>()?),
+            Arc::from(tup.get_item(3)?.extract::<&str>()?),
+        )),
+        ("gf", 3) => Ok(Slot::GlobalField(
+            Arc::from(tup.get_item(1)?.extract::<&str>()?),
+            Arc::from(tup.get_item(2)?.extract::<&str>()?),
+        )),
         ("c", 3) => Ok(Slot::Char(
             Arc::from(tup.get_item(1)?.extract::<&str>()?),
             Arc::from(tup.get_item(2)?.extract::<&str>()?),
