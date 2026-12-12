@@ -52,60 +52,40 @@ def gain_talent(
     from Script.Design import second_behavior
 
     talent = abilities.talent(character_id)
-    character_data: identity.Identity = identity.of(character_id)
+    character_data = identity.of(character_id)
+    manual = now_gain_type == 1
+    rules = (
+        game_config.config_talent_gain_by_target.get(traget_talent_id, ())
+        if manual
+        else game_config.config_talent_gain_by_type.get(now_gain_type, ())
+    )
     gain_talent_flag = False
-    # 遍历全素质获得
-    for gain_talent_cid in game_config.config_talent_gain:
-        gain_talent_data = game_config.config_talent_gain[gain_talent_cid]
-        gain_type = gain_talent_data.gain_type
-        talent_id = gain_talent_data.talent_id
-
-        # 大前提是NPC没有该素质
+    for rule in rules:
+        talent_id = rule.talent_id
         if talent[talent_id]:
             continue
-
-        # 手动结算的话跳过判断直接获得对应素质
-        judge = 0
-        if now_gain_type == 1 and traget_talent_id == talent_id:
-            judge = 1
-        # 需要为对应的结算时机
-        elif gain_type != 1 and gain_type == now_gain_type:
-
-            # 以&为分割判定是否有多个需求
-            if "&" not in gain_talent_data.gain_need:
-                need_list = []
-                need_list.append(gain_talent_data.gain_need)
-            else:
-                need_list = gain_talent_data.gain_need.split("&")
-            judge, __ = attr_calculation.judge_require(need_list, character_id)
-
-        # 如果符合获得条件，则获得该素质
-        if judge:
-            talent[talent_id] = 1
-            # 记录陷落素质的获得时间与地点
-            record_fall_talent_time(character_id, talent_id)
-            gain_talent_flag = True
-            talent_name = game_config.config_talent[talent_id].name
-
-            # 触发对应的二段行为结算
-            if gain_talent_data.second_behavior_id:
-                second_behavior_id = gain_talent_data.second_behavior_id
-                second_behavior.character_get_second_behavior(
-                    character_id, second_behavior_id
-                )
-
-            # 判断是否需要进行替代旧素质
-            if gain_talent_data.replace_talent_id:
-                old_talent_id = gain_talent_data.replace_talent_id
-                talent[old_talent_id] = 0
-
-            notice_text = _("\n{0}获得了【{1}】\n").format(
-                character_data.name, talent_name
+        if not manual:
+            judge, _reason = attr_calculation.judge_require(
+                rule.gain_need.split("&"), character_id
             )
-            narrative_hooks.emit_story(
-                StoryPayload(notice=(Text(notice_text),))
+            if not judge:
+                continue
+
+        talent[talent_id] = 1
+        record_fall_talent_time(character_id, talent_id)
+        gain_talent_flag = True
+        talent_name = game_config.config_talent[talent_id].name
+        if rule.second_behavior_id:
+            second_behavior.character_get_second_behavior(
+                character_id, rule.second_behavior_id
             )
-    # print(f"debug {character_data.name}的睡觉结算素质结束，judge = {judge}")
+        if rule.replace_talent_id:
+            talent[rule.replace_talent_id] = 0
+
+        notice_text = _("\n{0}获得了【{1}】\n").format(
+            character_data.name, talent_name
+        )
+        narrative_hooks.emit_story(StoryPayload(notice=(Text(notice_text),)))
 
     # 结算陷落素质的成就
     if gain_talent_flag:

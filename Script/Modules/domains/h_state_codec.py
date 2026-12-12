@@ -128,11 +128,7 @@ def body_item_name(item_idx: int) -> str:
 
 def feel_state_ids() -> list[int]:
     """返回角色状态配置中全部快感类型（type == 0）的状态编号列表"""
-    return [
-        sid
-        for sid, data in game_config.config_character_state.items()
-        if data.type == 0
-    ]
+    return game_config.config_character_state_type_data.get(0, [])
 
 
 def encode(hs: game_type.BODY_H_STATE) -> dict[str, core.JSON]:

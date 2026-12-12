@@ -1,7 +1,7 @@
 """游戏配置数据的存放与载入：从 data.json 等 json 文件读取各类配置，整理成按 cid 及各种分类索引的字典"""
 
 import os
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from Script.Config import config_def
 from Script.Core import json_handle, get_text, game_type
 
@@ -71,6 +71,7 @@ config_character_state_type: dict[int, config_def.CharacterStateType] = {}
 """ 角色状态类型配表数据 """
 config_character_state_type_data: dict[int, list] = {}
 """ 角色状态类型下状态属性集合 类型id:属性集合 """
+config_character_state_order: dict[int, tuple[int, int]] = {}
 config_character_state_level: dict[int, config_def.Character_State_Level] = {}
 """ 角色状态等级配置 """
 config_pleasure_relations: dict[int, config_def.Pleasure_Relations] = {}
@@ -248,6 +249,8 @@ config_talent_gain_data: dict[int, config_def.TalentGain] = {}
 获得素质_素质排列数据
 素质id:条目内容
 """
+config_talent_gain_by_type: dict[int, list[config_def.TalentGain]] = {}
+config_talent_gain_by_target: dict[int, list[config_def.TalentGain]] = {}
 config_mark_up_data: dict[int, config_def.Mark_Up] = {}
 """ 刻印升级数据 """
 config_mark_up_data_by_ability: dict[int, dict] = {}
@@ -642,15 +645,27 @@ def load_ability_up_data() -> None:
                     ].append(up_need2)
 
 
+def _rows[T](name: str, row_type: type[T]) -> Iterator[T]:
+    table = config_data[name]
+    translate_data(table)
+    for data in table["data"]:
+        row = row_type()
+        row.__dict__ = data
+        yield row
+
+
 def load_talent_gain_data() -> None:
     """载入获得素质数据"""
-    now_data = config_data["TalentGain"]
-    translate_data(now_data)
-    for tem_data in now_data["data"]:
-        now_tem = config_def.TalentGain()
-        now_tem.__dict__ = tem_data
-        config_talent_gain[now_tem.cid] = now_tem
-        config_talent_gain_data[now_tem.talent_id] = now_tem
+    config_talent_gain.clear()
+    config_talent_gain_data.clear()
+    config_talent_gain_by_type.clear()
+    config_talent_gain_by_target.clear()
+    for gain in _rows("TalentGain", config_def.TalentGain):
+        config_talent_gain[gain.cid] = gain
+        config_talent_gain_data[gain.talent_id] = gain
+    for rule in config_talent_gain.values():
+        config_talent_gain_by_type.setdefault(rule.gain_type, []).append(rule)
+        config_talent_gain_by_target.setdefault(rule.talent_id, []).append(rule)
 
 
 def load_mark_up_data() -> None:
@@ -868,24 +883,15 @@ def load_city() -> None:
 
 def load_talent_type() -> None:
     """载入素质类型具体配置数据（按能力类型分类）"""
-    now_data = config_data["TalentType"]
-    translate_data(now_data)
-    for tem_data in now_data["data"]:
-        now_tem = config_def.Talent()
-        now_tem.__dict__ = tem_data
-        config_talent_type[now_tem.cid] = now_tem
+    for row in _rows("TalentType", config_def.Talent):
+        config_talent_type[row.cid] = row
 
 
 def load_talent_type_data() -> None:
     """载入素质类型配置数据"""
-    now_data = config_data["Talent"]
-    translate_data(now_data)
-    for tem_data in now_data["data"]:
-        now_tem = config_def.Talent()
-        now_tem.__dict__ = tem_data
-        config_talent[now_tem.cid] = now_tem
-        config_talent_type_data.setdefault(now_tem.Talent_type, [])
-        config_talent_type_data[now_tem.Talent_type].append(now_tem.cid)
+    for row in _rows("Talent", config_def.Talent):
+        config_talent[row.cid] = row
+        config_talent_type_data.setdefault(row.Talent_type, []).append(row.cid)
 
 
 def load_bar_data() -> None:
@@ -998,34 +1004,28 @@ def load_board_game() -> None:
 
 def load_character_state_data() -> None:
     """载入角色状态属性配表数据"""
-    now_data = config_data["CharacterState"]
-    translate_data(now_data)
-    for tem_data in now_data["data"]:
-        now_tem = config_def.CharacterState()
-        now_tem.__dict__ = tem_data
-        config_character_state[now_tem.cid] = now_tem
-        config_character_state_type_data.setdefault(now_tem.type, [])
-        config_character_state_type_data[now_tem.type].append(now_tem.cid)
+    config_character_state.clear()
+    config_character_state_type_data.clear()
+    config_character_state_order.clear()
+    for row in _rows("CharacterState", config_def.CharacterState):
+        config_character_state[row.cid] = row
+    for i, (sid, state) in enumerate(config_character_state.items()):
+        config_character_state_order[sid] = state.type, i
+        config_character_state_type_data.setdefault(state.type, []).append(sid)
 
 
 def load_character_state_type_data() -> None:
     """载入角色状态类型配表数据"""
-    now_data = config_data["CharacterStateType"]
-    translate_data(now_data)
-    for tem_data in now_data["data"]:
-        now_tem = config_def.CharacterStateType()
-        now_tem.__dict__ = tem_data
-        config_character_state_type[now_tem.cid] = now_tem
+    for row in _rows("CharacterStateType", config_def.CharacterStateType):
+        config_character_state_type[row.cid] = row
 
 
 def load_character_state_level() -> None:
     """载入角色状态等级配置"""
-    now_data = config_data["Character_State_Level"]
-    translate_data(now_data)
-    for tem_data in now_data["data"]:
-        now_tem = config_def.Character_State_Level()
-        now_tem.__dict__ = tem_data
-        config_character_state_level[now_tem.cid] = now_tem
+    for level in _rows(
+        "Character_State_Level", config_def.Character_State_Level
+    ):
+        config_character_state_level[level.cid] = level
 
 
 def load_pleasure_relations() -> None:

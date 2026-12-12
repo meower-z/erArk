@@ -1,0 +1,97 @@
+from unittest import mock
+
+from Script.Config import game_config, normal_config
+from Script.Core import game_type, num
+from Script.Design import game_time, handle_talent, settle_behavior
+from Script.Modules.domains import abilities, h_state, status
+from Script.Modules.gameplay_resolution import achievement_service
+from Script.Settle import orgasm_settle
+from tests import chara_activity, kernel_data
+from tests.fast.base import FastTestCase
+
+
+class SettlementRuleSelectionTest(FastTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.world.chara(0)
+        self.world.chara(1)
+        self.enterContext(kernel_data.scratch())
+
+    def test_extra_feel_after_reloading_character_states(self) -> None:
+        self.addCleanup(game_config.load_character_state_data)
+        game_config.load_character_state_data()
+        with h_state.editing(1) as hs:
+            hs.orgasm_level[4] = 10
+        change = game_type.CharacterStatusChange()
+        change.status_data[4] = num.from_int(5000)
+        with mock.patch.object(
+            game_config,
+            "config_character_state",
+            mock.Mock(get=game_config.config_character_state.get),
+        ):
+            orgasm_settle.orgasm_judge(1, change)
+        self.assertEqual(h_state.view(1).extra_orgasm_feel[4], 5000)
+
+    def test_visible_changes_follow_type_then_configuration_order(self) -> None:
+        chara_activity.stand(0, "wait", start_time=game_time.now())
+        change = game_type.CharacterStatusChange()
+        change.target_change[1] = game_type.TargetChange()
+        deltas = change.target_change[1].status_data
+        for sid in (21, 8, 1, 0):
+            status.set(1, sid, num.from_int(2))
+            deltas[sid] = num.from_int(2)
+        deltas[9] = num.Num(0)
+        deltas[9999] = num.from_int(1)
+        with (
+            mock.patch.dict(normal_config.system_setting.draw_setting, {7: 1}),
+            mock.patch.object(
+                settle_behavior, "handle_instruct_data", return_value=change
+            ),
+        ):
+            text = settle_behavior.handle_settle_behavior(0, game_time.now())
+        assert text is not None
+        states = game_config.config_character_state
+        positions = [text.index(states[sid].name) for sid in (0, 1, 21, 8)]
+        self.assertEqual(positions, sorted(positions))
+        self.assertNotIn(states[9].name, text)
+
+    def test_action_end_still_applies_special_gains(self) -> None:
+        talent = abilities.talent(1)
+        del talent[211]
+        talent[360] = 1
+        abilities.experience(1)[94] = 30
+        handle_talent.gain_talent(1, 0)
+        self.assertEqual((talent[360], talent[353]), (0, 1))
+
+    def test_manual_gain_bypasses_other_rules_and_target_requirements(
+        self,
+    ) -> None:
+        talent = abilities.talent(1)
+        del talent[211]
+        talent[201] = 1
+        with mock.patch.object(achievement_service, "settle_and_notify"):
+            handle_talent.gain_talent(1, 1, 202)
+        self.assertEqual((talent[201], talent[202]), (0, 1))
+
+    def test_gain_checks_requirements_in_config_order(self) -> None:
+        self.addCleanup(game_config.load_talent_gain_data)
+        rows = game_config.config_data["TalentGain"]["data"]
+        gains = [
+            dict(rows[0], cid=9, gain_type=2, gain_need="A32|0"),
+            dict(rows[1], cid=5, gain_type=2, gain_need="T201|1&A32|0"),
+            dict(rows[2], cid=2, gain_type=2, gain_need="T202|1&A32|9"),
+        ]
+        with (
+            mock.patch.dict(
+                game_config.config_data, TalentGain={"data": gains}
+            ),
+            mock.patch.object(
+                achievement_service, "settle_and_notify"
+            ) as notify,
+        ):
+            game_config.load_talent_gain_data()
+            game_config.load_talent_gain_data()
+            handle_talent.gain_talent(1, 2)
+            notify.assert_called_once()
+        talent = abilities.talent(1)
+        self.assertEqual([talent[key] for key in (201, 202, 203)], [0, 1, 0])

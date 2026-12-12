@@ -302,25 +302,9 @@ def handle_settle_behavior(
 
         # 状态的结算输出
         if len(change_data.status_data) and not exchange_flag:
-            # 获取排序后的状态列表，按 type 排序（快感 type==0 在前）
-            seen_status = {
-                status_id: shown_change(
-                    status.of(now_character_data.cid)[status_id],
-                    change_data.status_data[status_id],
-                )
-                for status_id in change_data.status_data
-                if status_id in game_config.config_character_state
-            }
-            resort_state_list = [
-                status_id
-                for status_id in game_config.config_character_state
-                if seen_status.get(status_id)
-            ]
-            resort_state_list.sort(
-                key=lambda sid: game_config.config_character_state[sid].type
-            )
-            # 遍历排序后的状态列表进行输出
-            for status_id in resort_state_list:
+            for status_id, delta in _visible_states(
+                now_character_data.cid, change_data.status_data
+            ):
                 # 获取状态对应的富文本颜色
                 color_text = rich_text.get_chara_state_rich_color(status_id)
                 now_text += f"\n  <{color_text}>"
@@ -330,9 +314,7 @@ def handle_settle_behavior(
                     state_name += _("快感")
                 # 补全对齐
                 state_name = f"{state_name.ljust(6,'　')}"
-                now_text += state_name + attr_text.get_value_text(
-                    seen_status[status_id]
-                )
+                now_text += state_name + attr_text.get_value_text(delta)
                 # 获取新旧状态等级
                 now_val = status.of(now_character_data.cid)[status_id]
                 new_state_level = attr_calculation.get_status_level(now_val)
@@ -471,27 +453,9 @@ def handle_settle_behavior(
                     judge = 1
                 # 状态的结算输出
                 if len(target_change.status_data):
-                    # 获取排序后的状态列表，按 type 排序（快感 type==0 在前）
-                    seen_status = {
-                        status_id: shown_change(
-                            status.of(target_data.cid)[status_id],
-                            target_change.status_data[status_id],
-                        )
-                        for status_id in target_change.status_data
-                        if status_id in game_config.config_character_state
-                    }
-                    resort_state_list = [
-                        status_id
-                        for status_id in game_config.config_character_state
-                        if seen_status.get(status_id)
-                    ]
-                    resort_state_list.sort(
-                        key=lambda sid: game_config.config_character_state[
-                            sid
-                        ].type
-                    )
-                    # 遍历排序后的状态列表进行输出
-                    for status_id in resort_state_list:
+                    for status_id, delta in _visible_states(
+                        target_data.cid, target_change.status_data
+                    ):
                         # 获取状态对应的富文本颜色
                         color_text = rich_text.get_chara_state_rich_color(
                             status_id
@@ -510,9 +474,7 @@ def handle_settle_behavior(
                         state_name = f"{state_name.ljust(6,'　')}"
                         now_text += (
                             state_name
-                            + text_handle.number_to_symbol_string(
-                                seen_status[status_id]
-                            )
+                            + text_handle.number_to_symbol_string(delta)
                         )
                         # 获取新旧状态等级
                         now_val = status.of(target_data.cid)[status_id]
@@ -568,6 +530,19 @@ def handle_settle_behavior(
             now_text_list.append(now_text_time)
         return "".join(now_text_list)
     return None
+
+
+def _visible_states(
+    cid: int, changes: dict[int, num.Num]
+) -> list[tuple[int, int]]:
+    values = status.of(cid)
+    order = game_config.config_character_state_order
+    visible = []
+    for sid, change in changes.items():
+        if sid in order and (delta := shown_change(values[sid], change)):
+            visible.append((sid, delta))
+    visible.sort(key=lambda item: order[item[0]])
+    return visible
 
 
 def shown_change(now: num.Num, change: num.Num) -> int:

@@ -64,6 +64,7 @@ def orgasm_judge(
             abilities.talent(character_id)[31]
         )
         states = game_config.config_character_state
+        feel_ids = game_config.config_character_state_type_data.get(0, ())
         need_extra = bool(pre_levels) and any(
             lv >= 10
             and sid != 3
@@ -79,8 +80,8 @@ def orgasm_judge(
         with (
             h_state.editing(character_id) if need_extra else nullcontext()
         ) as hs:
-            for orgasm, state_cfg in states.items():
-                if state_cfg.type != 0 or orgasm == 3:
+            for orgasm in feel_ids:
+                if orgasm == 3:
                     continue
                 val = char_status[orgasm]
                 now_data = (
@@ -420,9 +421,8 @@ def release_orgasm_edge_now(
     )
     # 清零寸止计数
     with h_state.editing(character_id) as hs:
-        for state_id in game_config.config_character_state:
-            if game_config.config_character_state[state_id].type == 0:
-                hs.orgasm_edge_count[state_id] = 0
+        for state_id in game_config.config_character_state_type_data.get(0, ()):
+            hs.orgasm_edge_count[state_id] = 0
     # 立即结算刚解放绝顶的口上与数值，使其落在退出重置与退出奖励之前，同样按部位仅取最高绝顶程度触发口上
     second_behavior.second_behavior_effect(
         character_id, change_data, orgasm_settle_flag=True
