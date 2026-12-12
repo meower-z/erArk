@@ -182,7 +182,6 @@ def absorb_world_writes(
     index_slots: set[Slot] = set(w._dirty_index_slots)
     if w._published_index_slots is not None:
         w._published_index_slots.update(index_slots)
-    # 旧维护器需要回滚后的索引，调度器和触发器仍要对照上次发布的名册。
     hook_before = before
     if w._restored_index is not None:
         if rt._commit_hooks is not None and rt._commit_hooks.has_loaded():
