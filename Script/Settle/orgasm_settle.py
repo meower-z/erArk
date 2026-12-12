@@ -79,7 +79,9 @@ def orgasm_judge(
             for sid in candidates
             if (position := order.get(sid)) is not None and position[0] == 0
         )
-        need_extra = any(pre_levels.get(sid, 0) >= 10 for _, sid in feel_states)
+        need_extra = any(
+            pre_levels.get(sid, 0) >= 10 for __, sid in feel_states
+        )
         normal_orgasm_dict: dict[int, int] = {}
         extra_orgasm_dict: dict[int, int] = {}
         un_count_orgasm_dict: dict[int, int] = {}
@@ -90,7 +92,7 @@ def orgasm_judge(
             if need_extra
             else nullcontext()
         ) as hs:
-            for _, orgasm in feel_states:
+            for __, orgasm in feel_states:
                 val = char_status[orgasm]
                 now_data = (
                     attr_calculation.get_status_level(val) if val > 0 else 0
