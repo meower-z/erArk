@@ -26,10 +26,10 @@ from Script.Config import game_config
 from Script.Settle import sleep_settle, realtime_settle
 from Script.Modules.domains import (
     achievement,
-    action_info,
     activity,
     flags,
     history,
+    waiting_talk,
 )
 from Script.Modules.domains import modes, plan, roster
 from Script.Modules.domains import identity
@@ -325,14 +325,7 @@ def judge_before_pl_behavior() -> None:
         0, activity.behavior(0).start_time
     )
 
-    # 全获得角色刷新等待文本标记
-    for character_id in roster.active():
-        if character_id == 0:
-            continue
-        character_data: identity.Identity = identity.of(character_id)
-        action_info.set(
-            character_data.cid, "have_shown_waiting_in_now_instruct", False
-        )
+    waiting_talk.reset()
 
     # 隐奸的被察觉情况结算，需要玩家的行为不是结束H
     if (
