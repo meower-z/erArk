@@ -15,14 +15,16 @@
 
 import datetime
 from types import SimpleNamespace
+from unittest import mock
 
 from Script.Core import constant, game_type
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import core, read_track
 from Script.Modules.domains import _store, activity
 from Script.Modules.save_load import kernel_state, upgrade
 from tests import kernel_data
 from tests.fast.base import FastTestCase
+from tests.fast.kernel_toys import KernelTestCase, game
 
 NPC = 1
 NOBODY = 77
@@ -128,6 +130,102 @@ class ActivityStateTest(FastTestCase):
         half = game_time.now() + datetime.timedelta(seconds=30)
         with self.assertRaises(ValueError):
             activity.update_behavior(NPC, start_time=half)
+
+    def test_behavior_fields_match_frozen_records(self) -> None:
+        food = game_type.Food()
+        food.name = "lunch"
+        for cid in (NPC, NOBODY):
+            now = game_time.now()
+            activity.set_behavior(
+                cid,
+                start_time=now,
+                duration=5,
+                target_food=food,
+                move_src=["a"],
+                gift_child_id=0,
+            )
+            before = activity.behavior(cid)
+            saved = core.world().snapshot_with_index()
+            activity.update_behavior(
+                cid, duration=0, move_src=[], gift_child_id=-1
+            )
+            self.assertEqual(activity.start_datetime(cid), now)
+            self.assertEqual(activity.duration(cid), 0)
+            self.assertEqual(activity.duration(cid, saved), 5)
+            self.assertEqual(before.duration, 5)
+            self.assertEqual(activity.gift_child_id(cid), -1)
+            self.assertEqual(activity.gift_child_id(cid, saved), 0)
+            self.assertEqual(activity.move_src(cid), [])
+            activity.move_src(cid, saved).append("b")
+            self.assertEqual(activity.move_src(cid, saved), ["a"])
+            self.assertEqual(before.move_src, ["a"])
+            activity.target_food(cid).name = ""
+            self.assertEqual(vars(activity.target_food(cid)), vars(food))
+            activity.set_behavior(cid)
+            self.assertEqual(activity.target_food(cid).uid.int, 0)
+            self.assertEqual(activity.start_datetime(cid).year, 1)
+
+    def test_behavior_updates_are_atomic_and_preserve_extensions(self) -> None:
+        for cid in (NPC, NOBODY):
+            who = str(cid)
+            _store.put(who, activity.BEHAVIOR, {"extra": 7, "duration": 3})
+            with self.assertRaises(AttributeError):
+                activity.update_behavior(cid, duration=8, unknown=1)
+            with self.assertRaises(ValueError):
+                activity.update_behavior(
+                    cid,
+                    duration=8,
+                    start_time=game_time.now() + datetime.timedelta(seconds=30),
+                )
+            with self.assertRaises(TypeError):
+                activity.update_behavior(cid, duration=8, book_name=object())
+            self.assertEqual(activity.duration(cid), 3)
+            activity.update_behavior(cid, duration=0)
+            self.assertEqual(
+                _store.stored_value(who, activity.BEHAVIOR),
+                core.frozen_data({"extra": 7}),
+            )
+            activity.set_behavior(cid, duration=1)
+            self.assertEqual(
+                _store.stored_value(who, activity.BEHAVIOR),
+                core.frozen_data({"duration": 1}),
+            )
+
+    def test_behavior_update_does_not_fetch_or_replace_the_record(self) -> None:
+        activity.set_behavior(NPC, duration=1, gift_id=4)
+        with (
+            mock.patch.object(
+                core.World, "get_table", side_effect=AssertionError
+            ),
+            mock.patch.object(
+                core.World, "set_table", side_effect=AssertionError
+            ),
+        ):
+            activity.update_behavior(NPC, duration=2)
+            activity.update_behavior(NPC, duration=0)
+            self.assertEqual(activity.duration(NPC), 0)
+            self.assertEqual(activity.gift_id(NPC), 4)
+
+    def test_equal_replacement_preserves_behavior_revision(self) -> None:
+        activity.set_behavior(NPC, move_src=["a"])
+        revision = core.world().table_rev(activity.BEHAVIOR)
+        activity.set_behavior(NPC, move_src=["a"])
+        self.assertEqual(core.world().table_rev(activity.BEHAVIOR), revision)
+
+    def test_behavior_tracks_only_requested_columns(self) -> None:
+        activity.set_behavior(NPC, duration=1, move_src=["a"])
+        reads: set[read_track.Slot] = set()
+        view = core.world().read_only_view(reads=reads)
+        self.assertEqual(activity.duration(NPC, view), 1)
+        self.assertEqual(activity.gift_egg_id(NPC, view), -1)
+        self.assertEqual(
+            reads,
+            {
+                ("e", "1"),
+                ("cf", "1", activity.BEHAVIOR, "duration"),
+                ("cf", "1", activity.BEHAVIOR, "gift_egg_id"),
+            },
+        )
 
     def test_second_behaviors_sparse_in_config_order(self) -> None:
         """二段行为只存非 0 值，按配置顺序排，配置里没有的id排在后面。second_ids 先列配置里的全部id"""
@@ -275,3 +373,44 @@ class ActivityStateTest(FastTestCase):
         self.assertEqual(activity.event(NPC, decoded).event_id, "e1")
         self.assertEqual(activity.position(NPC, decoded), ["宿舍", "1区"])
         self.assertIs(activity.dead(NPC, decoded), True)
+
+
+class BehaviorDraftTest(KernelTestCase):
+    def test_clearing_a_field_does_not_read_the_table(self) -> None:
+        self.start(game(0, {"1": 0}))
+        draft = core.begin_pick_draft()
+        try:
+            activity.update_behavior(1, duration=4)
+            with mock.patch.object(
+                core.World, "get_table", side_effect=AssertionError
+            ):
+                activity.update_behavior(1, duration=0)
+            self.assertFalse(core.world().has_table("1", activity.BEHAVIOR))
+        finally:
+            core.end_pick_draft(draft)
+
+    def test_resetting_the_last_field_preserves_initial_presence(self) -> None:
+        self.start(game(0, {"1": 0, "2": 0}, {"2": {activity.BEHAVIOR: {}}}))
+        draft = core.begin_pick_draft()
+        try:
+            for cid in (1, 2, NOBODY):
+                activity.update_behavior(cid, duration=1)
+                activity.update_behavior(cid, duration=0)
+            self.assertIsNone(_store.stored_value("1", activity.BEHAVIOR))
+            self.assertEqual(
+                _store.stored_value("2", activity.BEHAVIOR), core.EMPTY_DATA
+            )
+            self.assertIsNone(
+                _store.stored_value(str(NOBODY), activity.BEHAVIOR)
+            )
+            activity.update_behavior(1, duration=7, move_target=["a"])
+            activity.update_behavior(1, duration=0)
+        finally:
+            changes, interrupts = core.end_pick_draft(draft)
+        self.assertIsNone(_store.stored_value("1", activity.BEHAVIOR))
+        with core.world().transaction():
+            core.replay_pick_draft(changes, interrupts)
+        self.assertEqual(
+            _store.stored_value("1", activity.BEHAVIOR),
+            core.frozen_data({"move_target": ("a",)}),
+        )

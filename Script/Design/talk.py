@@ -38,7 +38,7 @@ def handle_talk(character_id: int) -> None:
     character_id -- 角色id\n
     """
     target_data: identity.Identity = identity.of(activity.target(character_id))
-    behavior_id = activity.behavior(character_id).behavior_id
+    behavior_id = activity.behavior_id(character_id)
     calculated_premise_dict: dict[str, float] = {}
     if character_id != 0 and activity.position(
         character_id
@@ -368,14 +368,12 @@ def talk_story(
     elif behavior_id is not None:
         now_behavior_id = behavior_id
     else:
-        now_behavior_id = (
-            second_behavior_id or activity.behavior(character_id).behavior_id
+        now_behavior_id = second_behavior_id or activity.behavior_id(
+            character_id
         )
     head: list[Piece] = []
     if character_id == 0 and now_behavior_id == constant.Behavior.READ_BOOK:
-        excerpt = library_service.book_excerpt(
-            activity.behavior(character_id).book_id
-        )
+        excerpt = library_service.book_excerpt(activity.book_id(character_id))
         if excerpt is not None:
             head.append(Text(f"\n……{excerpt}……\n"))
     if check_not_draw_talk(character_id, now_behavior_id, unusual_talk_flag):
@@ -673,10 +671,8 @@ def code_text_to_draw_text(
 
     # 当前行为食物
     behavior_food_name = ""
-    if activity.behavior(character_data.cid).target_food:
-        behavior_food_name = activity.behavior(
-            character_data.cid
-        ).target_food.name
+    if activity.target_food(character_data.cid):
+        behavior_food_name = activity.target_food(character_data.cid).name
 
     # 包中食物
     all_food_name = ""
@@ -689,11 +685,7 @@ def code_text_to_draw_text(
 
     # 桌游
     board_game_name = ""
-    pl_board_game_type = (
-        activity.behavior(0).board_game_type
-        if hasattr(activity.behavior(0), "board_game_type")
-        else 0
-    )
+    pl_board_game_type = activity.board_game_type(0)
     if character_id == 0 and pl_board_game_type != 0:
         board_game_name = game_config.config_board_game[pl_board_game_type].name
 
@@ -705,9 +697,9 @@ def code_text_to_draw_text(
 
     # 移动前地点
     src_scene_name, src_random_chara_name = "", ""
-    if len(activity.behavior(0).move_src):
+    if len(activity.move_src(0)):
         src_scene_path_str = map_handle.get_map_system_path_str_for_list(
-            activity.behavior(0).move_src
+            activity.move_src(0)
         )
         src_scene_data = constant.scene_data[src_scene_path_str]
         src_scene_name = src_scene_data.scene_name
@@ -718,9 +710,9 @@ def code_text_to_draw_text(
 
     # 移动后地点
     target_scene_name, tar_random_chara_name = "", ""
-    if len(activity.behavior(character_data.cid).move_target):
+    if len(activity.move_target(character_data.cid)):
         target_scene_path_str = map_handle.get_map_system_path_str_for_list(
-            activity.behavior(character_data.cid).move_target
+            activity.move_target(character_data.cid)
         )
         target_scene_data = constant.scene_data[target_scene_path_str]
         target_scene_name = target_scene_data.scene_name
@@ -791,32 +783,32 @@ def code_text_to_draw_text(
     if character_id == 0 and len(target_worn[9]):
         for PanId in target_worn[9]:
             target_pan_name += game_config.config_clothing_tem[PanId].name
-    elif activity.behavior(0).pan_name != "":
-        target_pan_name = activity.behavior(0).pan_name
+    elif activity.pan_name(0) != "":
+        target_pan_name = activity.pan_name(0)
     if target_pan_name == "":
         target_pan_name = _("没有穿内裤的阴部")
     target_soc_name = ""
     if character_id == 0 and len(target_worn[10]):
         for SocId in target_worn[10]:
             target_soc_name += game_config.config_clothing_tem[SocId].name
-    elif activity.behavior(0).socks_name != "":
-        target_soc_name = activity.behavior(0).socks_name
+    elif activity.socks_name(0) != "":
+        target_soc_name = activity.socks_name(0)
     if target_soc_name == "":
         target_soc_name = _("没有穿袜子的双腿")
     pan_name = ""
     if character_id != 0 and len(self_worn[9]):
         for PanId in self_worn[9]:
             pan_name += game_config.config_clothing_tem[PanId].name
-    elif activity.behavior(0).pan_name != "":
-        pan_name = activity.behavior(0).pan_name
+    elif activity.pan_name(0) != "":
+        pan_name = activity.pan_name(0)
     if pan_name == "":
         pan_name = _("没有穿内裤的阴部")
     socks_name = ""
     if character_id != 0 and len(self_worn[10]):
         for SocId in self_worn[10]:
             socks_name += game_config.config_clothing_tem[SocId].name
-    elif activity.behavior(0).socks_name != "":
-        socks_name = activity.behavior(0).socks_name
+    elif activity.socks_name(0) != "":
+        socks_name = activity.socks_name(0)
     if socks_name == "":
         socks_name = _("没有穿袜子的双腿")
     up_cloth_name = ""
@@ -846,14 +838,12 @@ def code_text_to_draw_text(
         TargetNickName=target_nick_name,
         TargetNickNameToPl=target_nick_name_to_pl,
         FoodName=behavior_food_name,
-        MakeFoodTime=activity.behavior(character_data.cid).make_food_time,
+        MakeFoodTime=activity.make_food_time(character_data.cid),
         AllFoodName=all_food_name,
-        BookName=activity.behavior(character_data.cid).book_name,
+        BookName=activity.book_name(character_data.cid),
         BoardGameName=board_game_name,
-        MilkMl=activity.behavior(character_data.cid).milk_ml,
-        HInterruptCharaName=activity.behavior(
-            character_data.cid
-        ).h_interrupt_chara_name,
+        MilkMl=activity.milk_ml(character_data.cid),
+        HInterruptCharaName=activity.h_interrupt_chara_name(character_data.cid),
         SceneName=scene_name,
         SceneOneCharaName=random_chara_name,
         TargetSceneName=target_scene_name,

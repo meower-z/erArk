@@ -199,15 +199,14 @@ def begin(who: int, act: core.Action, chosen: intent.Intent) -> None:
     Return arguments:
     None -- 无返回值
     """
-    old = activity.behavior(who)
     start_time = game_time.at(act.start)
     activity.set_behavior(
         who,
         behavior_id=chosen["behavior_id"],
         duration=act.duration or chosen["minutes"],
         start_time=start_time,
-        move_src=old.move_src,
-        move_final_target=old.move_final_target,
+        move_src=activity.move_src(who),
+        move_final_target=activity.move_final_target(who),
     )
     activity.set_state(who, chosen.get("state", chosen["behavior_id"]))
     if "target" in chosen:

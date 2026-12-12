@@ -236,8 +236,8 @@ def _drop_unknown_books(loaded_dict: dict) -> int:
                 ):
                     record["return_time"] = now_time
                     count += 1
-        behavior = activity.behavior(cid)
-        if behavior.book_id and behavior.book_id not in game_config.config_book:
+        book_id = activity.book_id(cid)
+        if book_id and book_id not in game_config.config_book:
             activity.update_behavior(cid, book_id=0, book_name="")
             count += 1
     return count

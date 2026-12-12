@@ -736,7 +736,7 @@ def get_class_period(character_id: int) -> int:
     Return arguments:
     int -- 节次编号0~8，不在任何节次内则为-1
     """
-    now_time = activity.behavior(character_id).start_time or now()
+    now_time = activity.start_datetime(character_id) or now()
     return get_class_period_by_time(now_time)
 
 

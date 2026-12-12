@@ -1180,8 +1180,8 @@ def handle_delete_food(
         return
     if activity.dead(character_id):
         return
-    if activity.behavior(character_id).target_food is not None:
-        food: game_type.Food = activity.behavior(character_id).target_food
+    if activity.target_food(character_id) is not None:
+        food: game_type.Food = activity.target_food(character_id)
         if food.uid in inventory.foods(character_id):
             inventory.drop_food(character_id, food.uid)
 
@@ -1211,7 +1211,7 @@ def handle_make_food(
         return
     if activity.dead(character_id):
         return
-    if activity.behavior(character_id).target_food is not None:
+    if activity.target_food(character_id) is not None:
         base_chara_favorability_and_trust_common_settle(
             character_id, add_time, True, 0, 0, change_data
         )

@@ -339,7 +339,7 @@ def get_behavior_id_of_sex_assistant() -> str:
     behaviors = prison.assistant_behaviors()
     if handle_premise.handle_sex_assistant_3(0) and behaviors:
         return random.choice(behaviors)
-    behavior_id = activity.behavior(0).behavior_id
+    behavior_id = activity.behavior_id(0)
     if behavior_id in game_config.config_behavior:
         state_data = game_config.config_behavior[behavior_id]
         part_str_list = ["U", "W", "V", "A", "C", "B", "N"]

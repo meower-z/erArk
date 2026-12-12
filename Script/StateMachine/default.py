@@ -228,7 +228,7 @@ def character_sleep(character_id: int) -> choice.Plan:
         min_to_wake_time = int(
             (
                 action_info.get(0, "wake_time")
-                - activity.behavior(character_id).start_time
+                - activity.start_datetime(character_id)
             ).seconds
             / 60
         )
@@ -1583,7 +1583,7 @@ def character_continue_move(character_id: int) -> choice.Plan:
     character_id -- 角色id
     """
     plan = handle_state_machine.new_plan(character_id)
-    final = activity.behavior(character_id).move_final_target
+    final = activity.move_final_target(character_id)
     # 仅在有最终目标的情况下进行判断
     if final != []:
 
@@ -3281,12 +3281,12 @@ def pull_students(character_id: int) -> None:
         if not class_ai.judge_student_join_class(
             chara_id,
             scene_data.scene_name,
-            activity.behavior(character_id).start_time,
+            activity.start_datetime(character_id),
         ):
             continue
         # 让对方变成听课状态：打断后她在同一分钟开始听课，开始时刻与教师对齐，节次判定才对得上
         npc_constraints.request_class_pull(
-            chara_id, activity.behavior(character_id).duration
+            chara_id, activity.duration(character_id)
         )
 
 
@@ -3493,7 +3493,7 @@ def character_education_wait_next_period(character_id: int) -> choice.Plan:
     from Script.Design import game_time
 
     plan.set("target_character_id", character_id)
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     duration = 30
     for hour, minute in game_time.CLASS_PERIOD_START:
         start_time = now_time.replace(

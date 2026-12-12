@@ -114,7 +114,7 @@ def character_move_scene(
 
     action_info.record_move(character_id, old_scene_path)
     # 清零最终目的地
-    if new_scene_path == activity.behavior(character_id).move_final_target:
+    if new_scene_path == activity.move_final_target(character_id):
         activity.update_behavior(character_id, move_final_target=[])
         # print(f"debug {character_data.name} 清零最终目的地")
 
@@ -442,12 +442,12 @@ def judge_follow_player_into_scene(
     ):
         return True
     # 博士正在移动时，跟随者与博士同步走这一步，此时博士还在门外
-    if activity.behavior(0).behavior_id in {
+    if activity.behavior_id(0) in {
         constant.Behavior.MOVE,
         constant.Behavior.CARRY_MOVE,
-    } and len(activity.behavior(0).move_target):
+    } and len(activity.move_target(0)):
         return (
-            get_map_system_path_str_for_list(activity.behavior(0).move_target)
+            get_map_system_path_str_for_list(activity.move_target(0))
             == target_scene_str
         )
     return False

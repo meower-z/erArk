@@ -2134,7 +2134,7 @@ def handle_add_b_feel_remote_toy(
     now_time -- 结算的时间
     """
 
-    duration = activity.behavior(character_id).duration
+    duration = activity.duration(character_id)
 
     # 补正根据档位变化
     toy_adjust = flags.get(character_id, "sex_toy_level") * 0.5
@@ -2166,7 +2166,7 @@ def handle_add_c_feel_remote_toy(
     character_id -- 角色id
     change_data -- 状态变更信息记录对象
     """
-    duration = activity.behavior(character_id).duration
+    duration = activity.duration(character_id)
     toy_adjust = flags.get(character_id, "sex_toy_level") * 0.5
     if toy_adjust <= 0:
         return
@@ -2195,7 +2195,7 @@ def handle_add_v_feel_remote_toy(
     character_id -- 角色id
     change_data -- 状态变更信息记录对象
     """
-    duration = activity.behavior(character_id).duration
+    duration = activity.duration(character_id)
     toy_adjust = flags.get(character_id, "sex_toy_level") * 0.5
     if toy_adjust <= 0:
         return
@@ -2224,7 +2224,7 @@ def handle_add_a_feel_remote_toy(
     character_id -- 角色id
     change_data -- 状态变更信息记录对象
     """
-    duration = activity.behavior(character_id).duration
+    duration = activity.duration(character_id)
     toy_adjust = flags.get(character_id, "sex_toy_level") * 0.5
     if toy_adjust <= 0:
         return
@@ -2253,7 +2253,7 @@ def handle_add_u_feel_remote_toy(
     character_id -- 角色id
     change_data -- 状态变更信息记录对象
     """
-    duration = activity.behavior(character_id).duration
+    duration = activity.duration(character_id)
     toy_adjust = flags.get(character_id, "sex_toy_level") * 0.5
     if toy_adjust <= 0:
         return
@@ -3038,13 +3038,13 @@ def handle_milking_machine(
         now_milk = num.whole(
             min(
                 needs.get(character_id, "milk"),
-                num.from_int(5 * activity.behavior(character_id).duration),
+                num.from_int(5 * activity.duration(character_id)),
             )
         )
         fridge.add(fridge.MILK, character_id, now_milk)
         player_collection.add_total("milk_total", character_id, now_milk)
         needs.add(character_id, "milk", num.from_int(-now_milk))
-        milk_ml = activity.behavior(character_id).milk_ml
+        milk_ml = activity.milk_ml(character_id)
         activity.update_behavior(character_id, milk_ml=milk_ml + now_milk)
 
         if now_milk:
@@ -3091,13 +3091,13 @@ def handle_urine_collector(
         now_urine = num.whole(
             min(
                 needs.get(character_id, "urine"),
-                num.from_int(5 * activity.behavior(character_id).duration),
+                num.from_int(5 * activity.duration(character_id)),
             )
         )
         fridge.add(fridge.URINE, character_id, now_urine)
         player_collection.add_total("urine_total", character_id, now_urine)
         needs.add(character_id, "urine", num.from_int(-now_urine))
-        urine_ml = activity.behavior(character_id).urine_ml
+        urine_ml = activity.urine_ml(character_id)
         activity.update_behavior(character_id, urine_ml=urine_ml + now_urine)
 
         if now_urine:
@@ -3137,7 +3137,7 @@ def handle_b_orgasm_to_milk(
             character_id,
             milk=num.from_int(int(pregnancy.milk_max(character_id) * 0.4)),
         )
-        milk_ml = activity.behavior(character_id).milk_ml
+        milk_ml = activity.milk_ml(character_id)
         activity.update_behavior(character_id, milk_ml=milk_ml + eject_milk)
 
         # 如果已经装上搾乳机了，则收集至搾乳机中

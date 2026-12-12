@@ -101,7 +101,7 @@ def handle_drug_use_effect(character_id: int, drug_id: int) -> None:
     elif drug_id == 36:
         from Script.System.Pregnancy_System import egg_handle
 
-        egg_id = activity.behavior(0).gift_egg_id
+        egg_id = activity.gift_egg_id(0)
         activity.update_behavior(0, gift_egg_id=-1)
         with pregnancy.editing(character_id) as preg:
             egg_data = preg.eggs.get(egg_id)
@@ -145,7 +145,7 @@ def handle_drug_use_effect(character_id: int, drug_id: int) -> None:
         if pregnancy_handle.is_growth_drug_self_target(character_id):
             child_id = character_id
         else:
-            child_id = activity.behavior(0).gift_child_id
+            child_id = activity.gift_child_id(0)
             activity.update_behavior(0, gift_child_id=-1)
             if child_id not in pregnancy_handle.get_baby_id_list(character_id):
                 child_id = -1

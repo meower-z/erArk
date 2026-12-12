@@ -227,6 +227,35 @@ def put(
     _offstage_set_key(w, who, key, frozen_new)
 
 
+def update_sparse(
+    who: str,
+    key: str,
+    values: Mapping[str, core.JSON],
+    fields: Iterable[str],
+) -> None:
+    w = writable_world()
+    encoded = kernel_state.frozen_data(values)
+    table = key if w.has_character(who) else OFFSTAGE
+    before = w.table_rev(table)
+    for name in fields:
+        if name in encoded:
+            set_field(who, key, name, encoded[name])
+        else:
+            delete_field(who, key, name)
+    if (
+        not encoded
+        and before != w.table_rev(table)
+        and (core.in_settlement() or core.in_pick_draft())
+        and absent_at_boundary(who, key)
+        and (
+            w._struct_is_empty(who, key)
+            if table == key
+            else same(_offstage_get(w, who, key), core.EMPTY_DATA)
+        )
+    ):
+        delete_table(who, key)
+
+
 def delete_table(who: str | None, key: str) -> None:
     """从当前活跃 World 或 roster.offstage 移除指定表"""
     w = writable_world()

@@ -1090,7 +1090,7 @@ def settle_attend(
     ):
         return
     if now_time is None:
-        now_time = activity.behavior(student_id).start_time or game_time.now()
+        now_time = activity.start_datetime(student_id) or game_time.now()
     judge_time = get_attend_judge_time(now_time)
     if growth_handle.judge_absent_this_period(student_id, judge_time):
         return

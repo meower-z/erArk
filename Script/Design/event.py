@@ -78,7 +78,6 @@ class _EventSnapshot:
     __slots__ = (
         "character_id",
         "event_before_instrust_flag",
-        "_behavior",
         "_flags",
         "_self_adv",
         "_target_adv",
@@ -88,12 +87,10 @@ class _EventSnapshot:
         self,
         character_id: int,
         event_before_instrust_flag: bool,
-        behavior: activity.Behavior,
     ) -> None:
         """构造单次事件查询的惰性快照。"""
         self.character_id = character_id
         self.event_before_instrust_flag = event_before_instrust_flag
-        self._behavior = behavior
         self._flags: Mapping[str, bool | int] | None = None
         self._self_adv: int | None = None
         self._target_adv: int | None = None
@@ -190,7 +187,7 @@ class _EventSnapshot:
     @property
     def arrived_move_target(self) -> bool:
         """返回角色当前位置是否已抵达本步移动目标。"""
-        return self._behavior.move_target == activity.position(
+        return activity.move_target(self.character_id) == activity.position(
             self.character_id
         )
 
@@ -324,7 +321,7 @@ def build_event_text(
     style = "standard"
     if activity.position(0) not in (
         activity.position(character_id),
-        activity.behavior(character_id).move_target,
+        activity.move_target(character_id),
     ):
         return EventText(event_id, character_id, event_type, text, style)
     diy_event_flag = False
@@ -376,14 +373,11 @@ def handle_event(
     character_id: int, event_before_instrust_flag: bool = False
 ) -> EventText | None:
     """处理状态触发事件：先经 GateFilter 声明式初筛，再对存活候选精确计权与抽签。"""
-    behavior = activity.behavior(character_id)
-    behavior_id = behavior.behavior_id
+    behavior_id = activity.behavior_id(character_id)
     if behavior_id not in game_config.config_event_status_data:
         return None
     event_filter = _get_event_index(behavior_id)
-    snapshot = _EventSnapshot(
-        character_id, event_before_instrust_flag, behavior
-    )
+    snapshot = _EventSnapshot(character_id, event_before_instrust_flag)
     matched = event_filter.match(snapshot)
     if not matched:
         return None

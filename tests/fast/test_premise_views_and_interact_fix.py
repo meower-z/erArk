@@ -339,7 +339,8 @@ class StateViewsCacheTest(FastTestCase):
                 core._world_rt._active_world_view = prev
             self.assertEqual(scans, 2)
             self.assertIn(("cf", "1", flags.KEY, "unconscious_h"), reads)
-            self.assertIn(("c", "1", activity.BEHAVIOR), reads)
+            self.assertIn(("cf", "1", activity.BEHAVIOR, "behavior_id"), reads)
+            self.assertNotIn(("c", "1", activity.BEHAVIOR), reads)
 
     def test_intern_mentor_and_course_place_use_room_work_view(self) -> None:
         """实习带教与实习课程地点查询按工作类型视角返回最低 ID 导师并定位在岗房间。"""

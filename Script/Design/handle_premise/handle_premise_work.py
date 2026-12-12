@@ -1345,10 +1345,7 @@ def handle_have_intern_student(character_id: int) -> int:
     for other_id in scene_state.occupants(scene_path_str):
         if other_id == character_id:
             continue
-        if (
-            activity.behavior(other_id).behavior_id
-            != constant.Behavior.INTERN_CLASS
-        ):
+        if activity.behavior_id(other_id) != constant.Behavior.INTERN_CLASS:
             continue
         now_course = schedule_handle.get_now_course(other_id)
         if now_course is None:

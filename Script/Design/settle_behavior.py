@@ -66,9 +66,9 @@ def handle_settle_behavior(
     change_data: game_type.CharacterStatusChange | game_type.TargetChange
     target_change: game_type.CharacterStatusChange | game_type.TargetChange
     change_data = target_change = game_type.CharacterStatusChange()
-    start_time = activity.behavior(now_character_data.cid).start_time
+    start_time = activity.start_datetime(now_character_data.cid)
     add_time = int((now_time - start_time).seconds / 60)
-    if add_time == 0 and ends_h(activity.behavior(character_id).behavior_id):
+    if add_time == 0 and ends_h(activity.behavior_id(character_id)):
         # 结束H是一次性的结算，与分钟数无关：0 分钟的结束H（例如排在反应之后的结束无意识H）也整套结算一次
         add_time = 1
 
@@ -79,7 +79,7 @@ def handle_settle_behavior(
             activity.target(now_character_data.cid)
         )
 
-    behavior_id = activity.behavior(now_character_data.cid).behavior_id
+    behavior_id = activity.behavior_id(now_character_data.cid)
     if event_flag > 0:
         # 玩家在群P模式的结算
         if (
@@ -150,7 +150,7 @@ def handle_settle_behavior(
                     npc_constraints.request_warden_assist(
                         work.warden(),
                         state_id,
-                        activity.behavior(now_character_data.cid).duration,
+                        activity.duration(now_character_data.cid),
                         activity.target(now_character_data.cid),
                     )
         # 正常情况下则直接执行结算
@@ -613,8 +613,8 @@ def handle_instruct_data(
         # 如果是对他人的行为，则将自己的id与行动结束时间记录到对方的数据中
         if activity.target(character_id) != character_id:
             end_time = game_time.get_sub_date(
-                minute=activity.behavior(character_id).duration,
-                old_date=activity.behavior(character_id).start_time,
+                minute=activity.duration(character_id),
+                old_date=activity.start_datetime(character_id),
             )
             target_character_data: identity.Identity = identity.of(
                 activity.target(character_id)
@@ -896,7 +896,7 @@ def extra_exp_settle(
         character_id
     ):
         # 获取当前行为
-        now_behavior_id = activity.behavior(character_id).behavior_id
+        now_behavior_id = activity.behavior_id(character_id)
         behavior_data = game_config.config_behavior[now_behavior_id]
         # 猥亵或性爱指令
         add_flag = False

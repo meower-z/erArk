@@ -265,7 +265,7 @@ def settle_student_class_gain(
 
     with growth.editing(student_id) as growth_data:
         assert growth_data is not None
-        now_time = activity.behavior(student_id).start_time or game_time.now()
+        now_time = activity.start_datetime(student_id) or game_time.now()
         period = game_time.get_class_period(student_id)
         now_mark = []
         if period != -1:
@@ -450,7 +450,7 @@ def settle_course_attend(character_id: int) -> bool:
     period = game_time.get_class_period(character_id)
     if period == -1:
         return False
-    now_time = activity.behavior(character_id).start_time or game_time.now()
+    now_time = activity.start_datetime(character_id) or game_time.now()
     if judge_absent_this_period(character_id, now_time):
         return False
     now_mark = [now_time.toordinal(), period]

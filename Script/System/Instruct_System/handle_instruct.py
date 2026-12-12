@@ -605,8 +605,7 @@ def _start_teach(who: int, chosen: intent.Intent) -> None:
         # 只拉学生岗、不在 H / 睡觉 / 翘课 / 休息中的人，已经在听别的教师讲课的不抢
         if (
             class_ai.judge_student_pullable(chara_id)
-            and activity.behavior(chara_id).behavior_id
-            != constant.Behavior.ATTENT_CLASS
+            and activity.behavior_id(chara_id) != constant.Behavior.ATTENT_CLASS
         ):
             npc_constraints.request_class_pull(
                 chara_id,
@@ -1699,8 +1698,8 @@ def _planned_end(
         return normal_end, normal_state
     if end_behavior_id is not None:
         return end_behavior_id, activity.state(0)
-    if activity.behavior(0).behavior_id in constant.special_end_H_list:
-        return activity.behavior(0).behavior_id, activity.state(0)
+    if activity.behavior_id(0) in constant.special_end_H_list:
+        return activity.behavior_id(0), activity.state(0)
     return normal_end, normal_state
 
 

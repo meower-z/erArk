@@ -81,7 +81,7 @@ def base_chara_hp_mp_common_settle(
         # 玩家的携带H中移动消耗为10倍
         if (
             character_id == 0
-            and activity.behavior(character_id).behavior_id
+            and activity.behavior_id(character_id)
             == constant.Behavior.CARRY_MOVE
         ):
             hp_adjust *= 10

@@ -108,7 +108,7 @@ def build_son_event_prompt(character_id: int) -> ChoicePrompt | None:
     ChoicePrompt | None -- 普通子事件选项提示，无匹配项时为 None
     """
     cid = identity.of(character_id).cid
-    behavior_id = activity.behavior(cid).behavior_id
+    behavior_id = activity.behavior_id(cid)
     father_event_id = activity.event(cid).event_id
     father_premise = game_config.config_event[father_event_id].premise
     son_event_list = []
@@ -138,7 +138,7 @@ def build_multi_layer_event_prompt(
     """
     character_data = identity.of(character_id)
     target_data = identity.of(activity.target(character_data.cid))
-    behavior_id = activity.behavior(character_data.cid).behavior_id
+    behavior_id = activity.behavior_id(character_data.cid)
     events_by_adv = game_config.config_event_status_data_by_chara_adv.get(
         behavior_id, {}
     )

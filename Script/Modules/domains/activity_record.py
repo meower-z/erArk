@@ -15,7 +15,9 @@ from typing import Any, ClassVar, cast
 from Script.Core import game_type
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from Script.Modules.domains import kitchen
+from Script.Modules.domains import _store, kitchen
+
+BEHAVIOR = "activity.behavior"
 
 NO_START = datetime.datetime(1, 1, 1)
 """ Behavior() 的开始时间，不存 """
@@ -239,6 +241,16 @@ class Behavior(_Record):
     gift_id: int
     gift_egg_id: int
     gift_child_id: int
+
+
+class BehaviorField[T]:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.decode = Behavior._fields[name]
+
+    def __call__(self, cid: int, game: _store.StateView | None = None) -> T:
+        raw = _store.get_field(str(cid), BEHAVIOR, self.name, None, game)
+        return cast(T, self.decode(raw))
 
 
 class Event(_Record):

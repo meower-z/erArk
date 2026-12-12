@@ -164,7 +164,7 @@ def blocks_behavior(character_id: int) -> bool:
     bool -- 行为属于H类，且角色自己或其交互对象处于幼年阶段时为True
     """
     return is_h_behavior(
-        activity.behavior(character_id).behavior_id
+        activity.behavior_id(character_id)
     ) and involves_child_stage(character_id)
 
 
@@ -176,7 +176,7 @@ def reset_to_idle(character_id: int) -> None:
     Return arguments:
     无
     """
-    start_time = activity.behavior(character_id).start_time
+    start_time = activity.start_datetime(character_id)
     activity.set_behavior(character_id, start_time=start_time, duration=1)
     activity.set_state(character_id, constant.CharacterStatus.STATUS_ARDER)
     activity.set_target(character_id, character_id)

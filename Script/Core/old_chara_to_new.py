@@ -1388,7 +1388,7 @@ def _clear_child_activity(character: identity.Identity) -> int:
     """
     count = 0
     is_young_child = _is_young_child(character)
-    behavior_id = activity.behavior(character.cid).behavior_id
+    behavior_id = activity.behavior_id(character.cid)
     if (
         behavior_id == FOLLOW_MOTHER_BEHAVIOR
         or behavior_id not in game_config.config_behavior
@@ -1738,12 +1738,12 @@ def _take_young_child_off_line(
         if activity.position(character_id) != ["0", "0"]:
             activity.set_position(character_id, ["0", "0"])
             count += 1
-        behavior = activity.behavior(character_id)
         if (
-            behavior.behavior_id != constant.Behavior.SHARE_BLANKLY
-            or behavior.move_target
-            or behavior.move_src
-            or behavior.move_final_target
+            activity.behavior_id(character_id)
+            != constant.Behavior.SHARE_BLANKLY
+            or activity.move_target(character_id)
+            or activity.move_src(character_id)
+            or activity.move_final_target(character_id)
         ):
             activity.set_behavior(character_id)
             activity.set_state(

@@ -291,7 +291,7 @@ class Sleep_Panel:
         """计算睡到早安服务的时间"""
         # 计算时间差
         self.min_to_moring_service_min = assistant_service.minutes_to_wake(
-            activity.behavior(self.pl_character_data.cid).start_time,
+            activity.start_datetime(self.pl_character_data.cid),
             action_info.get(0, "plan_to_wake_time"),
         )
         self.min_to_moring_service_hour = int(

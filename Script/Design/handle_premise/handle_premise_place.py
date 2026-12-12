@@ -96,9 +96,9 @@ def handle_player_come_scene(character_id: int) -> int:
     if character_id == 0:
         return 0
     if (
-        len(activity.behavior(0).move_src)
-        and len(activity.behavior(0).move_target)
-        and activity.behavior(0).move_src != activity.behavior(0).move_target
+        len(activity.move_src(0))
+        and len(activity.move_target(0))
+        and activity.move_src(0) != activity.move_target(0)
     ):
         if character_id > 0 and scene_state.same_room(0, character_id):
             return 1
@@ -117,8 +117,8 @@ def handle_player_leave_scene(character_id: int) -> int:
     if character_id == 0:
         return 0
     if (
-        activity.behavior(0).move_src == activity.position(character_id)
-        and activity.behavior(0).move_target != activity.position(character_id)
+        activity.move_src(0) == activity.position(character_id)
+        and activity.move_target(0) != activity.position(character_id)
         # and pl_character_data.position != target_data.position
     ):
         return 1
@@ -137,8 +137,8 @@ def handle_target_come_scene(character_id: int) -> int:
     if character_id == 0:
         return 0
     if (
-        activity.behavior(character_id).move_src != activity.position(0)
-        and activity.behavior(character_id).move_target == activity.position(0)
+        activity.move_src(character_id) != activity.position(0)
+        and activity.move_target(character_id) == activity.position(0)
         and activity.position(character_id) == activity.position(0)
     ):
         return 1
@@ -157,8 +157,8 @@ def handle_target_leave_scene(character_id: int) -> int:
     if character_id == 0:
         return 0
     if (
-        activity.behavior(character_id).move_src == activity.position(0)
-        and activity.behavior(character_id).move_target != activity.position(0)
+        activity.move_src(character_id) == activity.position(0)
+        and activity.move_target(character_id) != activity.position(0)
         and activity.position(character_id) != activity.position(0)
     ):
         return 1
@@ -253,12 +253,10 @@ def handle_move_to_same_target_with_pl(character_id: int) -> int:
     if character_id == 0:
         return 0
     if (
-        len(activity.behavior(character_id).move_final_target)
-        and activity.behavior(character_id).move_final_target
-        == activity.behavior(0).move_final_target
-    ) or activity.behavior(character_id).move_target == activity.behavior(
-        0
-    ).move_target:
+        len(activity.move_final_target(character_id))
+        and activity.move_final_target(character_id)
+        == activity.move_final_target(0)
+    ) or activity.move_target(character_id) == activity.move_target(0):
         return 1
     return 0
 
@@ -604,8 +602,7 @@ def handle_student_not_study_in_classroom(character_id: int) -> int:
             continue
         if (
             class_ai.judge_student_pullable(other_id)
-            and activity.behavior(other_id).behavior_id
-            != constant.Behavior.ATTENT_CLASS
+            and activity.behavior_id(other_id) != constant.Behavior.ATTENT_CLASS
         ):
             return 1
     return 0
@@ -4157,8 +4154,7 @@ def handle_move_to_toilet_female(character_id: int) -> int:
     now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
     now_scene_data = constant.scene_data[now_scene_str]
     if (
-        activity.behavior(character_id).move_target
-        == activity.position(character_id)
+        activity.move_target(character_id) == activity.position(character_id)
         and "Toilet_Female" in now_scene_data.scene_tag
     ):
         return 1
@@ -4178,8 +4174,7 @@ def handle_move_to_locker_room(character_id: int) -> int:
     now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
     now_scene_data = constant.scene_data[now_scene_str]
     if (
-        activity.behavior(character_id).move_target
-        == activity.position(character_id)
+        activity.move_target(character_id) == activity.position(character_id)
         and "Locker_Room" in now_scene_data.scene_tag
     ):
         return 1
@@ -4199,8 +4194,7 @@ def handle_move_to_dormitory(character_id: int) -> int:
     now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
     now_scene_data = constant.scene_data[now_scene_str]
     if (
-        activity.behavior(character_id).move_target
-        == activity.position(character_id)
+        activity.move_target(character_id) == activity.position(character_id)
         and "Dormitory" in now_scene_data.scene_tag
     ):
         return 1
@@ -4217,7 +4211,7 @@ def handle_move_from_dormitory(character_id: int) -> int:
     int -- 权重
     """
     src_scene_str = map_handle.get_map_system_path_str_for_list(
-        activity.behavior(character_id).move_src
+        activity.move_src(character_id)
     )
     if character_id == 0 and src_scene_str != "":
         src_scene_data = constant.scene_data[src_scene_str]
@@ -4239,8 +4233,7 @@ def handle_move_to_ladies_only(character_id: int) -> int:
     now_scene_str = map_handle.get_map_system_path_str_for_list(now_position)
     now_scene_data = constant.scene_data[now_scene_str]
     if (
-        activity.behavior(character_id).move_target
-        == activity.position(character_id)
+        activity.move_target(character_id) == activity.position(character_id)
         and "Ladies_Only" in now_scene_data.scene_tag
     ):
         return 1
@@ -4256,9 +4249,7 @@ def handle_move_to_someone_masturebate(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).move_target == activity.position(
-        character_id
-    ):
+    if activity.move_target(character_id) == activity.position(character_id):
         room = state_views.room_of(character_id)
         if len(scene_state.occupants_view(room)) >= 2 and any(
             cid != character_id
@@ -4291,7 +4282,7 @@ def handle_move_not_finish(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if activity.behavior(character_id).move_final_target != []:
+    if activity.move_final_target(character_id) != []:
         return 10
     return 0
 

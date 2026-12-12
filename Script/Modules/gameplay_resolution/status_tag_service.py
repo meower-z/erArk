@@ -77,7 +77,7 @@ def _hunger(character_id: int) -> StatusTag:
     tooltip = _("肚子饿了，想要吃点东西")
     if character_id != 0:
         hunger_text = _(" <饿>") if hungry(character_id) else ""
-        start_hour = activity.behavior(character_id).start_time.hour
+        start_hour = activity.start_datetime(character_id).hour
         if start_hour not in _MEAL_HOURS:
             hunger_text = ""
         return StatusTag(hunger_text, "beige", tooltip)

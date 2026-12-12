@@ -962,16 +962,14 @@ def handle_move_to_target_scene(
     character_data: identity.Identity = identity.of(character_id)
     if activity.dead(character_id):
         return
-    if len(activity.behavior(character_id).move_target):
+    if len(activity.move_target(character_id)):
         # 如果NPC移动提示未屏蔽，且该NPC和玩家位于同一地点，则输出提示信息
         if (
             normal_config.system_setting.draw_setting[8] == 1
             and character_id > 0
             and activity.position(character_id) == activity.position(0)
         ):
-            target_position_name = activity.behavior(character_id).move_target[
-                -1
-            ]
+            target_position_name = activity.move_target(character_id)[-1]
             if target_position_name == "0":
                 target_position_name = _("入口")
             draw_text = _("{0}向{1}移动了\n").format(
@@ -980,7 +978,7 @@ def handle_move_to_target_scene(
             narrative_hooks.emit_notice_text(draw_text, use_text_width=True)
         map_handle.character_move_scene(
             activity.position(character_id),
-            activity.behavior(character_id).move_target,
+            activity.move_target(character_id),
             character_id,
         )
 
@@ -2752,9 +2750,9 @@ def handle_wait_unitl_traget_action_end(
     target_character_data = identity.of(activity.target(character_id))
     if activity.dead(character_id):
         return
-    target_start_time = activity.behavior(target_character_data.cid).start_time
+    target_start_time = activity.start_datetime(target_character_data.cid)
     target_end_time = game_time.get_sub_date(
-        activity.behavior(target_character_data.cid).duration,
+        activity.duration(target_character_data.cid),
         old_date=target_start_time,
     )
     # 到结束时间还有多少分钟，玩家接着等这么久
@@ -2784,9 +2782,9 @@ def handle_wait_unitl_player_action_end(
         return
     if activity.dead(character_id):
         return
-    player_action_start_time = activity.behavior(0).start_time
+    player_action_start_time = activity.start_datetime(0)
     player_action_end_time = game_time.get_sub_date(
-        activity.behavior(0).duration, old_date=player_action_start_time
+        activity.duration(0), old_date=player_action_start_time
     )
     # 到结束时间还有多少分钟
     add_time = int((player_action_end_time - now_time).total_seconds() / 60)
@@ -3099,16 +3097,15 @@ def handle_interrupt_target_activity(
     if activity.target(character_id) == 0:
         return
     # if target_data.behavior.behavior_id == constant.Behavior.DEAD:
-    if activity.behavior(target_data.cid).behavior_id:
-        if (
-            activity.behavior(target_data.cid).start_time
-            <= activity.behavior(character_id).start_time
+    if activity.behavior_id(target_data.cid):
+        if activity.start_datetime(target_data.cid) <= activity.start_datetime(
+            character_id
         ):
             target_end_time = game_time.get_sub_date(
-                activity.behavior(target_data.cid).duration,
-                old_date=activity.behavior(target_data.cid).start_time,
+                activity.duration(target_data.cid),
+                old_date=activity.start_datetime(target_data.cid),
             )
-            if target_end_time >= activity.behavior(character_id).start_time:
+            if target_end_time >= activity.start_datetime(character_id):
                 from Script.Kernel import core
 
                 # 对方的行为在她自己的结束函数（actions.wrap_up）里收尾
@@ -3408,7 +3405,7 @@ def handle_target_to_masturebate(
             if chara_id != character_id and chara_id != 0:
                 # 检测是否在自慰
                 if (
-                    activity.behavior(chara_id).behavior_id
+                    activity.behavior_id(chara_id)
                     == constant.Behavior.MASTUREBATE
                 ):
                     activity.set_target(character_id, chara_id)
@@ -6647,7 +6644,7 @@ def handle_make_food_add_adjust(
         return
     # 读取当前行为中的菜谱难度等级（最低为1）
     cook_difficulty = 1
-    now_food = activity.behavior(character_id).target_food
+    now_food = activity.target_food(character_id)
     if now_food is not None and now_food.recipe in game_config.config_recipes:
         cook_difficulty = max(
             1, game_config.config_recipes[now_food.recipe].difficulty
@@ -7231,7 +7228,7 @@ def handle_milk_add_adjust(
     now_milk = num.whole(needs.get(activity.target(character_id), "milk"))
     activity.update_behavior(
         character_id,
-        milk_ml=activity.behavior(character_id).milk_ml + (now_milk),
+        milk_ml=activity.milk_ml(character_id) + (now_milk),
     )
     fridge.add(fridge.MILK, activity.target(character_id), now_milk)
     player_collection.add_total(
@@ -7843,7 +7840,7 @@ def handle_board_game_win_add_adjust(
     )
     target_change = change_data.target_change[target_data.cid]
 
-    ai_level = activity.behavior(character_id).board_game_ai_difficulty
+    ai_level = activity.board_game_ai_difficulty(character_id)
     # 好感
     base_chara_favorability_and_trust_common_settle(
         activity.target(character_id),
@@ -7884,7 +7881,7 @@ def handle_board_game_win_add_adjust(
     warehouse.add(4, add_pink_certificates)
     # 输出提示信息
     game_name = game_config.config_board_game[
-        activity.behavior(character_id).board_game_type
+        activity.board_game_type(character_id)
     ].name
     narrative_hooks.emit_notice_text(
         _("{0}在{1}中获胜，获得了{2}粉红凭证\n\n").format(
@@ -7920,7 +7917,7 @@ def handle_board_game_lose_add_adjust(
     )
     target_change = change_data.target_change[target_data.cid]
 
-    ai_level = activity.behavior(character_id).board_game_ai_difficulty
+    ai_level = activity.board_game_ai_difficulty(character_id)
     # 好感
     base_chara_favorability_and_trust_common_settle(
         activity.target(character_id),
@@ -8241,7 +8238,7 @@ def handle_give_gift_add_adjust(
     now_time -- 结算的时间
     """
     target_data: identity.Identity = identity.of(activity.target(character_id))
-    gift_id = activity.behavior(character_id).gift_id
+    gift_id = activity.gift_id(character_id)
     # 如果没有礼物则返回
     if gift_id == 0:
         return
@@ -8413,7 +8410,7 @@ def handle_read_add_adjust(
 
     if activity.dead(character_id):
         return
-    book_id = activity.behavior(character_id).book_id
+    book_id = activity.book_id(character_id)
     book_data = game_config.config_book[book_id]
     book_difficulty = book_data.difficulty
     book_difficulty_int = max(book_data.difficulty, 1)  # 确保难度至少为1
@@ -8647,10 +8644,9 @@ def _settle_pulled_by_player_teach(student_id: int, add_time: int) -> bool:
     bool -- 她是否在听玩家这次授课。为 True 时这次听课已由这里结算完，调用方不再按课表结算
     """
     if (
-        activity.behavior(0).behavior_id != constant.Behavior.TEACH
+        activity.behavior_id(0) != constant.Behavior.TEACH
         or activity.position(0) != activity.position(student_id)
-        or activity.behavior(0).start_time
-        != activity.behavior(student_id).start_time
+        or activity.start_datetime(0) != activity.start_datetime(student_id)
     ):
         return False
     ability_id, course_type = _teach_subject(0)
@@ -8721,7 +8717,7 @@ def handle_teach_add_just(
             else:
                 # 如果对方在听课
                 if (
-                    activity.behavior(chara_id).behavior_id
+                    activity.behavior_id(chara_id)
                     == constant.Behavior.ATTENT_CLASS
                 ):
                     if not _settle_class_student(
@@ -8741,7 +8737,7 @@ def handle_teach_add_just(
                         and chara_id
                         and not npc_constraints.is_class_pull_pending(chara_id)
                     ):
-                        dur = activity.behavior(chara_id).duration
+                        dur = activity.duration(chara_id)
                         npc_constraints.request_class_pull(
                             chara_id, dur, with_status=False
                         )
@@ -8869,7 +8865,7 @@ def handle_skip_class_add_just(
     """
     if not add_time:
         return
-    start_time = activity.behavior(character_id).start_time or game_time.now()
+    start_time = activity.start_datetime(character_id) or game_time.now()
     with growth.editing(character_id) as growth_data:
         assert growth_data is not None
         growth_data.skip_class_flag = True
@@ -9180,7 +9176,7 @@ def handle_eat_add_just(
     # 获取角色数据
 
     # 获取食物数据
-    now_food = activity.behavior(character_id).target_food
+    now_food = activity.target_food(character_id)
     food_seasoning = now_food.special_seasoning if now_food is not None else 0
     food_quality = now_food.quality if now_food is not None else 1
     food_maker = now_food.maker if now_food is not None else ""
@@ -11910,7 +11906,7 @@ def record_first_part_sex(
         return
     # 姿势取行为发起者当前行为的中文名
     behavior_name = ""
-    behavior_id = activity.behavior(character_id).behavior_id
+    behavior_id = activity.behavior_id(character_id)
     if behavior_id in game_config.config_behavior:
         behavior_name = game_config.config_behavior[behavior_id].name
     with first_record.editing(target_data.cid) as fr:

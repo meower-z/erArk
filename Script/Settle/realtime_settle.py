@@ -110,7 +110,7 @@ def character_aotu_change_value(
         _drunk_sex_common = _drunk_module
     drunk_sex_common = _drunk_sex_common
     now_character_data: identity.Identity = identity.of(character_id)
-    now_behavior_id = activity.behavior(character_id).behavior_id
+    now_behavior_id = activity.behavior_id(character_id)
     if not identity.exists(activity.target(character_id)):
         activity.set_target(character_id, character_id)
     # 获取实际增加时间
@@ -255,7 +255,7 @@ def settle_sex_class_notify(
     from Script.System.Education_System import sex_class_handle
 
     text_list = []
-    start_time = activity.behavior(pl_character_data.cid).start_time or since
+    start_time = activity.start_datetime(pl_character_data.cid) or since
     # 第一次：起床时，只在结算到起床开始的那一段里发
     if (
         now_behavior_id == constant.Behavior.GET_UP
@@ -287,10 +287,9 @@ def get_true_add_time(
     Return arguments:\n
     true_add_time -- 真实的行动时间\n
     """
-    now_behavior = activity.behavior(character_id)
-    add_time = now_behavior.duration
+    add_time = activity.duration(character_id)
     # 真实的开始时间是当前角色行动开始时间和 since 中更晚的那个
-    now_character_behavior_start_time = now_behavior.start_time
+    now_character_behavior_start_time = activity.start_datetime(character_id)
     true_start_time = max(now_character_behavior_start_time, since)
     # 真实的结束时间是当前角色行动结束时间和当前时间中更早的那个
     now_character_end_time = game_time.get_sub_date(
@@ -428,9 +427,9 @@ def settle_tired(character_id: int, true_add_time: int) -> None:
     返回:
         None
     """
-    if activity.behavior(
+    if activity.behavior_id(
         character_id
-    ).behavior_id == constant.Behavior.SLEEP or not handle_premise.handle_time_stop_off(
+    ) == constant.Behavior.SLEEP or not handle_premise.handle_time_stop_off(
         character_id
     ):
         return
@@ -773,12 +772,12 @@ def settle_sleep_h(character_id: int, true_add_time: int) -> None:
         if sleeper_id == 0:
             continue
         sleeper_data: identity.Identity = identity.of(sleeper_id)
-        if activity.behavior(sleeper_id).behavior_id != constant.Behavior.SLEEP:
+        if activity.behavior_id(sleeper_id) != constant.Behavior.SLEEP:
             continue
         # 等待、休息、睡觉行为，或目标服用安眠药、烂醉爆睡时不受影响
         # 烂醉豁免与安眠药同级：深度昏睡状态不会被动静吵醒，否则会反复吵醒后又立刻重新爆睡
         if (
-            activity.behavior(character_id).behavior_id
+            activity.behavior_id(character_id)
             in {
                 constant.Behavior.WAIT,
                 constant.Behavior.REST,
@@ -791,7 +790,7 @@ def settle_sleep_h(character_id: int, true_add_time: int) -> None:
 
         # 计算本次动作对熟睡程度的影响
         down_sleep = get_sleep_disturbance_value(
-            activity.behavior(character_id).behavior_id, true_add_time
+            activity.behavior_id(character_id), true_add_time
         )
 
         # 仅玩家当前睡奸目标使用完整影响，非睡奸目标影响减半

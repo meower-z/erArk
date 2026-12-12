@@ -114,7 +114,7 @@ def continue_player_route() -> None:
         return
     legs = (constant.Behavior.MOVE, constant.Behavior.CARRY_MOVE)
     # 这一段还没开始（界面刚定下）或还没走完
-    if activity.behavior(0).behavior_id in legs:
+    if activity.behavior_id(0) in legs:
         return
     from Script.Modules.domains import player_pending
 
@@ -127,7 +127,7 @@ def continue_player_route() -> None:
     if (
         activity.position(0) != leg_start
         and activity.position(0) != target_scene
-        and activity.behavior(0).move_final_target == route_target
+        and activity.move_final_target(0) == route_target
         and _player_leg(target_scene, follow, open_map)
         not in ["end", *_BREAK_LIST]
     ):

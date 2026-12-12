@@ -49,7 +49,7 @@ def settle_start(character_id: int, minutes: int) -> None:
     character_id -- 角色id
     minutes -- 行动在内核里的分钟数（时停中玩家的行动是 0）
     """
-    behavior_id = activity.behavior(character_id).behavior_id
+    behavior_id = activity.behavior_id(character_id)
     if character_id:
         if (
             not flags.get(character_id, "see_h_reaction_settled")
@@ -69,17 +69,15 @@ def settle_start(character_id: int, minutes: int) -> None:
             flags.set(npc_id, see_pl_h=False)
     judge_before_pl_behavior()
     judge_character_status(0)
-    if activity.behavior(character_id).behavior_id == constant.Behavior.SLEEP:
+    if activity.behavior_id(character_id) == constant.Behavior.SLEEP:
         sleep_settle.update_sleep()
     from Script.Design import handle_npc_ai_in_h
 
     handle_npc_ai_in_h.judge_character_h_obscenity_unconscious(
-        0, activity.behavior(character_id).start_time
+        0, activity.start_datetime(character_id)
     )
     if modes.time_stop() and minutes == 0:
-        achievement.add(
-            "time_stop_duration", activity.behavior(character_id).duration
-        )
+        achievement.add("time_stop_duration", activity.duration(character_id))
 
 
 def end_action(character_id: int) -> None:
@@ -89,17 +87,17 @@ def end_action(character_id: int) -> None:
     Keyword arguments:
     character_id -- 角色id
     """
-    old = activity.behavior(character_id)
-    last = [*activity.last_behaviors(character_id), old.behavior_id]
+    behavior_id = activity.behavior_id(character_id)
+    last = [*activity.last_behaviors(character_id), behavior_id]
     if len(last) > 5:
         last.pop(0)
     activity.set_last_behaviors(character_id, last)
-    kept: dict[str, object] = {"move_src": old.move_src}
-    if old.behavior_id in {
+    kept: dict[str, object] = {"move_src": activity.move_src(character_id)}
+    if behavior_id in {
         constant.Behavior.MOVE,
         constant.Behavior.CARRY_MOVE,
     }:
-        kept["move_final_target"] = old.move_final_target
+        kept["move_final_target"] = activity.move_final_target(character_id)
     activity.set_behavior(
         character_id, start_time=game_time.at(core.clock()), **kept
     )
@@ -191,9 +189,9 @@ def judge_character_status(character_id: int) -> int:
     Return arguments:\n
     int -- 结算是否成功
     """
-    start_time = activity.behavior(character_id).start_time
+    start_time = activity.start_datetime(character_id)
     end_time = game_time.get_sub_date(
-        minute=activity.behavior(character_id).duration, old_date=start_time
+        minute=activity.duration(character_id), old_date=start_time
     )
     # print(f"debug {character_data.name}的end_time = {end_time}")
 
@@ -261,24 +259,22 @@ def character_instruct_record(character_id: int) -> str:
     name = character_data.name
     instruct_text = ""
     # 记录时间的小时数和分钟数
-    now_time = activity.behavior(character_id).start_time.strftime("%H:%M")
+    now_time = activity.start_datetime(character_id).strftime("%H:%M")
     instruct_text += _("{0}在{1}，").format(name, now_time)
     # 移动指令则记录移动路径
-    if activity.behavior(character_id).behavior_id == constant.Behavior.MOVE:
-        move_src = activity.behavior(character_id).move_src[-1]
+    if activity.behavior_id(character_id) == constant.Behavior.MOVE:
+        move_src = activity.move_src(character_id)[-1]
         if move_src == "0":
-            move_src = activity.behavior(character_id).move_src[-2] + "出口"
-        move_target = activity.behavior(character_id).move_target[-1]
+            move_src = activity.move_src(character_id)[-2] + "出口"
+        move_target = activity.move_target(character_id)[-1]
         if move_target == "0":
-            move_target = (
-                activity.behavior(character_id).move_target[-2] + "出口"
-            )
+            move_target = activity.move_target(character_id)[-2] + "出口"
         if move_target:
             instruct_text += _("从{0}移动至{1}\n").format(move_src, move_target)
     # 其他指令则记录状态
     else:
         now_chara_behavior_name = game_config.config_behavior[
-            activity.behavior(character_id).behavior_id
+            activity.behavior_id(character_id)
         ].name
         # 如果是交互指令则记录交互对象
         if activity.target(character_id) != character_id:
@@ -315,14 +311,14 @@ def judge_before_pl_behavior() -> None:
 
     # 睡眠时间在6h及以上的额外恢复
     if (
-        activity.behavior(0).behavior_id == constant.Behavior.SLEEP
-        and activity.behavior(0).duration >= 360
+        activity.behavior_id(0) == constant.Behavior.SLEEP
+        and activity.duration(0) >= 360
     ):
         sleep_settle.refresh_temp_semen_max()  # 刷新玩家临时精液上限
 
     # 结算上次进行聊天的时间，以重置聊天计数器#
     settle_behavior.change_character_talkcount_for_time(
-        0, activity.behavior(0).start_time
+        0, activity.start_datetime(0)
     )
 
     waiting_talk.reset()
@@ -330,7 +326,7 @@ def judge_before_pl_behavior() -> None:
     # 隐奸的被察觉情况结算，需要玩家的行为不是结束H
     if (
         handle_premise.handle_hidden_sex_mode_ge_1(0)
-        and activity.behavior(0).behavior_id != constant.Behavior.END_H
+        and activity.behavior_id(0) != constant.Behavior.END_H
     ):
         hidden_sex_service.handle_hidden_sex_flow()
     # 露出的模式更新
