@@ -5,9 +5,16 @@ PickNextAction 输出钩子把干员的 Idle 换成 choose.choose 选出的行�
 StartAction 输入钩子（在开始门之外）在对应私有目标开始时清空 npc_ai.goal。
 """
 
+from Script.Design import npc_ai_target_filter
 from Script.Kernel import core
 from Script.Modules.gameplay_resolution import actions
 from Script.Modules.npc_action_choice import choose, goals
+
+
+@core.on_load
+@core.on_unload
+def reset_target_filters() -> None:
+    npc_ai_target_filter.clear_target_filters()
 
 
 @core.output_hook(core.pick_next_action)

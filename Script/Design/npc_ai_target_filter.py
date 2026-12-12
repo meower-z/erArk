@@ -1,12 +1,13 @@
 """NPC 目标规则 ConditionFilter 初筛索引：按大类惰性构建声明式条件索引并在单次决策内跨层复用快照与缓存。"""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
 from Script.Config import game_config
 from Script.Core import constant, num
 from Script.Design import game_time, handle_premise
 from Script.Design.handle_premise import state_views
+from Script.Design.npc_ai_target_tier import TargetTier
 from Script.Modules.domains import (
     action_info,
     activity,
@@ -22,7 +23,6 @@ from Script.Modules.domains import (
 from plugins.condition_filter import (
     AttrEq,
     Condition,
-    ConditionFilter,
     Pred,
 )
 
@@ -67,7 +67,6 @@ _INT_FLAG_PREMISES: dict[str, tuple[str, int]] = {
     "night_salutation_flag_0": ("night_salutation", 0),
     "night_salutation_flag_1": ("night_salutation", 1),
 }
-_INT_FLAG_KEYS = frozenset(k for k, _ in _INT_FLAG_PREMISES.values())
 
 _BOOL_FLAG_PREMISES: dict[str, tuple[str, bool, bool]] = {
     "not_follow": ("is_follow", False, False),
@@ -82,30 +81,36 @@ _BOOL_FLAG_PREMISES: dict[str, tuple[str, bool, bool]] = {
     "work_maintenance_flag_0": ("work_maintenance", False, True),
     "work_maintenance_flag_1": ("work_maintenance", True, True),
 }
-_BOOL_FLAG_KEYS = frozenset(
-    k for k, _, eq1 in _BOOL_FLAG_PREMISES.values() if not eq1
-)
-_EQ1_FLAG_KEYS = frozenset(
-    k for k, _, eq1 in _BOOL_FLAG_PREMISES.values() if eq1
-)
+_FLAG_CHECKS: dict[str, tuple[str, Callable[[int], int]]] = {
+    f"flag_{key}": (key, int) for key, _ in _INT_FLAG_PREMISES.values()
+}
+for _key, _, _eq1 in _BOOL_FLAG_PREMISES.values():
+    if _eq1:
+        _FLAG_CHECKS[f"eq1_{_key}"] = (_key, lambda value: value == 1)
+    else:
+        _FLAG_CHECKS[f"bool_{_key}"] = (_key, bool)
 
-_NEED_CHECKS: dict[str, Callable[[int], bool]] = {
-    "tired_ge_100": lambda cid: needs.get(cid, "tired") >= 160 * num.SCALE,
-    "tired_ge_85": lambda cid: needs.get(cid, "tired") > 160 * 8400,
-    "tired_ge_10": lambda cid: needs.get(cid, "tired") >= 160 * 1000,
-    "urinate_ge_125": lambda cid: needs.get(cid, "urine") >= 240 * 15000,
-    "urinate_ge_80": lambda cid: (
-        needs.get(cid, "urine") > 240 * 7900
-        and needs.get(cid, "urine") - 240 * 8000 >= num.SCALE
+_NEED_CHECKS: dict[str, tuple[str, Callable[[int], bool]]] = {
+    "tired_ge_100": ("tired", lambda v: v >= 160 * num.SCALE),
+    "tired_ge_85": ("tired", lambda v: v > 160 * 8400),
+    "tired_ge_10": ("tired", lambda v: v >= 160 * 1000),
+    "urinate_ge_125": ("urine", lambda v: v >= 240 * 15000),
+    "urinate_ge_80": (
+        "urine",
+        lambda v: v > 240 * 7900 and v - 240 * 8000 >= num.SCALE,
     ),
-    "hunger_ge_80": lambda cid: (
-        needs.get(cid, "hunger") > 240 * 7900
-        and needs.get(cid, "hunger") > 240 * 8000
-    ),
-    "has_milk": lambda cid: needs.get(cid, "milk") > 0,
-    "mana_is_0": lambda cid: needs.get(cid, "mana") == 0,
-    "desire_ge_100": lambda cid: needs.get(cid, "desire") >= 100,
-    "has_drunk": lambda cid: needs.get(cid, "drunk") > 0,
+    "hunger_ge_80": ("hunger", lambda v: v > 240 * 7900 and v > 240 * 8000),
+    "has_milk": ("milk", lambda v: v > 0),
+    "mana_is_0": ("mana", lambda v: v == 0),
+    "desire_ge_100": ("desire", lambda v: v >= 100),
+    "has_drunk": ("drunk", lambda v: v > 0),
+}
+
+_TARGET_COLUMNS: dict[str, tuple[str, str | None]] = {
+    **{name: (flags.KEY, key) for name, (key, _) in _FLAG_CHECKS.items()},
+    **{name: (needs.KEY, key) for name, (key, _) in _NEED_CHECKS.items()},
+    "work_type": (chara_life.work_type.key, None),
+    "dormitory_admin_phase": (chara_life.dormitory_admin_phase.key, None),
 }
 
 _BEHAVIOR_CHECKS: dict[str, Callable[[activity.Behavior], bool]] = {
@@ -216,7 +221,7 @@ _TARGET_PREMISE_GATES: dict[str, Condition] = _init_target_premise_gates()
 
 _target_tier_filters: dict[
     int | None,
-    tuple[object, int, object, int, ConditionFilter[tuple[int, str]]],
+    tuple[object, int, object, int, TargetTier],
 ] = {}
 """ 按目标大类（None 表示全目标兜底）缓存的 ConditionFilter 索引与来源引用快照 """
 
@@ -227,7 +232,6 @@ class TargetSnapshot:
     __slots__ = (
         "character_id",
         "premise_data",
-        "_flags",
         "_behavior",
     )
 
@@ -237,14 +241,7 @@ class TargetSnapshot:
         """构造单次 AI 选目标决策的惰性快照，绑定本轮共享的 premise_data。"""
         self.character_id = character_id
         self.premise_data = premise_data
-        self._flags: Mapping[str, bool | int] | None = None
         self._behavior: activity.Behavior | None = None
-
-    def _get_flags(self) -> Mapping[str, bool | int]:
-        """惰性读取并缓存角色标记映射（本轮最多读一次 working）。"""
-        if self._flags is None:
-            self._flags = flags.of(self.character_id)
-        return self._flags
 
     def _get_behavior(self) -> activity.Behavior:
         """惰性读取并缓存角色行为状态（本轮最多读一次 working）。"""
@@ -254,14 +251,12 @@ class TargetSnapshot:
 
     def __getattr__(self, name: str) -> Any:
         """按需分派标记、生理需求与行为类条件属性，由 ConditionFilter 的 attr_cache 缓存。"""
-        if name.startswith("flag_") and (key := name[5:]) in _INT_FLAG_KEYS:
-            return int(self._get_flags().get(key, 0))
-        if name.startswith("bool_") and (key := name[5:]) in _BOOL_FLAG_KEYS:
-            return bool(self._get_flags().get(key, 0))
-        if name.startswith("eq1_") and (key := name[4:]) in _EQ1_FLAG_KEYS:
-            return self._get_flags().get(key, 0) == 1
-        if (need_fn := _NEED_CHECKS.get(name)) is not None:
-            return need_fn(self.character_id)
+        if (flag := _FLAG_CHECKS.get(name)) is not None:
+            key, convert = flag
+            return convert(flags.get(self.character_id, key))
+        if (need := _NEED_CHECKS.get(name)) is not None:
+            key, check = need
+            return check(needs.get(self.character_id, key))
         if (beh_fn := _BEHAVIOR_CHECKS.get(name)) is not None:
             return beh_fn(self._get_behavior())
         raise AttributeError(name)
@@ -385,7 +380,11 @@ def _build_target_gates(target_id: str) -> list[Condition]:
     return gates
 
 
-def get_target_filter(tier: int | None) -> ConditionFilter[tuple[int, str]]:
+def clear_target_filters() -> None:
+    _target_tier_filters.clear()
+
+
+def get_target_filter(tier: int | None) -> TargetTier:
     """获取指定大类（或 None 对应的全目标兜底）的惰性 ConditionFilter，底层表变更时自动重建。"""
     if tier is None:
         source: object = game_config.config_target
@@ -411,9 +410,12 @@ def get_target_filter(tier: int | None) -> ConditionFilter[tuple[int, str]]:
         if tier is None
         else game_config.config_target_type_index[tier]
     )
-    cond_filter = ConditionFilter.build(
-        (_build_target_gates(tid), (idx, tid))
-        for idx, tid in enumerate(target_ids)
+    cond_filter = TargetTier(
+        [
+            (_build_target_gates(tid), (idx, tid))
+            for idx, tid in enumerate(target_ids)
+        ],
+        _TARGET_COLUMNS,
     )
     _target_tier_filters[tier] = (
         source,
