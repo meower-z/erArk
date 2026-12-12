@@ -54,6 +54,8 @@ class _ScopeStore:
         "derived_tables",
         "cells",
         "col_present",
+        "struct_columns",
+        "buffer_epoch",
         "struct_present",
         "spill",
         "struct_extras",
@@ -140,6 +142,8 @@ class _ScopeStore:
         )
         self.cells: array[int] = array("q", [0] * (capacity * self.stride))
         self.col_present: bytearray = bytearray(capacity * self.stride)
+        self.struct_columns: dict[int, tuple[int, set[int]]] = {}
+        self.buffer_epoch = 0
         self.struct_present: bytearray = bytearray(capacity * self.struct_count)
         self.spill: dict[int, ColdValue] = {}
         self.struct_extras: dict[int, dict[str, ColdValue]] = {}
@@ -215,6 +219,19 @@ class _ScopeStore:
             self.dirty_rows.add(row)
             self.bump_table_rev(self.structs[sid].key)
 
+    def set_presence(self, flat: int, present: int) -> None:
+        changed = bool(self.col_present[flat]) != bool(present)
+        self.col_present[flat] = present
+        if changed:
+            row, slot = divmod(flat, self.stride)
+            sid = self.col_to_struct[slot]
+            if sid >= 0:
+                slots = _world_structs.present_columns(self, row, sid)
+                if present:
+                    slots.add(slot)
+                else:
+                    slots.discard(slot)
+
     def write_cell_raw(
         self,
         row: int,
@@ -247,7 +264,7 @@ class _ScopeStore:
         ):
             journal.record_scalar(tags.lane_cell, flat, old_cell, old_present)
         self.cells[flat] = cell
-        self.col_present[flat] = present
+        self.set_presence(flat, present)
         old_spill = self.spill.get(flat, MISSING)
         if isinstance(spill_val, MissingType):
             if not isinstance(old_spill, MissingType):
@@ -314,7 +331,7 @@ class _ScopeStore:
             if not isinstance(old_spill, MissingType):
                 journal.record_object(tags.obj_spill, flat, 0, old_spill)
         self.cells[flat] = 0
-        self.col_present[flat] = COL_ABSENT
+        self.set_presence(flat, COL_ABSENT)
         self.spill.pop(flat, None)
         journal.record_change(tags.scope_code, row, slot_id)
         self.dirty_rows.add(row)

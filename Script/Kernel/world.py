@@ -246,6 +246,17 @@ class World(_WorldBase):
         store, row = self._scope_target(who)
         return _world_structs.get_struct_field(store, row, table, field)
 
+    def _struct_is_empty(self, who: str | None, table: str) -> bool:
+        store, row = self._scope_target(who)
+        sid = store.struct_index[table]
+        flat = row * store.struct_count + sid
+        return (
+            store.struct_present[flat] == 1
+            and flat not in store.struct_raw
+            and not store.struct_extras.get(flat)
+            and not _world_structs.present_columns(store, row, sid)
+        )
+
     def set_struct_field(
         self, who: str | None, table: str, field: str, value: object
     ) -> None:
