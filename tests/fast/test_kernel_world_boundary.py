@@ -1,11 +1,79 @@
 from unittest.mock import patch
 
-from Script.Kernel import core
+from Script.Kernel import core, schema
 from Script.Modules.domains import _store, needs
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
 class WorldBoundaryTest(KernelTestCase):
+    def test_schema_rebuild_keeps_pending_write(self) -> None:
+        reg = schema.Schema()
+        reg.declare_scalar("score", "character", schema.Int(0))
+        with patch.object(core._world_rt, "_schema", reg):
+            self.start(game(0, {"1": 0}))
+            old = core.world()
+            old.set_table("1", "score", 1)
+            self.assertEqual(core.boundary_value("1", "score"), 1)
+            old.set_table("1", "score", 2)
+            reg.declare_scalar("added", "global", schema.Int(0))
+            self.assertEqual(core.world().get_table("1", "score"), 2)
+            self.assertEqual(core.state().characters["1"].data["score"], 2)
+            with self.assertRaises(core.StaleViewError):
+                old.set_table("1", "score", 3)
+
+    def test_rolled_back_index_does_not_seed_later_snapshots(self) -> None:
+        self.start(game(0, {"1": 0}))
+        w = core.world()
+        w.set_table(None, "count", 1)
+        self.assertEqual(core.state().data["count"], 1)
+        with w.speculate():
+            w.set_index("lookup", "1")
+            self.assertEqual(core.state().index["lookup"], "1")
+        self.assertNotIn("lookup", core.state().index)
+        with self.assertRaises(ValueError), w.transaction():
+            w.set_index("lookup", "1")
+            self.assertEqual(core.state().index["lookup"], "1")
+            raise ValueError
+        w.set_table(None, "count", 2)
+        self.assertNotIn("lookup", core.live_state().index)
+        self.assertNotIn("lookup", core.state().index)
+
+    def test_explicit_none_survives_spill_and_field_round_trip(self) -> None:
+        toy = Toy()
+        reg = schema.Schema()
+        reg.declare_scalar("score", "character", schema.Int(0))
+        reg.declare_struct("stats", "character", {"hits": schema.Int(0)})
+        reads = []
+
+        def watch(view: core.ReadOnlyWorldView) -> None:
+            reads.append(view.get_struct_field("1", "stats", "hits"))
+
+        @core.event(toy.name("watch"), lambda _g: None, world_trigger=watch)
+        @toy.own
+        def observe(_data: object) -> core.Effects:
+            return ()
+
+        @toy.input_hook(core.time_elapse)
+        def elapse(start, end):
+            w = core.world()
+            w.set_table("1", "score", 1 << 80)
+            self.assertIsNone(core.boundary_value("1", "score"))
+            self.assertTrue(core.boundary_missing("1", "score"))
+            w.set_struct_field("1", "stats", "hits", 1 << 80)
+            w.set_struct_field("1", "stats", "hits", None)
+            return start, end
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who):
+            return core.Intercept(core.new_action(core.idle, who, 1))
+
+        with patch.object(core._world_rt, "_schema", reg):
+            data = {"1": {"score": None, "stats": {"hits": None}}}
+            self.start(game(0, {"1": 1}, data), toy)
+            core.step()
+            core.step()
+            self.assertEqual(reads, [None])
+
     def test_draft_action_effects_and_clock_need_no_snapshot(self) -> None:
         toy = Toy()
         reads = []
