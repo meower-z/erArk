@@ -344,6 +344,8 @@ class WorldRuntime:
         w.journal.discard_undo()
         if isinstance(after, Boundary):
             after.rebase()
+            if after.snapshot is not None and not w.journal.has_active_marks:
+                w._last_snapshot = after.snapshot, w.epoch
         w.journal.clear_feed()
         clear_pending_flush(w)
         w.bump_epoch()
