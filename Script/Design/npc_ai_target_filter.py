@@ -17,7 +17,7 @@ from Script.Modules.domains import (
     needs,
     physical_exam,
     relations,
-    scene_state,
+    room_interaction,
 )
 from plugins.condition_filter import (
     AttrEq,
@@ -276,7 +276,7 @@ class TargetSnapshot:
     @property
     def scene_has_other_non_hidden_h(self) -> bool:
         """返回同房间是否有除自己外正在非隐奸 H 的角色且房间人数大于 2。"""
-        return scene_state.has_other_non_hidden_h(self.character_id)
+        return room_interaction.has_other_non_hidden_h(self.character_id)
 
     @property
     def work_type(self) -> int:

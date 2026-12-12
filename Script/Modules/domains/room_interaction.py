@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import os
 import random
 from collections.abc import Mapping
 from typing import NamedTuple, cast
 
 from Script.Core import constant
-from Script.Kernel import core, state
+from Script.Kernel import core, journal, state
 from Script.Modules.domains import _store, action_info, activity, flags
+from Script.Modules.domains import roster, scene_state
+from Script.Modules.gameplay_resolution import derived_registry
 
 INDEX = "scene.interaction"
+LOCATIONS = "scene.interaction_locations"
 END_INFO = "interacting_character_end_info"
 COLUMNS = (
     (activity.BEHAVIOR, "behavior_id"),
@@ -95,8 +99,12 @@ class Room(NamedTuple):
     candidates: state.StateData = core.EMPTY_DATA
     partners: state.StateData = core.EMPTY_DATA
     tree: _Node | None = None
+    size: int = 0
 
-    def update(self, cid: int, game: _store.StateView | None) -> Room:
+    def update(
+        self, cid: int, game: _store.StateView | None, entering: bool = True
+    ) -> Room:
+        size = self.size - 1 if game is None else self.size + entering
         visible = False
         entry = None
         if game is not None:
@@ -106,7 +114,7 @@ class Room(NamedTuple):
             else:
                 entry = _entry(cid, hidden, game)
         key = str(cid)
-        witnesses, candidates, partners, tree = self
+        witnesses, candidates, partners, tree, _ = self
         if visible != (key in witnesses):
             witnesses = (
                 state.map_set(witnesses, key, True)
@@ -117,8 +125,8 @@ class Room(NamedTuple):
         if old == entry:
             return (
                 self
-                if witnesses is self.visible
-                else self._replace(visible=witnesses)
+                if witnesses is self.visible and size == self.size
+                else self._replace(visible=witnesses, size=size)
             )
         for record, delta in ((old, -1), (entry, 1)):
             if record and record[1] is not None:
@@ -144,7 +152,9 @@ class Room(NamedTuple):
                 end,
                 core.EMPTY_DATA,
             )
-        return Room(witnesses, candidates, partners, _replace(tree, cid, leaf))
+        return Room(
+            witnesses, candidates, partners, _replace(tree, cid, leaf), size
+        )
 
     def has_free(self, cid: int) -> bool:
         tree = self.tree
@@ -214,3 +224,125 @@ def lookup(rooms: Mapping[str, core.JSON], path: str) -> Room:
         return Room()
     room = Room._make(cast(tuple[core.JSON, ...], raw))
     return room._replace(tree=_node(room.tree)) if room.tree else room
+
+
+def interactions(cid: int) -> Room:
+    game = _store.reader()
+    if isinstance(game, core.World) and game.read_only_depth == 0:
+        core.sync_world_derived()
+    path = os.sep.join(activity.position_tuple(cid, game))
+    index = (
+        game.get_index(INDEX)
+        if isinstance(game, core.WorldReader)
+        else core.index_value(game, INDEX)
+    )
+    if isinstance(index, Mapping):
+        return lookup(index, path)
+    room = Room()
+    for who in scene_state.occupants_view(path, game):
+        room = room.update(who, game)
+    return room
+
+
+def has_other_non_hidden_h(cid: int) -> bool:
+    room = interactions(cid)
+    return room.size > 2 and len(room.visible) > (str(cid) in room.visible)
+
+
+def rebuild_world(world: core.World) -> None:
+    if __name__ not in core.loaded_plugins():
+        return
+    rooms: dict[str, Room] = {}
+    locations = state.MapBatch()
+    npc_ids = (int(k) for k in world.character_keys() if roster.is_npc_key(k))
+    for cid in (0, *npc_ids):
+        path = scene_state.room_of(cid, world)
+        if path is None:
+            continue
+        locations[str(cid)] = path
+        rooms[path] = rooms.get(path, Room()).update(cid, world)
+    world.set_index(LOCATIONS, locations.finish())
+    world.set_index(INDEX, state.frozen_data(rooms))
+
+
+derived_registry.register_derived(INDEX, rebuild_world)
+derived_registry.register_derived(LOCATIONS)
+
+
+@core.on_load
+def _on_load() -> None:
+    rebuild_world(core.world())
+
+
+@core.on_unload
+def _on_unload() -> None:
+    core.world().delete_index(INDEX)
+    core.world().delete_index(LOCATIONS)
+
+
+@core.on_world_commit(
+    tables=(
+        activity.POSITION,
+        _store.OFFSTAGE,
+        *(table for table, _ in COLUMNS),
+    ),
+    roster=True,
+)
+def _maintain(
+    world: core.World,
+    feed: tuple[tuple[int, int, int], ...],
+    roster_touched: frozenset[str],
+    _cause: core.CommitCause,
+) -> None:
+    touched = scene_state.location_changes(world, feed, roster_touched)
+    columns = world.layout.character.column_index
+    slots = {columns.get(field) for field in COLUMNS}
+    for scope, row, slot in feed:
+        if scope == journal.SCOPE_CHARACTER and slot in slots:
+            try:
+                who = world.key_of(row)
+            except (IndexError, KeyError):
+                continue
+            if who == "0" or roster.is_npc_key(who):
+                touched.add(int(who))
+    if not touched:
+        return
+    raw = world.get_index(INDEX)
+    locations = world.get_index(LOCATIONS)
+    if not isinstance(raw, Mapping) or not isinstance(locations, Mapping):
+        rebuild_world(world)
+        return
+    interaction = cast(core.StateData, raw)
+    changed: dict[str, Room] = {}
+    moves: dict[str, core.JSON | state._DeleteSentinel] = {}
+
+    def update(
+        room: str, cid: int, source: core.World | None, entering: bool
+    ) -> None:
+        before = changed.get(room)
+        if before is None:
+            before = lookup(interaction, room)
+        after = before.update(cid, source, entering)
+        if after is not before:
+            changed[room] = after
+
+    for cid in touched:
+        key = str(cid)
+        old_room = cast(str | None, locations.get(key))
+        new_room = scene_state.room_of(cid, world)
+        if old_room != new_room:
+            moves[key] = new_room if new_room is not None else core.DELETE
+            if old_room is not None:
+                update(old_room, cid, None, False)
+        if new_room is not None:
+            update(new_room, cid, world, old_room != new_room)
+    if moves:
+        world.update_index_map(LOCATIONS, moves)
+    if changed:
+        world.update_index_map(
+            INDEX,
+            {
+                path: room if room.size else core.DELETE
+                for path, room in changed.items()
+            },
+        )

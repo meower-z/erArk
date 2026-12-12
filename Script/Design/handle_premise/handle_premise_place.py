@@ -10,7 +10,7 @@ from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import action_info, activity, chara_life
 from Script.Modules.domains import entertainment, location, relations
-from Script.Modules.domains import scene_state
+from Script.Modules.domains import room_interaction, scene_state
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -289,7 +289,7 @@ def handle_scene_someone_h_but_not_hidden_sex(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    return 999 if scene_state.has_other_non_hidden_h(character_id) else 0
+    return 999 if room_interaction.has_other_non_hidden_h(character_id) else 0
 
 
 @add_premise(constant_promise.Premise.SCENE_SOMEONE_NO_FALL)

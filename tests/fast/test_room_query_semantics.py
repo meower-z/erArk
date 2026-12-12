@@ -16,6 +16,7 @@ from Script.Design import game_time, handle_npc_ai, handle_premise
 from Script.Design.npc_ai_target_filter import TargetSnapshot
 from Script.Design.handle_premise import handle_premise_H, handle_premise_place
 from Script.Kernel import core, read_views, triggers
+from Script.Modules import load_order
 from Script.Modules.domains import (
     action_info,
     activity,
@@ -23,6 +24,7 @@ from Script.Modules.domains import (
     h_state,
     needs,
     relations,
+    room_interaction,
     room_set,
     roster,
     scene_state,
@@ -385,3 +387,41 @@ class RoomQuerySemanticsTest(FastTestCase):
             self.assertEqual(result, expected)
             self.assertNotIn(read_views.UNTRACKED, reads)
         self._check_draw(1, [0])
+
+    def test_interaction_plugin_can_leave_and_rejoin(self) -> None:
+        self.addCleanup(core.load, load_order.LOAD_ORDER)
+        core.load((scene_state,))
+        self.assertIsNone(core.world().get_index(room_interaction.INDEX))
+        self.assertIsNone(core.world().get_index(room_interaction.LOCATIONS))
+        saved = kernel_state.encode(core.world())
+        core.reset_state(kernel_state.decode(saved, tagged=True))
+        kernel_data.put(flags.set, 0, is_h=True)
+        self._check_draw(1, [])
+        self.world.move(2, ROOM)
+        self._check_draw(1, [2])
+        self.assertIsNone(core.world().get_index(room_interaction.INDEX))
+        core.load((scene_state, room_interaction))
+        self.assertIsNotNone(core.world().get_index(room_interaction.INDEX))
+        self._check_draw(1, [2])
+        self.world.move(2, OTHER_ROOM)
+        self._check_draw(1, [])
+
+    def test_interaction_plugin_tracks_moves_without_scene_plugin(self) -> None:
+        self.addCleanup(core.load, load_order.LOAD_ORDER)
+        core.load((room_interaction,))
+        saved = kernel_state.encode(core.world())
+        core.reset_state(kernel_state.decode(saved, tagged=True))
+        self.assertIsNotNone(core.world().get_index(room_interaction.INDEX))
+        self.assertIsNotNone(core.world().get_index(room_interaction.LOCATIONS))
+        self.world.move(2, ROOM)
+        self._check_draw(1, [0, 2])
+        kernel_data.put(flags.set, 2, is_h=True)
+        self.assertTrue(TargetSnapshot(1, {}).scene_has_other_non_hidden_h)
+        self.world.move(2, OTHER_ROOM)
+        self.assertFalse(TargetSnapshot(1, {}).scene_has_other_non_hidden_h)
+        self._check_draw(1, [0])
+        self._check_draw(2, [3])
+        core.load((room_interaction, scene_state))
+        self.world.move(3, ROOM)
+        self._check_draw(2, [])
+        self._check_draw(1, [0, 3])

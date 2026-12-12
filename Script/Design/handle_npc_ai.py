@@ -19,7 +19,7 @@ from Script.Modules.domains import _store, abilities, action_info, activity
 from Script.Modules.domains import chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
 from Script.Modules.domains import needs, npc_constraints, roster, identity
-from Script.Modules.domains import scene_state
+from Script.Modules.domains import room_interaction, scene_state
 
 game_path = game_path_config.game_path
 _: FunctionType = get_text._
@@ -898,9 +898,9 @@ def get_chara_entertainment(character_id: int) -> None:
 
 def has_free_character(character_id: int) -> bool:
     """判断同场景内是否存在除自己外可交互的空闲角色。"""
-    return scene_state.interactions(character_id).has_free(character_id)
+    return room_interaction.interactions(character_id).has_free(character_id)
 
 
 def select_random_free_character(character_id: int) -> int:
     """选择在场的一位空闲的随机角色，无可选角色时返回 -1。"""
-    return scene_state.interactions(character_id).choose(character_id)
+    return room_interaction.interactions(character_id).choose(character_id)

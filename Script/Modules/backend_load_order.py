@@ -27,7 +27,8 @@ from Script.Modules.domains import (
 )
 from Script.Modules.domains import power
 from Script.Modules.domains import pregnancy, prison, production, recruit
-from Script.Modules.domains import relations, roster, scene_state, status
+from Script.Modules.domains import relations, room_interaction, roster
+from Script.Modules.domains import scene_state, status
 from Script.Modules.domains import tallies, visitor, waiting_talk, wardrobe
 from Script.Modules.domains import warehouse, work
 from Script.Modules.gameplay_resolution import (
@@ -106,6 +107,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     activity,
     identity,
     scene_state,
+    room_interaction,
     actions,
     starts,
     npc_starters,
