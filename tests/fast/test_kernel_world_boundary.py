@@ -76,6 +76,27 @@ class WorldBoundaryTest(KernelTestCase):
                 if rewrite:
                     self.assertEqual(core.state().data["count"], 2)
 
+    def test_index_rollback_restores_the_next_commit_input(self) -> None:
+        toy = Toy()
+        seen = []
+
+        @toy.on_commit(global_keys=("count",))
+        def record(before, after, delta):
+            seen.append(before.index.get("lookup"))
+            return after
+
+        self.start(game(0, {"1": 0}), toy)
+        w = core.world()
+        w.set_index("lookup", "outer")
+        self.assertEqual(core.state().index["lookup"], "outer")
+        with w.speculate():
+            with w.transaction():
+                w.delete_index("lookup")
+                self.assertNotIn("lookup", core.state().index)
+        w.set_table(None, "count", 1)
+        self.assertEqual(core.state().index["lookup"], "outer")
+        self.assertEqual(seen, ["outer"])
+
     def test_explicit_none_survives_spill_and_field_round_trip(self) -> None:
         toy = Toy()
         reg = schema.Schema()
