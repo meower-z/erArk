@@ -180,6 +180,26 @@ def absorb_world_writes(
     )
     roster_keys: set[str] = set(w._pending_roster_keys)
     index_slots: set[Slot] = set(w._dirty_index_slots)
+    if index_slots and context.phase == "idle" and w.journal.has_active_marks:
+
+        def restore_indexes(slots: set[Slot]) -> None:
+            if rt._world is not w:
+                return
+            current = context.state
+            restored = before
+            if isinstance(before, Boundary):
+                if before.position != w.journal.position():
+                    restored = Boundary(w)
+            else:
+                restored = GameState(
+                    current.clock, current.characters, current.data, w._index
+                )
+            context.state = context.boundary = restored
+            rt._mark_synced(restored, w)
+            context.scheduler.apply_delta(current, restored, set(), False, ends)
+            context.triggers.apply_delta(current, restored, slots, set(), False)
+
+        w.journal.track_index_flush(index_slots, restore_indexes)
     clear_pending_flush(w)
     changed_slots, action_touched = collect_feed_slots(
         w, feed, char_unindexed, glob_unindexed, roster_keys
