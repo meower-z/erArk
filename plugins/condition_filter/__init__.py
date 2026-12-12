@@ -10,12 +10,19 @@ from plugins.condition_filter._filter import (
     PredicateEvalFn,
 )
 
+from plugins.condition_filter._incremental import (
+    FilterCursor,
+    IncrementalFilter,
+)
+
 __all__ = [
     "AttrContains",
     "AttrEq",
     "Condition",
     "ConditionFilter",
     "ConditionSortKey",
+    "FilterCursor",
+    "IncrementalFilter",
     "Pred",
     "PredicateEvalFn",
 ]
