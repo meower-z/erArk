@@ -1052,7 +1052,8 @@ def _end_one() -> bool:
     _context.current_action = act
     try:
         effects = _resolve(end_action, act)
-        _set_action(ready_who, replace(act, end_settled=True))
+        if world().has_character(ready_who):
+            _set_action(ready_who, replace(act, end_settled=True))
         _apply_effects(effects, "action_end")
     finally:
         _context.current_action = None

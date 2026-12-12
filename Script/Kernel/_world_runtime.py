@@ -294,15 +294,13 @@ class WorldRuntime:
     ) -> None:
         before = context.state
         w = self.ensure_world(before, sub=context.sub)
-        if not w.has_character(who):
-            return
         if isinstance(before, GameState):
             after = with_action(before, who, act)
             self.sync_legacy_action_change(
                 before, after, who, act, sub=context.sub
             )
         else:
-            pending = w.journal.pending_feed_count
+            pending = self._has_pending_flush()
             w.set_action(who, act)
             after = Boundary(w)
             if pending:

@@ -181,36 +181,39 @@ def _idle(who: str, name: str, clock: int) -> Action:
 def apply_world_effects(
     current: State, effects: Effects, owners: Mapping[str, str], idle_name: str
 ) -> bool:
-    if not isinstance(current, Boundary) or any(
-        isinstance(e, Change) for e in effects
+    if (
+        not isinstance(current, Boundary)
+        or current.world.journal.position() != current.position
+        or any(isinstance(e, Change) for e in effects)
     ):
         return False
-    w = current.world
-    if w.journal.position() != current.position:
-        return False
-    for e in effects:
-        if isinstance(e, Notice):
-            continue
-        if isinstance(e, AddCharacter):
-            if w.has_character(e.who):
-                raise RuntimeError(f"{e.who} is already in the game")
-            w.add_character(e.who, _idle(e.who, idle_name, w.clock))
-            for key, item in frozen_data(e.data).items():
-                w.set_table(e.who, key, item)
-            continue
-        if e.who is not None and not w.has_character(e.who):
-            raise RuntimeError(f"{e.who} is not in the game")
-        if isinstance(e, StateChange):
-            value = (
-                w.get_table(e.who, e.key) if w.has_table(e.who, e.key) else None
-            )
-            _check_change(e, owners, value)
-            w.set_table(e.who, _frozen_key(e.key), frozen(e.new))
-        elif isinstance(e, Interrupt):
-            if (act := _interrupted(w.action(e.who), w.clock)) is not None:
-                w.set_action(e.who, act)
-        elif isinstance(e, RemoveCharacter):
-            w.remove_character(e.who)
+    with current.world.transaction() as w:
+        for e in effects:
+            if isinstance(e, Notice):
+                continue
+            if isinstance(e, AddCharacter):
+                if w.has_character(e.who):
+                    raise RuntimeError(f"{e.who} is already in the game")
+                w.add_character(e.who, _idle(e.who, idle_name, w.clock))
+                for key, item in frozen_data(e.data).items():
+                    w.set_table(e.who, key, item)
+                continue
+            if e.who is not None and not w.has_character(e.who):
+                raise RuntimeError(f"{e.who} is not in the game")
+            if isinstance(e, StateChange):
+                value = (
+                    w.get_table(e.who, e.key)
+                    if w.has_table(e.who, e.key)
+                    else None
+                )
+                _check_change(e, owners, value)
+                w.set_table(e.who, _frozen_key(e.key), frozen(e.new))
+            elif isinstance(e, Interrupt):
+                act = _interrupted(w.action(e.who), w.clock)
+                if act is not None:
+                    w.set_action(e.who, act)
+            elif isinstance(e, RemoveCharacter):
+                w.remove_character(e.who)
     return True
 
 
