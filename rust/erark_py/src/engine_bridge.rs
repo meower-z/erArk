@@ -3608,51 +3608,6 @@ impl PyKernelEngine {
         })
     }
 
-    fn events_match_snapshot(
-        snap_tup: &Bound<'_, PyTuple>,
-        ev_list: &Bound<'_, PyList>,
-    ) -> PyResult<bool> {
-        let n = snap_tup.len();
-        if n != ev_list.len() {
-            return Ok(false);
-        }
-        for i in 0..n {
-            let a = snap_tup.get_item(i)?;
-            let b = ev_list.get_item(i)?;
-            if !a.is(&b) && !a.eq(&b)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    fn triggers_is_synced(
-        &self,
-        py: Python<'_>,
-        triggers: &Bound<'_, PyAny>,
-        game: &Bound<'_, PyAny>,
-        events: &Bound<'_, PyAny>,
-    ) -> PyResult<bool> {
-        if let Some(core_cell) = self.bindings.trig_core_for(py, triggers) {
-            let c = core_cell.borrow();
-            if c.synced_state.as_ref().map(|s| s.as_ptr()) != Some(game.as_ptr()) {
-                return Ok(false);
-            }
-            let ev_list = events.downcast::<PyList>()?;
-            return match &c.events_snapshot {
-                Some(snap) => Self::events_match_snapshot(snap.bind(py), ev_list),
-                None => Ok(ev_list.is_empty()),
-            };
-        }
-        if !triggers.getattr(intern!(py, "_synced_state"))?.is(game) {
-            return Ok(false);
-        }
-        let snap = triggers.getattr(intern!(py, "_events_snapshot"))?;
-        let snap_tup = snap.downcast::<PyTuple>()?;
-        let ev_list = events.downcast::<PyList>()?;
-        Self::events_match_snapshot(snap_tup, ev_list)
-    }
-
     fn eval_trigger_native_or_py<'py>(
         &self,
         py: Python<'py>,
@@ -3731,7 +3686,9 @@ impl PyKernelEngine {
             triggers.getattr(intern!(py, "_use_core"))?.extract()?
         };
         let found_fast = if use_core {
-            let synced = self.triggers_is_synced(py, triggers, game, &events)?;
+            let synced = triggers
+                .call_method1(intern!(py, "_is_synced"), (game, &events))?
+                .extract::<bool>()?;
             let still_core = if !synced {
                 let event_specs = self.bindings.event_specs(py)?;
                 triggers.call_method1(intern!(py, "rebuild"), (game, &events, &event_specs))?;

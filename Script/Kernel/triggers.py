@@ -10,10 +10,10 @@
 存在原生扩展时将三表索引与候选堆委托给 Rust TriggerTrackerCore。
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from heapq import heapify, heappop, heappush
-from typing import Any, Literal
+from typing import Any, Literal, overload
 
 from Script.Kernel._native import load_native
 from Script.Kernel.read_track import (
@@ -128,6 +128,28 @@ class EventSpec:
             raise TypeError(
                 "read_clock, read_actions, and read_roster must be bool"
             )
+
+
+@dataclass(slots=True)
+class ActiveEvents(Sequence[str]):
+    _names: tuple[str, ...] = ()
+
+    def __len__(self) -> int:
+        return len(self._names)
+
+    @overload
+    def __getitem__(self, index: int) -> str: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> tuple[str, ...]: ...
+
+    def __getitem__(self, index: int | slice) -> str | tuple[str, ...]:
+        return self._names[index]
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (list, ActiveEvents)):
+            return self._names == tuple(other)
+        return NotImplemented
 
 
 class TriggerTracker:
@@ -284,15 +306,12 @@ class TriggerTracker:
         self._specs = ()
         self._per_protagonist = ()
 
-    def _is_synced(self, game: GameState, events: list[str]) -> bool:
-        return (
-            self._synced_state is game
-            and len(self._events_snapshot) == len(events)
-            and all(
-                a == b
-                for a, b in zip(self._events_snapshot, events, strict=True)
-            )
-        )
+    def _is_synced(self, game: GameState, events: Sequence[str]) -> bool:
+        if self._synced_state is not game:
+            return False
+        if isinstance(events, ActiveEvents):
+            return self._events_snapshot is events._names
+        return self._events_snapshot == tuple(events)
 
     def _sort_key(self, event_idx: int, who: str | None) -> Any:
         if who is None:
@@ -425,7 +444,7 @@ class TriggerTracker:
     def rebuild(
         self,
         game: GameState,
-        events: list[str],
+        events: Sequence[str],
         specs: Mapping[str, EventSpec],
     ) -> None:
         """从完整 GameState 与当前事件表重建三表并将全部检查项置入候选集"""
@@ -436,7 +455,9 @@ class TriggerTracker:
         self._ct_keys.clear()
         self._py_candidates.clear()
         self._always.clear()
-        snapshot = tuple(events)
+        snapshot = (
+            events._names if isinstance(events, ActiveEvents) else tuple(events)
+        )
         resolved = tuple(
             specs.get(name, EventSpec(name, "global")) for name in snapshot
         )
@@ -648,7 +669,7 @@ class TriggerTracker:
     def next_firing(
         self,
         game: GameState,
-        events: list[str],
+        events: Sequence[str],
         specs: Mapping[str, EventSpec],
         eval_check: Callable[
             [EventSpec, str | None, GameState], tuple[object, set[Slot]]
