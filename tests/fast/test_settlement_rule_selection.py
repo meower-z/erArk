@@ -50,6 +50,65 @@ class SettlementRuleSelectionTest(FastTestCase):
             orgasm_settle.orgasm_judge(1, change)
         self.assertEqual(h_state.view(1).extra_orgasm_feel[4], 5000)
 
+    def test_unused_feel_states_are_not_visited_during_settlement(self) -> None:
+        self.addCleanup(game_config.load_character_state_data)
+        rows = game_config.config_data["CharacterState"]["data"]
+        extra = [dict(rows[-1], cid=sid, type=0) for sid in (999, 888, 777)]
+        with mock.patch.dict(
+            game_config.config_data, CharacterState={"data": rows + extra}
+        ):
+            game_config.load_character_state_data()
+            for row in extra:
+                status.set(1, row["cid"], num.Num(0))
+            with h_state.editing(1) as hs:
+                hs.orgasm_level.update({999: 10, 888: 10, 3: 10, 8: 10})
+                hs.extra_orgasm_feel[888] = 20001
+                hs.orgasm_count[4] = [3, 4]
+            status.set(1, 4, num.from_int(10000))
+            change = game_type.CharacterStatusChange()
+            with mock.patch.dict(
+                game_config.config_character_state_type_data, {0: mock.Mock()}
+            ):
+                orgasm_settle.orgasm_judge(1, change)
+            self.assertEqual(
+                list(change.status_data.items()), [(999, 0), (888, 0)]
+            )
+            view = h_state.view(1)
+            self.assertEqual(view.extra_orgasm_count, 1)
+            self.assertEqual(view.extra_orgasm_feel[888], 1)
+            self.assertEqual(view.orgasm_count[4], [3, 4])
+            self.assertEqual(view.orgasm_level[4], 5)
+            self.assertEqual(view.orgasm_level[777], 0)
+
+    def test_retyped_states_and_pending_levels(self) -> None:
+        self.addCleanup(game_config.load_character_state_data)
+        rows = game_config.config_data["CharacterState"]["data"]
+        retyped = [dict(r, type=1) if r["cid"] == 4 else r for r in rows]
+        with h_state.editing(1) as hs:
+            hs.orgasm_level.update({4: 10, 5: 10})
+            hs.extra_orgasm_feel[5] = 25
+            with mock.patch.dict(
+                game_config.config_data, CharacterState={"data": retyped}
+            ):
+                game_config.load_character_state_data()
+                change = game_type.CharacterStatusChange()
+                change.status_data[5] = num.from_int(-30)
+                orgasm_settle.orgasm_judge(1, change)
+                self.assertEqual(list(change.status_data), [5])
+                self.assertEqual(hs.extra_orgasm_feel[5], 19995)
+                self.assertEqual(hs.extra_orgasm_count, -1)
+        self.assertEqual(h_state.view(1).extra_orgasm_count, -1)
+
+    def test_full_view_inside_sparse_edit_keeps_pending_values(self) -> None:
+        with h_state.editing(1, sparse=True) as hs:
+            hs.orgasm_level[4] = 2
+            with h_state.editing(1) as full:
+                self.assertEqual(full.orgasm_level[4], 2)
+                self.assertEqual(full.orgasm_level[5], 0)
+                full.orgasm_count[5][0] += 1
+            self.assertEqual(hs.orgasm_count[5], [1, 0])
+        self.assertEqual(h_state.view(1).orgasm_count[5], [1, 0])
+
     def test_visible_changes_follow_type_then_configuration_order(self) -> None:
         chara_activity.stand(0, "wait", start_time=game_time.now())
         change = game_type.CharacterStatusChange()
