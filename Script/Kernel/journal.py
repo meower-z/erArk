@@ -10,7 +10,7 @@ from __future__ import annotations
 from array import array
 from dataclasses import dataclass
 from typing import Protocol
-from weakref import WeakSet
+from weakref import WeakSet, WeakValueDictionary
 
 
 class MissingType:
@@ -120,9 +120,11 @@ class _Mark:
 
 
 class RowChanges:
-    __slots__ = ("_pending", "__weakref__")
+    __slots__ = ("_pending", "_group", "__weakref__")
 
-    def __init__(self) -> None:
+    def __init__(self, group: WeakSet[RowChanges]) -> None:
+        self._group = group
+        group.add(self)
         self._pending: set[tuple[int, int]] = set()
 
     def take(self) -> set[tuple[int, int]]:
@@ -155,14 +157,16 @@ class Journal:
         self._next_mark_id: int = 1
         self._replaying: bool = False
         self._feed_generation: int = 0
-        self._row_watchers: dict[int, WeakSet[RowChanges]] = {}
+        self._row_watchers: WeakValueDictionary[int, WeakSet[RowChanges]] = (
+            WeakValueDictionary()
+        )
 
     def watch_row(self, row_id: int) -> RowChanges:
-        changes = RowChanges()
-        self._row_watchers.setdefault(row_id, WeakSet()).add(changes)
-        return changes
+        return RowChanges(self._row_watchers.setdefault(row_id, WeakSet()))
 
     def _notify(self, scope: int, row: int, slot: int) -> None:
+        if scope in (SCOPE_GLOBAL, SCOPE_CLOCK):
+            return
         if watchers := self._row_watchers.get(row):
             for changes in watchers:
                 changes._pending.add((scope, slot))
