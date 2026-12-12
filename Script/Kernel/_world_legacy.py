@@ -180,26 +180,17 @@ def absorb_world_writes(
     )
     roster_keys: set[str] = set(w._pending_roster_keys)
     index_slots: set[Slot] = set(w._dirty_index_slots)
-    if index_slots and context.phase == "idle" and w.journal.has_active_marks:
-
-        def restore_indexes(slots: set[Slot]) -> None:
-            if rt._world is not w:
-                return
-            current = context.state
-            restored = before
-            if isinstance(before, Boundary):
-                if before.position != w.journal.position():
-                    restored = Boundary(w)
-            else:
-                restored = GameState(
-                    current.clock, current.characters, current.data, w._index
-                )
-            context.state = context.boundary = restored
-            rt._mark_synced(restored, w)
-            context.scheduler.apply_delta(current, restored, set(), False, ends)
-            context.triggers.apply_delta(current, restored, slots, set(), False)
-
-        w.journal.track_index_flush(index_slots, restore_indexes)
+    if w._published_index_slots is not None:
+        w._published_index_slots.update(index_slots)
+    # 旧维护器需要回滚后的索引，调度器和触发器仍要对照上次发布的名册。
+    hook_before = before
+    if w._restored_index is not None:
+        if rt._commit_hooks is not None and rt._commit_hooks.has_loaded():
+            old = freeze(before)
+            hook_before = GameState(
+                old.clock, old.characters, old.data, w._restored_index
+            )
+        w._restored_index = None
     clear_pending_flush(w)
     changed_slots, action_touched = collect_feed_slots(
         w, feed, char_unindexed, glob_unindexed, roster_keys
@@ -215,7 +206,7 @@ def absorb_world_writes(
         apply_commit_hooks_to_world(
             rt._commit_hooks,
             w,
-            before,
+            hook_before,
             after,
             changed_slots,
             roster_keys,

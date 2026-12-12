@@ -8,13 +8,9 @@
 from __future__ import annotations
 
 from array import array
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 from weakref import WeakSet, WeakValueDictionary
-
-if TYPE_CHECKING:
-    from Script.Kernel.read_views import Slot
 
 
 class MissingType:
@@ -121,7 +117,6 @@ class _Mark:
     target_obj: int
     target_feed: int
     drained_feed: array[int] | None = None
-    published_index: tuple[set[Slot], Callable[[set[Slot]], None]] | None = None
 
 
 class RowChanges:
@@ -287,9 +282,7 @@ class Journal:
             raise ValueError(
                 f"LIFO violation: expected mark {top_id}, got {mark_id}"
             )
-        mark = self._marks.pop()
-        if mark.published_index is not None and self._marks:
-            self.track_index_flush(*mark.published_index)
+        self._marks.pop()
         if not self.recording:
             self.discard_undo()
 
@@ -299,15 +292,6 @@ class Journal:
             del self._scalar[:]
             self._obj.clear()
             del self._obj_scalar_pos[:]
-
-    def track_index_flush(
-        self, slots: set[Slot], restore: Callable[[set[Slot]], None]
-    ) -> None:
-        mark = self._marks[-1]
-        if mark.published_index is None:
-            mark.published_index = (slots, restore)
-        else:
-            mark.published_index[0].update(slots)
 
     def mark_has_drained_feed(self, mark_id: int) -> bool:
         """判断栈顶指定标记期间是否发生过变更流排空或清空"""
@@ -388,9 +372,6 @@ class Journal:
         self._feed_generation += 1
         self.undo_generation += 1
         self._replaying = prev_replaying
-        if mark.published_index is not None:
-            slots, restore = mark.published_index
-            restore(slots)
 
     def peek_feed_from(
         self, start_event: int = 0
