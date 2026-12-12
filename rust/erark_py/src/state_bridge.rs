@@ -149,6 +149,8 @@ pub(crate) fn slot_to_py(py: Python<'_>, slot: &Slot) -> PyResult<PyObject> {
         Slot::IndexPresent(k) => PyTuple::new(py, ["ip", k.as_ref()])?,
         Slot::IndexSub(k, s) => PyTuple::new(py, ["is", k.as_ref(), s.as_ref()])?,
         Slot::Char(w, k) => PyTuple::new(py, ["c", w.as_ref(), k.as_ref()])?,
+        Slot::CharField(w, k, f) => PyTuple::new(py, ["cf", w.as_ref(), k.as_ref(), f.as_ref()])?,
+        Slot::GlobalField(k, f) => PyTuple::new(py, ["gf", k.as_ref(), f.as_ref()])?,
         Slot::CharAll(w) => PyTuple::new(py, ["ca", w.as_ref()])?,
         Slot::CharAction(w) => PyTuple::new(py, ["a", w.as_ref()])?,
         Slot::CharExists(w) => PyTuple::new(py, ["e", w.as_ref()])?,

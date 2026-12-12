@@ -196,17 +196,17 @@ class DT2AStructFieldReadsTest(FastTestCase):
             self.assertEqual(view_spy.call_count, 0)
 
         for slot in (
-            ("c", "1", flags.KEY),
-            ("c", "1", action_info.KEY),
-            ("c", "1", h_state.KEY),
-            ("c", "1", first_record.KEY),
-            ("c", "1", player_collection.KEY),
-            ("g", achievement.KEY),
-            ("g", commission.KEY),
-            ("g", location.KEY),
-            ("g", playthrough.SETTINGS),
-            ("g", production.KEY),
-            ("g", visitor.KEY),
+            ("cf", "1", flags.KEY, "is_h"),
+            ("cf", "1", action_info.KEY, "talk_count"),
+            ("cf", "1", h_state.KEY, "bondage"),
+            ("cf", "1", first_record.KEY, "first_meet"),
+            ("cf", "1", player_collection.KEY, "next_soft_egg_id"),
+            ("gf", achievement.KEY, "gift_count"),
+            ("gf", commission.KEY, "finished"),
+            ("gf", location.KEY, "country"),
+            ("gf", playthrough.SETTINGS, playthrough.DIFFICULTY),
+            ("gf", production.KEY, "assembly"),
+            ("gf", visitor.KEY, "moved"),
         ):
             self.assertIn(slot, reads)
 
@@ -228,10 +228,10 @@ class DT2AStructFieldReadsTest(FastTestCase):
             self.assertEqual(history.recent(), ["b1"])
             self.assertEqual(implicit_spy.call_count, 0)
         for slot in (
-            ("c", "1", flags.KEY),
-            ("c", "1", action_info.KEY),
-            ("c", "1", h_state.KEY),
-            ("g", history.LOG),
+            ("cf", "1", flags.KEY, "is_h"),
+            ("cf", "1", action_info.KEY, "talk_count"),
+            ("cf", "1", h_state.KEY, "bondage"),
+            ("gf", history.LOG, "recent"),
         ):
             self.assertIn(slot, implicit_reads)
 

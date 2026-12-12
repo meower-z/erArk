@@ -17,6 +17,7 @@ from Script.Kernel._world_commit import (
     apply_commit_hooks_to_world,
     apply_slots_to_world,
     collect_feed_slots,
+    collect_field_slots,
     static_slots_for_spec,
     sync_world_by_diff,
 )
@@ -203,6 +204,7 @@ def absorb_world_writes(
         context.scheduler.apply_delta(
             before, after, action_touched, sched_rebuild, ends
         )
+        changed_slots.update(collect_field_slots(w, before, feed))
         context.triggers.apply_delta(
             before, after, changed_slots, roster_keys, trig_rebuild
         )
@@ -214,6 +216,7 @@ def finish_world_sync(
     rt: WorldRuntime,
     context: Any,
     w: World,
+    before: GameState,
     after: GameState,
     all_roster: frozenset[str],
     hint_tables: frozenset[str],
@@ -221,12 +224,14 @@ def finish_world_sync(
     ends: set[str],
 ) -> None:
     """完成单轮效果向实时 World 的同步并派发已载入的 on_world_commit 监听器"""
+    feed = w.journal.drain_feed()
+    fields = collect_field_slots(w, before, feed)
+    if fields:
+        context.triggers.apply_delta(after, after, fields, set(), False)
     if not rt._commit_table.has_loaded():
-        w.journal.clear_feed()
         clear_pending_flush(w)
         rt._mark_synced(after, w)
         return
-    feed = w.journal.drain_feed()
     unindexed_set: set[str] = set(
         w._global_store.dirty_unindexed_by_row.get(0, ())
     )
@@ -263,6 +268,7 @@ def sync_legacy_after_effects(
         rt,
         context,
         w,
+        base,
         after,
         frozenset(diff_roster),
         frozenset(diff_tables),
@@ -301,7 +307,7 @@ def sync_effects_delta(
         apply_slots_to_world(w, after, touched, changed_slots, roster_touched)
         all_roster = frozenset(roster_touched)
     finish_world_sync(
-        rt, context, w, after, all_roster, hint_tables, cause, ends
+        rt, context, w, before, after, all_roster, hint_tables, cause, ends
     )
 
 

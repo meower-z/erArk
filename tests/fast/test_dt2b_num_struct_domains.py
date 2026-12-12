@@ -226,14 +226,14 @@ class DT2BNumStructDomainsTest(FastTestCase):
             self.assertEqual(view_spy.call_count, 0)
 
         for slot in (
-            ("c", "1", needs.KEY),
-            ("c", "1", h_meters.KEY),
-            ("g", country.KEY),
-            ("c", "1", dirty.KEY),
-            ("c", "1", hypnosis.KEY),
-            ("c", "1", player_ability.KEY),
-            ("c", "1", pregnancy.KEY),
-            ("g", fridge.KEY),
+            ("cf", "1", needs.KEY, "tired"),
+            ("cf", "1", h_meters.KEY, "eja"),
+            ("gf", country.KEY, country.LAST_WEEK),
+            ("cf", "1", dirty.KEY, "a_clean"),
+            ("cf", "1", hypnosis.KEY, "hypnosis_degree"),
+            ("cf", "1", player_ability.KEY, "follow_count"),
+            ("cf", "1", pregnancy.KEY, "milk_max"),
+            ("gf", fridge.KEY, fridge.MILK),
         ):
             self.assertIn(slot, reads)
 
@@ -268,14 +268,14 @@ class DT2BNumStructDomainsTest(FastTestCase):
             self.assertEqual(implicit_spy.call_count, 0)
 
         for slot in (
-            ("c", "1", needs.KEY),
-            ("c", "1", h_meters.KEY),
-            ("g", country.KEY),
-            ("c", "1", dirty.KEY),
-            ("c", "1", hypnosis.KEY),
-            ("g", power.PLANT),
-            ("c", "1", pregnancy.KEY),
-            ("g", fridge.KEY),
+            ("cf", "1", needs.KEY, "hit"),
+            ("cf", "1", h_meters.KEY, "semen"),
+            ("gf", country.KEY, country.REPUTATION),
+            ("cf", "1", dirty.KEY, "cloth_semen"),
+            ("cf", "1", hypnosis.KEY, "roleplay"),
+            ("gf", power.PLANT, "batteries"),
+            ("cf", "1", pregnancy.KEY, "milk_max"),
+            ("gf", fridge.KEY, fridge.URINE),
         ):
             self.assertIn(slot, implicit_reads)
 

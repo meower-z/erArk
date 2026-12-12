@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from Script.Kernel._world_store import _ScopeStore
+from Script.Kernel._world_structs import _same_cold
 from Script.Kernel._world_undo import clear_pending_flush
 from Script.Kernel.commit_hooks import (
     CommitCause,
@@ -35,6 +36,7 @@ from Script.Kernel.state import (
 )
 from Script.Kernel.triggers import ACTIONS_ALL, EventSpec
 from Script.Kernel.world import World
+from Script.Kernel.world_views import column_slot
 
 type WorldCommitListener = Callable[
     [World, tuple[tuple[int, int, int], ...], frozenset[str], CommitCause],
@@ -347,6 +349,42 @@ def apply_slots_to_world(
     _sync_world_index(world, after.index)
 
 
+def _active_key(world: World, row: int) -> str | None:
+    return world._row_to_key[row] if 0 <= row < world._next_row else None
+
+
+def collect_field_slots(
+    world: World, before: GameState, feed: tuple[tuple[int, int, int], ...]
+) -> set[Slot]:
+    fields: set[Slot] = set()
+    for scope, row, slot_id in feed:
+        if scope == SCOPE_CHARACTER:
+            who = _active_key(world, row)
+            if who is None or who not in before.characters:
+                continue
+            store = world._char_store
+        elif scope == SCOPE_GLOBAL:
+            who = None
+            store = world._global_store
+        else:
+            continue
+        if not 0 <= slot_id < store.stride:
+            continue
+        col = store.cols[slot_id]
+        if col.field is None:
+            continue
+        if not col.derived:
+            data = before.data if who is None else before.characters[who].data
+            raw = data.get(col.table)
+            old = store.col_defaults[slot_id]
+            if isinstance(raw, Mapping):
+                old = raw.get(col.field, old)
+            if _same_cold(old, store.get_col(row, slot_id)):
+                continue
+        fields.add(column_slot(who, col.table, col.field))
+    return fields
+
+
 def collect_feed_slots(
     world: World,
     feed: tuple[tuple[int, int, int], ...],
@@ -357,30 +395,25 @@ def collect_feed_slots(
     """将 Journal 变更流按逐行非索引表解码为触发器改动槽集合与调度器触碰角色集合"""
     changed_slots: set[Slot] = set()
     action_touched: set[str] = set(roster_keys)
-    for scope_code, row_id, slot_id in feed:
-        if scope_code == SCOPE_CHARACTER:
-            if 0 <= row_id < world._next_row:
-                who = world._row_to_key[row_id]
-                if who is not None:
-                    tbl = slot_table_name(world._char_store, slot_id)
-                    if tbl is not None:
-                        changed_slots.add(("c", who, tbl))
-                    else:
-                        for ukey in char_unindexed.get(row_id, ()):
-                            changed_slots.add(("c", who, ukey))
-        elif scope_code == SCOPE_GLOBAL:
+    for scope, row, slot_id in feed:
+        if scope == SCOPE_GLOBAL:
+            who = None
             tbl = slot_table_name(world._global_store, slot_id)
-            if tbl is not None:
-                changed_slots.add(("g", tbl))
-            else:
-                for ukey in glob_unindexed:
-                    changed_slots.add(("g", ukey))
-        elif scope_code == SCOPE_ACTION:
-            if 0 <= row_id < world._next_row:
-                who = world._row_to_key[row_id]
-                if who is not None:
-                    action_touched.add(who)
-                    changed_slots.add(("a", who))
+            keys = (tbl,) if tbl is not None else glob_unindexed
+        elif scope in (SCOPE_CHARACTER, SCOPE_ACTION):
+            who = _active_key(world, row)
+            if who is None:
+                continue
+            if scope == SCOPE_ACTION:
+                action_touched.add(who)
+                changed_slots.add(("a", who))
+                continue
+            tbl = slot_table_name(world._char_store, slot_id)
+            keys = (tbl,) if tbl is not None else char_unindexed.get(row, ())
+        else:
+            continue
+        for key in keys:
+            changed_slots.add(column_slot(who, key, None))
     return changed_slots, action_touched
 
 

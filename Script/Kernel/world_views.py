@@ -18,6 +18,12 @@ from Script.Kernel.state import JSON, Action, GameState, frozen
 type ColdValue = JSON
 
 
+def column_slot(who: str | None, table: str, field: str | None) -> Slot:
+    if who is None:
+        return ("g", table) if field is None else ("gf", table, field)
+    return ("c", who, table) if field is None else ("cf", who, table, field)
+
+
 class ReadOnlyViolationError(RuntimeError):
     """在只读保护区间内尝试写入 World 时抛出的护栏异常"""
 
@@ -172,8 +178,10 @@ class ReadOnlyWorldView(WorldReader):
         world = self._check_fresh()
         val = world.get_col(row, slot_id)
         if self._reads is not None:
-            tbl = world.layout.character.columns[slot_id].table
-            self._reads.add(("c", world.key_of(row), tbl))
+            col = world.layout.character.columns[slot_id]
+            who = world.key_of(row)
+            self._reads.add(("e", who))
+            self._reads.add(column_slot(who, col.table, col.field))
         return val
 
     def get_global_col(self, slot_id: int) -> ColdValue:
@@ -181,8 +189,8 @@ class ReadOnlyWorldView(WorldReader):
         world = self._check_fresh()
         val = world.get_global_col(slot_id)
         if self._reads is not None:
-            tbl = world.layout.global_.columns[slot_id].table
-            self._reads.add(("g", tbl))
+            col = world.layout.global_.columns[slot_id]
+            self._reads.add(column_slot(None, col.table, col.field))
         return val
 
     def get_struct_field(
@@ -191,7 +199,15 @@ class ReadOnlyWorldView(WorldReader):
         """读取角色或全局结构体表的单个字段值"""
         world = self._check_fresh()
         if self._reads is not None:
-            self._reads.add(("g", table) if who is None else ("c", who, table))
+            if who is None:
+                layout = world.layout.global_
+            else:
+                self._reads.add(("e", who))
+                layout = world.layout.character
+            declared = (table, field) in layout.column_index
+            self._reads.add(
+                column_slot(who, table, field if declared else None)
+            )
         return world.get_struct_field(who, table, field)
 
     def has_table(self, who: str | None, key: str) -> bool:

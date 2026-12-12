@@ -338,7 +338,7 @@ class StateViewsCacheTest(FastTestCase):
             finally:
                 core._world_rt._active_world_view = prev
             self.assertEqual(scans, 2)
-            self.assertIn(("c", "1", flags.KEY), reads)
+            self.assertIn(("cf", "1", flags.KEY, "unconscious_h"), reads)
             self.assertIn(("c", "1", activity.BEHAVIOR), reads)
 
     def test_intern_mentor_and_course_place_use_room_work_view(self) -> None:
