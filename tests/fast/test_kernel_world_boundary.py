@@ -38,6 +38,109 @@ class WorldBoundaryTest(KernelTestCase):
         self.assertNotIn("lookup", core.live_state().index)
         self.assertNotIn("lookup", core.state().index)
 
+    def test_rolled_back_index_is_absent_during_and_after_step(self) -> None:
+        toy = Toy()
+
+        @core.on_world_commit(roster=True)
+        @toy.own
+        def record(*args):
+            pass
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who):
+            return core.Intercept(core.new_action(core.idle, who, 1))
+
+        @toy.input_hook(core.start_action)
+        def start(_act):
+            w = core.world()
+            if w.has_table(None, "count"):
+                w.set_table(None, "count", 2)
+                before = core.state()
+                self.assertEqual(before.data["count"], 1)
+                self.assertNotIn("lookup", before.index)
+            return core.Intercept(())
+
+        for rewrite in (False, True):
+            with self.subTest(rewrite=rewrite):
+                self.start(game(0, {"1": 0}), toy)
+                core.step()
+                w = core.world()
+                if rewrite:
+                    w.set_table(None, "count", 1)
+                    self.assertEqual(core.state().data["count"], 1)
+                with w.speculate():
+                    w.set_index("lookup", "1")
+                    self.assertEqual(core.state().index["lookup"], "1")
+                core.step()
+                self.assertNotIn("lookup", core.state().index)
+                if rewrite:
+                    self.assertEqual(core.state().data["count"], 2)
+
+    def test_index_rollback_restores_the_next_commit_input(self) -> None:
+        toy = Toy()
+        seen = []
+
+        @toy.on_commit(global_keys=("count",))
+        def record(before, after, delta):
+            seen.append(before.index.get("lookup"))
+            return after
+
+        self.start(game(0, {"1": 0}), toy)
+        w = core.world()
+        w.set_index("lookup", "outer")
+        self.assertEqual(core.state().index["lookup"], "outer")
+        with w.speculate():
+            with w.transaction():
+                w.delete_index("lookup")
+                self.assertNotIn("lookup", core.state().index)
+        w.set_table(None, "count", 1)
+        self.assertEqual(core.state().index["lookup"], "outer")
+        self.assertEqual(seen, ["outer"])
+
+    def test_index_rollback_also_drops_temporary_character_checks(self) -> None:
+        toy = Toy()
+        checked = []
+
+        def check(game, who):
+            checked.append(who)
+            return None
+
+        @core.event(toy.name("check"), check, scope="per-protagonist")
+        @toy.own
+        def observe(_data):
+            return ()
+
+        @core.on_world_commit(roster=True)
+        @toy.own
+        def record(*args):
+            pass
+
+        @toy.on_commit(global_keys=("unused",))
+        def maintenance(before, after, delta):
+            return after
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who):
+            return core.Intercept(core.new_action(core.idle, who, 1))
+
+        for snapshot in (True, False):
+            with self.subTest(snapshot=snapshot):
+                self.start(game(0, {"1": 0}), toy)
+                core.step()
+                w = core.world()
+                with w.speculate():
+                    act = core.Action("2", core.idle.name, None, 0, 0)
+                    w.add_character("2", act)
+                    w.set_index("lookup", "2")
+                    if snapshot:
+                        self.assertIn("2", core.state().characters)
+                    else:
+                        self.assertTrue(core.boundary_has_character("2"))
+                checked.clear()
+                core.step()
+                self.assertNotIn("2", checked)
+                self.assertNotIn("lookup", core.state().index)
+
     def test_explicit_none_survives_spill_and_field_round_trip(self) -> None:
         toy = Toy()
         reg = schema.Schema()

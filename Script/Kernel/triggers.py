@@ -575,7 +575,7 @@ class TriggerTracker:
         roster_touched: set[str],
         needs_rebuild: bool,
     ) -> None:
-        """按单批效果产出的改动槽与名册变动增量更新候选集与角色检查项"""
+        """按改动槽增量更新候选集。回滚后旧名册可能已失效，变动角色先移除旧检查再按现有名册登记"""
         if needs_rebuild or self._synced_state is not before:
             self._synced_state = None
             return
@@ -586,9 +586,8 @@ class TriggerTracker:
             roster_changes: list[tuple[str, bool, bool]] = []
             if roster_touched:
                 for who in roster_touched:
-                    in_before = has_character(before, who)
                     in_after = has_character(after, who)
-                    roster_changes.append((who, in_before, in_after))
+                    roster_changes.append((who, True, in_after))
                     if in_after and self._ext_order_events:
                         for idx, key_fn in self._ext_order_events:
                             raw_key = key_fn(who)
@@ -656,9 +655,8 @@ class TriggerTracker:
                 self._mark_slot(("e", who))
                 self._mark_slot(("a", who))
                 self._mark_slot(("ca", who))
-                if has_character(before, who):
-                    for idx in self._per_protagonist:
-                        self._drop_check((idx, who))
+                for idx in self._per_protagonist:
+                    self._drop_check((idx, who))
                 if has_character(after, who):
                     for idx in self._per_protagonist:
                         self._enqueue((idx, who))

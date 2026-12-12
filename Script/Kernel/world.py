@@ -161,43 +161,46 @@ class World(_WorldBase):
     @contextmanager
     def speculate(self) -> Generator[World]:
         """压入投机标记；无论正常退出或异常退出，一律完整回滚并递增 epoch"""
-        self._require_writable()
-        dirty_snap = _world_undo.snapshot_dirty(self)
-        mark_id = self._journal.mark()
-        try:
+        with self._transaction(speculative=True):
             yield self
-        finally:
-            try:
-                feed_replayed = self._journal.mark_has_drained_feed(mark_id)
-                self._journal.rollback_to(mark_id, self)
-                _world_undo.restore_dirty(
-                    self, dirty_snap, feed_replayed=feed_replayed
-                )
-            finally:
-                self.bump_epoch()
 
     @contextmanager
     def transaction(self) -> Generator[World]:
-        """压入事务标记；正常退出提交并递增 epoch，异常退出完整回滚并递增 epoch"""
+        """事务成功时提交，异常时回滚。"""
+        with self._transaction(speculative=False):
+            yield self
+
+    @contextmanager
+    def _transaction(self, *, speculative: bool) -> Generator[None]:
+        """回滚时将已对外可见的索引键与普通字段一同交给下一次同步。"""
         self._require_writable()
         dirty_snap = _world_undo.snapshot_dirty(self)
         mark_id = self._journal.mark()
+        parent = self._published_index_slots
+        published: set[Slot] = set()
+        self._published_index_slots = published
+        commit = False
         try:
-            yield self
-        except BaseException:
+            yield
+            commit = not speculative
+        finally:
+            self._published_index_slots = parent
             try:
-                feed_replayed = self._journal.mark_has_drained_feed(mark_id)
-                self._journal.rollback_to(mark_id, self)
-                _world_undo.restore_dirty(
-                    self, dirty_snap, feed_replayed=feed_replayed
-                )
+                if commit:
+                    self._journal.commit_mark(mark_id)
+                else:
+                    replay = self._journal.mark_has_drained_feed(mark_id)
+                    self._journal.rollback_to(mark_id, self)
+                    _world_undo.restore_dirty(
+                        self, dirty_snap, feed_replayed=replay
+                    )
+                    if published:
+                        self._dirty_index_slots.update(published)
+                        self._restored_index = self._index
+                if parent is not None:
+                    parent.update(published)
             finally:
                 self.bump_epoch()
-            raise
-        try:
-            self._journal.commit_mark(mark_id)
-        finally:
-            self.bump_epoch()
 
     def has_col(self, row: int, slot_id: int) -> bool:
         """判断指定角色列槽位当前是否显式存在"""

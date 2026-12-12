@@ -180,6 +180,16 @@ def absorb_world_writes(
     )
     roster_keys: set[str] = set(w._pending_roster_keys)
     index_slots: set[Slot] = set(w._dirty_index_slots)
+    if w._published_index_slots is not None:
+        w._published_index_slots.update(index_slots)
+    hook_before = before
+    if w._restored_index is not None:
+        if rt._commit_hooks is not None and rt._commit_hooks.has_loaded():
+            old = freeze(before)
+            hook_before = GameState(
+                old.clock, old.characters, old.data, w._restored_index
+            )
+        w._restored_index = None
     clear_pending_flush(w)
     changed_slots, action_touched = collect_feed_slots(
         w, feed, char_unindexed, glob_unindexed, roster_keys
@@ -195,7 +205,7 @@ def absorb_world_writes(
         apply_commit_hooks_to_world(
             rt._commit_hooks,
             w,
-            before,
+            hook_before,
             after,
             changed_slots,
             roster_keys,
