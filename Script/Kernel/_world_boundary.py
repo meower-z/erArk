@@ -42,6 +42,7 @@ def _fork_store(store: _ScopeStore) -> _ScopeStore:
 
 def _fork(world: World) -> World:
     branch = copy(world)
+    branch._detached = False
     branch._read_only_depth = 0
     branch._char_store = _fork_store(world._char_store)
     branch._global_store = _fork_store(world._global_store)
@@ -82,16 +83,22 @@ class Boundary:
         self.pending_action = None
 
     def freeze(self) -> GameState:
+        w = self.world
+        position = w.journal.position()
+        if position < self.position:
+            self.rebase()
+            self.snapshot = None
         if self.snapshot is None:
-            w = self.world
-            if w.journal.position() != self.position:
+            if position != self.position:
                 w = _fork(w)
                 self.world.journal.rewind_copy(self.position, w)
             self.snapshot = w.incremental_snapshot(*w._last_snapshot)
             if self.pending_action is not None:
                 act = self.pending_action
                 self.snapshot = with_action(self.snapshot, act.who, act)
-            if w is self.world and w.journal.mark_depth <= 1:
+            if w is self.world and (
+                position == (0, 0) or not w.journal.has_active_marks
+            ):
                 w._last_snapshot = self.snapshot, w.epoch
         return self.snapshot
 
@@ -147,9 +154,10 @@ class _Originals:
         if not present:
             return default
         if present == COL_SPILLED:
-            return self.objects.get(
+            old = self.objects.get(
                 (store.tags.obj_spill, flat, 0), store.spill.get(flat)
             )
+            return None if old is MISSING else old
         return _decode_cell(
             store.cols[slot].spec.kind,
             value,
