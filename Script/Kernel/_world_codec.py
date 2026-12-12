@@ -73,6 +73,7 @@ class _GuardedVmBufferExport(VmBufferExport):
     """持有 World 只读锁与缓冲锁直至 release 的零拷贝导出描述符"""
 
     _world: _WorldBase = field(repr=False, compare=False)
+    _writable: bool = field(repr=False, compare=False)
     _released: bool = field(default=False, repr=False, compare=False)
 
     def release(self) -> None:
@@ -81,6 +82,9 @@ class _GuardedVmBufferExport(VmBufferExport):
         finally:
             if not self._released:
                 object.__setattr__(self, "_released", True)
+                if self._writable:
+                    self._world._char_store.buffer_epoch += 1
+                    self._world._global_store.buffer_epoch += 1
                 self._world._read_only_depth -= 1
                 self._world._buffer_lock_depth -= 1
 
@@ -131,7 +135,11 @@ def export_vm_buffers(
         row_int_keys=memoryview(world._row_int_keys).toreadonly(),
         journal_feed=world._journal.raw_feed,
         _world=world,
+        _writable=writable,
     )
+    if writable:
+        cs.buffer_epoch += 1
+        gs.buffer_epoch += 1
     world._read_only_depth += 1
     world._buffer_lock_depth += 1
     return exp

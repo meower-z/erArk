@@ -252,6 +252,7 @@ def clear_removed_row(store: _ScopeStore, row: int) -> None:
     s_start = row * store.struct_count
     for idx in range(s_start, s_start + store.struct_count):
         store.struct_present[idx] = 0
+        store.struct_columns.pop(idx, None)
         store.struct_extras.pop(idx, None)
         store.struct_raw.pop(idx, None)
     f_start = row * store.fam_count
@@ -272,7 +273,8 @@ def restore_removed_row(
     c_start = row * store.stride
     c_end = c_start + store.stride
     store.cells[c_start:c_end] = record.cells
-    store.col_present[c_start:c_end] = record.col_present
+    for idx, present in enumerate(record.col_present, c_start):
+        store.set_presence(idx, present)
     for idx, sval in record.spills:
         store.spill[idx] = sval
     s_start = row * store.struct_count
@@ -302,11 +304,11 @@ def apply_world_scalar_undo(
     """应用一条 Journal int64 标量撤销记录到目标 World"""
     if lane_tag == LANE_CHAR_CELL:
         world._char_store.cells[flat_index] = old_cell
-        world._char_store.col_present[flat_index] = old_present
+        world._char_store.set_presence(flat_index, old_present)
         world._char_store.dirty_rows.add(flat_index // world._char_store.stride)
     elif lane_tag == LANE_GLOBAL_CELL:
         world._global_store.cells[flat_index] = old_cell
-        world._global_store.col_present[flat_index] = old_present
+        world._global_store.set_presence(flat_index, old_present)
         world._global_store.dirty_rows.add(0)
     elif lane_tag == LANE_CHAR_STRUCT_PRESENT:
         world._char_store.struct_present[flat_index] = old_cell

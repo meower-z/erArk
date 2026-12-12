@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from Script.Kernel._world_encoding import _decode_cell, _encode_cell
+from Script.Kernel._world_encoding import _encode_cell
 from Script.Kernel.journal import MISSING, MissingType
 from Script.Kernel.state import (
     _frozen_key,
@@ -118,6 +118,26 @@ def _same_cold(a: object, b: object) -> bool:
     return False
 
 
+def present_columns(store: _ScopeStore, row: int, sid: int) -> set[int]:
+    flat_st = row * store.struct_count + sid
+    epoch = store.buffer_epoch
+    entry = store.struct_columns.get(flat_st)
+    if entry is not None and entry[0] == epoch:
+        return entry[1]
+    slots: set[int] = set()
+    if epoch:
+        base = row * store.stride
+        slots = {
+            slot
+            for _, slot in store.structs[sid].field_slots
+            if store.col_present[base + slot]
+        }
+    writable_export_active = epoch % 2 == 1
+    if not writable_export_active:
+        store.struct_columns[flat_st] = (epoch, slots)
+    return slots
+
+
 def get_struct_view(store: _ScopeStore, row: int, sid: int) -> ColdValue:
     """构造结构体表在指定行的深不可变持久化映射视图"""
     flat_st = row * store.struct_count + sid
@@ -126,20 +146,11 @@ def get_struct_view(store: _ScopeStore, row: int, sid: int) -> ColdValue:
         return meta.default_frozen
     if flat_st in store.struct_raw:
         return store.struct_raw[flat_st]
-    base = row * store.stride
     out: dict[str, ColdValue] = {}
-    for fname, slot_id in meta.field_slots:
-        flat = base + slot_id
-        present = store.col_present[flat]
-        if present:
-            out[fname] = _decode_cell(
-                store.cols[slot_id].spec.kind,
-                store.cells[flat],
-                present,
-                flat,
-                store.spill,
-                store._interner,
-            )
+    for slot_id in sorted(present_columns(store, row, sid)):
+        fname = store.cols[slot_id].field
+        assert fname is not None
+        out[fname] = store.get_col(row, slot_id)
     extras = store.struct_extras.get(flat_st)
     if extras is not None:
         for k, v in extras.items():
@@ -164,29 +175,29 @@ def set_struct_table(
 
         incoming_extras: dict[str, ColdValue] = {}
         encoded_cols: list[tuple[int, int, int, ColdValue | MissingType]] = []
-        delete_cols: list[int] = []
+        incoming: dict[int, ColdValue] = {}
         for sk, v in frozen_val.items():
-            if sk not in meta.field_to_slot:
+            slot = meta.field_to_slot.get(sk)
+            if slot is None:
                 incoming_extras[sk] = v
-        for fname, slot_id in meta.field_slots:
-            new_v = frozen_val.get(fname, MISSING)
+            else:
+                incoming[slot] = v
+        for slot_id in sorted(incoming):
             flat = base + slot_id
-            if not isinstance(new_v, MissingType):
-                cell, present, spill = _encode_cell(
-                    store.cols[slot_id].spec.kind,
-                    new_v,
-                    store._interner,
-                )
-                if (
-                    can_skip
-                    and store.col_present[flat] == present
-                    and store.cells[flat] == cell
-                    and _same_cold(store.spill.get(flat, MISSING), spill)
-                ):
-                    continue
-                encoded_cols.append((slot_id, cell, present, spill))
-            elif store.col_present[flat]:
-                delete_cols.append(slot_id)
+            cell, present, spill = _encode_cell(
+                store.cols[slot_id].spec.kind,
+                incoming[slot_id],
+                store._interner,
+            )
+            if (
+                can_skip
+                and store.col_present[flat] == present
+                and store.cells[flat] == cell
+                and _same_cold(store.spill.get(flat, MISSING), spill)
+            ):
+                continue
+            encoded_cols.append((slot_id, cell, present, spill))
+        delete_cols = sorted(present_columns(store, row, sid) - incoming.keys())
 
         store._set_struct_present(row, sid, 1)
         meta_changed = not was_present
@@ -233,7 +244,7 @@ def set_struct_table(
     else:
         frozen_raw = freeze_cold(value)
         store._set_struct_present(row, sid, _STRUCT_RAW)
-        for _, slot_id in meta.field_slots:
+        for slot_id in sorted(present_columns(store, row, sid)):
             store.delete_col(row, slot_id)
         old_extras = store.struct_extras.pop(flat_st, None)
         if old_extras is not None and journal.mark_depth > 0:
@@ -253,10 +264,8 @@ def delete_struct_table(store: _ScopeStore, row: int, sid: int) -> None:
     journal = store._journal
     flat_st = row * store.struct_count + sid
     changed = bool(store.struct_present[flat_st])
-    base = row * store.stride
-    for _, col_id in store.structs[sid].field_slots:
-        if store.col_present[base + col_id]:
-            changed = True
+    for col_id in sorted(present_columns(store, row, sid)):
+        changed = True
         store.delete_col(row, col_id)
     old_extras = store.struct_extras.pop(flat_st, None)
     if old_extras is not None:
