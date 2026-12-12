@@ -97,6 +97,40 @@ class WorldBoundaryTest(KernelTestCase):
         self.assertEqual(core.state().index["lookup"], "outer")
         self.assertEqual(seen, ["outer"])
 
+    def test_index_rollback_also_drops_temporary_character_checks(self) -> None:
+        toy = Toy()
+        checked = []
+
+        def check(game, who):
+            checked.append(who)
+            return None
+
+        @core.event(toy.name("check"), check, scope="per-protagonist")
+        @toy.own
+        def observe(_data):
+            return ()
+
+        @core.on_world_commit(roster=True)
+        @toy.own
+        def record(*args):
+            pass
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who):
+            return core.Intercept(core.new_action(core.idle, who, 1))
+
+        self.start(game(0, {"1": 0}), toy)
+        core.step()
+        w = core.world()
+        with w.speculate():
+            w.add_character("2", core.Action("2", core.idle.name, None, 0, 0))
+            w.set_index("lookup", "2")
+            self.assertIn("2", core.state().characters)
+        checked.clear()
+        core.step()
+        self.assertNotIn("2", checked)
+        self.assertNotIn("lookup", core.state().index)
+
     def test_explicit_none_survives_spill_and_field_round_trip(self) -> None:
         toy = Toy()
         reg = schema.Schema()
