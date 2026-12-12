@@ -157,9 +157,7 @@ class WorldRuntime:
         if self._world is not None:
             self.commit_reset(freeze(before), None, lazy=True)
 
-    def ensure_world(self, state: State, *, sub: int = 0) -> World:
-        """确保返回与给定 state 及最新 Schema 同步的实时 World 实例"""
-        return _world_legacy.ensure_world(self, state, sub=sub)
+    ensure_world = _world_legacy.ensure_world
 
     def enter_read_only(self) -> tuple[int, World | None]:
         """进入不预先构造 World 的只读保护锁，返回退出时使用的令牌"""

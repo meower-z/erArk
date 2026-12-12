@@ -246,10 +246,11 @@ class Behavior(_Record):
 class BehaviorField[T]:
     def __init__(self, name: str) -> None:
         self.name = name
+        self.field = _store.Field(BEHAVIOR, name)
         self.decode = Behavior._fields[name]
 
     def __call__(self, cid: int, game: _store.StateView | None = None) -> T:
-        raw = _store.get_field(str(cid), BEHAVIOR, self.name, None, game)
+        raw = self.field.get(str(cid), game)
         return cast(T, self.decode(raw))
 
 

@@ -14,6 +14,7 @@ from types import MappingProxyType
 from Script.Kernel import _world_structs
 from Script.Kernel._world_encoding import (
     COL_ABSENT,
+    COL_INLINE,
     EnumInterner,
     _decode_cell,
     _encode_cell,
@@ -22,6 +23,7 @@ from Script.Kernel._world_encoding import (
 )
 from Script.Kernel.journal import MISSING, Journal, MissingType
 from Script.Kernel.schema import (
+    ColumnKind,
     ColumnSlot,
     Schema,
     ScopeLayout,
@@ -40,6 +42,7 @@ class _ScopeStore:
         "cols",
         "stride",
         "col_defaults",
+        "integer_cols",
         "col_to_struct",
         "structs",
         "struct_index",
@@ -86,6 +89,10 @@ class _ScopeStore:
         self._journal = journal
         self.cols: tuple[ColumnSlot, ...] = scope_layout.columns
         self.stride: int = len(self.cols)
+        integers = (ColumnKind.INT, ColumnKind.TIME, ColumnKind.NUM)
+        self.integer_cols = tuple(
+            slot.spec.kind in integers for slot in self.cols
+        )
         self.col_defaults: tuple[ColdValue, ...] = tuple(
             freeze_cold(
                 schema.table(slot.table).default
@@ -291,6 +298,8 @@ class _ScopeStore:
         present = self.col_present[flat]
         if present == COL_ABSENT:
             return self.col_defaults[slot_id]
+        if present == COL_INLINE and self.integer_cols[slot_id]:
+            return self.cells[flat]
         return _decode_cell(
             self.cols[slot_id].spec.kind,
             self.cells[flat],
@@ -359,7 +368,9 @@ class _ScopeStore:
         return self.fam_defaults[fid] if isinstance(val, MissingType) else val
 
     def set_family(self, row: int, key: str, value: object) -> None:
-        fid = self.layout.family_index[key]
+        self.set_family_at(row, self.layout.family_index[key], value)
+
+    def set_family_at(self, row: int, fid: int, value: object) -> None:
         self._write_cold_slot(
             self.families,
             row * self.fam_count + fid,
@@ -367,7 +378,7 @@ class _ScopeStore:
             self.tags.obj_family,
             self.stride + fid,
             freeze_cold(value),
-            key,
+            self.fams[fid].table,
         )
 
     def get_bag(self, row: int, key: str) -> ColdValue:

@@ -9,15 +9,21 @@ ReadOnlyWorldView 的表级、结构体字段级、族表子键级读写与 rost
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, cast
+from typing import cast
 
-from Script.Kernel import core, schema, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state, world_access
+from Script.Kernel.journal import MISSING, MissingType
+from Script.Kernel.world_access import StateView as StateView, reader as reader
+from Script.Modules.domains._store_read import (
+    OFFSTAGE as OFFSTAGE,
+    _offstage_get,
+    _offstage_table,
+    character_keys as character_keys,
+    get_field as get_field,
+    has_character as has_character,
+    stored_value as stored_value,
+)
 
-OFFSTAGE = "roster.offstage"
-""" 不在活跃角色表里的角色持久化数据停放表：角色键 -> 持久化数据映射 """
-
-type StateView = core.GameState | core.ReadOnlyWorldView | core.World
-""" 领域只读接口接受的统一状态视图（实时 World、只读世界视图或冷快照 GameState） """
 type IdentityChecker = Callable[[str, core.World], bool]
 """ Reset 对账时判断离场角色是否仍具身份的回调 """
 
@@ -25,55 +31,39 @@ _UNSET = object()
 same = core.same_json
 
 
-def reader(game: StateView | None = None) -> StateView:
-    """解析当前只读视图：优先显式传入对象，其次活跃 World 触发器视图或读追踪视图，否则返回 core.world()"""
-    if game is not None:
-        return game
-    if (view := core.world_read_view()) is not None:
-        return view
-    if core.has_read_view():
-        return core.read_state()
-    return core.world()
+class Field(world_access.Field):
+    __slots__ = ()
+
+    def get(self, who: str, game: StateView | None = None) -> core.JSON:
+        view = reader(game)
+        if type(view) is core.World:
+            value = self.read(view, who)
+            if not isinstance(value, MissingType):
+                return value
+        return get_field(who, self.key, self.name, self.default, view)
+
+    def set(self, who: str, value: core.JSON) -> None:
+        set_field(who, self.key, self, value)
+
+
+class Family(world_access.Family):
+    __slots__ = ()
+
+    def set(self, who: str, subkey: str, value: core.JSON) -> None:
+        w = writable_world()
+        if not self.update(w, who, subkey, core.frozen(value)):
+            set_family_entry(who, self.key, subkey, value)
+
+    def delete(self, who: str, subkey: str) -> None:
+        w = writable_world()
+        if not self.update(w, who, subkey, MISSING):
+            delete_family_entry(who, self.key, subkey)
 
 
 def default_for(key: str) -> core.JSON:
     """查询 Schema 中已声明表的默认值，未声明表返回 None"""
     reg = schema.default_schema()
     return reg.table(key).default if reg.has(key) else None
-
-
-def has_character(who: str, game: StateView | None = None) -> bool:
-    """判断角色键是否存在于活跃角色集合中"""
-    view = reader(game)
-    if isinstance(view, core.WorldReader):
-        return cast(Any, view).has_character(who)
-    return who in view.characters
-
-
-def character_keys(game: StateView | None = None) -> Iterable[str]:
-    """返回活跃角色键的确定性只读序列或映射视图"""
-    view = reader(game)
-    if isinstance(view, core.WorldReader):
-        return cast(Iterable[str], cast(Any, view).character_keys())
-    return view.characters
-
-
-def _offstage_table(view: core.WorldReader) -> Mapping[str, Any] | None:
-    w = cast(Any, view)
-    if not w.has_table(None, OFFSTAGE):
-        return None
-    raw = w.get_table(None, OFFSTAGE)
-    return raw if isinstance(raw, Mapping) else None
-
-
-def _offstage_get(view: core.WorldReader, who: str, key: str) -> core.JSON:
-    offstage = _offstage_table(view)
-    if offstage is None:
-        return None
-    entry = offstage.get(who)
-    return (
-        cast(core.JSON, entry.get(key)) if isinstance(entry, Mapping) else None
-    )
 
 
 def _offstage_set_key(
@@ -119,40 +109,27 @@ def _offstage_delete_key(w: core.World, who: str, key: str) -> None:
     w.set_table(None, OFFSTAGE, updated_off)
 
 
-def stored_value(
-    who: str | None, key: str, game: StateView | None = None
-) -> core.JSON:
-    """读取全局、活跃角色或离场停放表的原始存值，缺失返回 None"""
-    view = reader(game)
-    if isinstance(view, core.WorldReader):
-        w = cast(Any, view)
-        if who is None:
-            return w.get_table(None, key) if w.has_table(None, key) else None
-        if w.has_character(who):
-            return w.get_table(who, key) if w.has_table(who, key) else None
-        return _offstage_get(view, who, key)
-    if who is None:
-        return view.data.get(key)
-    char = view.characters.get(who)
-    if char is not None:
-        return char.data.get(key)
-    raw_off = view.data.get(OFFSTAGE)
-    if not isinstance(raw_off, Mapping):
-        return None
-    entry = raw_off.get(who)
-    return (
-        cast(core.JSON, entry.get(key)) if isinstance(entry, Mapping) else None
-    )
-
-
 def get(
     who: str | None,
-    key: str,
+    key: str | world_access.Family,
     game: StateView | None = None,
     *,
     default: object = _UNSET,
 ) -> core.JSON:
     """读取指定表值（缺失时回退显式 default 或 Schema 声明默认值）"""
+    if isinstance(key, world_access.Family):
+        game = reader(game)
+        if type(game) is core.World and who is not None:
+            value = key.read(game, who)
+            if not isinstance(value, MissingType):
+                if value is not None:
+                    return value
+                return (
+                    default_for(key.key)
+                    if default is _UNSET
+                    else cast(core.JSON, default)
+                )
+        key = key.key
     raw = stored_value(who, key, game)
     if raw is None:
         return (
@@ -265,40 +242,19 @@ def delete_table(who: str | None, key: str) -> None:
     _offstage_delete_key(w, who, key)
 
 
-def get_field(
+def set_field(
     who: str | None,
     key: str,
-    field: str,
-    default: core.JSON,
-    game: StateView | None = None,
-) -> core.JSON:
-    """按列直读结构体单字段（离场角色与冷快照回退映射读取，缺失返回 default）"""
-    view = reader(game)
-    if isinstance(view, core.WorldReader):
-        w = cast(Any, view)
-        if who is None or w.has_character(who):
-            try:
-                return cast(core.JSON, w.get_struct_field(who, key, field))
-            except KeyError:
-                return default
-        raw = _offstage_get(view, who, key)
-        return (
-            cast(core.JSON, raw.get(field, default))
-            if isinstance(raw, Mapping)
-            else default
-        )
-    raw = stored_value(who, key, view)
-    return (
-        cast(core.JSON, raw.get(field, default))
-        if isinstance(raw, Mapping)
-        else default
-    )
-
-
-def set_field(who: str | None, key: str, field: str, value: core.JSON) -> None:
+    field: str | Field,
+    value: core.JSON,
+) -> None:
     """按列直写结构体单字段（非稀疏缺失表自动以默认值初始化，离场角色 O(log N) 更新）"""
     w = writable_world()
     frozen_val = core.frozen(value)
+    if world_access.update_field(w, who, key, field, frozen_val):
+        return
+    if isinstance(field, Field):
+        field = field.name
     if who is None or w.has_character(who):
         if w.has_table(who, key):
             try:

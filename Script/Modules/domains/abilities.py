@@ -114,6 +114,9 @@ for _key in PICKLED.values():
     )
 
 
+_FAMILIES = {key: _store.Family(key) for key in PICKLED.values()}
+
+
 class Table(MutableMapping[int, int]):
     """
     一个角色的一张表，像 dict[int, int] 一样读写，编号为 int。
@@ -138,8 +141,9 @@ class Table(MutableMapping[int, int]):
         self._game = game
 
     def _raw(self) -> Mapping[str, int]:
+        family = _FAMILIES.get(self._key, self._key)
         return cast(
-            Mapping[str, int], _store.get(self._who, self._key, self._game)
+            Mapping[str, int], _store.get(self._who, family, self._game)
         )
 
     def __getitem__(self, tid: int) -> int:
@@ -148,14 +152,20 @@ class Table(MutableMapping[int, int]):
 
     def __setitem__(self, tid: int, value: int) -> None:
         """把编号 tid 的数值写成 value，表里没有这一项时加上"""
-        _store.set_family_entry(self._who, self._key, str(tid), value)
+        if (family := _FAMILIES.get(self._key)) is not None:
+            family.set(self._who, str(tid), value)
+        else:
+            _store.set_family_entry(self._who, self._key, str(tid), value)
 
     def __delitem__(self, tid: int) -> None:
         """去掉编号 tid，表里没有时报 KeyError"""
         subkey = str(tid)
         if subkey not in self._raw():
             raise KeyError(tid)
-        _store.delete_family_entry(self._who, self._key, subkey)
+        if (family := _FAMILIES.get(self._key)) is not None:
+            family.delete(self._who, subkey)
+        else:
+            _store.delete_family_entry(self._who, self._key, subkey)
 
     def __iter__(self) -> Iterator[int]:
         """惰性依次给出此刻表里的编号，不复制整张表"""
