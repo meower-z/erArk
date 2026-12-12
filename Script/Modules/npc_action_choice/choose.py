@@ -87,9 +87,7 @@ def blank(character_id: int) -> core.Action:
     Action -- 发呆的行动
     """
     clock = core.clock()
-    ticked = core.boundary_value(None, actions.TICKED)
-    if type(ticked) is not int:
-        ticked = clock
+    ticked = actions.ticked(at_boundary=True)
     return intent.behavior_action(
         character_id,
         {
