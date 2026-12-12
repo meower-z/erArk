@@ -86,13 +86,15 @@ def blank(character_id: int) -> core.Action:
     Return arguments:
     Action -- 发呆的行动
     """
-    game = core.read_state()
-    ticked = actions.ticked(game)
+    clock = core.clock()
+    ticked = core.boundary_value(None, actions.TICKED)
+    if type(ticked) is not int:
+        ticked = clock
     return intent.behavior_action(
         character_id,
         {
             "behavior_id": constant.Behavior.SHARE_BLANKLY,
-            "minutes": max(1, ticked + TICK_MINUTES - game.clock),
+            "minutes": max(1, ticked + TICK_MINUTES - clock),
             "target": character_id,
             "state": constant.CharacterStatus.STATUS_ARDER,
         },

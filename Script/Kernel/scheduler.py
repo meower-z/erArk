@@ -12,9 +12,10 @@
 from collections.abc import Callable
 from dataclasses import replace
 from heapq import heapify, heappop, heappush
-from typing import Any
+from typing import Any, cast
 
 from Script.Kernel._native import load_native
+from Script.Kernel._world_boundary import Boundary, State, has_character
 from Script.Kernel.state import (
     Action,
     ActionStatus,
@@ -62,12 +63,26 @@ def run_rule_tracked(
     return result, not preserved
 
 
-def finished_no_end(game: GameState, who: str, ends: set[str]) -> Action | None:
+def _actions(game: State):
+    if isinstance(game, Boundary):
+        for who in game.world.character_keys():
+            yield who, game.world.action(who)
+    else:
+        for who, char in game.characters.items():
+            yield who, char.action
+
+
+def _action(game: State, who: str) -> Action:
+    if isinstance(game, Boundary):
+        return game.world.action(who)
+    return game.characters[who].action
+
+
+def finished_no_end(game: State, who: str, ends: set[str]) -> Action | None:
     """若角色持有自然到期的无结束函数进行中行动，返回其 FINISHED 副本"""
-    char = game.characters.get(who)
-    if char is None:
+    if not has_character(game, who):
         return None
-    act = char.action
+    act = _action(game, who)
     if (
         act.status is ActionStatus.IN_PROGRESS
         and act.action_id not in ends
@@ -75,35 +90,6 @@ def finished_no_end(game: GameState, who: str, ends: set[str]) -> Action | None:
     ):
         return replace(act, status=ActionStatus.FINISHED, end_settled=True)
     return None
-
-
-def _scan_expired_no_end(
-    before: GameState, after: GameState, ends: set[str]
-) -> tuple[GameState, list[str]]:
-    if after.clock <= before.clock:
-        return after, []
-    mut = None
-    expired: list[str] = []
-    for who, char in after.characters.items():
-        act = char.action
-        if (
-            not act.end_settled
-            and act.status is ActionStatus.IN_PROGRESS
-            and act.action_id not in ends
-            and before.clock < act.end_time <= after.clock
-        ):
-            if mut is None:
-                mut = after.characters.mutate()
-            mut[who] = replace(
-                char,
-                action=replace(
-                    act, status=ActionStatus.FINISHED, end_settled=True
-                ),
-            )
-            expired.append(who)
-    if mut is not None:
-        after = replace(after, characters=mut.finish())
-    return after, expired
 
 
 class ActionScheduler:
@@ -131,7 +117,7 @@ class ActionScheduler:
         self._versions: dict[str, int] = {}
         self._seq: int = 0
         self._py_clock: int = 0
-        self._py_synced_state: GameState | None = None
+        self._py_synced_state: State | None = None
         self._py_ends_ref: set[str] | None = None
         self._py_ends_len: int = 0
 
@@ -146,13 +132,13 @@ class ActionScheduler:
         self._py_clock = value
 
     @property
-    def _synced_state(self) -> GameState | None:
+    def _synced_state(self) -> State | None:
         if self._core is not None:
             return self._core.synced_state
         return self._py_synced_state
 
     @_synced_state.setter
-    def _synced_state(self, value: GameState | None) -> None:
+    def _synced_state(self, value: State | None) -> None:
         if self._core is not None:
             self._core.synced_state = value
         else:
@@ -218,7 +204,7 @@ class ActionScheduler:
         self._ends_ref = None
         self._ends_len = 0
 
-    def rebuild(self, game: GameState, ends: set[str]) -> None:
+    def rebuild(self, game: State, ends: set[str]) -> None:
         """
         从完整的不可变 GameState 在 O(N) 时间内重建三个最小堆与版本号表
         Keyword arguments:
@@ -230,12 +216,12 @@ class ActionScheduler:
             actions = [
                 (
                     who,
-                    character.action.action_id,
-                    character.action.end_time,
-                    character.action.end_settled,
-                    character.action.status is ActionStatus.IN_PROGRESS,
+                    act.action_id,
+                    act.end_time,
+                    act.end_settled,
+                    act.status is ActionStatus.IN_PROGRESS,
                 )
-                for who, character in game.characters.items()
+                for who, act in _actions(game)
             ]
             self._core.rebuild(clock, ends, actions)
             self._clock = clock
@@ -247,8 +233,7 @@ class ActionScheduler:
         ready_end: list[tuple[str, int]] = []
         ready_pick: list[tuple[str, int]] = []
         versions: dict[str, int] = {}
-        for who, character in game.characters.items():
-            act = character.action
+        for who, act in _actions(game):
             versions[who] = 1
             if act.end_settled:
                 ready_pick.append((who, 1))
@@ -274,14 +259,14 @@ class ActionScheduler:
         self._ends_ref = ends
         self._ends_len = len(ends)
 
-    def _is_synced(self, game: GameState, ends: set[str]) -> bool:
+    def _is_synced(self, game: State, ends: set[str]) -> bool:
         return (
             self._synced_state is game
             and self._ends_ref is ends
             and self._ends_len == len(ends)
         )
 
-    def _ensure(self, game: GameState, ends: set[str]) -> None:
+    def _ensure(self, game: State, ends: set[str]) -> None:
         if not self._is_synced(game, ends):
             self.rebuild(game, ends)
 
@@ -298,7 +283,7 @@ class ActionScheduler:
         else:
             heappush(self._py_ready_pick, (who, ver))
 
-    def _maybe_compact(self, game: GameState, ends: set[str]) -> None:
+    def _maybe_compact(self, game: State, ends: set[str]) -> None:
         total = (
             len(self._py_future)
             + len(self._py_ready_end)
@@ -307,7 +292,7 @@ class ActionScheduler:
         if total > max(64, len(self._versions) * 4):
             self.rebuild(game, ends)
 
-    def peek_ready_end(self, game: GameState, ends: set[str]) -> str | None:
+    def peek_ready_end(self, game: State, ends: set[str]) -> str | None:
         """
         返回已到期且需要执行结束函数的角色中字典序最小的角色键，无则返回 None
         Keyword arguments:
@@ -328,7 +313,7 @@ class ActionScheduler:
             heappop(heap)
         return None
 
-    def peek_ready_pick(self, game: GameState, ends: set[str]) -> str | None:
+    def peek_ready_pick(self, game: State, ends: set[str]) -> str | None:
         """
         返回已到期且可直接选行动的角色中字典序最小的角色键，无则返回 None
         Keyword arguments:
@@ -349,7 +334,7 @@ class ActionScheduler:
             heappop(heap)
         return None
 
-    def next_end(self, game: GameState, ends: set[str]) -> int:
+    def next_end(self, game: State, ends: set[str]) -> int:
         """
         返回未来堆中最早结束行动的分钟数，角色表为空时抛 ValueError
         Keyword arguments:
@@ -375,8 +360,8 @@ class ActionScheduler:
 
     def on_action_change(
         self,
-        before: GameState,
-        after: GameState,
+        before: State,
+        after: State,
         who: str,
         act: Action,
         ends: set[str],
@@ -411,9 +396,9 @@ class ActionScheduler:
         self._synced_state = after
         self._maybe_compact(after, ends)
 
-    def on_clock_change(
-        self, before: GameState, after: GameState, ends: set[str]
-    ) -> tuple[GameState, list[str]]:
+    def on_clock_change[S: State](
+        self, before: S, after: S, ends: set[str]
+    ) -> tuple[S, list[str]]:
         """
         时钟变化时将未来堆中所有已到期条目迁入就绪堆，批量收尾自然到期的无结束函数行动；时钟回退时整表重建
         Keyword arguments:
@@ -424,8 +409,17 @@ class ActionScheduler:
         tuple[GameState, list[str]] -- (更新后的游戏状态, 本次自然到期的无结束函数角色键列表)
         """
         if not self._is_synced(before, ends):
+            expired = [
+                who
+                for who, act in _actions(after)
+                if not act.end_settled
+                and act.status is ActionStatus.IN_PROGRESS
+                and act.action_id not in ends
+                and before.clock < act.end_time <= after.clock
+            ]
+            result = self._expire(after, expired)
             self._synced_state = None
-            return _scan_expired_no_end(before, after, ends)
+            return result
         end = after.clock
         if end < self._clock:
             self.rebuild(after, ends)
@@ -433,35 +427,17 @@ class ActionScheduler:
         self._clock = end
         if self._core is not None:
             expired_no_end: list[str] = self._core.on_clock_change(end)
-            if expired_no_end:
-                chars = after.characters
-                mut = chars.mutate()
-                for who in expired_no_end:
-                    char = chars[who]
-                    mut[who] = replace(
-                        char,
-                        action=replace(
-                            char.action,
-                            status=ActionStatus.FINISHED,
-                            end_settled=True,
-                        ),
-                    )
-                after = replace(after, characters=mut.finish())
-            self._synced_state = after
-            return after, expired_no_end
+            return self._expire(after, expired_no_end)
         future = self._py_future
         ready_end = self._py_ready_end
         ready_pick = self._py_ready_pick
         versions = self._versions
-        chars = after.characters
-        mut = None
         expired_no_end = []
         while future and future[0][0] <= end:
             _, who, ver = heappop(future)
             if versions.get(who) != ver:
                 continue
-            char = chars[who]
-            act = char.action
+            act = _action(after, who)
             if not act.end_settled and act.action_id in ends:
                 heappush(ready_end, (who, ver))
             else:
@@ -470,26 +446,42 @@ class ActionScheduler:
                     not act.end_settled
                     and act.status is ActionStatus.IN_PROGRESS
                 ):
-                    if mut is None:
-                        mut = chars.mutate()
-                    mut[who] = replace(
-                        char,
-                        action=replace(
-                            act,
-                            status=ActionStatus.FINISHED,
-                            end_settled=True,
-                        ),
-                    )
                     expired_no_end.append(who)
-        if mut is not None:
-            after = replace(after, characters=mut.finish())
-        self._synced_state = after
-        return after, expired_no_end
+        return self._expire(after, expired_no_end)
+
+    def _expire[S: State](
+        self, state: S, expired: list[str]
+    ) -> tuple[S, list[str]]:
+        if isinstance(state, Boundary):
+            for who in expired:
+                act = state.world.action(who)
+                state.world.set_action(
+                    who,
+                    replace(
+                        act, status=ActionStatus.FINISHED, end_settled=True
+                    ),
+                )
+            state.rebase()
+        elif expired:
+            mut = state.characters.mutate()
+            for who in expired:
+                char = state.characters[who]
+                mut[who] = replace(
+                    char,
+                    action=replace(
+                        char.action,
+                        status=ActionStatus.FINISHED,
+                        end_settled=True,
+                    ),
+                )
+            state = cast(S, replace(state, characters=mut.finish()))
+        self._synced_state = state
+        return state, expired
 
     def apply_delta(
         self,
-        before: GameState,
-        after: GameState,
+        before: State,
+        after: State,
         touched: set[str],
         needs_rebuild: bool,
         ends: set[str],
@@ -509,16 +501,14 @@ class ActionScheduler:
         if not touched:
             self._synced_state = after
             return
-        chars = after.characters
         if self._core is not None:
             changed: list[tuple[str, str, int, bool, bool]] = []
             removed: list[str] = []
             for who in touched:
-                character = chars.get(who)
-                if character is None:
+                if not has_character(after, who):
                     removed.append(who)
                 else:
-                    act = character.action
+                    act = _action(after, who)
                     changed.append(
                         (
                             who,
@@ -533,10 +523,9 @@ class ActionScheduler:
             return
         versions = self._versions
         for who in touched:
-            character = chars.get(who)
-            if character is None:
+            if not has_character(after, who):
                 versions.pop(who, None)
             else:
-                self._push(who, character.action, ends)
+                self._push(who, _action(after, who), ends)
         self._synced_state = after
         self._maybe_compact(after, ends)

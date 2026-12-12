@@ -8,10 +8,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from types import MappingProxyType, ModuleType
-from typing import Any
+from typing import Any, Literal
 
-from Script.Kernel.commit_hooks import CommitDelta, transition_snapshot
+from Script.Kernel._world_boundary import State
+from Script.Kernel.commit_hooks import (
+    CommitCause,
+    CommitDelta,
+    transition_snapshot,
+)
 from Script.Kernel.effects import (
     AddCharacter,
     Change,
@@ -22,6 +28,7 @@ from Script.Kernel.effects import (
     StateChange,
 )
 from Script.Kernel.read_track import (
+    TrackedGameState,
     _collect_writes,
     _rule_frames,
     begin_rule_writes,
@@ -29,6 +36,7 @@ from Script.Kernel.read_track import (
     record_writes,
     run_rule_all,
 )
+from Script.Kernel.scheduler import ActionScheduler
 from Script.Kernel.state import (
     Action,
     ActionStatus,
@@ -42,6 +50,25 @@ from Script.Kernel.state import (
     frozen,
     is_persistent_map,
 )
+from Script.Kernel.triggers import TriggerTracker
+
+type Phase = Literal["idle", "pick", "settle"]
+
+
+@dataclass(slots=True)
+class _RunContext:
+    state: State
+    boundary: State
+    read_view: TrackedGameState | None = None
+    phase: Phase = "idle"
+    dead: list[tuple[object, ...]] = field(default_factory=list)
+    sub: int = 0
+    unsettled: int = 0
+    commit_cause: CommitCause = "direct"
+    current_action: Action | None = None
+    current_time_window: tuple[int, int] | None = None
+    scheduler: ActionScheduler = field(default_factory=ActionScheduler)
+    triggers: TriggerTracker = field(default_factory=TriggerTracker)
 
 
 def build_rust_engine(

@@ -9,6 +9,8 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from Script.Kernel._world_boundary import Boundary, State
+
 from Script.Kernel.commit_hooks import (
     CommitCause,
     CommitHookTable,
@@ -24,6 +26,7 @@ from Script.Kernel.state import (
     _frozen_key,
     frozen,
     frozen_game,
+    frozen_data,
     is_persistent_map,
 )
 
@@ -147,6 +150,70 @@ def check_game(game: GameState, actions: Collection[str]) -> GameState:
     return frozen_game(game)
 
 
+def _check_change(
+    e: StateChange, owners: Mapping[str, str], current: JSON
+) -> None:
+    if e.key in owners:
+        raise RuntimeError(f"{e.key} changes only by its owner's rule")
+    if current != e.old and (
+        not isinstance(e.old, Mapping)
+        or is_persistent_map(e.old)
+        or current != frozen(e.old)
+    ):
+        raise RuntimeError(f"{e} does not follow {current!r}")
+
+
+def _interrupted(act: Action, clock: int) -> Action | None:
+    if (
+        act.status is ActionStatus.IN_PROGRESS
+        and act.start <= clock < act.start + act.duration
+    ):
+        return replace(
+            act, status=ActionStatus.INTERRUPTED, interrupted_at=clock
+        )
+    return None
+
+
+def _idle(who: str, name: str, clock: int) -> Action:
+    return Action(who, name, None, clock, 0, ActionStatus.FINISHED, None, True)
+
+
+def apply_world_effects(
+    current: State, effects: Effects, owners: Mapping[str, str], idle_name: str
+) -> bool:
+    if not isinstance(current, Boundary) or any(
+        isinstance(e, Change) for e in effects
+    ):
+        return False
+    w = current.world
+    if w.journal.position() != current.position:
+        return False
+    for e in effects:
+        if isinstance(e, Notice):
+            continue
+        if isinstance(e, AddCharacter):
+            if w.has_character(e.who):
+                raise RuntimeError(f"{e.who} is already in the game")
+            w.add_character(e.who, _idle(e.who, idle_name, w.clock))
+            for key, item in frozen_data(e.data).items():
+                w.set_table(e.who, key, item)
+            continue
+        if e.who is not None and not w.has_character(e.who):
+            raise RuntimeError(f"{e.who} is not in the game")
+        if isinstance(e, StateChange):
+            value = (
+                w.get_table(e.who, e.key) if w.has_table(e.who, e.key) else None
+            )
+            _check_change(e, owners, value)
+            w.set_table(e.who, _frozen_key(e.key), frozen(e.new))
+        elif isinstance(e, Interrupt):
+            if (act := _interrupted(w.action(e.who), w.clock)) is not None:
+                w.set_action(e.who, act)
+        elif isinstance(e, RemoveCharacter):
+            w.remove_character(e.who)
+    return True
+
+
 def apply_round(
     game: GameState,
     effects: Effects,
@@ -172,15 +239,7 @@ def apply_round(
     trig_needs_rebuild = False
     for e in effects:
         if isinstance(e, StateChange):
-            if e.key in owners:
-                raise RuntimeError(f"{e.key} changes only by its owner's rule")
-            current = batch.value(e.who, e.key)
-            if current != e.old and (
-                not isinstance(e.old, Mapping)
-                or is_persistent_map(e.old)
-                or current != frozen(e.old)
-            ):
-                raise RuntimeError(f"{e} does not follow {current!r}")
+            _check_change(e, owners, batch.value(e.who, e.key))
             fixed_key = _frozen_key(e.key)
             batch.set_value(e.who, fixed_key, e.new)
             if collect_delta:
@@ -213,32 +272,13 @@ def apply_round(
             batch = TrackedStateBatch(game)
         elif isinstance(e, Interrupt):
             act = batch.action_of(e.who)
-            if (
-                act.status is ActionStatus.IN_PROGRESS
-                and act.start <= game.clock < act.start + act.duration
-            ):
-                batch.set_action(
-                    e.who,
-                    replace(
-                        act,
-                        status=ActionStatus.INTERRUPTED,
-                        interrupted_at=game.clock,
-                    ),
-                )
+            if (updated := _interrupted(act, game.clock)) is not None:
+                batch.set_action(e.who, updated)
                 touched.add(e.who)
                 if track:
                     changed_slots.add(("a", e.who))
         elif isinstance(e, AddCharacter):
-            act = Action(
-                e.who,
-                idle_name,
-                None,
-                game.clock,
-                0,
-                status=ActionStatus.FINISHED,
-                interrupted_at=None,
-                end_settled=True,
-            )
+            act = _idle(e.who, idle_name, game.clock)
             batch.add_character(e.who, act, e.data)
             touched.add(e.who)
             if collect_delta:

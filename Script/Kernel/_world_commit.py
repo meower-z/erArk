@@ -11,8 +11,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
+from Script.Kernel._world_boundary import Boundary, State, freeze
 from Script.Kernel._world_store import _ScopeStore
-from Script.Kernel._world_structs import _same_cold
 from Script.Kernel._world_undo import clear_pending_flush
 from Script.Kernel.commit_hooks import (
     CommitCause,
@@ -239,7 +239,7 @@ class WorldCommitTable:
 def _sync_world_index(world: World, index: StateData) -> None:
     if same_map(world._index, index):
         return
-    if world._journal.mark_depth > 0:
+    if world._journal.recording:
         world._journal.record_object(OBJ_INDEX, 0, 0, world._index)
     world._index = index
     world._index_written = True
@@ -353,38 +353,6 @@ def _active_key(world: World, row: int) -> str | None:
     return world._row_to_key[row] if 0 <= row < world._next_row else None
 
 
-def collect_field_slots(
-    world: World, before: GameState, feed: tuple[tuple[int, int, int], ...]
-) -> set[Slot]:
-    fields: set[Slot] = set()
-    for scope, row, slot_id in feed:
-        if scope == SCOPE_CHARACTER:
-            who = _active_key(world, row)
-            if who is None or who not in before.characters:
-                continue
-            store = world._char_store
-        elif scope == SCOPE_GLOBAL:
-            who = None
-            store = world._global_store
-        else:
-            continue
-        if not 0 <= slot_id < store.stride:
-            continue
-        col = store.cols[slot_id]
-        if col.field is None:
-            continue
-        if not col.derived:
-            data = before.data if who is None else before.characters[who].data
-            raw = data.get(col.table)
-            old = store.col_defaults[slot_id]
-            if isinstance(raw, Mapping):
-                old = raw.get(col.field, old)
-            if _same_cold(old, store.get_col(row, slot_id)):
-                continue
-        fields.add(column_slot(who, col.table, col.field))
-    return fields
-
-
 def collect_feed_slots(
     world: World,
     feed: tuple[tuple[int, int, int], ...],
@@ -420,15 +388,15 @@ def collect_feed_slots(
 def apply_commit_hooks_to_world(
     commit_hooks: CommitHookTable | None,
     world: World,
-    before: GameState,
-    after: GameState,
+    before: State,
+    after: State,
     changed_slots: set[Slot],
     roster_keys: set[str],
     action_touched: set[str],
     extra_tables: set[str],
     evicted: bool,
     cause: CommitCause,
-) -> tuple[GameState, bool, bool, tuple[tuple[int, int, int], ...]]:
+) -> tuple[State, bool, bool, tuple[tuple[int, int, int], ...]]:
     """运行已载入的 @on_commit 维护钩子，将改动回写至 World 并返回维护器产生的变更流"""
     if commit_hooks is None or not commit_hooks.has_loaded():
         return after, evicted, evicted, ()
@@ -445,6 +413,11 @@ def apply_commit_hooks_to_world(
         track_writes=True,
         cause=cause,
     )
+    if after is pre_commit:
+        return after, sched_rebuild, trig_rebuild, ()
+    assert isinstance(after, GameState)
+    boundary = isinstance(pre_commit, Boundary)
+    pre_commit = freeze(pre_commit)
     maintainer_feed: tuple[tuple[int, int, int], ...] = ()
     if (
         pre_commit.clock != after.clock
@@ -459,7 +432,12 @@ def apply_commit_hooks_to_world(
         clear_pending_flush(world)
     elif not same_map(pre_commit.index, after.index):
         _sync_world_index(world, after.index)
-    return after, sched_rebuild, trig_rebuild, maintainer_feed
+    return (
+        Boundary(world, after) if boundary else after,
+        sched_rebuild,
+        trig_rebuild,
+        maintainer_feed,
+    )
 
 
 def static_slots_for_spec(

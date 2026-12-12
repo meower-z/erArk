@@ -344,7 +344,7 @@ class World(_WorldBase):
         if fixed_key not in self._index:
             return
         old_idx = self._index
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             self._journal.record_object(OBJ_INDEX, 0, 0, old_idx)
         self._index = map_delete(old_idx, fixed_key)
         self._index_written = True
@@ -363,7 +363,7 @@ class World(_WorldBase):
         new_idx = map_set(old_idx, fixed_key, item)
         if same_map(old_idx, new_idx):
             return
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             self._journal.record_object(OBJ_INDEX, 0, 0, old_idx)
         self._index = new_idx
         self._index_written = True
@@ -381,7 +381,7 @@ class World(_WorldBase):
         if not changed and is_persistent_map(current):
             return
         old_idx = self._index
-        if self._journal.mark_depth > 0:
+        if self._journal.recording:
             self._journal.record_object(OBJ_INDEX, 0, 0, old_idx)
         self._index = map_set(old_idx, fixed_key, updated_map)
         self._index_written = True

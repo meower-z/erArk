@@ -175,6 +175,14 @@ def writable_world() -> core.World:
     )
 
 
+def absent_at_boundary(who: str | None, key: str) -> bool:
+    if who is None or core.boundary_has_character(who):
+        return core.boundary_missing(who, key)
+    offstage = core.boundary_value(None, OFFSTAGE)
+    entry = offstage.get(who) if isinstance(offstage, Mapping) else None
+    return not isinstance(entry, Mapping) or entry.get(key) is None
+
+
 def _reverts_absent_default(
     who: str | None,
     key: str,
@@ -184,7 +192,7 @@ def _reverts_absent_default(
     if not same(frozen_new, fallback):
         return False
     if core.in_settlement() or core.in_pick_draft():
-        return stored_value(who, key, core.state()) is None
+        return absent_at_boundary(who, key)
     return frozen_new is None
 
 

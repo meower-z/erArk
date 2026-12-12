@@ -62,11 +62,11 @@ def set_struct_field(
     flat_st = row * store.struct_count + sid
     if flat_st in store.struct_raw:
         old_raw = store.struct_raw.pop(flat_st)
-        if journal.mark_depth > 0:
+        if journal.recording:
             journal.record_object(tags.obj_struct_raw, flat_st, 0, old_raw)
     extras = store.struct_extras.get(flat_st)
     old = MISSING if extras is None else extras.get(fixed_field, MISSING)
-    if journal.mark_depth > 0:
+    if journal.recording:
         journal.record_object(tags.obj_struct_extra, flat_st, fixed_field, old)
     if extras is None:
         extras = {}
@@ -94,7 +94,7 @@ def delete_struct_field(
         old = extras.pop(fixed_field)
         if not extras:
             del store.struct_extras[flat_st]
-        if store._journal.mark_depth > 0:
+        if store._journal.recording:
             store._journal.record_object(
                 store.tags.obj_struct_extra, flat_st, fixed_field, old
             )
@@ -203,7 +203,7 @@ def set_struct_table(
         meta_changed = not was_present
         if had_raw:
             old_raw = store.struct_raw.pop(flat_st)
-            if journal.mark_depth > 0:
+            if journal.recording:
                 journal.record_object(tags.obj_struct_raw, flat_st, 0, old_raw)
             meta_changed = True
         for slot_id, cell, present, spill in encoded_cols:
@@ -217,7 +217,7 @@ def set_struct_table(
             for ek in tuple(old_extras):
                 if ek not in incoming_extras:
                     old_v = old_extras.pop(ek)
-                    if journal.mark_depth > 0:
+                    if journal.recording:
                         journal.record_object(
                             tags.obj_struct_extra, flat_st, ek, old_v
                         )
@@ -231,7 +231,7 @@ def set_struct_table(
             )
             if _same_cold(old_v, frozen_v):
                 continue
-            if journal.mark_depth > 0:
+            if journal.recording:
                 journal.record_object(tags.obj_struct_extra, flat_st, sk, old_v)
             if old_extras is None:
                 old_extras = {}
@@ -247,11 +247,11 @@ def set_struct_table(
         for slot_id in sorted(present_columns(store, row, sid)):
             store.delete_col(row, slot_id)
         old_extras = store.struct_extras.pop(flat_st, None)
-        if old_extras is not None and journal.mark_depth > 0:
+        if old_extras is not None and journal.recording:
             for ek, ev in old_extras.items():
                 journal.record_object(tags.obj_struct_extra, flat_st, ek, ev)
         old_raw = store.struct_raw.get(flat_st, MISSING)
-        if journal.mark_depth > 0:
+        if journal.recording:
             journal.record_object(tags.obj_struct_raw, flat_st, 0, old_raw)
         store.struct_raw[flat_st] = frozen_raw
         store.mark_unindexed_dirty(row, meta.key)
@@ -270,13 +270,13 @@ def delete_struct_table(store: _ScopeStore, row: int, sid: int) -> None:
     old_extras = store.struct_extras.pop(flat_st, None)
     if old_extras is not None:
         changed = True
-        if journal.mark_depth > 0:
+        if journal.recording:
             for ek, ev in old_extras.items():
                 journal.record_object(tags.obj_struct_extra, flat_st, ek, ev)
     if flat_st in store.struct_raw:
         old_raw = store.struct_raw.pop(flat_st)
         changed = True
-        if journal.mark_depth > 0:
+        if journal.recording:
             journal.record_object(tags.obj_struct_raw, flat_st, 0, old_raw)
     store._set_struct_present(row, sid, 0)
     if changed:
