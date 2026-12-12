@@ -10,6 +10,7 @@ from __future__ import annotations
 from array import array
 from dataclasses import dataclass
 from typing import Protocol
+from weakref import WeakSet, WeakValueDictionary
 
 
 class MissingType:
@@ -118,6 +119,19 @@ class _Mark:
     drained_feed: array[int] | None = None
 
 
+class RowChanges:
+    __slots__ = ("_pending", "_group", "__weakref__")
+
+    def __init__(self, group: WeakSet[RowChanges]) -> None:
+        self._group = group
+        group.add(self)
+        self._pending: set[tuple[int, int]] = set()
+
+    def take(self) -> set[tuple[int, int]]:
+        changes, self._pending = self._pending, set()
+        return changes
+
+
 class Journal:
     """单追加撤销日志、嵌套标记栈与列变更订阅流"""
 
@@ -130,6 +144,7 @@ class Journal:
         "_next_mark_id",
         "_replaying",
         "_feed_generation",
+        "_row_watchers",
     )
 
     def __init__(self) -> None:
@@ -142,6 +157,19 @@ class Journal:
         self._next_mark_id: int = 1
         self._replaying: bool = False
         self._feed_generation: int = 0
+        self._row_watchers: WeakValueDictionary[int, WeakSet[RowChanges]] = (
+            WeakValueDictionary()
+        )
+
+    def watch_row(self, row_id: int) -> RowChanges:
+        return RowChanges(self._row_watchers.setdefault(row_id, WeakSet()))
+
+    def _notify(self, scope: int, row: int, slot: int) -> None:
+        if scope in (SCOPE_GLOBAL, SCOPE_CLOCK):
+            return
+        if watchers := self._row_watchers.get(row):
+            for changes in watchers:
+                changes._pending.add((scope, slot))
 
     @property
     def is_replaying(self) -> bool:
@@ -212,6 +240,8 @@ class Journal:
         feed.append(scope_code)
         feed.append(row_id)
         feed.append(slot_id)
+        if self._row_watchers:
+            self._notify(scope_code, row_id, slot_id)
 
     def mark(self) -> int:
         """压入一个新的事务/阶段/投机标记并返回单调递增的 mark_id"""
@@ -259,6 +289,14 @@ class Journal:
         target_scalar = mark.target_scalar
         target_obj = mark.target_obj
         target_feed = mark.target_feed
+        if self._row_watchers:
+            for buf, start in (
+                (self._feed, target_feed),
+                (mark.drained_feed, 0),
+            ):
+                if buf is not None:
+                    for i in range(start, len(buf), _FEED_RECORD_WIDTH):
+                        self._notify(buf[i], buf[i + 1], buf[i + 2])
         scalar = self._scalar
         obj = self._obj
         obj_pos = self._obj_scalar_pos
