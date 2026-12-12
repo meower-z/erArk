@@ -253,10 +253,7 @@ def base_chara_state_common_settle(
     if activity.dead(character_id):
         return
 
-    feel_state_set = []  # 快感状态
-    for tem_state_id in game_config.config_character_state:
-        if game_config.config_character_state[tem_state_id].type == 0:
-            feel_state_set.append(tem_state_id)
+    state = game_config.config_character_state.get(state_id)
     bad_state_set = {18, 19, 20}  # 负面状态，恐怖抑郁反感
     mentel_state_set = {9, 10, 11, 13, 14, 15, 16, 18, 19, 20}  # 心智状态
 
@@ -268,9 +265,9 @@ def base_chara_state_common_settle(
     )
 
     # 系数加成，区分快感状态和普通状态
-    if state_id in feel_state_set:
+    if state is not None and state.type == 0:
         # 无意识或睡眠状态下不结算心理快感
-        if game_config.config_character_state[state_id].name == _("心理") and (
+        if state.name == _("心理") and (
             handle_premise.handle_unconscious_flag_ge_1(character_id)
             or handle_premise.handle_action_sleep(character_id)
         ):

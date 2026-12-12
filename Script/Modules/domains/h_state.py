@@ -7,7 +7,7 @@
 多重高潮集合存有序元组。提供热读、单字段写入与 editing(cid) 块。
 """
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Generator, Mapping
 from contextlib import contextmanager
 import datetime
 from types import MappingProxyType
@@ -30,6 +30,7 @@ schema.declare_struct(
     sparse=True,
 )
 _open: dict[int, game_type.BODY_H_STATE] = {}
+_sparse_edits: set[int] = set()
 
 
 def has_open_edits() -> bool:
@@ -137,7 +138,7 @@ def orgasm_count_totals(
 ) -> tuple[int, int]:
     """零拷贝汇总全部快感部位的单指令高潮总数与单次 H 高潮总数"""
     if game is None and cid in _open:
-        oc = _open[cid].orgasm_count
+        oc = view(cid).orgasm_count
         single_total = 0
         all_total = 0
         for sid in h_state_codec.feel_state_ids():
@@ -160,13 +161,17 @@ def orgasm_count_totals(
 
 
 def view(
-    cid: int, game: _store.StateView | None = None
+    cid: int, game: _store.StateView | None = None, *, sparse: bool = False
 ) -> game_type.BODY_H_STATE:
     """构造 BODY_H_STATE 视图；editing 块内返回正在编辑的对象"""
     if game is None and cid in _open:
-        return _open[cid]
+        hs = _open[cid]
+        if not sparse and cid in _sparse_edits:
+            h_state_codec.fill_feel_defaults(hs)
+            _sparse_edits.remove(cid)
+        return hs
     return h_state_codec.decode(
-        cast(Mapping[str, Any], _store.get(str(cid), KEY, game))
+        cast(Mapping[str, Any], _store.get(str(cid), KEY, game)), sparse=sparse
     )
 
 
@@ -240,13 +245,17 @@ def set_body_item(
 
 
 @contextmanager
-def editing(cid: int) -> Iterator[game_type.BODY_H_STATE]:
+def editing(
+    cid: int, *, sparse: bool = False
+) -> Generator[game_type.BODY_H_STATE]:
     """修改角色 H 状态的上下文块；退出最外层块时有改动才写回"""
+    hs = view(cid, sparse=sparse)
     if cid in _open:
-        yield _open[cid]
+        yield hs
         return
-    hs = view(cid)
     _open[cid] = hs
+    if sparse:
+        _sparse_edits.add(cid)
     try:
         yield hs
     except Exception:
@@ -258,6 +267,7 @@ def editing(cid: int) -> Iterator[game_type.BODY_H_STATE]:
         _commit(cid, hs)
     finally:
         _open.pop(cid, None)
+        _sparse_edits.discard(cid)
 
 
 def _commit(cid: int, hs: game_type.BODY_H_STATE) -> None:

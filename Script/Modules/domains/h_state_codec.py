@@ -128,11 +128,7 @@ def body_item_name(item_idx: int) -> str:
 
 def feel_state_ids() -> list[int]:
     """返回角色状态配置中全部快感类型（type == 0）的状态编号列表"""
-    return [
-        sid
-        for sid, data in game_config.config_character_state.items()
-        if data.type == 0
-    ]
+    return game_config.config_character_state_type_data.get(0, [])
 
 
 def encode(hs: game_type.BODY_H_STATE) -> dict[str, core.JSON]:
@@ -209,7 +205,16 @@ def _decode_group_sex_template(raw: Any) -> dict[str, Any]:
     return out
 
 
-def decode(raw: Mapping[str, Any]) -> game_type.BODY_H_STATE:
+def fill_feel_defaults(hs: game_type.BODY_H_STATE) -> None:
+    feel_ids = feel_state_ids()
+    for name in INT_ORGASM_DICTS:
+        setattr(hs, name, dict.fromkeys(feel_ids, 0) | getattr(hs, name))
+    hs.orgasm_count = {sid: [0, 0] for sid in feel_ids} | hs.orgasm_count
+
+
+def decode(
+    raw: Mapping[str, Any], *, sparse: bool = False
+) -> game_type.BODY_H_STATE:
     """将内核存储的稀疏 H 状态映射解码为完整的 BODY_H_STATE 对象"""
     hs = game_type.BODY_H_STATE()
     for name in SCALAR_DEFAULTS:
@@ -218,19 +223,16 @@ def decode(raw: Mapping[str, Any]) -> game_type.BODY_H_STATE:
             setattr(hs, name, list(val) if name == "condom_count" else val)
     if "plural_orgasm_set" in raw:
         hs.plural_orgasm_set = {*raw["plural_orgasm_set"]}
-    feel_ids = feel_state_ids()
     for dname in INT_ORGASM_DICTS:
         stored_d = raw.get(dname, {})
-        target = {sid: 0 for sid in feel_ids}
         if is_mapping(stored_d):
-            target.update({int(k): v for k, v in stored_d.items()})
-        setattr(hs, dname, target)
+            setattr(hs, dname, {int(k): v for k, v in stored_d.items()})
     stored_oc = raw.get("orgasm_count", {})
-    oc_out: dict[int, list[int]] = {sid: [0, 0] for sid in feel_ids}
     if is_mapping(stored_oc):
         for k, v in stored_oc.items():
-            oc_out[int(k)] = [v[0], v[1]]
-    hs.orgasm_count = oc_out
+            hs.orgasm_count[int(k)] = [v[0], v[1]]
+    if not sparse:
+        fill_feel_defaults(hs)
     bi_out: dict[int, list[Any]] = {
         idx: [body_item_name(idx), False, None]
         for idx in game_config.config_body_item

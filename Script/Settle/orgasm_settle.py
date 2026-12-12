@@ -8,7 +8,7 @@ from Script.Design import attr_calculation, handle_premise, second_behavior
 from Script.Config import game_config
 from Script.Modules.gameplay_resolution import achievement_service
 from Script.Modules.gameplay_resolution import ejaculation_service
-from Script.Modules.gameplay_resolution import narrative_hooks
+from Script.Modules.gameplay_resolution import narrative_hooks, orgasm_ids
 from Script.Design import game_time
 from Script.Modules.domains import abilities, achievement, activity, identity
 from Script.Modules.domains import first_record, h_meters, h_state, status
@@ -16,6 +16,13 @@ from Script.Protocol.narrative_payloads import Piece
 
 _: FunctionType = get_text._
 """ 翻译api """
+
+
+_PARTS = {
+    sid: part
+    for part, sid in orgasm_ids.orgasm_part_to_state_id.items()
+    if sid != 3
+}
 
 
 def orgasm_judge(
@@ -63,13 +70,17 @@ def orgasm_judge(
         can_drink_semen = shoot_pos in (2, 15) and bool(
             abilities.talent(character_id)[31]
         )
-        states = game_config.config_character_state
-        need_extra = bool(pre_levels) and any(
-            lv >= 10
-            and sid != 3
-            and (cfg := states.get(sid)) is not None
-            and cfg.type == 0
-            for sid, lv in pre_levels.items()
+        order = game_config.config_character_state_order
+        candidates = _PARTS.keys() | {
+            sid for sid, level in pre_levels.items() if level >= 10 and sid != 3
+        }
+        feel_states = sorted(
+            (position, sid)
+            for sid in candidates
+            if (position := order.get(sid)) is not None and position[0] == 0
+        )
+        need_extra = any(
+            pre_levels.get(sid, 0) >= 10 for __, sid in feel_states
         )
         normal_orgasm_dict: dict[int, int] = {}
         extra_orgasm_dict: dict[int, int] = {}
@@ -77,11 +88,11 @@ def orgasm_judge(
         drink_semen_orgasm_flag = False
         triggered = False
         with (
-            h_state.editing(character_id) if need_extra else nullcontext()
+            h_state.editing(character_id, sparse=True)
+            if need_extra
+            else nullcontext()
         ) as hs:
-            for orgasm, state_cfg in states.items():
-                if state_cfg.type != 0 or orgasm == 3:
-                    continue
+            for __, orgasm in feel_states:
                 val = char_status[orgasm]
                 now_data = (
                     attr_calculation.get_status_level(val) if val > 0 else 0
@@ -148,27 +159,13 @@ def orgasm_settle_in_second_behavior(
     normal_orgasm_dict = normal_orgasm_dict or {}
     extra_orgasm_dict = extra_orgasm_dict or {}
     un_count_orgasm_dict = un_count_orgasm_dict or {}
-    part_dict = {
-        0: "s",
-        1: "b",
-        2: "c",
-        3: "p",
-        4: "v",
-        5: "a",
-        6: "u",
-        7: "w",
-        21: "m",
-        22: "f",
-        23: "h",
-    }
     degree_dict = {0: "small", 1: "normal", 2: "strong", 3: "super"}
 
-    supported_orgasm_list = [orgasm for orgasm in part_dict if orgasm != 3]
     orgasm_work_flag = any(
         normal_orgasm_dict.get(orgasm, 0) > 0
         or extra_orgasm_dict.get(orgasm, 0) > 0
         or un_count_orgasm_dict.get(orgasm, 0) > 0
-        for orgasm in supported_orgasm_list
+        for orgasm in _PARTS
     )
     if not orgasm_work_flag:
         return
@@ -188,10 +185,10 @@ def orgasm_settle_in_second_behavior(
     orgasm_edge_success_flag = False
     if orgasm_edge_flag:
         candidate_orgasm_edge_count = h_state.view(
-            character_id
+            character_id, sparse=True
         ).orgasm_edge_count.copy()
         crossed_part_count = 0
-        for orgasm in supported_orgasm_list:
+        for orgasm in _PARTS:
             normal_orgasm_data = normal_orgasm_dict.get(orgasm, 0)
             extra_orgasm_data = extra_orgasm_dict.get(orgasm, 0)
             un_count_orgasm_data = un_count_orgasm_dict.get(orgasm, 0)
@@ -212,8 +209,8 @@ def orgasm_settle_in_second_behavior(
         # 共同寸止失败时，将已累积的寸止计数并入本次不计数高潮一起解放，清空寸止计数并进入解放状态
         if not orgasm_edge_success_flag:
             release_orgasm_dict = un_count_orgasm_dict.copy()
-            with h_state.editing(character_id) as hs:
-                for orgasm in supported_orgasm_list:
+            with h_state.editing(character_id, sparse=True) as hs:
+                for orgasm in _PARTS:
                     held_count = hs.orgasm_edge_count.get(orgasm, 0)
                     if held_count > 0:
                         release_orgasm_dict[orgasm] = (
@@ -225,11 +222,7 @@ def orgasm_settle_in_second_behavior(
 
     part_count = 0  # 部位高潮计数
     tem_orgasm_set = set()  # 临时高潮部位集合
-    for orgasm in part_dict:
-        # 跳过射精槽
-        if orgasm == 3:
-            continue
-
+    for orgasm, part in _PARTS.items():
         pre_data = h_state.orgasm_level(
             character_id, orgasm
         )  # 记录里的前高潮程度
@@ -254,7 +247,7 @@ def orgasm_settle_in_second_behavior(
             # 高潮次数统计
             climax_count = normal_orgasm_data + un_count_orgasm_data
             # 刷新记录
-            with h_state.editing(character_id) as hs:
+            with h_state.editing(character_id, sparse=True) as hs:
                 hs.orgasm_level[orgasm] = now_data
                 # 时停状态下
                 if time_stop_flag:
@@ -269,7 +262,7 @@ def orgasm_settle_in_second_behavior(
                     hs.orgasm_edge_count[orgasm] += climax_count
             if orgasm_edge_success_flag:
                 # 赋予寸止行为
-                second_behavior_id = f"{part_dict[orgasm]}_orgasm_edge"
+                second_behavior_id = f"{part}_orgasm_edge"
                 second_behavior.character_get_second_behavior(
                     character_id, second_behavior_id
                 )
@@ -311,9 +304,7 @@ def orgasm_settle_in_second_behavior(
                     if ability[ability_id] < 3:
                         now_degree = 1
                 # 赋予二次行为
-                second_behavior_id = (
-                    f"{part_dict[orgasm]}_orgasm_{degree_dict[now_degree]}"
-                )
+                second_behavior_id = f"{part}_orgasm_{degree_dict[now_degree]}"
                 second_behavior.character_get_second_behavior(
                     character_id, second_behavior_id
                 )
@@ -328,9 +319,7 @@ def orgasm_settle_in_second_behavior(
                     ability_id = orgasm + 79
                 if ability[ability_id] < 6:
                     now_degree = 2
-                second_behavior_id = (
-                    f"{part_dict[orgasm]}_orgasm_{degree_dict[now_degree]}"
-                )
+                second_behavior_id = f"{part}_orgasm_{degree_dict[now_degree]}"
                 second_behavior.character_get_second_behavior(
                     character_id, second_behavior_id
                 )
@@ -372,7 +361,7 @@ def orgasm_settle_in_second_behavior(
         second_behavior.character_get_second_behavior(
             character_id, second_behavior_id
         )
-        with h_state.editing(character_id) as hs:
+        with h_state.editing(character_id, sparse=True) as hs:
             hs.plural_orgasm_set = tem_orgasm_set.copy()
         # 记录该等级多重绝顶的初次达成（时间/地点/参与部位，各等级独立达成、不做高等级回填）
         with first_record.editing(character_id) as fr:
@@ -420,9 +409,8 @@ def release_orgasm_edge_now(
     )
     # 清零寸止计数
     with h_state.editing(character_id) as hs:
-        for state_id in game_config.config_character_state:
-            if game_config.config_character_state[state_id].type == 0:
-                hs.orgasm_edge_count[state_id] = 0
+        for state_id in game_config.config_character_state_type_data.get(0, ()):
+            hs.orgasm_edge_count[state_id] = 0
     # 立即结算刚解放绝顶的口上与数值，使其落在退出重置与退出奖励之前，同样按部位仅取最高绝顶程度触发口上
     second_behavior.second_behavior_effect(
         character_id, change_data, orgasm_settle_flag=True
