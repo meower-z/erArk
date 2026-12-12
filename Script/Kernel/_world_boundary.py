@@ -96,7 +96,9 @@ class Boundary:
             if self.pending_action is not None:
                 act = self.pending_action
                 self.snapshot = with_action(self.snapshot, act.who, act)
-            if w is self.world and not w.journal.has_active_marks:
+            if w is self.world and (
+                position == (0, 0) or not w.journal.has_active_marks
+            ):
                 w._last_snapshot = self.snapshot, w.epoch
         return self.snapshot
 
