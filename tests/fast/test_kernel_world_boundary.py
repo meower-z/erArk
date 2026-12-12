@@ -115,21 +115,31 @@ class WorldBoundaryTest(KernelTestCase):
         def record(*args):
             pass
 
+        @toy.on_commit(global_keys=("unused",))
+        def maintenance(before, after, delta):
+            return after
+
         @toy.input_hook(core.pick_next_action)
         def pick(who):
             return core.Intercept(core.new_action(core.idle, who, 1))
 
-        self.start(game(0, {"1": 0}), toy)
-        core.step()
-        w = core.world()
-        with w.speculate():
-            w.add_character("2", core.Action("2", core.idle.name, None, 0, 0))
-            w.set_index("lookup", "2")
-            self.assertIn("2", core.state().characters)
-        checked.clear()
-        core.step()
-        self.assertNotIn("2", checked)
-        self.assertNotIn("lookup", core.state().index)
+        for snapshot in (True, False):
+            with self.subTest(snapshot=snapshot):
+                self.start(game(0, {"1": 0}), toy)
+                core.step()
+                w = core.world()
+                with w.speculate():
+                    act = core.Action("2", core.idle.name, None, 0, 0)
+                    w.add_character("2", act)
+                    w.set_index("lookup", "2")
+                    if snapshot:
+                        self.assertIn("2", core.state().characters)
+                    else:
+                        self.assertTrue(core.boundary_has_character("2"))
+                checked.clear()
+                core.step()
+                self.assertNotIn("2", checked)
+                self.assertNotIn("lookup", core.state().index)
 
     def test_explicit_none_survives_spill_and_field_round_trip(self) -> None:
         toy = Toy()
