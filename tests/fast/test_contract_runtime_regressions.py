@@ -11,9 +11,9 @@ from __future__ import annotations
 import itertools
 import sys
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
-from Script.Kernel import contract, core
+from Script.Kernel import contract, core, world_access
 from Script.Kernel._contract_fields import clamp_numeric
 from Script.Kernel.state import Action, ActionStatus, Character, GameState
 from tests.fast.base import FastTestCase
@@ -60,6 +60,115 @@ class ContractRuntimeRegressionsTest(FastTestCase):
         contract.set_stale_read_check(False)
         contract.unmount_plugins()
         super().tearDown()
+
+    def test_draft_starts_after_pending_writes_and_replays_net_changes(
+        self,
+    ) -> None:
+        plugin = contract.Plugin("draft")
+        total = plugin.global_field("total", contract.ValueKind.INT, 0)
+        value = plugin.character_field("value", contract.ValueKind.INT, 0)
+        items = plugin.character_map("items", contract.ValueKind.INT, 0)
+        index = plugin.index(
+            "count", sources=(total,), build=lambda v: v.get(total)
+        )
+        core.load(())
+        contract.mount_plugins((plugin,))
+        core.reset_state(_idle_game())
+        contract.submit((total.add(2), items.put("1", "old", 3)))
+        draft = core.begin_pick_draft()
+        try:
+            contract.submit((total.add(1), value.set("1", 6)))
+            contract.submit((value.set("1", 7), items.put("1", "new", 4)))
+            contract.submit(
+                (items.delete("1", "old"), items.put("1", "new", 5))
+            )
+            with contract.stale_read_guard():
+                self.assertEqual(
+                    world_access.stored_value(core.world(), "1", value.key), 7
+                )
+            self.assertEqual(contract.view().get(total), 3)
+            self.assertEqual(contract.view().lookup(index), 3)
+            self.assertEqual(dict(contract.view().map(items, "1")), {"new": 5})
+            with self.assertRaises(contract.ConflictingWrites):
+                contract.submit((value.set("1", 8), value.set("1", 9)))
+        finally:
+            carried, interrupts = core.end_pick_draft(draft)
+        self.assertEqual(contract.view().lookup(index), 2)
+        self.assertEqual(contract.view().get(value, "1"), 0)
+        self.assertEqual(contract.view().get(total), 2)
+        self.assertEqual(dict(contract.view().map(items, "1")), {"old": 3})
+        with self.assertRaises(RuntimeError):
+            core.replay_pick_draft((*carried, {"op": "bad"}))
+        self.assertEqual(contract.view().get(total), 2)
+        core.replay_pick_draft(carried, interrupts)
+        self.assertEqual(contract.view().get(total), 3)
+        self.assertEqual(contract.view().get(value, "1"), 7)
+        self.assertEqual(dict(contract.view().map(items, "1")), {"new": 5})
+        self.assertEqual(contract.view().lookup(index), 3)
+        with self.assertRaises(RuntimeError):
+            core.replay_pick_draft(carried, interrupts)
+
+    def test_replay_rejects_bad_emits_without_leaking_earlier_writes(
+        self,
+    ) -> None:
+        plugin = contract.Plugin("draft")
+        total = plugin.global_field("total", contract.ValueKind.INT, 0)
+        seen: list[contract.Emit] = []
+        plugin.on_emit("event", seen.append)
+        core.load(())
+        contract.mount_plugins((plugin,))
+        core.reset_state(_idle_game())
+        event = plugin.emit("event", {"who": "1"})
+        draft = core.begin_pick_draft()
+        contract.submit((total.set(1), event))
+        effects, _ = core.end_pick_draft(draft)
+        good = effects[-1]
+        assert isinstance(good, dict)
+        for bad in (
+            None,
+            {"op": "contract", "change": ("set", "draft", total.key, None, 2)},
+            {"op": "emit", "topic": "event", "owner": plugin.id},
+            {**good, "owner": 1},
+            {**good, "topic": ""},
+            {**good, "payload": cast(Any, object())},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                core.replay_pick_draft((*effects, bad))
+            self.assertEqual(contract.view().get(total), 0)
+            self.assertEqual(seen, [])
+        core.replay_pick_draft((good,))
+        with self.assertRaises(RuntimeError):
+            core.replay_pick_draft((good, {"op": "bad"}))
+        core.state()
+        self.assertEqual(seen, [event])
+
+    def test_abandoned_draft_drops_contract_interrupt(self) -> None:
+        core.load(())
+        core.reset_state(_idle_game())
+        w = core.world()
+        w.set_action("1", core.new_action(core.idle, "1", 5))
+
+        def pick() -> None:
+            core.begin_pick_draft()
+            contract.submit((contract.interrupt("1"),))
+
+        core._world_rt.call_read_only(core.state(), 0, pick)
+        self.assertIs(
+            core.state().characters["1"].action.status, ActionStatus.IN_PROGRESS
+        )
+        draft = core.begin_pick_draft()
+        contract.submit((contract.interrupt("1"),))
+        self.assertIs(
+            contract.view().action("1").status, ActionStatus.INTERRUPTED
+        )
+        carried, interrupts = core.end_pick_draft(draft)
+        self.assertIs(
+            core.state().characters["1"].action.status, ActionStatus.IN_PROGRESS
+        )
+        core.replay_pick_draft(carried, interrupts)
+        self.assertIs(
+            core.state().characters["1"].action.status, ActionStatus.INTERRUPTED
+        )
 
     def test_idle_submit_flushes_on_read_and_before_next_step(self) -> None:
         """空闲态 submit 在读状态或下一步前即回流并派发 Emit，不随下一步失败回滚"""

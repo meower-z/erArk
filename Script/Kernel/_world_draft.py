@@ -16,7 +16,7 @@ from Script.Kernel._world_draft_replay import (
     emit_action_diff,
     emit_table_diff,
     encode_action,
-    replay_pick_draft as replay_pick_draft,
+    replay as replay,
     rollback_mark,
     same_json as same_json,
     table_slot,
@@ -26,6 +26,7 @@ from Script.Kernel.world import World
 from Script.Kernel.world_views import StaleViewError
 
 if TYPE_CHECKING:
+    from Script.Kernel._contract_changes import Emit
     from Script.Kernel._world_runtime import WorldRuntime
 
 
@@ -41,21 +42,25 @@ class PickDraft:
     saved_world_ro: int
     saved_rt_ro: int
     interrupts: dict[str, None] = field(default_factory=dict)
+    emits: list[Emit] = field(default_factory=list)
     active: bool = True
 
 
 _active_draft: PickDraft | None = None
 
 
+def active_draft() -> PickDraft | None:
+    return _active_draft if _active_draft and _active_draft.active else None
+
+
 def in_pick_draft() -> bool:
     """当前是否存在活跃的 World 选择草稿帧"""
-    return _active_draft is not None and _active_draft.active
+    return active_draft() is not None
 
 
 def record_draft_interrupt(who: str) -> bool:
     """若当前处于活跃选择草稿内则记录打断角色键并返回 True，否则返回 False"""
-    draft = _active_draft
-    if draft is not None and draft.active:
+    if (draft := active_draft()) is not None:
         draft.interrupts[who] = None
         return True
     return False
@@ -129,7 +134,7 @@ def discard_draft_for_read_only_exit(rt: WorldRuntime, prev_depth: int) -> None:
 def begin_pick_draft(world: World, rt: WorldRuntime | None = None) -> PickDraft:
     """在 World 上开启 Journal 投机选择草稿帧，临时放开只读锁以便读写试探"""
     global _active_draft
-    if _active_draft is not None and _active_draft.active:
+    if in_pick_draft():
         raise RuntimeError("a pick draft is already active")
     if world._detached:
         raise StaleViewError(
@@ -257,6 +262,10 @@ def end_pick_draft(
         emit_table_diff(
             carried, who, key, *table_slot(w, who, key), *post_char[(who, key)]
         )
+    carried.extend(
+        {"op": "emit", "owner": e.owner, "topic": e.topic, "payload": e.payload}
+        for e in draft.emits
+    )
     return (tuple(carried), tuple(draft.interrupts))
 
 

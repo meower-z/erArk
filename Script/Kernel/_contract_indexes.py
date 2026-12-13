@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from Script.Kernel._contract_fields import IndexDef
 from Script.Kernel._contract_view import View, WatchSet, compile_watch
 from Script.Kernel._world_boundary import Boundary
-from Script.Kernel._world_draft import same_json
+from Script.Kernel._world_draft_replay import same_json
 from Script.Kernel.state import frozen
 from Script.Kernel.world import World
 from Script.Kernel.world_views import CLOCK, ROSTER, Slot

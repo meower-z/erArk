@@ -19,11 +19,7 @@ from Script.Kernel._world_commit import (
     CommitCause as CommitCause,
     sync_world_by_diff as sync_world_by_diff,
 )
-from Script.Kernel._world_draft import (
-    PickDraft as PickDraft,
-    in_pick_draft as in_pick_draft,
-    same_json as same_json,
-)
+from Script.Kernel._world_draft import PickDraft as PickDraft
 from Script.Kernel._world_runtime import (
     WorldCommitListener as WorldCommitListener,
     WorldCommitTable,
@@ -142,6 +138,8 @@ on_world_commit = _world_commit_hooks.on_world_commit
 _world_rt = WorldRuntime(default_schema(), _world_commit_hooks)
 sync_world_derived = _world_rt.sync_derived_live
 world_read_view = _world_rt.active_world_view
+in_pick_draft = _wd.in_pick_draft
+same_json = _wd.same_json
 _event_table = EventTable(
     on_loaded_change=lambda: _context.triggers.invalidate()
 )
@@ -624,6 +622,7 @@ def apply_effects(effects: Effects) -> bool:
 
 def begin_pick_draft() -> PickDraft:
     """在当前 World 上开启 Journal 投机选择草稿帧，返回草稿令牌供 end_pick_draft 回滚提取"""
+    _world_rt.flush_if_idle(_context, _ends)
     return _wd.begin_pick_draft(world(), _world_rt)
 
 
@@ -638,7 +637,8 @@ def replay_pick_draft(
     carried: Sequence[JSON], interrupts: Sequence[str] = ()
 ) -> None:
     """将选择草稿增量与打断原子重放至当前可写 World，基线不符时回滚并抛 RuntimeError"""
-    _wd.replay_pick_draft(world(), carried, interrupts, idle.name, interrupt)
+    emits = _wd.replay(world(), carried, interrupts, idle.name, interrupt)
+    _cr.RUNTIME.queue_emits(emits)
 
 
 def interrupt(who: str) -> None:
