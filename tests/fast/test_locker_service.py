@@ -52,6 +52,7 @@ from Script.Modules.domains import roster, wardrobe, warehouse
 from Script.Modules.gameplay_resolution import edits, narrative_hooks
 from Script.Modules.gameplay_resolution import locker_service as svc
 room = ["宿舍", "1区", "101"]
+core.load((edits, svc))
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
 with core.world().speculate():
     for cid, name in ((0, "博士"), (1, "干员甲")):

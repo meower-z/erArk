@@ -50,6 +50,7 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
             self.started.append((kernel.world().clock, act.who, act.action_id))
             return saved(act)
 
+        self._start_spy = spy
         kernel._bodies["kernel.StartAction"] = spy
         self.addCleanup(kernel._bodies.__setitem__, "kernel.StartAction", saved)
 
@@ -77,6 +78,7 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         save_handle.input_load_save(save_id)
         view.now_panel_id = constant.Panel.IN_SCENE
         kernel.load(load_order.LOAD_ORDER)
+        kernel._bodies["kernel.StartAction"] = self._start_spy
 
     def _state_json(self) -> str:
         """序列化合并未结算玩家输入后的内核状态以便存读与续玩比较"""

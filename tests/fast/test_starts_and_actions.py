@@ -14,6 +14,7 @@ from unittest import mock
 
 from Script.Core import constant
 from Script.Kernel import core
+from Script.Modules import load_order
 from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import (
     actions,
@@ -23,6 +24,7 @@ from Script.Modules.gameplay_resolution import (
 )
 from tests import kernel_data
 from tests.fast.base import FastTestCase
+from tests.fast.kernel_toys import Toy
 
 AMIYA = 1
 """ 测试干员的角色 id。 """
@@ -49,39 +51,31 @@ class StartsAfterEndTest(FastTestCase):
 
     def _register_temp_starter(
         self, kind: str, *, after_end: starts.EndHook | None = None
-    ) -> str:
+    ) -> tuple[str, str]:
         """
-        在测试期间临时登记一个行动种类，并在清理阶段从内核注册表移除。
+        在测试期间通过临时玩具插件登记一个行动种类，清理阶段卸掉该插件即可自动回收。
         Keyword arguments:
-        kind -- 临时行动种类后缀名
+        kind -- 临时行动种类前缀名
         after_end -- 可选的附加收尾钩子
         Return arguments:
-        str -- 完整 action_id
+        tuple[str, str] -- (唯一行动种类名, 完整 action_id)
         """
-        action_id = intent.KIND_PREFIX + kind
-        end_name = f"{action_id}.end"
+        toy = Toy()
+        unique_kind = f"{kind}_{toy.module.__name__}"
+        action_id = intent.KIND_PREFIX + unique_kind
 
-        @starts.starter(kind, after_end=after_end)
+        @starts.starter(unique_kind, after_end=after_end)
+        @toy.own
         def _temp_start(who: int, chosen: intent.Intent) -> None:
             """临时行动开始函数，无额外逻辑。"""
 
-        def _cleanup() -> None:
-            """移除测试期间写入内核注册表的临时行动及结束函数。"""
-            core._bodies.pop(action_id, None)
-            core._bodies.pop(end_name, None)
-            core._hook_only.discard(action_id)
-            core._hook_only.discard(end_name)
-            core._actions.discard(action_id)
-            core._ends.discard(action_id)
-            core._context.scheduler.invalidate()
-            core._context.triggers.invalidate()
-
-        self.addCleanup(_cleanup)
-        return action_id
+        core.load((*load_order.LOAD_ORDER, toy.module))
+        self.addCleanup(core.load, load_order.LOAD_ORDER)
+        return unique_kind, action_id
 
     def test_starter_without_after_end_registers_wrap_up_directly(self) -> None:
         """未传入 after_end 时直接将 actions.wrap_up 登记为结束函数。"""
-        action_id = self._register_temp_starter("test_plain_end")
+        __, action_id = self._register_temp_starter("test_plain_end")
         self.assertIs(core._bodies[f"{action_id}.end"], actions.wrap_up)
 
     def test_starter_after_end_runs_strictly_after_wrap_up(self) -> None:
@@ -92,8 +86,9 @@ class StartsAfterEndTest(FastTestCase):
             """记录附加收尾钩子的入参。"""
             events.append(("after_end", who, act))
 
-        kind = "test_custom_after_end"
-        self._register_temp_starter(kind, after_end=record_after_end)
+        kind, __ = self._register_temp_starter(
+            "test_custom_after_end", after_end=record_after_end
+        )
         act = intent.behavior_action(
             AMIYA,
             intent.Intent(behavior_id=constant.Behavior.WAIT, minutes=5),

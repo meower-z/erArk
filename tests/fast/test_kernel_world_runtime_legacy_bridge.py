@@ -120,7 +120,7 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         empty_flag = toy.name("empty_flag")
 
         clear_port = core.hook_only(toy.name("LazyClearNotice"))(
-            lambda _k: None
+            toy.own(lambda _k: None)
         )
 
         @toy.input_hook(clear_port)
@@ -162,7 +162,7 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         )
         notice_seen: list[tuple[object, object]] = []
         check_port = core.hook_only(toy.name("CheckWorldNotice"))(
-            lambda _who: None
+            toy.own(lambda _who: None)
         )
 
         @toy.input_hook(check_port)

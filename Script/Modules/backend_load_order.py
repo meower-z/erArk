@@ -36,6 +36,8 @@ from Script.Modules.gameplay_resolution import (
     cloth_see,
     edits,
     events,
+    hidden_sex_service,
+    locker_service,
     npc_reactions,
     npc_starters,
     panel_starters,
@@ -113,6 +115,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     npc_starters,
     player_starters,
     panel_starters,
+    hidden_sex_service,
     start_gate,
     time_hooks,
     events,
@@ -120,6 +123,7 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     npc_hook,
     npc_reactions,
     edits,
+    locker_service,
 )
 """ 位于界面模块内侧的由内到外后端模块元组 """
 

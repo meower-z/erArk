@@ -20,6 +20,7 @@ from Script.Modules.gameplay_resolution import derived_registry, edits
 from Script.Modules.save_load import index, kernel_state, upgrade
 from tests import kernel_data
 from tests.fast.base import FastTestCase
+from tests.fast.kernel_toys import Toy
 from tests.fast.test_save_load_kernel_state import game
 
 SAVE_ID = "map_replay_test"
@@ -132,49 +133,52 @@ class MapOperandReplayTest(FastTestCase):
             "plugin.kept_map",
             core.frozen_data({"keep": 7}),
         )
-        with mock.patch.dict(derived_registry._derived, {}, clear=True):
-            core.reset_state(persisted_state)
-            _write_slot()
-            path = index.file(SAVE_ID, index.SAVE_FILE)
-            with open(path, encoding="utf-8") as f:
-                saved_doc = json.load(f)
+        toy = Toy()
+        core.load((toy.module,))
+        core.reset_state(persisted_state)
+        _write_slot()
+        path = index.file(SAVE_ID, index.SAVE_FILE)
+        with open(path, encoding="utf-8") as f:
+            saved_doc = json.load(f)
 
-            self.assertIn("plugin.formerly_persisted", saved_doc["data"])
-            self.assertNotIn("map_paths", saved_doc)
+        self.assertIn("plugin.formerly_persisted", saved_doc["data"])
+        self.assertNotIn("map_paths", saved_doc)
 
-            def rebuild_formerly_persisted(world: core.World) -> None:
-                """按角色数量在 World 派生索引中重建曾落盘的派生索引键。"""
-                world.set_index(
-                    "plugin.formerly_persisted",
-                    core.frozen_data({"rebuilt": len(world.character_keys())}),
-                )
-
-            derived_registry.register_derived("plugin.transient_map")
-            derived_registry.register_derived(
-                "plugin.formerly_persisted", rebuild_formerly_persisted
+        def rebuild_formerly_persisted(world: core.World) -> None:
+            """按角色数量在 World 派生索引中重建曾落盘的派生索引键。"""
+            world.set_index(
+                "plugin.formerly_persisted",
+                core.frozen_data({"rebuilt": len(world.character_keys())}),
             )
 
-            loaded, version = kernel_state.read(SAVE_ID)
-            self.assertEqual(version, upgrade.CURRENT)
-            assert loaded is not None
-            self.assertNotIn("plugin.transient_map", loaded.data)
-            self.assertNotIn("plugin.formerly_persisted", loaded.data)
-            rebuilt = loaded.index["plugin.formerly_persisted"]
-            self.assertIs(type(rebuilt), kernel_state_mod.PersistentMap)
-            assert kernel_state_mod.is_persistent_map(rebuilt)
-            self.assertEqual(dict(rebuilt), {"rebuilt": 1})
-            kept = loaded.data["plugin.kept_map"]
-            self.assertIs(type(kept), kernel_state_mod.PersistentMap)
-            assert kernel_state_mod.is_persistent_map(kept)
-            self.assertEqual(dict(kept), {"keep": 7})
+        derived_registry.register_derived(
+            "plugin.transient_map", owner=toy.module.__name__
+        )
+        derived_registry.register_derived(
+            "plugin.formerly_persisted", toy.own(rebuild_formerly_persisted)
+        )
 
-            absent_doc = json.loads(json.dumps(saved_doc))
-            absent_doc["data"].pop("plugin.formerly_persisted")
-            decoded_absent = kernel_state.decode(absent_doc, tagged=True)
-            rebuilt_absent = decoded_absent.index["plugin.formerly_persisted"]
-            self.assertIs(type(rebuilt_absent), kernel_state_mod.PersistentMap)
-            assert kernel_state_mod.is_persistent_map(rebuilt_absent)
-            self.assertEqual(dict(rebuilt_absent), {"rebuilt": 1})
+        loaded, version = kernel_state.read(SAVE_ID)
+        self.assertEqual(version, upgrade.CURRENT)
+        assert loaded is not None
+        self.assertNotIn("plugin.transient_map", loaded.data)
+        self.assertNotIn("plugin.formerly_persisted", loaded.data)
+        rebuilt = loaded.index["plugin.formerly_persisted"]
+        self.assertIs(type(rebuilt), kernel_state_mod.PersistentMap)
+        assert kernel_state_mod.is_persistent_map(rebuilt)
+        self.assertEqual(dict(rebuilt), {"rebuilt": 1})
+        kept = loaded.data["plugin.kept_map"]
+        self.assertIs(type(kept), kernel_state_mod.PersistentMap)
+        assert kernel_state_mod.is_persistent_map(kept)
+        self.assertEqual(dict(kept), {"keep": 7})
+
+        absent_doc = json.loads(json.dumps(saved_doc))
+        absent_doc["data"].pop("plugin.formerly_persisted")
+        decoded_absent = kernel_state.decode(absent_doc, tagged=True)
+        rebuilt_absent = decoded_absent.index["plugin.formerly_persisted"]
+        self.assertIs(type(rebuilt_absent), kernel_state_mod.PersistentMap)
+        assert kernel_state_mod.is_persistent_map(rebuilt_absent)
+        self.assertEqual(dict(rebuilt_absent), {"rebuilt": 1})
 
     def test_v33_upgrade_to_future_version_keeps_uniform_maps(self) -> None:
         """v33 与旧版本升至未来版本后，所有映射（含 action_data 与嵌套键）均统一还原为持久化 Map。"""

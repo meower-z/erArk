@@ -26,10 +26,11 @@ from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import abilities, body_manage, economy, flags
 from Script.Modules.domains import fridge, h_meters, inventory, needs
 from Script.Modules.domains import scene_state, status, tallies, warehouse
-from Script.Modules.gameplay_resolution import actions
+from Script.Modules.gameplay_resolution import actions, starts
 from Script.Modules.save_load import index, kernel_state, kernel_values, upgrade
 from tests import legacy_save
 from tests.fast.base import FastTestCase
+from tests.fast.kernel_toys import Toy
 
 SAVE_ID = "save_codec_test"
 """ 测试用的存档id """
@@ -213,30 +214,33 @@ class SaveCodecTest(FastTestCase):
             first = world.get_index("plugin.first")
             world.set_index("plugin.second", first)
 
-        with mock.patch.dict(kernel_state._derived, {}, clear=True):
-            kernel_state.register_derived("plugin.transient")
-            kernel_state.register_derived("plugin.first", rebuild_first)
-            kernel_state.register_derived("plugin.second", rebuild_second)
-            saved = core.GameState(
-                state({"keep": 7}).clock,
-                state({"keep": 7}).characters,
-                state({"keep": 7}).data,
-                core.frozen_data(
-                    {
-                        "plugin.transient": "drop-me",
-                        "plugin.first": 999,
-                        "plugin.second": 999,
-                    }
-                ),
-            )
-            encoded = kernel_state.encode(saved)
-            self.assertEqual(encoded["data"]["keep"], 7)
-            for key in ("plugin.transient", "plugin.first", "plugin.second"):
-                self.assertNotIn(key, encoded["data"])
-            encoded["data"]["plugin.transient"] = "dirty-disk"
-            encoded["data"]["plugin.first"] = "dirty-disk"
-            encoded["data"]["plugin.second"] = "dirty-disk"
-            decoded = kernel_state.decode(encoded, tagged=True)
+        toy = Toy()
+        core.load((starts, toy.module))
+        kernel_state.register_derived(
+            "plugin.transient", owner=toy.module.__name__
+        )
+        kernel_state.register_derived("plugin.first", toy.own(rebuild_first))
+        kernel_state.register_derived("plugin.second", toy.own(rebuild_second))
+        saved = core.GameState(
+            state({"keep": 7}).clock,
+            state({"keep": 7}).characters,
+            state({"keep": 7}).data,
+            core.frozen_data(
+                {
+                    "plugin.transient": "drop-me",
+                    "plugin.first": 999,
+                    "plugin.second": 999,
+                }
+            ),
+        )
+        encoded = kernel_state.encode(saved)
+        self.assertEqual(encoded["data"]["keep"], 7)
+        for key in ("plugin.transient", "plugin.first", "plugin.second"):
+            self.assertNotIn(key, encoded["data"])
+        encoded["data"]["plugin.transient"] = "dirty-disk"
+        encoded["data"]["plugin.first"] = "dirty-disk"
+        encoded["data"]["plugin.second"] = "dirty-disk"
+        decoded = kernel_state.decode(encoded, tagged=True)
 
         self.assertEqual(order, ["first", "second"])
         self.assertEqual(decoded.data.get("keep"), 7)
@@ -311,24 +315,25 @@ class SaveCodecTest(FastTestCase):
 
     def test_encode_omits_map_paths_and_derived_keys(self) -> None:
         """存档编码不再写出 map_paths，GameState.index 天然不落盘；解码将所有 JSON 对象统一还原为持久化 Map"""
-        with mock.patch.dict(kernel_state._derived, {}, clear=True):
-            kernel_state.register_derived("plugin.map")
-            bare = core.GameState(
-                10,
-                Map(
-                    {
-                        "0": core.Character(
-                            core.Action("0", core.idle.name, None, 10, 0)
-                        )
-                    }
-                ),
-                core.frozen_data({"plain": {"k": 1}}),
-                core.frozen_data({"plugin.map": core.frozen_data({"a": 2})}),
-            )
-            encoded = kernel_state.encode(bare)
-            self.assertNotIn("map_paths", encoded)
-            self.assertNotIn("plugin.map", encoded["data"])
-            decoded = kernel_state.decode(encoded, tagged=True)
+        toy = Toy()
+        core.load((toy.module,))
+        kernel_state.register_derived("plugin.map", owner=toy.module.__name__)
+        bare = core.GameState(
+            10,
+            Map(
+                {
+                    "0": core.Character(
+                        core.Action("0", core.idle.name, None, 10, 0)
+                    )
+                }
+            ),
+            core.frozen_data({"plain": {"k": 1}}),
+            core.frozen_data({"plugin.map": core.frozen_data({"a": 2})}),
+        )
+        encoded = kernel_state.encode(bare)
+        self.assertNotIn("map_paths", encoded)
+        self.assertNotIn("plugin.map", encoded["data"])
+        decoded = kernel_state.decode(encoded, tagged=True)
         self.assertIs(
             type(decoded.data["plain"]), kernel_state_mod.PersistentMap
         )

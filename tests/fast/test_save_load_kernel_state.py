@@ -44,7 +44,7 @@ from Script.Modules.domains import (
 )
 from Script.Modules.domains import chara_key, chara_profile, identity, relations
 from Script.Design import attr_calculation
-from Script.Modules.gameplay_resolution import actions
+from Script.Modules.gameplay_resolution import actions, starts
 from Script.Modules.save_load import index, kernel_state, upgrade
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from Script.System.Pregnancy_System import pregnancy_constant
@@ -334,7 +334,7 @@ class KernelStateTest(FastTestCase):
 
         pick.__module__ = toy.__name__
         core.input_hook(core.pick_next_action)(pick)
-        core.load((toy,))
+        core.load((starts, toy))
         self.enterContext(
             mock.patch.dict(core._bodies, {actions.behave.name + ".end": end})
         )

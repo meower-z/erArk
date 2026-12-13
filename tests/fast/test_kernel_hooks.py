@@ -306,8 +306,12 @@ class KernelHookDispatchTest(KernelTestCase):
 
         self.assertEqual(point("x"), "body(x>late)<b<a")
 
+        core.load((plugin_a.module,))
+        self.assertEqual(point("x"), "body(x>late)<a")
+
         core.load(())
-        self.assertEqual(point("x"), "body(x)")
+        with self.assertRaisesRegex(RuntimeError, "not active"):
+            point("x")
 
     def test_duplicate_module_in_load_order_and_reentrant_calls(self) -> None:
         """重复模块与重入调用均保持逐层进出的拦截与输出顺序"""

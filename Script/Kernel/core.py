@@ -50,6 +50,9 @@ from Script.Kernel.hooks import (
 )
 from Script.Kernel.journal import Journal as Journal
 from Script.Kernel.plugins import (
+    ActionTable,
+    ActivateCallback as ActivateCallback,
+    BodyTable,
     EventTable,
     LifecycleCallback as LifecycleCallback,
     PluginLifecycle,
@@ -130,7 +133,8 @@ class _RunContext:
 CYCLE_LIMIT = 2000
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
-_bodies: dict[str, Callable[..., Any]] = {}
+_body_table = BodyTable(__name__)
+_bodies: dict[str, Callable[..., Any]] = _body_table.bodies
 _hooks = HookTable()
 _world_commit_hooks = WorldCommitTable()
 on_world_commit = _world_commit_hooks.on_world_commit
@@ -143,10 +147,22 @@ _event_table = EventTable(
 _lifecycle = PluginLifecycle(__name__)
 on_load = _lifecycle.add_load
 on_unload = _lifecycle.add_unload
+on_activate = _lifecycle.add_activate
 loaded_plugins = _lifecycle.loaded
 _dispatch = _hooks.dispatch
-_hook_only: set[str] = set()
-_actions: set[str] = set()
+_hook_only: set[str] = _body_table.hook_only
+
+
+def _invalidate_runtime() -> None:
+    _context.scheduler.invalidate()
+    _context.triggers.invalidate()
+
+
+_action_table = ActionTable(
+    __name__, _body_table, on_ends_change=_invalidate_runtime
+)
+_actions: set[str] = _action_table.actions
+_ends: set[str] = _action_table.ends
 _seals = SealTable(_hooks)
 _sealed: dict[str, str] = _seals.sealed
 _active_seals: dict[str, str] = _seals.active
@@ -172,15 +188,18 @@ def unseal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
 
 
 def _send(name: str, args: tuple[object, ...]) -> Any:
+    body = _bodies.get(name)
+    if body is None:
+        raise RuntimeError(f"{name} is not active")
     chain = _dispatch.get(name)
     if chain is None:
-        return _tracked(_bodies[name](*args))
+        return _tracked(body(*args))
     inputs, outputs = chain
     for order, hook in inputs:
         args = hook(*args)
         if isinstance(args, Intercept):
             return _outputs_of(outputs, args.value, order)
-    return _outputs_of(outputs, _bodies[name](*args), -1)
+    return _outputs_of(outputs, body(*args), -1)
 
 
 def _outputs_of(
@@ -238,7 +257,7 @@ def export[*Ts, R](
     """装饰器：把函数登记为钩子点 name 的本体，返回可以直接调用的句柄 Export"""
 
     def register(fn: Callable[[*Ts], R]) -> Export[*Ts, R]:
-        _bodies[name] = fn
+        _body_table.add(name, fn.__module__, fn, hook_only=False)
         return Export(name)
 
     return register
@@ -250,8 +269,7 @@ def hook_only[*Ts, R](
     """装饰器：把函数登记为只由内核循环调用的钩子点 name，返回句柄 HookOnly"""
 
     def register(fn: Callable[[*Ts], R]) -> HookOnly[*Ts, R]:
-        _bodies[name] = fn
-        _hook_only.add(name)
+        _body_table.add(name, fn.__module__, fn, hook_only=True)
         return HookOnly(name)
 
     return register
@@ -402,25 +420,12 @@ class Start(HookOnly[Action, Effects]):
 
 
 def action(
-    name: str,
+    name: str, *, owner: str | None = None
 ) -> Callable[[Callable[[Action], Effects]], Start]:
-    """
-    装饰器：把函数登记为行动 name 的开始函数，返回行动的句柄 Start
-    开始函数收到的行动的 action_id 不是 name 时报错
-    Keyword arguments:
-    name -- 行动名
-    Return arguments:
-    Callable -- 装饰器
-    """
+    """装饰器：把函数登记为行动 name 的开始函数，返回行动句柄 Start；action_id 不符时报错"""
 
     def register(fn: Callable[[Action], Effects]) -> Start:
-        def checked(act: Action) -> Effects:
-            if act.action_id != name:
-                raise RuntimeError(f"{name} got an action of {act.action_id}")
-            return fn(act)
-
-        hook_only(name)(checked)
-        _actions.add(name)
+        _action_table.register_action(name, fn, owner)
         return Start(name)
 
     return register
@@ -444,29 +449,13 @@ class End(HookOnly[Action, Effects]):
     """行动结束函数的句柄：参数是结束的行动，结果是收尾的效果"""
 
 
-_ends: set[str] = set()
-
-
-def action_end(start: Start) -> Callable[[Callable[[Action], Effects]], End]:
-    """
-    装饰器：把函数登记为行动 start 的结束函数（钩子点 "<行动名>.end"）
-    行动用完时间（结束或被打断）后，内核在这一分钟的事件之后、任何角色选行动之前运行它一次
-    行动没有登记或已有结束函数时报错
-    Keyword arguments:
-    start -- 行动的句柄
-    Return arguments:
-    Callable -- 装饰器
-    """
+def action_end(
+    start: Start, *, owner: str | None = None
+) -> Callable[[Callable[[Action], Effects]], End]:
+    """装饰器：把函数登记为行动 start 的结束函数（"<行动名>.end"）；未登记或重复登记时报错"""
 
     def register(fn: Callable[[Action], Effects]) -> End:
-        if start.name not in _actions:
-            raise RuntimeError(f"{start.name} is not a registered action")
-        if start.name in _ends:
-            raise RuntimeError(f"{start.name} already has an end")
-        hook_only(f"{start.name}.end")(fn)
-        _ends.add(start.name)
-        _context.scheduler.invalidate()
-        _context.triggers.invalidate()
+        _action_table.register_end(start.name, fn, owner)
         return End(f"{start.name}.end")
 
     return register
@@ -529,6 +518,8 @@ def end_action(act: Action) -> Effects:
     Return arguments:
     Effects -- 结束函数返回的效果
     """
+    if act.action_id not in _ends:
+        raise RuntimeError(f"{act.action_id} has no active end")
     _context.current_action = act
     return _send(f"{act.action_id}.end", (act,))
 
@@ -766,10 +757,11 @@ def event[D](
     )
 
     def register(fn: Callable[[D], Effects]) -> Event[D]:
+        mod = fn.__module__
         raw_trig = cast(Callable[..., Any], trigger)
-        hook_only(f"{name}.trigger")(raw_trig)
-        hook_only(name)(fn)
-        _event_table.add(name, fn.__module__, spec)
+        _body_table.add(f"{name}.trigger", mod, raw_trig, hook_only=True)
+        _body_table.add(name, mod, fn, hook_only=True)
+        _event_table.add(name, mod, spec)
         return Event(name)
 
     return register
@@ -784,7 +776,8 @@ def _eval_trigger_check(
     spec: EventSpec, who: str | None, game: State
 ) -> tuple[object, set[Slot]]:
     hooked = (
-        f"{spec.name}.trigger" in _dispatch
+        spec.trigger is None
+        or f"{spec.name}.trigger" in _dispatch
         or _bodies.get(f"{spec.name}.trigger") is not spec.trigger
     )
     return _world_rt.eval_world_trigger(
@@ -896,10 +889,13 @@ def _end_one() -> bool:
 
 
 def _activate_plugins(plugins: tuple[str, ...]) -> None:
+    _body_table.load(plugins)
+    _action_table.load(plugins)
     _hooks.load(plugins)
     _world_commit_hooks.load(plugins)
     _event_table.load(plugins)
     _seals.activate(plugins)
+    _lifecycle.notify_activate(plugins)
     _context.triggers.invalidate()
     _context.scheduler.invalidate()
 
