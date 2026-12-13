@@ -350,7 +350,7 @@ class RoomQuerySemanticsTest(FastTestCase):
             ),
         ):
             for cid in (1, 2, 3):
-                kernel_data.put(needs.set, 0, hunger=num.from_int(cid))
+                kernel_data.put(needs.set, 0, tired=num.from_int(cid))
                 self.assertFalse(
                     TargetSnapshot(cid, {}).scene_has_other_non_hidden_h
                 )

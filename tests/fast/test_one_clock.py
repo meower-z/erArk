@@ -27,6 +27,7 @@ from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     flags,
     h_meters,
+    hunger,
     identity,
     modes,
     needs,
@@ -214,6 +215,7 @@ class ContinuousEvolutionContractTest(FastTestCase):
         needs.Needs,
         needs.Needs,
         num.Num,
+        num.Num,
         list[core.CommitCause],
     ]:
         """以 chunk_minutes 为步长推进 30 分钟，返回玩家与干员需求、玩家精液量与提交原因列表"""
@@ -281,10 +283,10 @@ class ContinuousEvolutionContractTest(FastTestCase):
             sanity=num.from_int(100),
             sanity_max=100,
             tired=num.Num(0),
-            hunger=num.Num(0),
             urine=num.Num(0),
             drunk=num.Num(0),
         )
+        kernel_data.put(hunger.set, 0, num.Num(0))
         kernel_data.set_needs(
             npc_id,
             hit=num.from_int(500),
@@ -292,11 +294,11 @@ class ContinuousEvolutionContractTest(FastTestCase):
             mana=num.from_int(500),
             mana_max=1000,
             tired=num.from_int(40),
-            hunger=num.from_int(100),
             urine=num.Num(0),
             milk=num.Num(0),
             drunk=num.from_int(20),
         )
+        kernel_data.put(hunger.set, npc_id, num.from_int(100))
         kernel_data.put(
             h_meters.set,
             0,
@@ -328,14 +330,15 @@ class ContinuousEvolutionContractTest(FastTestCase):
         )
         p_needs = needs.of(0)
         n_needs = needs.of(npc_id)
+        p_hunger = hunger.get(0)
         p_semen: num.Num = h_meters.of(0)["semen"]
-        return p_needs, n_needs, p_semen, causes
+        return p_needs, n_needs, p_hunger, p_semen, causes
 
     def test_split_invariance_across_1x30_6x5_30x1(self) -> None:
         """1×30m、6×5m 与 30×1m 经 time_elapse 连续演化的需求、乳汁、醉酒、精液与理智完全一致"""
-        p30, n30, s30, causes30 = self._run_split_scenario(30)
+        p30, n30, h30, s30, causes30 = self._run_split_scenario(30)
         self.assertEqual(causes30, ["time_elapse"])
-        self.assertGreater(p30["hunger"], 0)
+        self.assertGreater(h30, 0)
         self.assertGreater(p30["urine"], 0)
         self.assertGreater(p30["tired"], 0)
         self.assertLess(p30["sanity"], num.from_int(100))
@@ -349,11 +352,11 @@ class ContinuousEvolutionContractTest(FastTestCase):
             with self.subTest(chunk=chunk):
                 self.tearDown()
                 self.setUp()
-                pc, nc, sc, causes = self._run_split_scenario(chunk)
+                pc, nc, hc, sc, causes = self._run_split_scenario(chunk)
                 self.assertEqual(causes, ["time_elapse"] * (30 // chunk))
                 self.assertEqual(pc["tired"], p30["tired"])
                 self.assertEqual(pc["urine"], p30["urine"])
-                self.assertEqual(pc["hunger"], p30["hunger"])
+                self.assertEqual(hc, h30)
                 self.assertEqual(pc["sanity"], p30["sanity"])
                 self.assertEqual(pc["drunk"], p30["drunk"])
                 self.assertEqual(sc, s30)

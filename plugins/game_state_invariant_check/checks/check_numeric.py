@@ -19,6 +19,7 @@ from Script.Modules.domains import (
     flags,
     h_meters,
     h_state as h_state_domain,
+    hunger,
     hypnosis as hypnosis_domain,
     identity,
     modes,
@@ -46,7 +47,6 @@ _DEBUG = frozenset({modes.DEBUG})
 _NUM04_UNCLAMPED_STR = frozenset({"71"})
 _NUM27_BOUNDS: tuple[tuple[str, str, int], ...] = (
     ("tired", "needs.tired", 160 * num.SCALE),
-    ("hunger", "needs.hunger", 240 * num.SCALE),
     ("sleep", "needs.sleep", 100 * num.SCALE),
     ("drunk", "needs.drunk", 100 * num.SCALE),
 )
@@ -1041,6 +1041,10 @@ def _check_num_27_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
         for key, label, upper in _NUM27_BOUNDS
         if not (_exact(raw_needs[key]) and 0 <= raw_needs[key] <= upper)
     }
+    raw_hunger = ctx.char_stored(cid, hunger.KEY)
+    hunger_val: object = hunger.DEFAULT if raw_hunger is None else raw_hunger
+    if not (_exact(hunger_val) and 0 <= hunger_val <= 240 * num.SCALE):
+        bad_fields["hunger.level"] = hunger_val
     if not bad_fields:
         return []
     return [
@@ -1059,7 +1063,15 @@ def _check_num_27_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     "NUM-27",
     "疲劳/饥饿/熟睡/醉酒在各自量程内",
     deps=_pc(
-        frozenset({needs.KEY, activity.BEHAVIOR, activity.STATE, flags.KEY}),
+        frozenset(
+            {
+                needs.KEY,
+                hunger.KEY,
+                activity.BEHAVIOR,
+                activity.STATE,
+                flags.KEY,
+            }
+        ),
         _DEBUG,
     ),
     per_char=_check_num_27_char,
@@ -1067,7 +1079,7 @@ def _check_num_27_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 def check_num_27_fatigue_family_range(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验 body.needs 的 tired/hunger/sleep/drunk 为定点 int 且在各自量程内（debug 跳过）。"""
+    """校验 body.needs 的 tired/sleep/drunk 与 hunger.level 为定点 int 且在各自量程内（debug 跳过）。"""
     return run_per_char_check(ctx, _ALL, _check_num_27_char)
 
 

@@ -1,0 +1,316 @@
+"""
+Phase 3 Slice 2a 饥饿插件状态迁移、认领接管与预言机投影快速测试
+==============================================================
+验证 plugins/hunger 的契约边界（仅依赖 Script.Kernel.contract 与标准库、非可选常驻挂载）、
+旧档 body.needs["hunger"] 到 hunger.level 的在编与离场认领迁移（claim）、
+幂等边界收敛（adopt）、v36 命名空间编解码往返，以及 step_oracle 键名投影位级一致。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, cast
+
+from immutables import Map
+
+from Script.Core import num
+from Script.Kernel import contract, core, schema
+from Script.Kernel.state import Action, ActionStatus, Character, GameState
+from Script.Modules.domains import _store, hunger, needs
+from Script.Modules.save_load import kernel_state, upgrade
+from plugins import hunger as hunger_plugin
+from tests.fast.base import FastTestCase
+from tests.step_oracle_digest import canonical_digest, diff_states
+
+
+def _idle_action(who: str, clock: int = 0) -> Action:
+    return Action(
+        who,
+        core.idle.name,
+        None,
+        clock,
+        0,
+        ActionStatus.FINISHED,
+        None,
+        True,
+    )
+
+
+class HungerPluginSlice2aTest(FastTestCase):
+    """覆盖 plugins/hunger 的 claim/adopt 迁移、v36 存档命名空间与预言机投影"""
+
+    def test_synthetic_view_adopt_clamps_and_is_idempotent(self) -> None:
+        """纯 SyntheticView 下 adopt 将越界与损坏值收敛至合法区间，合法态返回空变更"""
+        view = contract.SyntheticView(
+            clock=10,
+            characters={
+                "0": {hunger_plugin.LEVEL: -50_000},
+                "1": {hunger_plugin.LEVEL: 9_999_999},
+                "2": {hunger_plugin.LEVEL: True},
+                "3": {hunger_plugin.LEVEL: 1_200_000},
+            },
+        )
+        changes = hunger_plugin._adopt_hunger(view)
+        self.assertEqual(
+            changes,
+            (
+                hunger_plugin.LEVEL.set("0", 0),
+                hunger_plugin.LEVEL.set("1", hunger_plugin.HUNGER_MAX),
+                hunger_plugin.LEVEL.set("2", 0),
+            ),
+        )
+        clean_view = contract.SyntheticView(
+            clock=10,
+            characters={
+                "0": {hunger_plugin.LEVEL: 0},
+                "1": {hunger_plugin.LEVEL: hunger_plugin.HUNGER_MAX},
+                "2": {hunger_plugin.LEVEL: 0},
+                "3": {hunger_plugin.LEVEL: 1_200_000},
+            },
+        )
+        self.assertEqual(hunger_plugin._adopt_hunger(clean_view), ())
+
+    def test_claim_migrates_active_and_offstage_and_preserves_other_needs(
+        self,
+    ) -> None:
+        """claim 迁移在编与离场旧档 body.needs['hunger']，保留其余 13 项并清理旧子键"""
+        self.assertIs(contract.active_plugin("hunger"), hunger_plugin.PLUGIN)
+        w = core.World(schema.default_schema(), clock=100)
+        w.add_character("0", _idle_action("0", 100))
+        w.add_character("1", _idle_action("1", 100))
+        w.set_table(
+            "0",
+            needs.KEY,
+            {"tired": 10_000, "hunger": 800_000, "urine": 20_000},
+        )
+        w.set_table("1", needs.KEY, {"tired": 30_000, "hunger": -99_000})
+        w.set_table(
+            None,
+            _store.OFFSTAGE,
+            {
+                "7": {
+                    needs.KEY: {"tired": 50_000, "hunger": 3_000_000},
+                },
+                "8": {
+                    needs.KEY: {"hunger": 450_000},
+                },
+            },
+        )
+
+        contract.run_claim_and_adopt(w, offstage_key=_store.OFFSTAGE)
+
+        self.assertEqual(w.get_table("0", hunger.KEY), 800_000)
+        self.assertEqual(w.get_table("1", hunger.KEY), 0)
+        needs0 = cast(Mapping[str, Any], w.get_table("0", needs.KEY))
+        self.assertNotIn("hunger", needs0)
+        self.assertEqual(needs0["tired"], 10_000)
+        self.assertEqual(needs0["urine"], 20_000)
+        needs1 = cast(Mapping[str, Any], w.get_table("1", needs.KEY))
+        self.assertNotIn("hunger", needs1)
+        self.assertEqual(needs1["tired"], 30_000)
+
+        off = cast(
+            Mapping[str, Mapping[str, Any]], w.get_table(None, _store.OFFSTAGE)
+        )
+        self.assertEqual(off["7"][hunger.KEY], hunger_plugin.HUNGER_MAX)
+        self.assertNotIn("hunger", off["7"][needs.KEY])
+        self.assertEqual(off["7"][needs.KEY]["tired"], 50_000)
+        self.assertEqual(off["8"][hunger.KEY], 450_000)
+        self.assertNotIn(needs.KEY, off["8"])
+
+        before_second = w.to_game_state()
+        contract.run_claim_and_adopt(w, offstage_key=_store.OFFSTAGE)
+        self.assertEqual(w.to_game_state(), before_second)
+
+    def test_v36_plugin_namespace_encode_decode_roundtrip(self) -> None:
+        """v36 存档把在编与离场 hunger.level 归入 plugins.hunger 且不泄漏到遗留字符表"""
+        w = core.World(schema.default_schema(), clock=200)
+        w.add_character("0", _idle_action("0", 200))
+        w.set_table("0", hunger.KEY, 1_110_000)
+        w.set_table(
+            None,
+            _store.OFFSTAGE,
+            {"7": {hunger.KEY: 550_000, needs.KEY: {"tired": 10_000}}},
+        )
+
+        encoded = kernel_state.encode_world(w)
+        self.assertEqual(encoded["version"], upgrade.CURRENT)
+        self.assertEqual(upgrade.CURRENT, 36)
+        self.assertNotIn(hunger.KEY, encoded["characters"]["0"]["data"])
+        self.assertNotIn(hunger.KEY, encoded["data"][_store.OFFSTAGE]["7"])
+        self.assertEqual(
+            encoded["plugins"]["hunger"],
+            {
+                "version": 1,
+                "data": {
+                    "global": {},
+                    "characters": {"0": {hunger.KEY: 1_110_000}},
+                    "offstage": {"7": {hunger.KEY: 550_000}},
+                },
+            },
+        )
+
+        decoded = kernel_state.decode_world(encoded, tagged=True)
+        self.assertEqual(decoded.get_table("0", hunger.KEY), 1_110_000)
+        off = cast(
+            Mapping[str, Mapping[str, Any]],
+            decoded.get_table(None, _store.OFFSTAGE),
+        )
+        self.assertEqual(off["7"][hunger.KEY], 550_000)
+
+    def test_step_oracle_projection_matches_legacy_digest(self) -> None:
+        """迁移后的 hunger.level 与旧 14 键 body.needs['hunger'] 在编与离场均产出相同摘要"""
+        base_needs = cast(dict[str, core.JSON], dict(needs.DEFAULT))
+        legacy_needs_0 = core.frozen_data(
+            {**base_needs, "tired": 10_000, "hunger": 900_000}
+        )
+        migrated_needs_0 = core.frozen_data({**base_needs, "tired": 10_000})
+        legacy_needs_1 = core.frozen_data({**base_needs, "hunger": 2_400_000})
+        migrated_needs_1 = core.frozen_data(base_needs)
+        legacy_only_hunger = core.frozen_data({**base_needs, "hunger": 300_000})
+
+        legacy_state = GameState(
+            clock=50,
+            characters=Map(
+                {
+                    "0": Character(
+                        _idle_action("0", 50),
+                        core.frozen_data({needs.KEY: legacy_needs_0}),
+                    ),
+                    "1": Character(
+                        _idle_action("1", 50),
+                        core.frozen_data({needs.KEY: legacy_needs_1}),
+                    ),
+                    "2": Character(
+                        _idle_action("2", 50),
+                        core.frozen_data({needs.KEY: legacy_only_hunger}),
+                    ),
+                }
+            ),
+            data=core.frozen_data(
+                {
+                    _store.OFFSTAGE: {
+                        "7": {needs.KEY: {**base_needs, "hunger": 500_000}}
+                    }
+                }
+            ),
+        )
+        migrated_state = GameState(
+            clock=50,
+            characters=Map(
+                {
+                    "0": Character(
+                        _idle_action("0", 50),
+                        core.frozen_data(
+                            {
+                                needs.KEY: migrated_needs_0,
+                                hunger.KEY: 900_000,
+                            }
+                        ),
+                    ),
+                    "1": Character(
+                        _idle_action("1", 50),
+                        core.frozen_data({needs.KEY: migrated_needs_1}),
+                    ),
+                    "2": Character(
+                        _idle_action("2", 50),
+                        core.frozen_data({hunger.KEY: 300_000}),
+                    ),
+                }
+            ),
+            data=core.frozen_data(
+                {
+                    _store.OFFSTAGE: {
+                        "7": {
+                            needs.KEY: base_needs,
+                            hunger.KEY: 500_000,
+                        }
+                    }
+                }
+            ),
+        )
+        self.assertEqual(
+            canonical_digest(migrated_state), canonical_digest(legacy_state)
+        )
+        self.assertEqual(diff_states(migrated_state, legacy_state), [])
+        self.assertEqual(hunger.get(0, migrated_state), num.from_int(90))
+        self.assertEqual(hunger.get(1, migrated_state), num.from_int(240))
+
+        mixed_state = GameState(
+            clock=50,
+            characters=Map(
+                {
+                    "0": Character(
+                        _idle_action("0", 50),
+                        core.frozen_data(
+                            {
+                                needs.KEY: legacy_needs_0,
+                                hunger.KEY: 123_456,
+                            }
+                        ),
+                    ),
+                }
+            ),
+            data=core.EMPTY_DATA,
+        )
+        legacy_only_0 = GameState(
+            clock=50,
+            characters=Map(
+                {
+                    "0": Character(
+                        _idle_action("0", 50),
+                        core.frozen_data({needs.KEY: legacy_needs_0}),
+                    ),
+                }
+            ),
+            data=core.EMPTY_DATA,
+        )
+        self.assertNotEqual(
+            canonical_digest(mixed_state), canonical_digest(legacy_only_0)
+        )
+        self.assertTrue(diff_states(mixed_state, legacy_only_0))
+
+    def test_reset_world_rebuilds_stale_schema_layout_after_plugin_mount(
+        self,
+    ) -> None:
+        """在挂载插件前构造的旧布局 World 经 core.reset_world 换入时自动重建为含 hunger.level 列的新布局"""
+        prev = contract.active_plugins()
+        try:
+            core.load(())
+            contract.unmount_plugins()
+            game = GameState(
+                clock=10,
+                characters=Map(
+                    {
+                        "1": Character(
+                            _idle_action("1", 10),
+                            core.frozen_data({hunger.KEY: 500_000}),
+                        )
+                    }
+                ),
+                data=core.EMPTY_DATA,
+            )
+            stale_world = core.World.from_game_state(
+                game, schema.default_schema()
+            )
+            self.assertNotIn(
+                (hunger.KEY, None), stale_world._layout.character.column_index
+            )
+
+            contract.mount_plugins((hunger_plugin.PLUGIN,))
+            core.reset_world(stale_world)
+            live = core.world()
+            slot = live._layout.character.column_index.get((hunger.KEY, None))
+            self.assertIsNotNone(slot)
+            self.assertEqual(hunger.get(1), num.from_int(50))
+
+            live.journal.clear_feed()
+            with live.transaction():
+                hunger.set(1, num.from_int(210))
+            feed = live.journal.peek_feed()
+            self.assertIn((1, live._key_to_row["1"], slot), feed)
+        finally:
+            if prev:
+                contract.mount_plugins(prev)
+            else:
+                contract.unmount_plugins()

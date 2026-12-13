@@ -49,14 +49,13 @@ CONTINUOUS_NEEDS = frozenset(
         "mana",
         "sanity",
         "tired",
-        "hunger",
         "urine",
         "milk",
         "sleep",
         "drunk",
     }
 )
-""" body.needs 里的 9 个连续定点数键 """
+""" body.needs 里的 8 个连续定点数键 """
 
 
 def num_fields(
@@ -73,12 +72,14 @@ def num_fields(
 
     dirty_mod = importlib.import_module("Script.Modules.domains.dirty")
     h_meters = importlib.import_module("Script.Modules.domains.h_meters")
+    hunger = importlib.import_module("Script.Modules.domains.hunger")
     needs = importlib.import_module("Script.Modules.domains.needs")
     meters = h_meters.of(character.cid)
     for name in H_METERS:
         yield f"h_meters.{name}", meters[name]
     for stat, value in needs.of(character.cid).items():
         yield f"needs.{stat}", value
+    yield "hunger.level", hunger.get(character.cid)
     for status_id, value in status.of(character.cid).items():
         yield f"status_data[{status_id}]", value
     dirty = dirty_mod.view(character.cid)
@@ -130,6 +131,7 @@ def set_thirds(character: "identity.Identity") -> None:
     with dirty_mod.editing(character.cid) as d:
         for slot in d.body_semen.values():
             slot[1] = num.Num(num.from_int(max(num.whole(slot[1]), 1)) + third)
+    hunger = importlib.import_module("Script.Modules.domains.hunger")
     needs = importlib.import_module("Script.Modules.domains.needs")
     stats = needs.of(character.cid)
     needs.set(
@@ -142,6 +144,12 @@ def set_thirds(character: "identity.Identity") -> None:
             )
             for k, v in stats.items()
         },
+    )
+    hunger.set(
+        character.cid,
+        num.Num(
+            num.from_int(max(num.whole(hunger.get(character.cid)), 1)) + third
+        ),
     )
 
 
@@ -174,6 +182,7 @@ class NumNoFloatTest(SlowTestCase):
         save_handle = importlib.import_module("Script.Core.save_handle")
         core = importlib.import_module("Script.Kernel.core")
         load_order = importlib.import_module("Script.Modules.load_order")
+        plugins = importlib.import_module("Script.Modules.plugins")
         player_pick = importlib.import_module(
             "Script.Modules.tk_ui.player_pick"
         )
@@ -185,7 +194,9 @@ class NumNoFloatTest(SlowTestCase):
             self.skipTest("用户存档 99 没装在 save/99")
         save_handle.input_load_save(USER_SAVE_ID)
         view.now_panel_id = constant.Panel.IN_SCENE
-        core.load(load_order.LOAD_ORDER)
+        plugins.SESSION.enter_session(
+            load_order.LOAD_ORDER, plugins.PluginSelection()
+        )
 
         def wait() -> None:
             """处于 H 状态时执行 H 内等待五分钟，其余时候执行日常等待五分钟"""

@@ -30,7 +30,7 @@ NEEDS_MAX = {"hit": "hit_max", "mana": "mana_max", "sanity": "sanity_max"}
 """ body.needs 里有上限、画成数值条的连续数值到它的上限项：n 取上限 """
 H_METERS = ("eja",)
 """ h.meters 里其余的连续数值：n 取 10 """
-NEEDS = ("tired", "urine", "hunger", "milk", "sleep", "drunk")
+NEEDS = ("tired", "urine", "milk", "sleep", "drunk")
 """ body.needs 里其余的连续数值：n 取 10 """
 STATUS_VALUE = 1000
 """ 各状态值的 n """
@@ -80,11 +80,13 @@ class NumDisplayTest(SlowTestCase):
 
         dirty = importlib.import_module("Script.Modules.domains.dirty")
         h_meters = importlib.import_module("Script.Modules.domains.h_meters")
+        hunger = importlib.import_module("Script.Modules.domains.hunger")
         needs = importlib.import_module("Script.Modules.domains.needs")
         ten_plus = num.Num(num.from_int(10) + extra)
         status_plus = num.Num(num.from_int(STATUS_VALUE) + extra)
         for character in (self.player, self.operator):
             needs.set(character.cid, **dict.fromkeys(NEEDS, ten_plus))
+            hunger.set(character.cid, ten_plus)
             current = needs.of(character.cid)
             needs.set(
                 character.cid,

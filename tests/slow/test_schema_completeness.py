@@ -96,7 +96,8 @@ class SchemaCompletenessTest(SlowTestCase):
             )
 
         self.assertEqual(len(reg.table("chara.flags").fields), 40)
-        self.assertEqual(len(reg.table("body.needs").fields), 14)
+        self.assertEqual(len(reg.table("body.needs").fields), 13)
+        self.assertEqual(reg.table("hunger.level").shape, "scalar")
         self.assertEqual(len(reg.table("chara.action_info").fields), 30)
         self.assertEqual(len(reg.table("activity.behavior").fields), 21)
         self.assertEqual(len(reg.table("h.meters").fields), 5)

@@ -135,6 +135,13 @@ def run_reset_world(
         raise RuntimeError(f"{incoming!r} is not a World with an int clock")
     incoming._require_writable()
     check_world_actions(incoming, host.actions)
+    if (
+        incoming._schema is not rt._schema
+        or incoming._schema_version != rt._schema.version
+    ):
+        incoming = World.from_game_state(
+            incoming.snapshot_with_index(), rt._schema
+        )
     frozen_why: Data = frozen_data(why)
     in_pick, context.phase = context.phase == "pick", "settle"
     before = context.state, context.boundary

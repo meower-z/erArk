@@ -24,6 +24,7 @@ from Script.Design import game_time
 from Script.Modules.domains import (
     dirty,
     h_meters,
+    hunger,
     needs,
     player_ability,
     power,
@@ -139,7 +140,7 @@ class OldSaveIntsTest(FastTestCase):
             realtime_settle.character_aotu_change_value(
                 0, now, now - datetime.timedelta(minutes=10)
             )
-            self.assertGreater(needs.of(0)["hunger"], 0)
+            self.assertGreater(hunger.get(0), 0)
             got = needs.of(0)
         self.assertEqual(
             [(type(got[k]), got[k]) for k in ("hit_max", "mana_max")],
@@ -213,12 +214,15 @@ class OldSaveIntsTest(FastTestCase):
         with kernel_data.scratch():
             upgrade.adopt_v0(loaded)
             got = needs.of(1)
+            got_hunger = hunger.get(1)
             strategy = power.strategy_of(4)
         self.assertEqual(strategy, 1)
         self.assertEqual(
             [
-                (type(got[k]), got[k])
-                for k in ("tired", "hunger", "urine", "milk")
+                (type(got["tired"]), got["tired"]),
+                (type(got_hunger), got_hunger),
+                (type(got["urine"]), got["urine"]),
+                (type(got["milk"]), got["milk"]),
             ],
             [
                 (int, 125_000),
@@ -243,9 +247,15 @@ class OldSaveIntsTest(FastTestCase):
         with kernel_data.scratch():
             upgrade.adopt_v0(loaded)
             got = needs.of(1)
+            got_hunger = hunger.get(1)
             strategies = power.strategies()
         self.assertEqual(
-            {k: got[k] for k in ("tired", "hunger", "urine", "milk")},
+            {
+                "tired": got["tired"],
+                "hunger": got_hunger,
+                "urine": got["urine"],
+                "milk": got["milk"],
+            },
             {"tired": 0, "hunger": 0, "urine": 0, "milk": 0},
         )
         self.assertEqual(strategies, {})

@@ -385,6 +385,7 @@ class PluginManifestTest(FastTestCase):
                 "graph",
                 "sampling",
                 "game_state_invariant_check",
+                "hunger",
             },
         )
         by_id = {m.id: m for m in discovered}
@@ -415,6 +416,17 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(by_id["sampling"].dependencies, ())
         invariant_manifest = by_id["game_state_invariant_check"]
         self.assertEqual(invariant_manifest.kind, "tool")
+        hunger_manifest = by_id["hunger"]
+        self.assertEqual(hunger_manifest.kind, "gameplay")
+        self.assertIsNone(hunger_manifest.optional)
+        self.assertEqual(
+            hunger_manifest.python,
+            PythonComponent(
+                package="plugins.hunger",
+                optional=None,
+                entry="plugins.hunger:PLUGIN",
+            ),
+        )
         self.assertEqual(invariant_manifest.dependencies, ())
         self.assertIsNone(invariant_manifest.rust)
         expected_optional = OptionalPluginConfig(

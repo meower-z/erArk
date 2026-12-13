@@ -13,7 +13,7 @@ from Script.Design import game_time
 from Script.Modules.domains import abilities, action_info, activity, body_manage
 from Script.Modules.domains import commission, diplomacy, dirty, economy
 from Script.Modules.domains import education, first_record, flags, fridge
-from Script.Modules.domains import growth, h_meters, h_state, hypnosis
+from Script.Modules.domains import growth, h_meters, h_state, hunger, hypnosis
 from Script.Modules.domains import inventory, library, maintenance, medical
 from Script.Modules.domains import modes, needs, physical_exam, player_ability
 from Script.Modules.domains import player_collection, playthrough, power
@@ -536,6 +536,7 @@ def migrate_character_replacement(
         h_meters.copy_replaced(old_character, new_character, old_id, new_id)
         if not upgrade.copy_v0_needs(old_character, new_character):
             needs.set(new_id, **needs.of(old_id))
+            hunger.set(new_id, hunger.get(old_id))
         if not upgrade.copy_pickled(
             old_character, new_character, new_tem.Hp, new_tem.Mp
         ):

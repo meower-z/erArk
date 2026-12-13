@@ -108,13 +108,17 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         return {"hit_max": tem.Hp, "mana_max": tem.Mp}
 
     def test_current_save_moves_needs(self) -> None:
-        """当前存档：新id的体力与气力上限取模板，醉酒为 0，其余各项等于旧角色的"""
+        """当前存档：新id的体力与气力上限取模板，醉酒为 0，其余各项含饥饿等于旧角色的"""
         needs = game("Script.Modules.domains.needs")
+        hunger = game("Script.Modules.domains.hunger")
         current = scaled_needs()
+        hunger_val = current["hunger"]
+        needs_only = {k: v for k, v in current.items() if k != "hunger"}
         with kernel_data.scratch():
-            needs.set(self.old, **current)
+            needs.set(self.old, **needs_only)
+            hunger.set(self.old, hunger_val)
             self.replace()
-            got = dict(needs.of(self.new))
+            got = {**needs.of(self.new), "hunger": hunger.get(self.new)}
         want = {**current, **self.template_maxima(), "drunk": 0}
         self.assertEqual(got, want)
 
@@ -122,6 +126,7 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         """版本 1 与 2 旧存档：新角色抄过属性并经 adopt_pickled 写入 body.needs 后与当前存档相同"""
         game_type = game("Script.Core.game_type")
         needs = game("Script.Modules.domains.needs")
+        hunger = game("Script.Modules.domains.hunger")
         upgrade = game("Script.Modules.save_load.upgrade")
         current = scaled_needs()
         old = self.loaded["character_data"][self.old]
@@ -129,11 +134,15 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         for name, stat in upgrade.PICKLED_NEEDS.items():
             setattr(old, name, NEEDS[stat])
         with kernel_data.scratch():
-            needs.set(self.old, **{k: current[k] for k in GS1_NEEDS})
+            needs.set(
+                self.old,
+                **{k: current[k] for k in GS1_NEEDS if k != "hunger"},
+            )
+            hunger.set(self.old, current["hunger"])
             self.replace()
             new = self.loaded["character_data"][self.new]
             upgrade.adopt_pickled({"character_data": {self.new: new}})
-            got = dict(needs.of(self.new))
+            got = {**needs.of(self.new), "hunger": hunger.get(self.new)}
         want = {**current, **self.template_maxima(), "drunk": 0}
         self.assertEqual(got, want)
 

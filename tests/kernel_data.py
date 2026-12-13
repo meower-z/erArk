@@ -462,6 +462,7 @@ def project_state(state: dict[str, object]) -> None:
     from Script.Config import game_config
     from Script.Modules.domains import (
         facility,
+        hunger,
         kitchen,
         medical,
         needs,
@@ -475,12 +476,13 @@ def project_state(state: dict[str, object]) -> None:
     from tests import base_projection, chara_abilities, kernel_project
     from tests.snapshot import flatten
 
-    names = {"tired": "tired_point", "hunger": "hunger_point"}
+    names = {"tired": "tired_point"}
     names.update(urine="urinate_point", milk="pregnancy.milk")
     names.update({stat: name for name, stat in upgrade.PICKLED_NEEDS.items()})
     for cid in identity.table():
         for stat, value in needs.of(cid).items():
             flatten(f"chara.{cid}.{names[stat]}", value, state)
+        flatten(f"chara.{cid}.hunger_point", hunger.get(cid), state)
         name = f"chara.{cid}.pregnancy.milk_max"
         flatten(name, pregnancy.milk_max(cid), state)
     for zone, zone_data in game_config.config_facility.items():

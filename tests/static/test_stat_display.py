@@ -53,6 +53,8 @@ def is_num_read(node: ast.AST) -> bool:
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         if isinstance(node.func.value, ast.Name):
             mod = node.func.value.id
+            if mod == "hunger":
+                return node.func.attr == "get"
             if mod == "player_ability":
                 return (
                     node.func.attr == "get"

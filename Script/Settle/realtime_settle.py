@@ -24,7 +24,7 @@ from Script.Modules.domains import (
     flags,
     h_meters,
 )
-from Script.Modules.domains import h_state, modes, needs, player_ability
+from Script.Modules.domains import h_state, hunger, modes, needs, player_ability
 from Script.Modules.domains import playthrough, pregnancy, prison, identity
 from Script.Modules.domains import scene_state
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -159,7 +159,7 @@ def character_aotu_change_value(
         hit_num * mana_num,
         hit_max * mana_max,
     )
-    needs.add(character_id, "hunger", add_hunger, max=num.from_int(240))
+    hunger.add(character_id, add_hunger, max=num.from_int(240))
 
     # 结算醉酒值
     drunk_sex_common.reduce_drunk_point(character_id, true_add_time)
@@ -393,7 +393,7 @@ def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:
         # 更新吸收精液量
         d.absorbed_total_semen = num.Num(d.absorbed_total_semen + absorb_ml)
         # 根据吸收的精液量来减少饥饿度
-        needs.add(character_id, "hunger", num.Num(-absorb_ml), min=num.Num(0))
+        hunger.add(character_id, num.Num(-absorb_ml), min=num.Num(0))
         # 如果现存量小于3ml，则清零
         if d.body_semen[body_part][1] < num.from_int(3):
             d.body_semen[body_part][1] = num.Num(0)

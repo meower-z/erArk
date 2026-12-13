@@ -13,6 +13,7 @@ from Script.Modules.domains import (
     _store,
     economy,
     facility,
+    hunger,
     needs,
     power,
     pregnancy,
@@ -154,11 +155,14 @@ def adopt_v0(loaded_dict: dict[str, Any]) -> None:
         if not hasattr(character, "tired_point"):
             continue
         preg = getattr(character, "pregnancy", None)
+        hunger_value = num.exact(character.hunger_point)
         values: dict[str, num.Num] = {
             stat: num.exact(getattr(character, name))
             for name, stat in V0_NEEDS.items()
+            if stat != "hunger"
         } | {"milk": num.exact(getattr(preg, V0_MILK, 0))}
         needs.set(cid, **cast(needs.NeedsUpdate, values))
+        hunger.set(cid, hunger_value)
         for name in V0_NEEDS:
             delattr(character, name)
         if hasattr(preg, V0_MILK):

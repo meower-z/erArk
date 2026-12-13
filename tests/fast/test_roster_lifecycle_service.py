@@ -14,8 +14,8 @@ from Script.Core import constant, constant_effect, game_type, num
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, diplomacy, dirty, flags, h_state
-from Script.Modules.domains import location, needs, prison, relations, roster
-from Script.Modules.domains import status
+from Script.Modules.domains import hunger, location, needs, prison, relations
+from Script.Modules.domains import roster, status
 from Script.Modules.gameplay_resolution import navigation_service
 from Script.Modules.gameplay_resolution import prison_service
 from Script.Modules.gameplay_resolution import roster_lifecycle_service as svc
@@ -124,11 +124,11 @@ def prepare(cid: int) -> None:
         cid,
         hit=num.from_int(1),
         mana=num.from_int(1),
-        hunger=num.from_int(30),
         tired=num.from_int(30),
         urine=num.from_int(30),
         sleep=num.from_int(30),
     )
+    hunger.set(cid, num.from_int(30))
     activity.update_behavior(
         cid, behavior_id=constant.Behavior.WAIT, duration=30, move_target=GATE
     )
@@ -139,7 +139,7 @@ def observe(cid: int) -> dict[str, Any]:
     """提取角色在编、位置、助理、标记、状态、需求、行动与事件的可序列化观测字典。"""
     b = activity.behavior(cid)
     e = activity.event(cid)
-    need = needs.of(cid)
+    need = {**needs.of(cid), "hunger": hunger.get(cid)}
     services = relations.assistant_services(cid).values()
     assistant = relations.assistant_character_id(0)
     feel = sorted({status.of(cid)[sid] for sid in FEEL_STATES})

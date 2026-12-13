@@ -14,7 +14,7 @@ from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
 from Script.Modules.domains import abilities, action_info, chara_profile
 from Script.Modules.domains import flags, h_meters
-from Script.Modules.domains import h_state, hypnosis, inventory, needs
+from Script.Modules.domains import h_state, hunger, hypnosis, inventory, needs
 from Script.Modules.domains import relations
 from Script.Modules.gameplay_resolution import chara_head_service as head
 from Script.Modules.gameplay_resolution import class_tip_service as tips
@@ -34,7 +34,7 @@ from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, activity, flags
-from Script.Modules.domains import h_meters, h_state, hypnosis, identity
+from Script.Modules.domains import h_meters, h_state, hunger, hypnosis, identity
 from Script.Modules.domains import inventory, needs, relations
 from Script.Modules.gameplay_resolution import chara_head_service
 from Script.Modules.gameplay_resolution import class_tip_service
@@ -52,7 +52,8 @@ with contextlib.redirect_stdout(io.StringIO()), core.world().speculate():
         abilities.ability(cid).replace(attr_calculation.get_ability_zero({}))
         relations.favorability.set(cid, {0: 1234 * cid})
         relations.trust.set(cid, 20.5 * cid)
-        needs.set(cid, hunger=num.from_int(240), urine=num.from_int(240), tired=num.from_int(170), drunk=num.from_int(300))
+        needs.set(cid, urine=num.from_int(240), tired=num.from_int(170), drunk=num.from_int(300))
+        hunger.set(cid, num.from_int(240))
         flags.set(cid, is_follow=1, tired=1, unconscious_h=4, vistor=1,
             bagging_chara_id=2, imprisonment=1, hidden_sex_mode=4,
             exhibitionism_sex_mode=1)
@@ -132,7 +133,7 @@ class NeedTagTest(HeadCase):
 
     def test_npc_hunger_only_at_meal_hours(self) -> None:
         """验证非玩家角色在 12 点显示 <饿> 而在 10 点隐藏，且 10 点时仍保留饥饿悬停提示。"""
-        needs.set(1, hunger=num.from_int(240))
+        hunger.set(1, num.from_int(240))
         self.at_hour(1, 12)
         self.assertIn(" <饿>", self.texts(1))
         self.at_hour(1, 10)
@@ -147,7 +148,8 @@ class NeedTagTest(HeadCase):
         同时验证角色 1 的 <尿> 在设置 17 为 0 时仍显示。
         """
         for cid in (0, 1):
-            needs.set(cid, hunger=num.from_int(240), urine=num.from_int(240))
+            needs.set(cid, urine=num.from_int(240))
+            hunger.set(cid, num.from_int(240))
             self.at_hour(cid, 10)
         self.assertEqual(
             [t for t in self.texts(0) if t in (" <饿>", " <尿>")],

@@ -59,12 +59,11 @@ def creator_character_panel() -> None:
             identity.put(identity.Identity(0))
             abilities.clear(0)
             chara_key.reset(0)
-        created = core.World.from_game_state(
-            core.world().to_game_state(), schema.default_schema()
-        )
+        created_state = core.world().to_game_state()
     if not plugin_panel.enter_session_or_abort(width):
         return
     view.now_panel_id = constant.Panel.IN_SCENE
+    created = core.World.from_game_state(created_state, schema.default_schema())
     kernel_state.new_game(clock, created)
 
 

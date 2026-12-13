@@ -172,7 +172,7 @@ def act(fn: Callable[[], object]) -> None:
     无
     """
     from Script.Kernel import core
-    from Script.Modules import load_order
+    from Script.Modules import load_order, plugins
     from Script.Modules.tk_ui import player_pick
 
     ran = False
@@ -187,8 +187,10 @@ def act(fn: Callable[[], object]) -> None:
 
     global _left
     expected = tuple(m.__name__ for m in load_order.LOAD_ORDER)
-    if core.loaded_plugins() != expected:
-        core.load(load_order.LOAD_ORDER)
+    if core.loaded_plugins() != expected or not plugins.SESSION.is_active:
+        plugins.SESSION.enter_session(
+            load_order.LOAD_ORDER, plugins.PluginSelection()
+        )
     if world_changed(_left):
         core.reset_state(kernel_data.reprojected(core.world()))
     saved, player_pick.chooser = player_pick.chooser, chooser
@@ -341,10 +343,11 @@ class MinimalWorld:
         vars(normal_config.config_normal).clear()
         vars(normal_config.config_normal).update(self._config_baseline)
         outside_cache.fresh()
-        from Script.Kernel import core
-        from Script.Modules import load_order
+        from Script.Modules import load_order, plugins
 
-        core.load(load_order.LOAD_ORDER)
+        plugins.SESSION.enter_session(
+            load_order.LOAD_ORDER, plugins.PluginSelection()
+        )
         kernel_data.reset_clock(start_time(), self._data)
         seed_everything()
 
@@ -679,11 +682,12 @@ class FullWorld(MinimalWorld):
         import Script.StateMachine  # noqa: F401
         import Script.System.Medical_System  # noqa: F401
         import Script.UI.Flow  # noqa: F401
-        from Script.Kernel import core
-        from Script.Modules import load_order
+        from Script.Modules import load_order, plugins
 
         outside_cache.fresh()
-        core.load(load_order.LOAD_ORDER)
+        plugins.SESSION.enter_session(
+            load_order.LOAD_ORDER, plugins.PluginSelection()
+        )
 
     def reset(self) -> None:
         """

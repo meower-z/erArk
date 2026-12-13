@@ -195,7 +195,7 @@ def run_npc_hunger_24h_scenario(
 ) -> list[StepRecord]:
     """构建半数初始饥饿与半数从 0 增长的 NPC，推进 24 小时并校验两组均发生买饭与进食"""
     from Script.Core import num
-    from Script.Modules.domains import needs, roster
+    from Script.Modules.domains import hunger, roster
     from tests import kernel_data
 
     active = sorted(roster.active())
@@ -204,10 +204,10 @@ def run_npc_hunger_24h_scenario(
     split = len(active) // 2
     hungry_npcs, grown_npcs = set(active[:split]), set(active[split:])
     with kernel_data.writing():
-        needs.set(0, hunger=num.Num(0))
+        hunger.set(0, num.Num(0))
         for cid in active:
             level = INITIAL_HUNGRY_LEVEL if cid in hungry_npcs else 0
-            needs.set(cid, hunger=num.from_int(level))
+            hunger.set(cid, num.from_int(level))
 
     records = run_rest_scenario(
         world,
@@ -251,7 +251,7 @@ def run_player_eat_scenario(
     from Script.Config import game_config
     from Script.Core import constant, num
     from Script.Design import handle_premise
-    from Script.Modules.domains import inventory, needs
+    from Script.Modules.domains import hunger, inventory
     from Script.System.Cooking_System import cooking
     from Script.UI.Moudle import view
     from Script.UI.Panel import see_instruct_panel
@@ -267,9 +267,9 @@ def run_player_eat_scenario(
     food = cooking.create_food("0", recipe_id)
     food.special_seasoning = 0
     with kernel_data.writing():
-        needs.set(0, hunger=num.from_int(INITIAL_HUNGRY_LEVEL))
+        hunger.set(0, num.from_int(INITIAL_HUNGRY_LEVEL))
         inventory.put_food(0, food)
-    hunger_before = needs.get(0, "hunger")
+    hunger_before = hunger.get(0)
 
     def pick_eat() -> None:
         premises = constant.instruct_premise_data.get(constant.Instruct.EAT, ())
@@ -289,13 +289,13 @@ def run_player_eat_scenario(
         world.player.check_done()
         if food.uid in inventory.foods(0):
             raise AssertionError("玩家进食后背包食物未被消耗")
-        after_eat = needs.get(0, "hunger")
+        after_eat = hunger.get(0)
         if after_eat >= hunger_before:
             raise AssertionError(
                 f"进食后饥饿未降：{hunger_before}->{after_eat}"
             )
         _advance_rest_and_wait(minutes - PLAYER_EAT_DURATION)
-        after_grow = needs.get(0, "hunger")
+        after_grow = hunger.get(0)
         if after_grow <= after_eat:
             raise AssertionError(f"进食后饥饿未增：{after_eat}->{after_grow}")
 

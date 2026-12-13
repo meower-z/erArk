@@ -83,9 +83,9 @@ class NeedsFoldTest(FastTestCase):
         with kernel_data.scratch():
             before = dict(needs.of(0))
             needs.set(0, milk=Num(46_250))
-            needs.set(0, hunger=Num(0), tired=Num(0))
+            needs.set(0, urine=Num(10_000), tired=Num(20_000))
             got = dict(needs.of(0))
         self.assertEqual(
             got,
-            {**before, "hunger": 0, "tired": 0, "milk": 46_250},
+            {**before, "urine": 10_000, "tired": 20_000, "milk": 46_250},
         )

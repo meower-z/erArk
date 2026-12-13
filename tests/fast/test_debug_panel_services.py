@@ -15,7 +15,7 @@ from Script.Core import num
 from Script.Design import attr_calculation, game_time
 from Script.Modules.domains import abilities, action_info, chara_life, dirty
 from Script.Modules.domains import entertainment, flags, h_meters, h_state
-from Script.Modules.domains import hypnosis, needs, pregnancy, recruit
+from Script.Modules.domains import hunger, hypnosis, needs, pregnancy, recruit
 from Script.Modules.domains import relations, roster, status, warehouse
 from Script.Modules.gameplay_resolution import debug_chara_edit as edit_svc
 from Script.Modules.gameplay_resolution import debug_chara_view as view_svc
@@ -210,7 +210,7 @@ class WorldEditTest(DebugCase):
         for key, value in ((0, 50), (3, 80), (4, 6), (7, 9)):
             self.assertEqual(world.edit_player(key, value), "")
         self.assertEqual(
-            [needs.of(0)[k] for k in ("hit", "mana_max", "hunger")],
+            [needs.of(0)["hit"], needs.of(0)["mana_max"], hunger.get(0)],
             [num.from_int(50), 80, num.from_int(9)],
         )
         self.assertEqual(h_meters.of(0)["eja"], num.from_int(6))

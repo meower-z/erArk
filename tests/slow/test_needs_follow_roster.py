@@ -32,11 +32,14 @@ class NeedsFollowRosterTest(SlowTestCase):
         from tests import kernel_data
 
         needs = game("Script.Modules.domains.needs")
+        hunger = game("Script.Modules.domains.hunger")
+        num = game("Script.Core.num")
         roster = game("Script.Modules.domains.roster")
         self.cid = min(cid for cid in roster.active() if cid != 0)
         self.wait()
         with kernel_data.writing():
-            needs.set(self.cid, milk=MILK, hunger=100)
+            needs.set(self.cid, milk=MILK)
+            hunger.set(self.cid, num.from_int(100))
         self.wait()
 
     def wait(self) -> None:
@@ -76,6 +79,7 @@ class NeedsFollowRosterTest(SlowTestCase):
         default = game("Script.Settle.default")
         game_time = game("Script.Design.game_time")
         needs = game("Script.Modules.domains.needs")
+        hunger = game("Script.Modules.domains.hunger")
         with kernel_data.scratch():
             needs.set(self.cid, tired=50, urine=60)
             default.handle_chara_on_line(
@@ -84,7 +88,7 @@ class NeedsFollowRosterTest(SlowTestCase):
                 game_type.CharacterStatusChange(),
                 game_time.now(),
             )
-            got = needs.of(self.cid)
+            got = {**needs.of(self.cid), "hunger": hunger.get(self.cid)}
         self.assertEqual(
             {k: got[k] for k in ("tired", "hunger", "urine", "milk")},
             {"tired": 0, "hunger": 0, "urine": 0, "milk": MILK},

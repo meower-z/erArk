@@ -13,6 +13,7 @@ from Script.Modules.domains import (
     chara_life,
     flags,
     h_state,
+    hunger,
     modes,
     needs,
     physical_exam,
@@ -98,7 +99,6 @@ _NEED_CHECKS: dict[str, tuple[str, Callable[[int], bool]]] = {
         "urine",
         lambda v: v > 240 * 7900 and v - 240 * 8000 >= num.SCALE,
     ),
-    "hunger_ge_80": ("hunger", lambda v: v > 240 * 7900 and v > 240 * 8000),
     "has_milk": ("milk", lambda v: v > 0),
     "mana_is_0": ("mana", lambda v: v == 0),
     "desire_ge_100": ("desire", lambda v: v >= 100),
@@ -108,6 +108,7 @@ _NEED_CHECKS: dict[str, tuple[str, Callable[[int], bool]]] = {
 _TARGET_COLUMNS: dict[str, tuple[str, str | None]] = {
     **{name: (flags.KEY, key) for name, (key, _) in _FLAG_CHECKS.items()},
     **{name: (needs.KEY, key) for name, (key, _) in _NEED_CHECKS.items()},
+    "hunger_ge_80": (hunger.KEY, None),
     "work_type": (chara_life.work_type.key, None),
     "dormitory_admin_phase": (chara_life.dormitory_admin_phase.key, None),
 }
@@ -254,6 +255,12 @@ class TargetSnapshot:
         if (beh_fn := _BEHAVIOR_CHECKS.get(name)) is not None:
             return beh_fn(self.character_id)
         raise AttributeError(name)
+
+    @property
+    def hunger_ge_80(self) -> bool:
+        """返回角色饥饿度是否严格大于 80% 阈值。"""
+        v = hunger.get(self.character_id)
+        return v > 240 * 7900 and v > 240 * 8000
 
     @property
     def in_player_scene(self) -> bool:

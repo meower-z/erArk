@@ -38,13 +38,13 @@ class WorldTriggerFieldsTest(KernelTestCase):
 
         @toy.action("Eat")
         def eat(_act: core.Action) -> core.Effects:
-            needs.set(1, hunger=num.from_int(2))
+            needs.set(1, tired=num.from_int(2))
             return ()
 
         toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(eat, who, 0))
         )
-        stats = {needs.KEY: {"hit": num.from_int(5), "hunger": num.from_int(1)}}
+        stats = {needs.KEY: {"hit": num.from_int(5), "tired": num.from_int(1)}}
         self.start(game(0, {"1": 0, "2": 5}, {"1": stats, "2": stats}), toy)
         core.step()
         self.assertCountEqual(hits, ["1", "2"] * 32)
@@ -84,7 +84,7 @@ class WorldTriggerFieldsTest(KernelTestCase):
             _roster: frozenset[str],
             _cause: core.CommitCause,
         ) -> None:
-            if w.get_struct_field("1", needs.KEY, "hunger") == 2:
+            if w.get_struct_field("1", needs.KEY, "tired") == 2:
                 w.set_table("1", needs.KEY, {"hit": 4})
 
         @toy.action("Change")
@@ -92,10 +92,10 @@ class WorldTriggerFieldsTest(KernelTestCase):
             w = core.world()
             match next(changes):
                 case "other":
-                    needs.set(1, hunger=num.Num(1))
+                    needs.set(1, tired=num.Num(1))
                     w.set_struct_field(None, location.KEY, "move", None)
                 case "maintainer":
-                    w.set_struct_field("1", needs.KEY, "hunger", 2)
+                    w.set_struct_field("1", needs.KEY, "tired", 2)
                 case "effect":
                     old = w.get_table(None, location.KEY)
                     return (

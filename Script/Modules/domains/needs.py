@@ -1,8 +1,8 @@
 """
 角色的生理需求与体力等数值：角色的键 body.needs
 ===============================================
-值的各项见 Needs：疲劳、饥饿、尿意、乳汁，体力、气力、理智与它们的上限，愤怒、熟睡、欲望、醉酒。
-角色没有这一项时读默认值 DEFAULT（饥饿 240 × 10_000 = 2_400_000，其余 0）。
+值的各项见 Needs：疲劳、尿意、乳汁，体力、气力、理智与它们的上限，愤怒、熟睡、欲望、醉酒。
+角色没有这一项时读默认值 DEFAULT（全 0）。
 本模块经 domains._store 直接按列读写实时 World 的结构体字段。
 全局键 needs.sleep_noise 记睡中被吵醒、还没结算的角色：{被吵醒的角色id的字符串: 产生动静的角色id}，没有这一项时为空。
 """
@@ -27,8 +27,6 @@ class Needs(TypedDict):
 
     tired: Num
     """ 疲劳 """
-    hunger: Num
-    """ 饥饿 """
     urine: Num
     """ 尿意 """
     milk: Num
@@ -57,7 +55,6 @@ class Needs(TypedDict):
 
 NumField = Literal[
     "tired",
-    "hunger",
     "urine",
     "milk",
     "hit",
@@ -76,7 +73,6 @@ class NeedsUpdate(TypedDict, total=False):
     """needs.set 可选更新字段集"""
 
     tired: Num
-    hunger: Num
     urine: Num
     milk: Num
     hit: Num
@@ -93,7 +89,6 @@ class NeedsUpdate(TypedDict, total=False):
 
 DEFAULT: Needs = {
     "tired": Num(0),
-    "hunger": num.from_int(240),
     "urine": Num(0),
     "milk": Num(0),
     "hit": Num(0),
@@ -118,7 +113,6 @@ schema.declare_struct(
     "character",
     {
         "tired": schema.Num(0, scale=num.SCALE),
-        "hunger": schema.Num(2_400_000, scale=num.SCALE),
         "urine": schema.Num(0, scale=num.SCALE),
         "milk": schema.Num(0, scale=num.SCALE),
         "hit": schema.Num(0, scale=num.SCALE),
@@ -306,7 +300,6 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
 
 _NEED_UPPER_BOUNDS: tuple[tuple[str, Num], ...] = (
     ("tired", num.from_int(160)),
-    ("hunger", num.from_int(240)),
     ("sleep", num.from_int(100)),
     ("drunk", num.from_int(100)),
 )
@@ -315,7 +308,7 @@ _NEED_UPPER_BOUNDS: tuple[tuple[str, Num], ...] = (
 
 @reset.repair
 def repair_need_bounds() -> None:
-    """读档时把疲劳、饥饿、熟睡、醉酒拉回各自定点合法区间，非整数与布尔值归零；debug 模式跳过"""
+    """读档时把疲劳、熟睡、醉酒拉回各自定点合法区间，非整数与布尔值归零；debug 模式跳过"""
     if modes.debug():
         return
     for cid in identity.ids():

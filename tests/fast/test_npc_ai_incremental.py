@@ -4,7 +4,7 @@ from Script.Config import game_config
 from Script.Core import num
 from Script.Design import npc_ai_target_filter as targets
 from Script.Kernel import core
-from Script.Modules.domains import flags, needs
+from Script.Modules.domains import flags, hunger, needs
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
@@ -36,7 +36,8 @@ class NpcIncrementalFilterTest(FastTestCase):
             )
         )
         for cid in (1, 2):
-            needs.set(cid, hunger=num.from_int(50), tired=num.from_int(10))
+            needs.set(cid, tired=num.from_int(10))
+            hunger.set(cid, num.from_int(50))
             flags.set(cid, sleep=0)
 
     def match(self, cid: int) -> list[str]:
@@ -48,14 +49,16 @@ class NpcIncrementalFilterTest(FastTestCase):
         self.assertEqual(self.match(1), [])
         self.assertEqual(self.match(2), [])
         needs.set(2, tired=num.from_int(150))
-        needs.set(1, hunger=num.from_int(230))
+        hunger.set(1, num.from_int(230))
         with (
-            mock.patch.object(needs, "get", wraps=needs.get) as read,
+            mock.patch.object(hunger, "get", wraps=hunger.get) as read_hunger,
+            mock.patch.object(needs, "get", wraps=needs.get) as read_needs,
             mock.patch.object(flags, "get", wraps=flags.get) as read_flag,
         ):
             self.assertEqual(self.match(1), ["b"])
             self.assertEqual(self.match(1), ["b"])
-            read.assert_called_once_with(1, "hunger")
+            read_hunger.assert_called_once_with(1)
+            read_needs.assert_not_called()
             read_flag.assert_not_called()
         self.assertEqual(self.match(2), ["e"])
         flags.set(1, sleep=1)
@@ -67,7 +70,7 @@ class NpcIncrementalFilterTest(FastTestCase):
         self.assertEqual(self.match(1), [])
         world = core.world()
         with world.speculate():
-            needs.set(1, hunger=num.from_int(220))
+            hunger.set(1, num.from_int(220))
             flags.set(1, sleep=1)
             self.assertEqual(self.match(1), ["b", "c", "a"])
         self.assertEqual(self.match(1), [])
@@ -80,13 +83,15 @@ class NpcIncrementalFilterTest(FastTestCase):
         self.assertEqual(self.match(1), ["a"])
 
     def test_reload_after_in_place_rule_and_state_changes(self) -> None:
-        from Script.Modules import load_order
+        from Script.Modules import load_order, plugins
 
         self.assertEqual(self.match(1), [])
         core.unload()
         try:
-            flags.set(1, sleep=1)
+            kernel_data.put(flags.set, 1, sleep=1)
             game_config.config_target_premise_data["b"] = {"sleep_flag_1"}
         finally:
-            core.load(load_order.LOAD_ORDER)
+            plugins.SESSION.enter_session(
+                load_order.LOAD_ORDER, plugins.PluginSelection()
+            )
         self.assertEqual(self.match(1), ["b", "a"])

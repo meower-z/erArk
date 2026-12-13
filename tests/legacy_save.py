@@ -171,8 +171,49 @@ def _unscale_character_fixed_point(cdata: dict[str, Any]) -> None:
                         )
 
 
+def _fold_hunger_plugin_to_legacy(doc: dict[str, Any]) -> None:
+    raw_plugins = doc.get("plugins")
+    if not isinstance(raw_plugins, dict):
+        return
+    block = raw_plugins.pop("hunger", None)
+    if not raw_plugins:
+        doc.pop("plugins", None)
+    if not isinstance(block, dict):
+        return
+    payload = block.get("data")
+    if not isinstance(payload, dict):
+        return
+    chars = doc.get("characters")
+    if isinstance(chars, dict) and isinstance(
+        p_chars := payload.get("characters"), dict
+    ):
+        for who, fields in p_chars.items():
+            if not isinstance(fields, dict) or "hunger.level" not in fields:
+                continue
+            ch = chars.get(who)
+            if isinstance(ch, dict) and isinstance(ch.get("data"), dict):
+                raw_needs = ch["data"].setdefault("body.needs", {})
+                if isinstance(raw_needs, dict):
+                    raw_needs["hunger"] = fields["hunger.level"]
+    gdata = doc.get("data")
+    if (
+        isinstance(gdata, dict)
+        and isinstance(offstage := gdata.get(_store.OFFSTAGE), dict)
+        and isinstance(p_off := payload.get("offstage"), dict)
+    ):
+        for who, fields in p_off.items():
+            if not isinstance(fields, dict) or "hunger.level" not in fields:
+                continue
+            cdata = offstage.get(who)
+            if isinstance(cdata, dict):
+                raw_needs = cdata.setdefault("body.needs", {})
+                if isinstance(raw_needs, dict):
+                    raw_needs["hunger"] = fields["hunger.level"]
+
+
 def unscale_fixed_point_document(doc: dict[str, Any]) -> None:
     """将 v36+ 存档 JSON 中的定点数连续字段还原为 v35 以前的未缩放表示。"""
+    _fold_hunger_plugin_to_legacy(doc)
     chars = doc.get("characters")
     if isinstance(chars, dict):
         for ch in chars.values():

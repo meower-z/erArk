@@ -18,6 +18,11 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
+from tests.step_oracle_projections import (
+    project_char_mapping,
+    project_global_mapping,
+)
+
 if TYPE_CHECKING:
     from Script.Kernel import core
 
@@ -292,7 +297,7 @@ def _character_digest(
     write(b"CH:")
     emit_canonical(write, who, cache)
     _emit_action(write, char.action, cache)
-    emit_canonical(write, char.data, cache)
+    emit_canonical(write, project_char_mapping(char.data), cache)
     write(b";")
     raw_digest = sub.digest()
     if cache is not None:
@@ -313,7 +318,7 @@ def canonical_digest(
     for who in char_keys:
         write(_character_digest(who, state.characters[who], cache))
     write(b";D:")
-    emit_canonical(write, state.data, cache)
+    emit_canonical(write, project_global_mapping(state.data), cache)
     write(b";")
     return digest.hexdigest()
 
@@ -438,10 +443,18 @@ def diff_states(
         if len(diffs) >= limit:
             return diffs
         _diff_values(
-            f"characters.{who}.data", exp_char.data, act_char.data, diffs, limit
+            f"characters.{who}.data",
+            project_char_mapping(exp_char.data),
+            project_char_mapping(act_char.data),
+            diffs,
+            limit,
         )
     if len(diffs) < limit:
         _diff_values(
-            "data", expected_state.data, actual_state.data, diffs, limit
+            "data",
+            project_global_mapping(expected_state.data),
+            project_global_mapping(actual_state.data),
+            diffs,
+            limit,
         )
     return diffs

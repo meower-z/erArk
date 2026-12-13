@@ -10,7 +10,7 @@ from typing import cast
 
 from Script.Core import num
 from Script.Kernel import core
-from Script.Modules.domains import h_meters, needs, status
+from Script.Modules.domains import h_meters, hunger, needs, status
 from Script.Modules.save_load import reset
 from plugins.game_state_invariant_check.check_registry import get_all_checks
 from tests.fast.base import FastTestCase
@@ -23,12 +23,12 @@ H_METERS = {"eja": num.from_int(100), "semen": num.from_int(10)}
 NEEDS = {
     "tired": num.from_int(48),
     "urine": num.from_int(100),
-    "hunger": num.from_int(38),
     "hit": num.from_int(500),
     "mana": num.from_int(500),
     "sanity": num.from_int(50),
     "sleep": num.from_int(66),
 }
+HUNGER_LEVEL = num.from_int(38)
 """ body.needs 里的数值与测试用的整数部分，都在各自量程内 """
 
 
@@ -76,6 +76,7 @@ class ExactStatsPassChecksTest(FastTestCase):
                     {k: num.Num(v + extra) for k, v in NEEDS.items()},
                 ),
             )
+            hunger.set(chara.cid, num.Num(HUNGER_LEVEL + extra))
             kernel_data.put(
                 status.set, chara.cid, 0, num.Num(num.from_int(1) + extra)
             )
@@ -118,6 +119,7 @@ class ExactStatsPassChecksTest(FastTestCase):
                     {k: v for k, v in stats if k in NEEDS},
                     {k: v + THIRD for k, v in NEEDS.items()},
                 )
+                self.assertEqual(hunger.get(chara.cid), HUNGER_LEVEL + THIRD)
                 self.assertEqual(
                     status.of(chara.cid)[0], num.from_int(1) + THIRD
                 )
