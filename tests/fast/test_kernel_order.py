@@ -326,3 +326,69 @@ class AdvanceClockSubStepTest(KernelTestCase):
             core.step()
         self.assertEqual(core._context.phase, "idle")
         self.assertEqual(core.instant(), (11, 0))
+
+    def test_mount_plugins_after_world_rebuilds_layout_on_next_access(
+        self,
+    ) -> None:
+        """已有 World 后挂载插件会脱离旧布局，后续访问自动重建匹配新 Schema 的 World"""
+        toy = Toy()
+        self.start(game(10, {"A": 10}), toy)
+        before_world = core.world()
+
+        plugin = contract.Plugin("late_mount_map")
+        bag = plugin.character_map("bag", contract.ValueKind.INT)
+        plugin.command("put", lambda view, args: (bag.put("A", "k", 7),))
+        contract.mount_plugins((plugin,))
+
+        self.assertIsNot(core.world(), before_world)
+        contract.run_command("late_mount_map.put")
+        self.assertEqual(
+            dict(contract.view("late_mount_map").map(bag, "A")), {"k": 7}
+        )
+
+    def test_failed_step_clears_pending_contract_changes_and_emits(
+        self,
+    ) -> None:
+        """步内抛错后清空未提交的契约变更与 Emit，后续空闲读取不会误提交或派发"""
+        toy = Toy()
+        emitted: list[contract.Emit] = []
+        plugin = contract.Plugin("fail_pending_probe")
+        val = plugin.global_field("val", contract.ValueKind.INT, 0)
+        plugin.on_emit("boom_topic", emitted.append)
+
+        def start_fail(
+            view: contract.View, act: core.Action
+        ) -> contract.Changes:
+            return (val.set(99), contract.emit("boom_topic", 1))
+
+        plugin.action("fail_act", start=start_fail)
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who: str) -> core.Intercept[core.Action]:
+            return core.Intercept(
+                core.Action(
+                    who, "fail_pending_probe.fail_act", None, core.clock(), 1
+                )
+            )
+
+        @toy.output_hook(core.start_action)
+        def crash_after_start(effects: core.Effects) -> core.Effects:
+            raise RuntimeError("after_start_boom")
+
+        self.start(game(10, {"A": 10}), toy)
+        contract.mount_plugins((plugin,))
+        with self.assertRaisesRegex(RuntimeError, "after_start_boom"):
+            core.step()
+
+        self.assertEqual(core.state().data.get(val.key), None)
+        self.assertEqual(emitted, [])
+
+    def test_reset_world_rejects_mismatched_schema(self) -> None:
+        """core.reset_world 拒绝与运行时 Schema 实例不匹配的 World"""
+        from Script.Kernel.schema import Schema
+
+        toy = Toy()
+        self.start(game(10, {"A": 10}), toy)
+        foreign = core.World(Schema(), clock=10)
+        with self.assertRaises(ValueError):
+            core.reset_world(foreign)

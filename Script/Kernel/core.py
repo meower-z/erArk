@@ -155,6 +155,12 @@ _hook_only: set[str] = _body_table.hook_only
 def _invalidate_runtime() -> None:
     _context.scheduler.invalidate()
     _context.triggers.invalidate()
+    if _context.phase == "idle":
+        _world_rt.flush_if_idle(_context, _ends)
+        if _world_rt._world is not None:
+            snap = freeze(_context.state)
+            _context.state = _context.boundary = snap
+            _world_rt.commit_reset(snap, None, lazy=True)
 
 
 _action_table = ActionTable(
@@ -946,8 +952,10 @@ def step() -> None:
         _world_rt.commit_step(w, _context.state, _context.sub)
         committed = True
     except _PickAborted:
-        _cr.RUNTIME.clear_pending()
+        pass
     finally:
+        if not committed:
+            _cr.RUNTIME.clear_pending()
         _context.phase = "idle"
         _context.boundary = _context.state
     if committed:

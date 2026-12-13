@@ -132,6 +132,8 @@ def run_reset_world(
     if not isinstance(incoming, World):
         raise RuntimeError(f"{incoming!r} is not a World with an int clock")
     incoming._require_writable()
+    if incoming._schema is not rt._schema:
+        raise ValueError("incoming World schema does not match runtime schema")
     check_world_actions(incoming, host.actions)
     frozen_why: Data = frozen_data(why)
     in_pick, context.phase = context.phase == "pick", "settle"
