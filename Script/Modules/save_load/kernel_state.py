@@ -142,54 +142,62 @@ def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
     )
 
 
-def encode_world(world: core.World) -> dict[str, Any]:
-    """直接从列式 World 编码存档 JSON 对象（不含 head，运行态派生索引不落盘）"""
-    plugin_keys = plugin_saves.owned_state_keys()
+def _encode_tables(
+    clock: int,
+    actions: Mapping[str, core.Action],
+    char_tables: Mapping[str, Mapping[str, core.JSON]],
+    global_table: Mapping[str, core.JSON],
+) -> dict[str, Any]:
+    char_plugin_keys = plugin_saves.owned_character_keys()
+    global_strip_keys = plugin_saves.owned_global_keys() | {
+        plugin_saves.PARKED_PLUGINS_KEY
+    }
     characters: dict[str, Any] = {}
-    for raw_who in world.character_keys():
+    for raw_who, raw_table in char_tables.items():
         who = kernel_values.str_key(raw_who)
-        char_data = kernel_values.encode_world_data(world, who)
-        if plugin_keys:
-            for key in plugin_keys:
+        char_data = kernel_values.encode_data(raw_table)
+        if char_plugin_keys:
+            for key in char_plugin_keys:
                 char_data.pop(key, None)
         characters[who] = {
-            "action": _encode_action(world.action(who)),
+            "action": _encode_action(actions[raw_who]),
             "data": char_data,
         }
-    glob_data = kernel_values.encode_world_data(world, None)
-    if plugin_keys:
-        for key in plugin_keys:
-            glob_data.pop(key, None)
+    glob_data = kernel_values.encode_data(global_table)
+    for key in global_strip_keys:
+        glob_data.pop(key, None)
     out: dict[str, Any] = {
         "version": upgrade.CURRENT,
-        "clock": world.clock,
+        "clock": clock,
         "characters": characters,
         "data": glob_data,
     }
-    plugins_payload = plugin_saves.encode_plugins(world)
+    plugins_payload = plugin_saves.encode_plugins_from_tables(
+        global_table, char_tables
+    )
     if plugins_payload:
         out["plugins"] = plugins_payload
     return out
+
+
+def encode_world(world: core.World) -> dict[str, Any]:
+    """直接从列式 World 编码存档 JSON 对象（不含 head，运行态派生索引不落盘）"""
+    char_keys = world.character_keys()
+    actions = {who: world.action(who) for who in char_keys}
+    char_tables = {who: world.character_data(who) for who in char_keys}
+    return _encode_tables(
+        world.clock, actions, char_tables, world.global_data()
+    )
 
 
 def encode(game: core.World | core.GameState) -> dict[str, Any]:
     """把 World 或 GameState 编码为存档用的 JSON 对象（不含 head，派生索引不落盘）"""
     if isinstance(game, core.World):
         return encode_world(game)
-    characters: dict[str, Any] = {}
-    for raw_who in sorted(game.characters):
-        who = kernel_values.str_key(raw_who)
-        character = game.characters[who]
-        characters[who] = {
-            "action": _encode_action(character.action),
-            "data": kernel_values.encode_data(character.data),
-        }
-    return {
-        "version": upgrade.CURRENT,
-        "clock": game.clock,
-        "characters": characters,
-        "data": kernel_values.encode_data(game.data),
-    }
+    char_keys = sorted(game.characters)
+    actions = {who: game.characters[who].action for who in char_keys}
+    char_tables = {who: game.characters[who].data for who in char_keys}
+    return _encode_tables(game.clock, actions, char_tables, game.data)
 
 
 def decode_world(data: dict[str, Any], tagged: bool) -> core.World:
@@ -234,7 +242,6 @@ def _encode_current_world() -> dict[str, Any]:
             scratch = core.World.from_game_state(
                 committed, schema.default_schema()
             )
-            scratch._parked_plugins = core.world().parked_plugins()
             _world_settled(scratch)
             return encode_world(scratch)
         return encode(committed if _settled is _as_is else _settled(committed))
@@ -245,7 +252,6 @@ def _encode_current_world() -> dict[str, Any]:
                 _world_settled(w)
                 return encode_world(w)
         scratch = core.World.from_game_state(w.to_game_state(), w.schema)
-        scratch._parked_plugins = w.parked_plugins()
         _world_settled(scratch)
         return encode_world(scratch)
     if _settled is _as_is:

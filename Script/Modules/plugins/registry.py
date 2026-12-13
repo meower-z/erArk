@@ -321,11 +321,16 @@ class PluginRegistry:
         activations, _ = resolve_dag(self._dag_nodes(selection))
         return MappingProxyType({pid: activations[pid] for pid in self._specs})
 
+    def active_plugin_ids(self, selection: PluginSelection) -> tuple[str, ...]:
+        """按依赖拓扑序返回全部活跃插件 id 元组（含常驻与已启用可选插件）"""
+        _, active_order = resolve_dag(self._dag_nodes(selection))
+        return active_order
+
     def enabled_specs(
         self, selection: PluginSelection
     ) -> tuple[OptionalPluginSpec, ...]:
         """按依赖拓扑序（同级按 plugin_id 排序）返回本次生效的全部可选插件清单"""
-        _, active_order = resolve_dag(self._dag_nodes(selection))
+        active_order = self.active_plugin_ids(selection)
         return tuple(
             self._specs[pid] for pid in active_order if pid in self._specs
         )

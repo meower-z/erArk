@@ -11,6 +11,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
 from Script.Kernel._world_commit import sync_world_by_diff
 from Script.Kernel._world_draft import (
     discard_draft,
@@ -214,6 +215,7 @@ def run_reset_world(
         old_w.bump_epoch()
         old_w.mark_detached()
     _commit_reset_world(rt, final_world, final_game)
+    _contract_rt.clear_pending()
     discard_draft(before_draft)
     context.current_action = None
     context.current_time_window = None

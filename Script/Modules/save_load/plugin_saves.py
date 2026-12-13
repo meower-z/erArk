@@ -9,13 +9,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from Script.Kernel import contract, core
-from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
 from Script.Modules.plugins.catalog import MANIFESTS, ManifestCatalog
 from Script.Modules.save_load import index, kernel_values
+
+PARKED_PLUGINS_KEY = "_save_load.parked_plugins"
+""" 存放在 World 全局数据表中的禁用插件停放命名空间键名 """
 
 type LoadValidator = Callable[[core.World, ManifestCatalog], None]
 
@@ -39,20 +41,50 @@ def unregister_load_validator(fn: LoadValidator) -> None:
         _load_validators.remove(fn)
 
 
+def parked_plugins(
+    source: core.World | core.GameState,
+) -> Mapping[str, core.JSON]:
+    """读取 World 或 GameState 中停放的禁用插件存档命名空间只读映射"""
+    if isinstance(source, core.World):
+        if not source.has_table(None, PARKED_PLUGINS_KEY):
+            return core.EMPTY_DATA
+        raw = source.get_table(None, PARKED_PLUGINS_KEY)
+    else:
+        raw = source.data.get(PARKED_PLUGINS_KEY)
+    return raw if isinstance(raw, Mapping) else core.EMPTY_DATA
+
+
+def owned_global_keys() -> frozenset[str]:
+    """返回当前会话全部挂载契约插件拥有的全局持久化状态键集合"""
+    keys: set[str] = set()
+    for plugin in contract.active_plugins():
+        keys.update(plugin.global_keys())
+    return frozenset(keys)
+
+
+def owned_character_keys() -> frozenset[str]:
+    """返回当前会话全部挂载契约插件拥有的角色持久化状态键集合"""
+    keys: set[str] = set()
+    for plugin in contract.active_plugins():
+        keys.update(plugin.character_keys())
+    return frozenset(keys)
+
+
 def owned_state_keys() -> frozenset[str]:
     """返回当前会话全部挂载契约插件拥有的持久化状态键集合"""
-    return _contract_rt.owned_state_keys()
+    return owned_global_keys() | owned_character_keys()
 
 
-def encode_plugins(world: core.World) -> dict[str, Any]:
-    """编码活跃契约插件命名空间并原样保留已停放的禁用插件命名空间"""
+def encode_plugins_from_tables(
+    global_table: Mapping[str, core.JSON],
+    char_tables: Mapping[str, Mapping[str, core.JSON]],
+) -> dict[str, Any]:
+    """从全局与角色表编码活跃契约插件命名空间，并原样保留已停放的禁用插件命名空间"""
     out: dict[str, Any] = {}
     active = contract.active_plugins()
     active_ids: set[str] = set()
     if active:
-        global_table = world.global_data()
-        char_keys = world.character_keys()
-        char_tables = {who: world.character_data(who) for who in char_keys}
+        char_keys = tuple(char_tables)
         for plugin in active:
             active_ids.add(plugin.id)
             g_out: dict[str, object] = {}
@@ -74,17 +106,49 @@ def encode_plugins(world: core.World) -> dict[str, Any]:
                 "version": plugin.schema_version,
                 "data": {"global": g_out, "characters": c_out},
             }
-    for raw_pid, block in world.parked_plugins().items():
-        pid = kernel_values.str_key(raw_pid)
-        if pid not in active_ids:
-            out[pid] = kernel_values.encode_value(block)
+    raw_parked = global_table.get(PARKED_PLUGINS_KEY)
+    if isinstance(raw_parked, Mapping):
+        for raw_pid, block in raw_parked.items():
+            pid = kernel_values.str_key(raw_pid)
+            if pid not in active_ids:
+                out[pid] = kernel_values.encode_value(block)
     return out
+
+
+def encode_plugins(source: core.World | core.GameState) -> dict[str, Any]:
+    """编码 World 或 GameState 的活跃契约插件与已停放禁用插件命名空间"""
+    if isinstance(source, core.World):
+        global_table = source.global_data()
+        char_tables = {
+            who: source.character_data(who) for who in source.character_keys()
+        }
+    else:
+        global_table = source.data
+        char_tables = {
+            who: source.characters[who].data
+            for who in sorted(source.characters)
+        }
+    return encode_plugins_from_tables(global_table, char_tables)
+
+
+def _check_owned_keys(
+    pid: str, scope: str, raw: object, allowed: frozenset[str]
+) -> None:
+    if not isinstance(raw, dict):
+        raise TypeError(f"plugin {pid!r} {scope} data must be a JSON object")
+    for raw_key in raw:
+        key = kernel_values.str_key(raw_key)
+        if key not in allowed:
+            raise ValueError(
+                f"plugin {pid!r} save contains unowned {scope} key {key!r}"
+            )
 
 
 def decode_plugins(
     world: core.World, raw_plugins: object, tagged: bool
 ) -> None:
-    """解码 save.json 的 plugins 映射：活跃插件校验版本并还原，禁用插件原样停放"""
+    """解码 save.json 的 plugins 映射：活跃插件校验版本与键归属后还原，禁用插件原样停放"""
+    world.delete_table(None, PARKED_PLUGINS_KEY)
     if raw_plugins is None:
         return
     if not isinstance(raw_plugins, dict):
@@ -111,8 +175,8 @@ def decode_plugins(
         if not isinstance(payload, dict):
             raise TypeError(f"plugin {pid!r} save data must be a JSON object")
         g_raw = payload.get("global", {})
-        if not isinstance(g_raw, dict):
-            raise TypeError(f"plugin {pid!r} global data must be a JSON object")
+        allowed_global = frozenset(plugin.global_keys())
+        _check_owned_keys(pid, "global", g_raw, allowed_global)
         if g_raw:
             kernel_values.decode_into_world(world, None, g_raw, tagged)
         c_raw = payload.get("characters", {})
@@ -120,13 +184,15 @@ def decode_plugins(
             raise TypeError(
                 f"plugin {pid!r} characters data must be a JSON object"
             )
+        allowed_char = frozenset(plugin.character_keys())
         for raw_who, char_fields in c_raw.items():
             who = kernel_values.str_key(raw_who)
+            _check_owned_keys(pid, "character", char_fields, allowed_char)
             if not world.has_character(who):
                 continue
             kernel_values.decode_into_world(world, who, char_fields, tagged)
     if parked:
-        world.set_parked_plugins(parked)
+        world.set_table(None, PARKED_PLUGINS_KEY, parked)
 
 
 def _format_plugin_ref(
@@ -149,17 +215,16 @@ def validate_world_for_load(
     active_actions: Collection[str] | None = None,
 ) -> None:
     """读档前校验未完成行动与强活跃引用：所需插件被禁用时抛 PluginSaveRefused 并点名插件"""
-    actions = core._actions if active_actions is None else active_actions
+    actions = (
+        core.active_actions() if active_actions is None else active_actions
+    )
     slot_prefix = f"存档 {save_id} " if save_id else ""
     for who in world.character_keys():
         act = world.action(who)
         if act.action_id in actions:
             continue
         label, known_manifest = _format_plugin_ref(act.action_id, catalog)
-        unfinished = (
-            act.status is not core.ActionStatus.FINISHED or not act.end_settled
-        )
-        if unfinished:
+        if not act.end_settled:
             raise PluginSaveRefused(
                 f"{slot_prefix}包含未完成行动 {act.action_id}（角色 {who}），需要启用插件：{label}"
             )

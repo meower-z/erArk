@@ -467,6 +467,11 @@ def has_end(act: Action) -> bool:
     return act.action_id in _ends
 
 
+def active_actions() -> frozenset[str]:
+    """返回当前活跃行动名只读集合"""
+    return frozenset(_actions)
+
+
 @action("kernel.Idle")
 def idle(act: Action) -> Effects:
     """kernel.Idle 行动的开始：什么也不做"""
@@ -934,12 +939,14 @@ def step() -> None:
     _world_rt.flush_if_idle(_context, _ends)
     before, mark = _world_rt.begin_step(_context)
     w = before.world
+    committed = False
     try:
         _step()
         _world_rt.flush_direct_writes(_context, _ends, "direct")
         moved = _context.state.clock != before.clock
         _context.sub = 0 if moved else _context.sub + 1
         _world_rt.commit_step(w, mark, _context.state, _context.sub)
+        committed = True
     except _PickAborted:
         _cr.RUNTIME.clear_pending()
     except BaseException:
@@ -953,6 +960,8 @@ def step() -> None:
     finally:
         _context.phase = "idle"
         _context.boundary = _context.state
+    if committed:
+        _cr.RUNTIME.after_step_commit()
 
 
 def run(game: GameState, load_order: Sequence[ModuleType]) -> NoReturn:

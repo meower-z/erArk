@@ -79,7 +79,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
 
         contract.unmount_plugins()
         w_off = kernel_state.decode_world(doc_on, tagged=True)
-        self.assertIn("park_demo", w_off.parked_plugins())
+        self.assertIn("park_demo", plugin_saves.parked_plugins(w_off))
         self.assertFalse(w_off.has_table("1", lvl.key))
         doc_off = kernel_state.encode_world(w_off)
         self.assertEqual(
@@ -88,7 +88,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
 
         contract.mount_plugins((p,))
         w_back = kernel_state.decode_world(doc_off, tagged=True)
-        self.assertEqual(w_back.parked_plugins(), core.EMPTY_DATA)
+        self.assertEqual(plugin_saves.parked_plugins(w_back), core.EMPTY_DATA)
         self.assertEqual(w_back.get_table("1", lvl.key), 88)
         self.assertIs(w_back.get_table(None, flag.key), True)
 

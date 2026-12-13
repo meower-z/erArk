@@ -8,11 +8,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum as PyEnum
 from fractions import Fraction
-from typing import TYPE_CHECKING, Literal
+import math
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from Script.Kernel._contract_changes import (
     FieldAdd,
@@ -67,6 +68,34 @@ _ADDABLE_KINDS: frozenset[ColumnKind] = frozenset(
     (ColumnKind.INT, ColumnKind.NUM, ColumnKind.TIME)
 )
 
+_VEC_ITEM_SPECS: dict[ColumnKind, ColumnSpec] = {
+    ColumnKind.INT: Int(0),
+    ColumnKind.BOOL: Bool(False),
+    ColumnKind.TIME: Time(None),
+    ColumnKind.ENUM: Enum(None),
+    ColumnKind.NUM: Num(0),
+}
+
+
+def _require_finite_number(value: object, label: str) -> None:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{label} must be finite, got {value!r}")
+
+
+def _validate_nested_vec_item(value: object) -> None:
+    if isinstance(value, Mapping):
+        raise TypeError(f"BAG mapping is forbidden inside VEC: {value!r}")
+    if isinstance(value, tuple | list):
+        for elem in value:
+            _validate_nested_vec_item(elem)
+        return
+    if value is None or isinstance(value, bool | int | str | Fraction):
+        return
+    if isinstance(value, float):
+        _require_finite_number(value, "VEC element")
+        return
+    raise TypeError(f"unsupported VEC element {value!r}")
+
 
 class _WatchSentinel:
     __slots__ = ("kind",)
@@ -96,41 +125,36 @@ def build_column_spec(
     if not isinstance(kind, ValueKind):
         raise TypeError(f"kind must be ValueKind, got {kind!r}")
     if kind is ValueKind.INT:
-        if type(default) is not int:
-            raise TypeError(f"INT default must be int, got {default!r}")
-        return Int(default)
-    if kind is ValueKind.BOOL:
-        if type(default) is not bool:
-            raise TypeError(f"BOOL default must be bool, got {default!r}")
-        return Bool(default)
-    if kind is ValueKind.TIME:
-        if default is not None and type(default) is not int:
-            raise TypeError(
-                f"TIME default must be int or None, got {default!r}"
-            )
-        return Time(default)
-    if kind is ValueKind.ENUM:
-        if default is not None and (
-            type(default) is bool or not isinstance(default, int | str)
-        ):
-            raise TypeError(
-                f"ENUM default must be int, str, or None, got {default!r}"
-            )
-        if enum_values is not None and default is not None:
-            if default not in enum_values:
-                raise ValueError(f"ENUM default {default!r} not in enum_values")
-        return Enum(default, table=enum_values)
-    if kind is ValueKind.NUM:
-        if type(default) is bool or not isinstance(
-            default, int | float | Fraction
-        ):
-            raise TypeError(f"NUM default must be numeric, got {default!r}")
-        return Num(default, scale=scale)
-    if item_kind is None or not isinstance(item_kind, ValueKind):
-        raise TypeError("VEC requires item_kind: ValueKind")
-    if not isinstance(default, tuple | list):
-        raise TypeError(f"VEC default must be a sequence, got {default!r}")
-    return Vec(_KIND_TO_SCHEMA[item_kind], max_len=max_len, default=default)
+        spec = Int(cast(Any, default))
+    elif kind is ValueKind.BOOL:
+        spec = Bool(cast(Any, default))
+    elif kind is ValueKind.TIME:
+        spec = Time(cast(Any, default))
+    elif kind is ValueKind.ENUM:
+        spec = Enum(cast(Any, default), table=enum_values)
+    elif kind is ValueKind.NUM:
+        spec = Num(cast(Any, default), scale=scale)
+    else:
+        if item_kind is None or not isinstance(item_kind, ValueKind):
+            raise TypeError("VEC requires item_kind: ValueKind")
+        if not isinstance(default, tuple | list):
+            raise TypeError(f"VEC default must be a sequence, got {default!r}")
+        spec = Vec(_KIND_TO_SCHEMA[item_kind], max_len=max_len, default=default)
+    validate_column_value(spec, spec.default)
+    return spec
+
+
+def _check_num_value(column: ColumnSpec, value: object, label: str) -> None:
+    if column.kind in (ColumnKind.INT, ColumnKind.TIME):
+        if type(value) is not int:
+            raise TypeError(f"{label} for {column.kind.name} must be int")
+    elif column.scale > 1:
+        if type(value) is not int:
+            raise TypeError(f"scaled NUM {label} must be scaled int")
+    elif type(value) is bool or not isinstance(value, int | float | Fraction):
+        raise TypeError(f"NUM {label} must be numeric, got {value!r}")
+    else:
+        _require_finite_number(value, f"NUM {label}")
 
 
 def _check_numeric_bound(
@@ -140,14 +164,7 @@ def _check_numeric_bound(
         return
     if column.kind not in _ADDABLE_KINDS:
         raise ValueError(f"{label} applies only to INT, NUM, or TIME columns")
-    if column.kind in (ColumnKind.INT, ColumnKind.TIME):
-        if type(bound) is not int:
-            raise TypeError(f"{label} for {column.kind.name} must be int")
-    elif column.scale > 1:
-        if type(bound) is not int:
-            raise TypeError(f"scaled NUM {label} must be scaled int")
-    elif type(bound) is bool or not isinstance(bound, int | float | Fraction):
-        raise TypeError(f"NUM {label} must be numeric, got {bound!r}")
+    _check_num_value(column, bound, label)
 
 
 def validate_column_value(
@@ -175,13 +192,7 @@ def validate_column_value(
             if value not in column.table:
                 raise ValueError(f"ENUM value {value!r} not in {column.table}")
     elif kind is ColumnKind.NUM:
-        if column.scale > 1:
-            if type(value) is not int:
-                raise TypeError(f"expected scaled int for NUM, got {value!r}")
-        elif type(value) is bool or not isinstance(
-            value, int | float | Fraction
-        ):
-            raise TypeError(f"expected numeric value for NUM, got {value!r}")
+        _check_num_value(column, value, "value")
     elif kind is ColumnKind.VEC:
         if not isinstance(value, tuple | list):
             raise TypeError(f"expected sequence for VEC, got {value!r}")
@@ -189,6 +200,23 @@ def validate_column_value(
             raise ValueError(
                 f"VEC length {len(value)} exceeds max_len {column.max_len}"
             )
+        item_spec = (
+            None
+            if column.item_kind is None
+            else _VEC_ITEM_SPECS.get(column.item_kind)
+        )
+        if item_spec is not None:
+            for item in value:
+                validate_column_value(item_spec, item)
+        elif column.item_kind is ColumnKind.VEC:
+            for item in value:
+                if not isinstance(item, tuple | list):
+                    raise TypeError(
+                        f"expected nested sequence for VEC, got {item!r}"
+                    )
+                _validate_nested_vec_item(item)
+        else:
+            raise TypeError(f"unsupported VEC item_kind {column.item_kind!r}")
     else:
         raise TypeError(f"unsupported contract column kind {kind!r}")
     if value is not None and isinstance(value, int | float | Fraction):
@@ -205,6 +233,7 @@ def clamp_numeric(
     max_value: NumericBound | None,
 ) -> NumericBound:
     """将数值夹紧至声明的闭区间 [min_value, max_value]"""
+    _require_finite_number(value, "numeric value")
     if min_value is not None and value < min_value:
         value = min_value
     if max_value is not None and value > max_value:
@@ -215,14 +244,12 @@ def clamp_numeric(
 def _validate_add_delta(column: ColumnSpec, delta: NumericBound) -> None:
     if column.kind not in _ADDABLE_KINDS:
         raise TypeError(f"add() is not supported on {column.kind.name} columns")
-    if column.kind in (ColumnKind.INT, ColumnKind.TIME):
-        if type(delta) is not int:
-            raise TypeError(f"delta for {column.kind.name} must be int")
-    elif column.scale > 1:
-        if type(delta) is not int:
-            raise TypeError("delta for scaled NUM must be scaled int")
-    elif type(delta) is bool or not isinstance(delta, int | float | Fraction):
-        raise TypeError(f"delta for NUM must be numeric, got {delta!r}")
+    _check_num_value(column, delta, "delta")
+
+
+def _require_non_empty_str(value: str, label: str) -> None:
+    if type(value) is not str or not value:
+        raise TypeError(f"{label} must be non-empty str, got {value!r}")
 
 
 class _FieldBase:
@@ -309,8 +336,7 @@ class CharacterField(_FieldBase):
 
     def set(self, who: str, value: JSON) -> FieldSet:
         """构造设置角色字段值的不可变变更"""
-        if type(who) is not str or not who:
-            raise TypeError(f"who must be non-empty str, got {who!r}")
+        _require_non_empty_str(who, "who")
         checked = validate_column_value(
             self.column,
             value,
@@ -321,8 +347,7 @@ class CharacterField(_FieldBase):
 
     def add(self, who: str, delta: NumericBound) -> FieldAdd:
         """构造累加角色数值字段并按操作夹紧边界的不可变变更"""
-        if type(who) is not str or not who:
-            raise TypeError(f"who must be non-empty str, got {who!r}")
+        _require_non_empty_str(who, "who")
         _validate_add_delta(self.column, delta)
         return FieldAdd(self.owner, self, who, delta)
 
@@ -404,19 +429,15 @@ class CharacterMap(_MapBase):
 
     def put(self, who: str, subkey: str, value: JSON) -> MapPut:
         """构造写入角色映射表子键的不可变变更"""
-        if type(who) is not str or not who:
-            raise TypeError(f"who must be non-empty str, got {who!r}")
-        if type(subkey) is not str or not subkey:
-            raise TypeError(f"subkey must be non-empty str, got {subkey!r}")
+        _require_non_empty_str(who, "who")
+        _require_non_empty_str(subkey, "subkey")
         checked = validate_column_value(self.value_column, value)
         return MapPut(self.owner, self, who, subkey, checked)
 
     def delete(self, who: str, subkey: str) -> MapDelete:
         """构造删除角色映射表子键的不可变变更"""
-        if type(who) is not str or not who:
-            raise TypeError(f"who must be non-empty str, got {who!r}")
-        if type(subkey) is not str or not subkey:
-            raise TypeError(f"subkey must be non-empty str, got {subkey!r}")
+        _require_non_empty_str(who, "who")
+        _require_non_empty_str(subkey, "subkey")
         return MapDelete(self.owner, self, who, subkey)
 
 
@@ -430,15 +451,13 @@ class GlobalMap(_MapBase):
 
     def put(self, subkey: str, value: JSON) -> MapPut:
         """构造写入全局映射表子键的不可变变更"""
-        if type(subkey) is not str or not subkey:
-            raise TypeError(f"subkey must be non-empty str, got {subkey!r}")
+        _require_non_empty_str(subkey, "subkey")
         checked = validate_column_value(self.value_column, value)
         return MapPut(self.owner, self, None, subkey, checked)
 
     def delete(self, subkey: str) -> MapDelete:
         """构造删除全局映射表子键的不可变变更"""
-        if type(subkey) is not str or not subkey:
-            raise TypeError(f"subkey must be non-empty str, got {subkey!r}")
+        _require_non_empty_str(subkey, "subkey")
         return MapDelete(self.owner, self, None, subkey)
 
 

@@ -22,14 +22,19 @@ from Script.Kernel._contract_commit import (
     commit_changes,
     mark_pending_changes,
 )
-from Script.Kernel._contract_fields import IndexDef, WatchTarget
+from Script.Kernel._contract_fields import IndexDef
 from Script.Kernel._contract_plugin import (
     ActionDef,
     CommandDef,
     EventDef,
     Plugin,
 )
-from Script.Kernel._contract_view import TriggerView, View, compile_watch
+from Script.Kernel._contract_view import (
+    TriggerView,
+    View,
+    WatchSet,
+    compile_watch,
+)
 from Script.Kernel._world_boundary import Boundary
 from Script.Kernel.schema import default_schema
 from Script.Kernel.state import Action, frozen
@@ -45,10 +50,9 @@ def _check_changes(result: object, origin: str) -> Changes:
     return cast(Changes, result)
 
 
-def _slots_match_sources(
-    slots: frozenset[Slot], sources: tuple[WatchTarget, ...]
+def _slots_match_watch(
+    slots: set[Slot] | frozenset[Slot], watch: WatchSet
 ) -> bool:
-    watch = compile_watch(sources)
     for slot in slots:
         tag = slot[0]
         if slot == CLOCK and watch.clock:
@@ -70,6 +74,46 @@ def _slots_match_sources(
     return False
 
 
+def _order_indexes(
+    indexes: Sequence[IndexDef],
+) -> list[tuple[IndexDef, WatchSet]]:
+    compiled = [(idx, compile_watch(idx.sources)) for idx in indexes]
+    by_key = {idx.key: pos for pos, (idx, _) in enumerate(compiled)}
+    dependents: list[list[int]] = [[] for _ in compiled]
+    in_deg = [0] * len(compiled)
+    for pos, (idx, watch) in enumerate(compiled):
+        for dep_key in watch.indexes:
+            dep_pos = by_key.get(dep_key)
+            if dep_pos is None:
+                continue
+            if dep_pos == pos:
+                raise ValueError(f"derived index {idx.key!r} depends on itself")
+            in_deg[pos] += 1
+            dependents[dep_pos].append(pos)
+    ready = [pos for pos, deg in enumerate(in_deg) if deg == 0]
+    ordered: list[tuple[IndexDef, WatchSet]] = []
+    while ready:
+        cur = ready.pop(0)
+        ordered.append(compiled[cur])
+        for nxt in dependents[cur]:
+            in_deg[nxt] -= 1
+            if in_deg[nxt] == 0:
+                ready.append(nxt)
+                ready.sort()
+    if len(ordered) != len(compiled):
+        cycle = sorted(
+            compiled[p][0].key for p, deg in enumerate(in_deg) if deg > 0
+        )
+        raise ValueError(f"cyclic derived index dependency: {', '.join(cycle)}")
+    return ordered
+
+
+def _claim_unique(name: str, seen: set[str], label: str) -> None:
+    if name in seen:
+        raise ValueError(f"duplicate {label} {name!r}")
+    seen.add(name)
+
+
 class ContractRuntime:
     """管理当前对局会话挂载的契约插件、待提交变更缓冲、索引维护与提交后 Emit"""
 
@@ -78,7 +122,7 @@ class ContractRuntime:
         self._by_id: dict[str, Plugin] = {}
         self._order: dict[str, int] = {}
         self._commands: dict[str, CommandDef] = {}
-        self._indexes: list[IndexDef] = []
+        self._indexes: list[tuple[IndexDef, WatchSet]] = []
         self._emit_subs: dict[str, list[Callable[[Emit], None]]] = {}
         self._mounted_actions: list[str] = []
         self._mounted_events: list[str] = []
@@ -120,6 +164,10 @@ class ContractRuntime:
         """当前步是否存在尚未提交的契约变更"""
         return bool(self._pending_changes)
 
+    def has_indexes(self) -> bool:
+        """当前会话是否存在已挂载的契约派生索引"""
+        return bool(self._indexes)
+
     def _make_view(self, plugin_id: str) -> View:
         from Script.Kernel import core
 
@@ -146,12 +194,7 @@ class ContractRuntime:
         core.input_hook(core.time_elapse)(_on_time_elapse)
         self._time_hook_installed = True
 
-    def unmount_plugins(self) -> None:
-        """卸载全部当前挂载的契约插件并清理其 Schema、行动、事件、命令与索引"""
-        from Script.Kernel import core
-
-        if core._context.phase != "idle":
-            raise RuntimeError("unmount_plugins() inside a step")
+    def _clear_mounted(self, core: Any) -> None:
         for name in self._mounted_actions:
             core._action_table.remove(name)
         for name in self._mounted_events:
@@ -169,53 +212,89 @@ class ContractRuntime:
         self._pending_changes.clear()
         self._pending_emits.clear()
         clear_pending_targets()
+
+    def unmount_plugins(self) -> None:
+        """卸载全部当前挂载的契约插件并清理其 Schema、行动、事件、命令与索引"""
+        from Script.Kernel import core
+
+        core._require_idle("unmount_plugins")
+        self._clear_mounted(core)
         default_schema().sync_owner_tables({})
         core._invalidate_runtime()
+
+    def _validate_mount(
+        self, core: Any, plugins: Sequence[Plugin]
+    ) -> list[tuple[IndexDef, WatchSet]]:
+        seen_ids: set[str] = set()
+        seen_actions: set[str] = set()
+        seen_commands: set[str] = set()
+        seen_events: set[str] = set()
+        seen_indexes: set[str] = set()
+        raw_indexes: list[IndexDef] = []
+        prev_actions = set(self._mounted_actions)
+        prev_events = set(self._mounted_events)
+        for plugin in plugins:
+            if not isinstance(plugin, Plugin):
+                raise TypeError(f"expected Plugin, got {plugin!r}")
+            _claim_unique(plugin.id, seen_ids, "plugin id")
+            for act_name in plugin._actions:
+                _claim_unique(act_name, seen_actions, "action")
+                if act_name not in prev_actions and (
+                    core._action_table.has(act_name)
+                    or core._body_table.has(act_name)
+                    or core._body_table.has(f"{act_name}.end")
+                ):
+                    raise ValueError(
+                        f"action {act_name!r} collides with existing registration"
+                    )
+            for cmd_name in plugin._commands:
+                _claim_unique(cmd_name, seen_commands, "command")
+            for ev_name in plugin._events:
+                _claim_unique(ev_name, seen_events, "event")
+                if ev_name not in prev_events and (
+                    core._event_table.has(ev_name)
+                    or core._body_table.has(ev_name)
+                    or core._body_table.has(f"{ev_name}.trigger")
+                ):
+                    raise ValueError(
+                        f"event {ev_name!r} collides with existing registration"
+                    )
+            for idx_def in plugin._indexes.values():
+                _claim_unique(idx_def.key, seen_indexes, "index")
+                raw_indexes.append(idx_def)
+        return _order_indexes(raw_indexes)
 
     def mount_plugins(self, plugins: Sequence[Plugin]) -> None:
         """在空闲态按拓扑序原子挂载会话契约插件并重建 Schema 与内核登记表"""
         from Script.Kernel import core
 
-        if core._context.phase != "idle":
-            raise RuntimeError("mount_plugins() inside a step")
-        seen: set[str] = set()
-        for plugin in plugins:
-            if not isinstance(plugin, Plugin):
-                raise TypeError(f"expected Plugin, got {plugin!r}")
-            if plugin.id in seen:
-                raise ValueError(f"duplicate plugin id {plugin.id!r}")
-            seen.add(plugin.id)
-
-        self.unmount_plugins()
+        core._require_idle("mount_plugins")
+        ordered_indexes = self._validate_mount(core, plugins)
         if not plugins:
+            self._clear_mounted(core)
+            default_schema().sync_owner_tables({})
+            core._invalidate_runtime()
             return
-        self._ensure_time_hook()
         specs_by_owner = {p.id: p.table_specs() for p in plugins}
         default_schema().sync_owner_tables(specs_by_owner)
-
+        self._ensure_time_hook()
+        self._clear_mounted(core)
         self._plugins = tuple(plugins)
         self._by_id = {p.id: p for p in plugins}
         self._order = {p.id: idx for idx, p in enumerate(plugins)}
+        self._indexes = ordered_indexes
         core_mod = core.__name__
-        try:
-            for plugin in plugins:
-                for act_def in plugin._actions.values():
-                    self._register_action(core, core_mod, act_def)
-                for cmd_def in plugin._commands.values():
-                    if cmd_def.name in self._commands:
-                        raise ValueError(f"duplicate command {cmd_def.name!r}")
-                    self._commands[cmd_def.name] = cmd_def
-                for ev_def in plugin._events.values():
-                    self._register_event(core, core_mod, ev_def)
-                for idx_def in plugin._indexes.values():
-                    self._indexes.append(idx_def)
-                for sub_def in plugin._emit_subs:
-                    self._emit_subs.setdefault(sub_def.topic, []).append(
-                        sub_def.handler
-                    )
-        except BaseException:
-            self.unmount_plugins()
-            raise
+        for plugin in plugins:
+            for act_def in plugin._actions.values():
+                self._register_action(core, core_mod, act_def)
+            for cmd_def in plugin._commands.values():
+                self._commands[cmd_def.name] = cmd_def
+            for ev_def in plugin._events.values():
+                self._register_event(core, core_mod, ev_def)
+            for sub_def in plugin._emit_subs:
+                self._emit_subs.setdefault(sub_def.topic, []).append(
+                    sub_def.handler
+                )
         core._invalidate_runtime()
 
     def _register_action(
@@ -283,24 +362,20 @@ class ContractRuntime:
         core._event_table.add(defn.name, core_mod, spec)
         self._mounted_events.append(defn.name)
 
-    def commit_pending(self, world: World, *, in_step: bool) -> bool:
-        """原子提交待提交变更、刷新派生索引；步内缓冲 Emit，步外立即派发"""
+    def commit_pending(self, world: World) -> tuple[bool, frozenset[Slot]]:
+        """原子提交待提交变更并将产生的 Emit 暂存至提交后统一派发"""
         if not self._pending_changes:
-            return False
+            return False, frozenset()
         batch = tuple(self._pending_changes)
         self._pending_changes.clear()
         clear_pending_targets()
-        sink = self._pending_emits if in_step else None
-        emits, changed = commit_changes(
-            world, batch, self._order, emit_sink=sink
+        _, changed = commit_changes(
+            world, batch, self._order, emit_sink=self._pending_emits
         )
-        self.refresh_indexes(world, changed)
-        if not in_step and emits:
-            self._deliver(emits)
-        return True
+        return True, changed
 
     def after_step_commit(self) -> None:
-        """步事务提交成功后派发本步积累的全部 Emit 负载"""
+        """步或空闲提交完成后派发本轮积累的全部 Emit 负载"""
         if not self._pending_emits:
             return
         emits = tuple(self._pending_emits)
@@ -312,12 +387,6 @@ class ContractRuntime:
         self._pending_changes.clear()
         self._pending_emits.clear()
         clear_pending_targets()
-
-    def after_step_rollback(self, world: World) -> None:
-        """步回滚后丢弃未提交变更与未派发 Emit，并在世界未脱离时刷新派生索引"""
-        self.clear_pending()
-        if not world._detached and world._read_only_depth == 0:
-            self.refresh_indexes(world, force_rebuild=True)
 
     def _deliver(self, emits: Sequence[Emit]) -> None:
         for item in emits:
@@ -331,15 +400,18 @@ class ContractRuntime:
         *,
         force_rebuild: bool = False,
     ) -> None:
-        """在提交或撤销后刷新全部挂载插件声明的派生索引"""
+        """按拓扑序刷新挂载插件声明的派生索引，并向依赖索引的下游传递索引变更槽"""
         if not self._indexes:
             return
-        for idx in self._indexes:
+        active_slots: set[Slot] | None = (
+            None if changed_slots is None else set(changed_slots)
+        )
+        for idx, watch in self._indexes:
             if (
                 not force_rebuild
-                and changed_slots is not None
+                and active_slots is not None
                 and idx.key in world._index
-                and not _slots_match_sources(changed_slots, idx.sources)
+                and not _slots_match_watch(active_slots, watch)
             ):
                 continue
             view = View(
@@ -349,20 +421,23 @@ class ContractRuntime:
                 not force_rebuild
                 and idx.update is not None
                 and idx.key in world._index
-                and changed_slots is not None
+                and active_slots is not None
             ):
                 value = idx.update(
-                    view, world.get_index(idx.key), changed_slots
+                    view, world.get_index(idx.key), frozenset(active_slots)
                 )
             else:
                 value = idx.build(view)
+            prev_map = world._index
             world.set_index(idx.key, frozen(value))
+            if active_slots is not None and world._index is not prev_map:
+                active_slots.add(("i", idx.key))
 
     def verify_index_parity(self, world: World) -> None:
         """校验每个挂载插件的派生索引当前值与 build(view) 规范全量结果一致"""
         from Script.Kernel._world_draft import same_json
 
-        for idx in self._indexes:
+        for idx, _ in self._indexes:
             view = View(
                 world, Boundary(world), sub=world.sub, plugin_id=idx.owner
             )
@@ -374,14 +449,16 @@ class ContractRuntime:
                 )
 
     def run_command(self, name: str, args: Any = None) -> tuple[Emit, ...]:
-        """在静止边界执行零耗时管理命令并原子提交变更与提交后 Emit"""
+        """在空闲静止边界执行零耗时管理命令并原子提交变更、刷新索引与派发 Emit"""
         from Script.Kernel import core
 
-        if core._context.phase == "settle":
-            raise RuntimeError("run_command() is forbidden during settlement")
+        core._require_idle("run_command")
+        if core.in_pick_draft():
+            raise RuntimeError("run_command() inside a pick draft")
         defn = self._commands.get(name)
         if defn is None:
             raise RuntimeError(f"command {name!r} is not active")
+        core._world_rt.flush_if_idle(core._context, core._ends)
         w = core.world()
         view = View(
             w,
@@ -390,8 +467,9 @@ class ContractRuntime:
             plugin_id=defn.owner,
         )
         changes = _check_changes(defn.handler(view, args), name)
-        emits, changed = commit_changes(w, changes, self._order)
-        self.refresh_indexes(w, changed)
+        with w.transaction():
+            emits, changed = commit_changes(w, changes, self._order)
+            self.refresh_indexes(w, changed)
         core._world_rt.flush_if_idle(core._context, core._ends)
         if emits:
             self._deliver(emits)
@@ -412,13 +490,6 @@ class ContractRuntime:
                 changes = _check_changes(adopt_fn(view), f"{plugin.id}.adopt")
                 if changes:
                     commit_changes(world, changes, self._order)
-
-    def owned_state_keys(self) -> frozenset[str]:
-        """返回当前所有挂载契约插件拥有的持久化表键并集"""
-        keys: set[str] = set()
-        for plugin in self._plugins:
-            keys.update(plugin.state_keys())
-        return frozenset(keys)
 
 
 RUNTIME = ContractRuntime()

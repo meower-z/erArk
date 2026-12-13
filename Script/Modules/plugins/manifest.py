@@ -135,6 +135,13 @@ class PluginManifest:
             raise PluginManifestError(
                 f"字段 schema_version 非法: {self.schema_version!r}"
             )
+        if self.default_enabled is not None and (
+            self.python is None
+            or (self.python.entry is None and self.python.optional is None)
+        ):
+            raise PluginManifestError(
+                "顶层 default_enabled 仅允许与 [python].entry 或 [python.optional] 一起声明"
+            )
         object.__setattr__(
             self, "extensions", parse_extensions(self.extensions)
         )
@@ -374,6 +381,12 @@ def load_manifest(path: Path | str) -> PluginManifest:
     top_default = parse_top_default_enabled(
         data.get("default_enabled"), manifest_file
     )
+    if top_default is not None and (
+        python is None or (python.entry is None and python.optional is None)
+    ):
+        raise PluginManifestError(
+            f"{manifest_file}: 顶层 default_enabled 仅允许与 [python].entry 或 [python.optional] 一起声明"
+        )
     if (
         top_default is not None
         and python is not None

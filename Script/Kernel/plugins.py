@@ -73,6 +73,10 @@ class BodyTable:
         self._defs[name] = (owner, extra_owner, fn, hook_only)
         self._sync_one(name, owner, extra_owner, fn, hook_only)
 
+    def has(self, name: str) -> bool:
+        """判断钩子点 name 是否已登记本体"""
+        return name in self._defs
+
     def remove(self, name: str) -> None:
         """移除指定钩子点本体的登记并同步从活跃表摘除"""
         self._defs.pop(name, None)
@@ -164,6 +168,10 @@ class ActionTable:
                 self._on_ends_change()
         return action_owner
 
+    def has(self, name: str) -> bool:
+        """判断行动 name 是否已登记"""
+        return name in self._action_owners
+
     def remove(self, name: str) -> None:
         """移除指定行动及其结束函数的登记并同步从活跃表摘除"""
         had_end = name in self.ends
@@ -243,6 +251,10 @@ class EventTable:
         self._recompile()
         if self._on_loaded_change is not None:
             self._on_loaded_change()
+
+    def has(self, name: str) -> bool:
+        """判断事件 name 是否已登记"""
+        return name in self._all_specs
 
     def remove(self, name: str) -> None:
         """移除指定事件规格的登记并在涉及活跃事件时重编"""

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
 from Script.Kernel._world_boundary import (
     Boundary,
     State,
@@ -29,7 +30,7 @@ from Script.Kernel.journal import SCOPE_ROSTER
 from Script.Kernel.state import GameState
 from Script.Kernel.triggers import EventSpec
 from Script.Kernel.world import World
-from Script.Kernel.world_views import Slot
+from Script.Kernel.world_views import CLOCK, ROSTER, Slot
 
 if TYPE_CHECKING:
     from Script.Kernel._world_runtime import WorldRuntime
@@ -45,7 +46,6 @@ def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
         and rt._schema_version == schema_version
     ):
         return w
-    parked_plugins = w._parked_plugins if w is not None else None
     preserve_pending = (
         w is not None and rt._synced_state is state and rt._has_pending_flush()
     )
@@ -67,8 +67,6 @@ def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
         w.mark_detached()
     base = freeze(state)
     fresh = World.from_game_state(base, rt._schema)
-    if parked_plugins is not None:
-        fresh._parked_plugins = parked_plugins
     if sub != 0:
         fresh.set_sub(sub)
         fresh.journal.clear()
@@ -104,7 +102,12 @@ def absorb_world_writes(
     w: World,
     ends: set[str],
     cause: CommitCause,
-) -> tuple[tuple[tuple[int, int, int], ...], frozenset[str], frozenset[str]]:
+) -> tuple[
+    tuple[tuple[int, int, int], ...],
+    frozenset[str],
+    frozenset[str],
+    frozenset[Slot],
+]:
     """将实时 World 上尚未回流的直接写入增量物化至状态并更新维护器/调度器/触发器"""
     before = context.state
     evicted = rt._synced_epoch < w._dirty_base_epoch
@@ -134,6 +137,7 @@ def absorb_world_writes(
     )
     context.state = after
     if after.clock != before.clock:
+        changed_slots.add(CLOCK)
         context.scheduler.invalidate()
         context.triggers.invalidate()
     else:
@@ -144,8 +148,15 @@ def absorb_world_writes(
         context.triggers.apply_delta(
             before, after, changed_slots, roster_keys, evicted
         )
+    if roster_keys:
+        changed_slots.add(ROSTER)
     rt._mark_synced(after, w)
-    return feed, frozenset(roster_keys), frozenset(extra_tables)
+    return (
+        feed,
+        frozenset(roster_keys),
+        frozenset(extra_tables),
+        frozenset(changed_slots),
+    )
 
 
 def finish_world_sync(
@@ -217,6 +228,15 @@ def commit_round(
         cause,
         ends,
     )
+    if _contract_rt.has_indexes():
+        idx_slots: set[Slot] = set(changed)
+        if roster:
+            idx_slots.add(ROSTER)
+        if after.clock != before.clock:
+            idx_slots.add(CLOCK)
+        _contract_rt.refresh_indexes(w, frozenset(idx_slots))
+        if rt._has_pending_flush():
+            absorb_world_writes(rt, context, w, ends, cause)
 
 
 def sync_derived_live(rt: WorldRuntime) -> None:
