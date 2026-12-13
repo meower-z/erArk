@@ -12,9 +12,10 @@ from collections.abc import Callable
 from fractions import Fraction
 from unittest import mock
 
+from plugins import clock_beat_registry, hunger as hunger_plugin
 from Script.Core import constant, num
 from Script.Design import game_time
-from Script.Kernel import contract
+from Script.Kernel import contract, core
 from Script.Modules.domains import (
     dirty,
     h_meters,
@@ -182,6 +183,28 @@ class SettlePiecesTest(FastTestCase):
             num.from_int(40) - 8000,
         )
 
+    def settle_beats(self, who: int, cuts: list[int]) -> None:
+        """按切点依次执行旧 realtime_settle 与饥饿增长节拍并提交契约变更"""
+        start = game_time.now()
+        start_min = game_time.minutes(start)
+        for since, now in zip(cuts, cuts[1:], strict=False):
+            until_dt = start + datetime.timedelta(minutes=now)
+            since_dt = start + datetime.timedelta(minutes=since)
+            active_min = realtime_settle.get_true_add_time(
+                who, until_dt, since_dt
+            )
+            beat = clock_beat_registry.CharacterBeat(
+                str(who), start_min + since, start_min + now, active_min, False
+            )
+            changes = hunger_plugin.growth_beat(
+                contract.view(hunger_plugin.PLUGIN.id), beat
+            )
+            if changes:
+                contract.commit_changes(
+                    core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
+                )
+            realtime_settle.character_aotu_change_value(who, until_dt, since_dt)
+
     def test_absorb_and_hunger_on_grid(self) -> None:
         """体内 250 ml、饥饿 100、体力气力全满，5 分钟：吸收 25000，饥饿加 37500 再减 25000"""
         self.npc(constant.Behavior.WAIT)
@@ -193,7 +216,7 @@ class SettlePiecesTest(FastTestCase):
             mock.patch("random.randint", return_value=100),
             mock.patch.object(contract.KeyedRng, "randint", return_value=100),
         ):
-            self.settle(1, [0, 5])
+            self.settle_beats(1, [0, 5])
         self.assertEqual(
             dirty.body_semen_amount(1, 8), num.exact(Fraction(495, 2))
         )
@@ -209,5 +232,5 @@ class SettlePiecesTest(FastTestCase):
         self.enterContext(kernel_data.scratch())
         hunger.set(1, num.Num(0))
         with mock.patch.object(contract.KeyedRng, "randint", return_value=100):
-            self.settle(1, [0, 5])
+            self.settle_beats(1, [0, 5])
         self.assertEqual(hunger.get(1), num.exact(Fraction(45, 8)))

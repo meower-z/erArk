@@ -275,6 +275,7 @@ class HungerPluginSlice2aTest(FastTestCase):
     ) -> None:
         """在挂载插件前构造的旧布局 World 经 core.reset_world 换入时自动重建为含 hunger.level 列的新布局"""
         prev = contract.active_plugins()
+        prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
         try:
             core.load(())
             contract.unmount_plugins()
@@ -297,7 +298,12 @@ class HungerPluginSlice2aTest(FastTestCase):
                 (hunger.KEY, None), stale_world._layout.character.column_index
             )
 
-            contract.mount_plugins((hunger_plugin.PLUGIN,))
+            contract.mount_plugins(
+                (hunger_plugin.PLUGIN,),
+                legacy_reads={
+                    hunger_plugin.PLUGIN.id: (hunger_plugin.NEEDS_LEGACY_KEY,)
+                },
+            )
             core.reset_world(stale_world)
             live = core.world()
             slot = live._layout.character.column_index.get((hunger.KEY, None))
@@ -311,6 +317,6 @@ class HungerPluginSlice2aTest(FastTestCase):
             self.assertIn((1, live._key_to_row["1"], slot), feed)
         finally:
             if prev:
-                contract.mount_plugins(prev)
+                contract.mount_plugins(prev, legacy_reads=prev_reads)
             else:
                 contract.unmount_plugins()

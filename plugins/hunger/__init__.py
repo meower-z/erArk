@@ -1,15 +1,16 @@
 """
-饥饿玩法插件（Extract 阶段常驻状态归属）
-=======================================
+饥饿玩法插件（Extract 阶段常驻状态与增长节拍）
+=============================================
 声明角色标量字段 hunger.level（四位定点整数，区间 [0, 240 × 10_000]，默认满饥饿 240），
-并提供旧档 body.needs["hunger"] 认领迁移（claim，覆盖在编与离场角色）与幂等区间收敛（adopt）。
-本插件仅依赖 Script.Kernel.contract 与标准库，导入时零全局副作用。
+通过 clock_beat_registry 登记时间流逝饥饿增长节拍（经 legacy_reads 读取步前 body.needs），
+导出只读查询与 sate/feed/set_level/adjust 变更构造器，以及旧档 claim 与幂等 adopt。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
+from plugins import clock_beat_registry
 from Script.Kernel import contract
 
 HUNGER_MIN: int = 0
@@ -18,12 +19,18 @@ HUNGER_MAX: int = 240 * contract.NUM_SCALE
 """ 饥饿度定点上限（240 × 10_000） """
 DEFAULT_LEVEL: int = HUNGER_MAX
 """ 角色未显式写入饥饿度时的默认定点值（满饥饿 240） """
+HUNGER_PER_MINUTE: int = 7500
+""" 体力与气力全满时每分钟的基础饥饿增长定点量（0.75/分） """
 JITTER_TAG: str = "jitter"
 """ 饥饿增长随机浮动在键控随机流中的派生标签 """
 JITTER_LOW: int = 80
 """ 饥饿增长随机浮动整百分比下限 """
 JITTER_HIGH: int = 120
 """ 饥饿增长随机浮动整百分比上限 """
+NEEDS_LEGACY_KEY: str = "body.needs"
+""" 过渡期经 manifest legacy_reads 只读访问的生理需求旧表键名 """
+GROWTH_BEAT_NAME: str = "hunger.growth"
+""" 饥饿增长在 clock_beat_registry 中的节拍名称 """
 
 PLUGIN = contract.Plugin("hunger", schema_version=1)
 """ 饥饿插件契约声明对象 """
@@ -42,6 +49,11 @@ KEY: str = LEVEL.key
 """ 角色饥饿度在 World 中的表键名（hunger.level） """
 
 
+def _require_who(who: str) -> None:
+    if type(who) is not str or not who:
+        raise TypeError(f"who must be non-empty str, got {who!r}")
+
+
 def clamp_level(value: object) -> int:
     """把原始饥饿度值归一化到定点合法区间 [HUNGER_MIN, HUNGER_MAX]，非精确整数归零"""
     if type(value) is not int:
@@ -53,12 +65,93 @@ def clamp_level(value: object) -> int:
     return value
 
 
+def level(view: contract.BaseView, who: str) -> int:
+    """从只读契约视图读取角色饥饿度定点值（缺失时返回 DEFAULT_LEVEL）"""
+    raw = view.get(LEVEL, who)
+    return raw if type(raw) is int else DEFAULT_LEVEL
+
+
+def sate(who: str) -> contract.Changes:
+    """构造将角色饥饿度归零的契约变更元组"""
+    return (LEVEL.set(who, HUNGER_MIN),)
+
+
+def feed(who: str, amount: int) -> contract.Changes:
+    """构造按非负定点量降低角色饥饿度的契约变更元组（零量返回空元组）"""
+    _require_who(who)
+    if type(amount) is not int:
+        raise TypeError(f"feed amount must be int, got {amount!r}")
+    if amount < 0:
+        raise ValueError(f"feed amount must be >= 0, got {amount}")
+    if amount == 0:
+        return ()
+    return (LEVEL.add(who, -amount),)
+
+
+def set_level(who: str, value: int) -> contract.Changes:
+    """构造将角色饥饿度设为指定合法定点值的契约变更元组"""
+    return (LEVEL.set(who, value),)
+
+
+def adjust(who: str, delta: int) -> contract.Changes:
+    """构造按有符号定点增量调整角色饥饿度的契约变更元组（零增量返回空元组）"""
+    _require_who(who)
+    if type(delta) is not int:
+        raise TypeError(f"adjust delta must be int, got {delta!r}")
+    if delta == 0:
+        return ()
+    return (LEVEL.add(who, delta),)
+
+
 def jitter_growth(
     base: int, view: contract.View | contract.SyntheticView, who: str
 ) -> int:
     """按插件键控随机流 view.rng('jitter', who) 对基础饥饿增量做整百分比随机浮动并向下取整"""
     pct = view.rng(JITTER_TAG, who).randint(JITTER_LOW, JITTER_HIGH)
     return (base * pct) // 100
+
+
+def growth_beat(
+    view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
+) -> contract.Changes:
+    """时间流逝饥饿增长节拍：按步前体力气力比例与键控随机浮动返回 hunger.level 增量变更"""
+    if beat.active_minutes <= 0:
+        return ()
+    if not isinstance(view, contract.View | contract.SyntheticView):
+        raise TypeError(
+            "hunger growth beat requires View or SyntheticView, "
+            f"got {type(view).__name__}"
+        )
+    raw_needs = view.read_legacy(NEEDS_LEGACY_KEY, beat.who)
+    hit = 0
+    hit_max = 0
+    mana = 0
+    mana_max = 0
+    if isinstance(raw_needs, Mapping):
+        raw_hit = raw_needs.get("hit", 0)
+        raw_hit_max = raw_needs.get("hit_max", 0)
+        raw_mana = raw_needs.get("mana", 0)
+        raw_mana_max = raw_needs.get("mana_max", 0)
+        if type(raw_hit) is int:
+            hit = raw_hit
+        if type(raw_hit_max) is int:
+            hit_max = raw_hit_max
+        if type(raw_mana) is int:
+            mana = raw_mana
+        if type(raw_mana_max) is int:
+            mana_max = raw_mana_max
+    base = beat.active_minutes * HUNGER_PER_MINUTE
+    jittered = jitter_growth(base, view, beat.who)
+    denom = hit_max * mana_max
+    if denom > 0:
+        hit_num = 2 * hit_max - (hit // contract.NUM_SCALE)
+        mana_num = 2 * mana_max - (mana // contract.NUM_SCALE)
+        delta = (jittered * hit_num * mana_num) // denom
+    else:
+        delta = jittered
+    if delta == 0:
+        return ()
+    return (LEVEL.add(beat.who, delta),)
 
 
 def _claim_legacy_hunger(ctx: contract.ClaimContext) -> None:
@@ -89,3 +182,31 @@ def _adopt_hunger(view: contract.BaseView) -> contract.Changes:
 
 PLUGIN.claim("body.needs", _claim_legacy_hunger)
 PLUGIN.adopt(_adopt_hunger)
+clock_beat_registry.register_beat(
+    GROWTH_BEAT_NAME,
+    growth_beat,
+    owner=PLUGIN.id,
+)
+
+__all__ = (
+    "DEFAULT_LEVEL",
+    "GROWTH_BEAT_NAME",
+    "HUNGER_MAX",
+    "HUNGER_MIN",
+    "HUNGER_PER_MINUTE",
+    "JITTER_HIGH",
+    "JITTER_LOW",
+    "JITTER_TAG",
+    "KEY",
+    "LEVEL",
+    "NEEDS_LEGACY_KEY",
+    "PLUGIN",
+    "adjust",
+    "clamp_level",
+    "feed",
+    "growth_beat",
+    "jitter_growth",
+    "level",
+    "sate",
+    "set_level",
+)

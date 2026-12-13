@@ -11451,7 +11451,7 @@ def handle_hunger_point_zero(
     """
     if not add_time:
         return
-    hunger.set(character_id, num.Num(0))
+    hunger.sate(character_id)
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -11473,7 +11473,7 @@ def handle_target_hunger_point_zero(
     """
     if not add_time:
         return
-    hunger.set(activity.target(character_id), num.Num(0))
+    hunger.sate(activity.target(character_id))
 
 
 @settle_behavior.add_settle_behavior_effect(

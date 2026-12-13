@@ -84,7 +84,7 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     )
     zero = num.from_int(0)
     needs.set(character_id, tired=zero, urine=zero, sleep=zero)
-    hunger.set(character_id, zero)
+    hunger.sate(character_id)
     old_imprisonment = flags.get(character_id, "imprisonment")
     old_in_diplomatic_visit = flags.get(character_id, "in_diplomatic_visit")
     flags.reset(character_id)

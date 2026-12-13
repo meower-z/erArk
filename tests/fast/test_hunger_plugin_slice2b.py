@@ -22,7 +22,6 @@ from Script.Modules import backend_load_order
 from Script.Modules.domains import activity, hunger, modes, playthrough
 from Script.Modules.gameplay_resolution import intent, time_hooks
 from Script.Modules.save_load import kernel_state, upgrade
-from Script.Settle import realtime_settle
 from tests import chara_abilities as ca, kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
@@ -32,13 +31,15 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     """验证饥饿增长随机浮动隔离到键控随机流及 save_seed 生命周期"""
 
     def _restore_session(
-        self, prev_plugins: tuple[contract.Plugin, ...]
+        self,
+        prev_plugins: tuple[contract.Plugin, ...],
+        prev_reads: dict[str, frozenset[str]],
     ) -> None:
         clock_beat_registry.unregister_beat("test.slice2b.alpha")
         clock_beat_registry.unregister_beat("test.slice2b.zeta")
         core.unload()
         if prev_plugins:
-            contract.mount_plugins(prev_plugins)
+            contract.mount_plugins(prev_plugins, legacy_reads=prev_reads)
 
     def test_synthetic_view_jitter_matches_keyed_rng_and_ignores_global_random(
         self,
@@ -106,7 +107,12 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
         for cid in npc_ids:
             self.world.chara(cid, f"干员{cid}")
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
-        contract.mount_plugins((*extra_plugins, hunger_plugin.PLUGIN))
+        contract.mount_plugins(
+            (*extra_plugins, hunger_plugin.PLUGIN),
+            legacy_reads={
+                hunger_plugin.PLUGIN.id: (hunger_plugin.NEEDS_LEGACY_KEY,)
+            },
+        )
 
         characters = Map(
             {
@@ -197,7 +203,8 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     ) -> None:
         """开关或重排无关插件及增删其他角色时，饥饿增长与无关全局 random 抽样均互不偏移"""
         prev = contract.active_plugins()
-        self.addCleanup(self._restore_session, prev)
+        prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
+        self.addCleanup(self._restore_session, prev, prev_reads)
 
         alpha = contract.Plugin("alpha_noise", schema_version=1)
         zeta = contract.Plugin("zeta_noise", schema_version=1)
@@ -240,13 +247,21 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
         self.world.chara(0, "博士")
         base_dt = game_time.now()
         behave(0, constant.Behavior.WAIT, start_time=base_dt, duration=5)
+        core.reset_state(kernel_data.reprojected(core.world()))
         with kernel_data.scratch():
             playthrough.set_setting(playthrough.DIFFICULTY, 12, 0)
             hunger.set(0, num.Num(0))
             random.seed(4242)
             before_state = random.getstate()
-            realtime_settle.character_aotu_change_value(
-                0, base_dt + datetime.timedelta(minutes=5), base_dt
+            start_min = game_time.minutes(base_dt)
+            beat = clock_beat_registry.CharacterBeat(
+                "0", start_min, start_min + 5, 5, False
+            )
+            changes = hunger_plugin.growth_beat(
+                contract.view(hunger_plugin.PLUGIN.id), beat
+            )
+            contract.commit_changes(
+                core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
             )
             self.assertEqual(random.getstate(), before_state)
             self.assertGreater(hunger.get(0), 0)
@@ -256,7 +271,8 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     ) -> None:
         """同分钟前置事件或新增角色步数抬高 sub 后，下一步 TimeElapse 仍以 sub=0 隔离饥饿浮动"""
         prev = contract.active_plugins()
-        self.addCleanup(self._restore_session, prev)
+        prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
+        self.addCleanup(self._restore_session, prev, prev_reads)
 
         global_ev = contract.Plugin("slice2b_global_ev", schema_version=1)
         global_fired = global_ev.global_field(
@@ -339,12 +355,18 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     def test_time_stop_hunger_roll_isolated_and_varies_by_sub(self) -> None:
         """时停名义结算经键控随机流抽饥饿浮动，不消耗全局 random 且随步次 sub 独立演化"""
         prev = contract.active_plugins()
-        self.addCleanup(self._restore_session, prev)
+        prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
+        self.addCleanup(self._restore_session, prev, prev_reads)
 
         base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
         self.world.chara(0, "博士")
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
-        contract.mount_plugins((hunger_plugin.PLUGIN,))
+        contract.mount_plugins(
+            (hunger_plugin.PLUGIN,),
+            legacy_reads={
+                hunger_plugin.PLUGIN.id: (hunger_plugin.NEEDS_LEGACY_KEY,)
+            },
+        )
 
         def _run_time_stop_step(
             sub_seed: int,
