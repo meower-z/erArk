@@ -1,10 +1,10 @@
 """
-插件边界、清单层级与 Sever 闸门静态守卫
-=======================================
-复用 tools.plugin_slice_scan 与 tests.static.sources，校验三项硬不变量：
+插件边界与 Sever 闸门静态守卫
+=============================
+复用 tools.plugin_manifest_ast 与 tests.static.sources，校验两项硬不变量：
 1. gameplay/infra 插件仅可导入标准库、自身、声明依赖、Script.Kernel.contract 及（仅 Rust infra）Script.Kernel._native；tool 插件不可导入未声明的 plugins.*；
-2. 清单类别与依赖 DAG 合法（infra 不依赖非 infra、非可选不依赖可选、无缺失/自依赖/环路）；
-3. Script/ 零导入任何带 [python.optional] 的可选插件。
+2. Script/ 零导入任何带 [python.optional] 的可选插件。
+清单种类与依赖 DAG 规则由 Script/Modules/plugins/manifest.py 单源校验。
 """
 
 from __future__ import annotations
@@ -24,13 +24,11 @@ from tools.plugin_manifest_ast import (
     package_matches,
     parse_manifest,
     scan_plugin_importers,
+    walk_repo_files,
 )
-from tools.plugin_slice_ast import FieldTarget
-from tools.plugin_slice_scan import scan_slice
 
 CONTRACT_MODULE = "Script.Kernel.contract"
 NATIVE_MODULE = "Script.Kernel._native"
-VALID_KINDS = frozenset(("gameplay", "infra", "tool"))
 
 
 def _plugin_py_files(
@@ -38,13 +36,8 @@ def _plugin_py_files(
 ) -> dict[str, tuple[str, ...]]:
     out: dict[str, tuple[str, ...]] = {}
     for spec in specs:
-        folder = root / PurePosixPath(spec.manifest_path).parent
-        if not folder.is_dir():
-            out[spec.plugin_id] = ()
-            continue
-        out[spec.plugin_id] = tuple(
-            p.relative_to(root).as_posix() for p in sorted(folder.rglob("*.py"))
-        )
+        folder = PurePosixPath(spec.manifest_path).parent.as_posix()
+        out[spec.plugin_id] = tuple(walk_repo_files(root, folder, ".py"))
     return out
 
 
@@ -109,62 +102,6 @@ def plugin_import_violations(
     return sorted(found)
 
 
-def manifest_kind_violations(
-    specs: Sequence[PluginSpec] | None = None, root: Path = ROOT
-) -> list[str]:
-    """检查插件清单类别合法性、依赖层级规则与无环性，返回违规记录列表。"""
-    active = (
-        discover_plugins(root, read_bytes=sources.source)
-        if specs is None
-        else tuple(specs)
-    )
-    found: list[str] = []
-    by_id: dict[str, PluginSpec] = {}
-    for spec in active:
-        if spec.plugin_id in by_id:
-            found.append(f"{spec.manifest_path}: duplicate id {spec.plugin_id}")
-            continue
-        by_id[spec.plugin_id] = spec
-        if spec.kind not in VALID_KINDS:
-            found.append(f"{spec.manifest_path}: invalid kind {spec.kind}")
-
-    indeg: dict[str, int] = {pid: 0 for pid in by_id}
-    children: dict[str, list[str]] = {pid: [] for pid in by_id}
-    for spec in by_id.values():
-        for dep in spec.dependencies:
-            if dep == spec.plugin_id:
-                found.append(f"{spec.plugin_id}: self dependency")
-                continue
-            target = by_id.get(dep)
-            if target is None:
-                found.append(f"{spec.plugin_id}: missing dependency {dep}")
-                continue
-            if spec.kind == "infra" and target.kind != "infra":
-                found.append(
-                    f"{spec.plugin_id}: infra cannot depend on {target.kind} {dep}"
-                )
-            if not spec.optional and target.optional:
-                found.append(
-                    f"{spec.plugin_id}: non-optional cannot depend on optional {dep}"
-                )
-            indeg[spec.plugin_id] += 1
-            children[dep].append(spec.plugin_id)
-
-    queue = [pid for pid, deg in indeg.items() if deg == 0]
-    visited = 0
-    while queue:
-        pid = queue.pop()
-        visited += 1
-        for child in children[pid]:
-            indeg[child] -= 1
-            if indeg[child] == 0:
-                queue.append(child)
-    if visited != len(by_id):
-        cycle = ", ".join(sorted(pid for pid, deg in indeg.items() if deg > 0))
-        found.append(f"dependency cycle: {cycle}")
-    return sorted(found)
-
-
 def sever_gate_violations(
     specs: Sequence[PluginSpec] | None = None,
     tree_loader: Callable[[str], ast.Module] | None = None,
@@ -208,14 +145,13 @@ def _spec(
 
 
 class PluginBoundaryGuardTest(StaticTestCase):
-    """验证 live 仓库与合成用例均满足插件导入、清单层级与 Sever 守卫。"""
+    """验证 live 仓库与合成用例均满足插件导入与 Sever 守卫。"""
 
     def test_live_repo_passes_all_plugin_guards(self) -> None:
-        """断言当前仓库的插件导入边界、清单依赖 DAG 与 Sever 闸门均零违规。"""
+        """断言当前仓库的插件导入边界与 Sever 闸门均零违规。"""
         specs = discover_plugins(ROOT, read_bytes=sources.source)
         self.assertGreaterEqual(len(specs), 5)
         self.assertEqual(plugin_import_violations(specs), [])
-        self.assertEqual(manifest_kind_violations(specs), [])
         self.assertEqual(sever_gate_violations(specs), [])
 
     def test_plugin_import_guard_catches_planted_violations(self) -> None:
@@ -271,37 +207,6 @@ class PluginBoundaryGuardTest(StaticTestCase):
             ],
         )
 
-    def test_manifest_kind_guard_catches_illegal_graphs(self) -> None:
-        """验证清单守卫能检出 infra 依赖非 infra、非可选依赖可选、缺失、自依赖与环路。"""
-        bad_infra = (_spec("g", "gameplay"), _spec("i", "infra", ("g",)))
-        self.assertIn(
-            "i: infra cannot depend on gameplay g",
-            manifest_kind_violations(bad_infra),
-        )
-        bad_opt = (
-            _spec("opt", "gameplay", opt=True),
-            _spec("req", "gameplay", ("opt",)),
-        )
-        self.assertIn(
-            "req: non-optional cannot depend on optional opt",
-            manifest_kind_violations(bad_opt),
-        )
-        bad_misc = (
-            _spec("self_p", "gameplay", ("self_p",), opt=True),
-            _spec("miss_p", "gameplay", ("ghost",), opt=True),
-        )
-        self.assertEqual(
-            manifest_kind_violations(bad_misc),
-            ["miss_p: missing dependency ghost", "self_p: self dependency"],
-        )
-        cycle = (
-            _spec("a", "gameplay", ("b",), opt=True),
-            _spec("b", "gameplay", ("a",), opt=True),
-        )
-        self.assertEqual(
-            manifest_kind_violations(cycle), ["dependency cycle: a, b"]
-        )
-
     def test_sever_gate_catches_optional_import_and_allows_infra(self) -> None:
         """验证 Script/ 导入可选插件（含函数内延迟导入）会被拦下，而导入非可选 infra 放行。"""
         specs = discover_plugins(ROOT, read_bytes=sources.source)
@@ -340,35 +245,14 @@ class PluginBoundaryGuardTest(StaticTestCase):
         self.assertTrue(spec.optional)
         self.assertFalse(spec.has_rust)
 
-    def test_live_repo_needs_hunger_slice_scan(self) -> None:
-        """在真实仓库上冒烟扫描 needs.hunger 与插件 Sever 就绪度。"""
-        report = scan_slice(
-            ROOT,
-            (FieldTarget("needs", "hunger"),),
-            plugin_ids=("game_state_invariant_check", "graph"),
-        )
-        self.assertIn(("needs", "body.needs"), report.domain_keys)
-        self.assertEqual(
-            {p.premise_id for p in report.premises},
-            {
-                "hunger_le_20",
-                "hunger_le_79",
-                "hunger_ge_80",
-                "t_hunger_le_79",
-                "t_hunger_ge_80",
-            },
-        )
-        self.assertEqual({e.effect_id for e in report.effects}, {"34", "35"})
-        self.assertTrue(
-            any(
-                m.handler_path == "Script/Design/npc_ai_target_filter.py"
-                and m.premise_id == "hunger_ge_80"
-                for m in report.mirrored_premises
+    def test_parse_manifest_rejects_missing_kind_and_non_str_deps(
+        self,
+    ) -> None:
+        """验证 parse_manifest 拒绝缺失 kind 或非字符串依赖项的清单。"""
+        with self.assertRaises(ValueError):
+            parse_manifest(b'id = "no_kind"\n', "plugins/no_kind/plugin.toml")
+        with self.assertRaises(ValueError):
+            parse_manifest(
+                b'id = "bad_dep"\nkind = "gameplay"\ndependencies = [123]\n',
+                "plugins/bad_dep/plugin.toml",
             )
-        )
-        self.assertTrue(len(report.data_rows) > 0)
-        self.assertTrue(len(report.save_keys) > 0)
-        self.assertEqual(
-            report.toggle_ready,
-            {"game_state_invariant_check": True, "graph": False},
-        )

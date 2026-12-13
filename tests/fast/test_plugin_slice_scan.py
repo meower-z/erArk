@@ -201,18 +201,100 @@ class PluginSliceScanTest(FastTestCase):
         )
 
     def test_whole_domain_target_matches_multiple_fields(self) -> None:
-        """验证仅指定领域名（不含字段名）时可同时命中该领域下全部字段。"""
+        """验证仅指定领域名（不含字段名）时可同时命中该领域下全部字段且不污染方法名或常量名。"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _write_tree(root, _synthetic_fixture())
+            fixture = _synthetic_fixture()
+            fixture[
+                "Script/Modules/domains/needs.py"
+            ] += "_NEED_UPPER_BOUNDS: dict[str, int] = {'hunger': 240}\n"
+            fixture["Script/Modules/domains/economy.py"] = (
+                'KEY = "base.money"\n'
+                "class Wallet:\n"
+                "    coins: int\n"
+                'DEFAULT = {"coins": 0}\n'
+            )
+            _write_tree(root, fixture)
             report = scanner.scan_slice(root, (slice_ast.FieldTarget("needs"),))
+            econ = scanner.scan_slice(root, (slice_ast.FieldTarget("economy"),))
         fields = {r.field for r in report.field_refs}
-        self.assertIn("hunger", fields)
-        self.assertIn("tired", fields)
+        self.assertEqual(fields, {"hunger", "tired"})
         self.assertEqual(
             {p.premise_id for p in report.premises},
             {"hunger_ge_80", "tired_high"},
         )
+        self.assertIn(
+            ("Script/Modules/domains/economy.py", "coins", "def"),
+            {(r.path, r.field, r.kind) for r in econ.field_refs},
+        )
+
+    def test_second_effect_and_unicode_mixed_case_constants(self) -> None:
+        """验证二段结算装饰器、Unicode 与大小写混合常量、非 plugins 包路径导入均能解析。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_tree(
+                root,
+                {
+                    "Script/Modules/domains/needs.py": (
+                        'KEY = "body.needs"\nDEFAULT = {"milk": 0}\n'
+                    ),
+                    "Script/Core/constant_promise.py": (
+                        "class Premise:\n"
+                        '    IN_CAFÉ = "in_cafe"\n'
+                        '    TARGET_FALL_3_or_4 = "target_fall_3_or_4"\n'
+                    ),
+                    "Script/Core/constant_effect.py": (
+                        "class BehaviorEffect:\n"
+                        "    SHARED_NAME = 10\n"
+                        "class SecondEffect:\n"
+                        "    SHARED_NAME = 201\n"
+                        "    MILK_Up = 202\n"
+                    ),
+                    "Script/Design/p.py": (
+                        "from Script.Core import constant_promise\n"
+                        "from Script.Modules.domains import needs\n"
+                        "@add_premise(constant_promise.Premise.IN_CAFÉ)\n"
+                        "def p_cafe(c: int) -> int:\n"
+                        '    return needs.get(c, "milk")\n'
+                        "@add_premise(constant_promise.Premise.TARGET_FALL_3_or_4)\n"
+                        "def p_fall(c: int) -> int:\n"
+                        '    return needs.get(c, "milk")\n'
+                    ),
+                    "Script/Settle/Second_effect.py": (
+                        "from Script.Core import constant_effect\n"
+                        "from Script.Modules.domains import needs\n"
+                        "@settle_behavior.add_settle_second_behavior_effect(\n"
+                        "    constant_effect.SecondEffect.SHARED_NAME\n"
+                        ")\n"
+                        "def sec_shared(c: int) -> None:\n"
+                        '    needs.add(c, "milk", 1)\n'
+                        "@settle_behavior.add_settle_second_behavior_effect(\n"
+                        "    constant_effect.SecondEffect.MILK_Up\n"
+                        ")\n"
+                        "def sec_milk(c: int) -> None:\n"
+                        '    needs.add(c, "milk", 2)\n'
+                    ),
+                    "Script/custom_caller.py": "from custom_pkg import api\n",
+                    "plugins/custom/plugin.toml": (
+                        'id = "custom"\n'
+                        'kind = "gameplay"\n'
+                        '[python]\npackage = "custom_pkg"\n'
+                    ),
+                },
+            )
+            report = scanner.scan_slice(
+                root,
+                (slice_ast.FieldTarget("needs", "milk"),),
+                plugin_ids=("custom",),
+            )
+        self.assertEqual(
+            {p.premise_id for p in report.premises},
+            {"in_cafe", "target_fall_3_or_4"},
+        )
+        self.assertEqual({e.effect_id for e in report.effects}, {"201", "202"})
+        self.assertEqual(report.toggle_ready, {"custom": False})
+        self.assertEqual(len(report.importers), 1)
+        self.assertEqual(report.importers[0].path, "Script/custom_caller.py")
 
     def test_sever_cli_exit_codes_and_json_roundtrip(self) -> None:
         """验证 --plugin、--all-plugins、--check-sever 退出码与 --json 输出结构。"""

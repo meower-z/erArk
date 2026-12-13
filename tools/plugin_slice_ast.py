@@ -6,13 +6,9 @@ import ast
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-import re
 
 from tools.plugin_manifest_ast import resolve_import_from
 
-CONST_RE = re.compile(
-    r'(?m)^\s*([A-Z][A-Z0-9_]*)\s*=\s*\(?\s*(?:"([^"]+)"|(\d+))'
-)
 WRITE_VERBS = frozenset(
     "add clear delete drop put remove replace reset set setdefault update".split()
 )
@@ -76,16 +72,45 @@ def match_alias_attr(
 def read_constants(
     path: Path, class_name: str = "", dotted_only: bool = False
 ) -> dict[str, str]:
-    """从常量文件提取大写常量名到字面量值的映射。"""
-    text = path.read_text("utf-8", "replace") if path.is_file() else ""
+    """从常量文件提取类体或模块顶层常量名到字面量值的映射。"""
+    if not path.is_file():
+        return {}
+    tree = ast.parse(path.read_bytes(), path.as_posix())
+    body: Sequence[ast.stmt] = tree.body
     if class_name:
-        text = text.partition(f"class {class_name}")[2].partition("\nclass ")[0]
+        body = next(
+            (
+                node.body
+                for node in tree.body
+                if isinstance(node, ast.ClassDef) and node.name == class_name
+            ),
+            (),
+        )
     found: dict[str, str] = {}
-    for name, str_val, int_val in CONST_RE.findall(text):
-        val = str_val or int_val
-        if (not class_name and not str_val) or (dotted_only and "." not in val):
+    for stmt in body:
+        if isinstance(stmt, ast.Assign):
+            targets: Sequence[ast.expr] = stmt.targets
+            val_node: ast.expr | None = stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            targets = (stmt.target,)
+            val_node = stmt.value
+        else:
             continue
-        found[name] = val
+        if not isinstance(val_node, ast.Constant) or isinstance(
+            val_node.value, bool
+        ):
+            continue
+        if isinstance(val_node.value, str):
+            val = val_node.value
+        elif class_name and isinstance(val_node.value, int):
+            val = str(val_node.value)
+        else:
+            continue
+        if dotted_only and "." not in val:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                found[target.id] = val
     return found
 
 
@@ -127,6 +152,7 @@ def _collect_decorators(
     relative: str,
     premise_consts: Mapping[str, str],
     effect_consts: Mapping[str, str],
+    second_effect_consts: Mapping[str, str],
 ) -> tuple[set[PremiseRef], set[EffectRef]]:
     premises: set[PremiseRef] = set()
     effects: set[EffectRef] = set()
@@ -157,10 +183,20 @@ def _collect_decorators(
                         node.name,
                     )
                 )
-            elif dec_name.endswith("add_settle_behavior_effect"):
+            elif dec_name == "add_settle_behavior_effect":
                 effects.add(
                     EffectRef(
                         effect_consts.get(const_name, fallback),
+                        const_name,
+                        relative,
+                        node.lineno,
+                        node.name,
+                    )
+                )
+            elif dec_name == "add_settle_second_behavior_effect":
+                effects.add(
+                    EffectRef(
+                        second_effect_consts.get(const_name, fallback),
                         const_name,
                         relative,
                         node.lineno,
@@ -176,6 +212,7 @@ def scan_script_file(
     target_map: Mapping[str, set[str] | None],
     premise_consts: Mapping[str, str],
     effect_consts: Mapping[str, str],
+    second_effect_consts: Mapping[str, str] | None = None,
 ) -> tuple[set[FieldRef], set[PremiseRef], set[EffectRef]]:
     """扫描单个 Script 源码中的领域字段引用及关联的前提/结算装饰器。"""
     _, scopes, aliases, nodes = parse_context(raw, relative, set(target_map))
@@ -199,10 +236,14 @@ def scan_script_file(
 
     for node in nodes:
         if domain_stem in target_map:
-            if isinstance(node, ast.AnnAssign) and isinstance(
-                node.target, ast.Name
-            ):
-                record(node.lineno, domain_stem, node.target.id, "def")
+            if isinstance(node, ast.ClassDef):
+                for stmt in node.body:
+                    if (
+                        isinstance(stmt, ast.AnnAssign)
+                        and isinstance(stmt.target, ast.Name)
+                        and not stmt.target.id.startswith("_")
+                    ):
+                        record(stmt.lineno, domain_stem, stmt.target.id, "def")
             elif isinstance(node, ast.Dict):
                 for key_node in node.keys:
                     line = getattr(key_node, "lineno", node.lineno)
@@ -229,9 +270,7 @@ def scan_script_file(
                     for arg in node.args[:2]
                     if (val := const_str(arg)) is not None
                 )
-                for field_name in fields or (
-                    [method] if target_map[domain] is None else []
-                ):
+                for field_name in fields:
                     record(node.lineno, domain, field_name, method)
             elif (
                 isinstance(node.func, ast.Attribute) and node.func.attr == "get"
@@ -252,6 +291,11 @@ def scan_script_file(
     if not hit_lines:
         return field_refs, set(), set()
     premises, effects = _collect_decorators(
-        nodes, hit_lines, relative, premise_consts, effect_consts
+        nodes,
+        hit_lines,
+        relative,
+        premise_consts,
+        effect_consts,
+        effect_consts if second_effect_consts is None else second_effect_consts,
     )
     return field_refs, premises, effects

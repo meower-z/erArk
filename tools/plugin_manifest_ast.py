@@ -41,12 +41,19 @@ def parse_manifest(
         tomllib.loads(data.decode("utf-8")) if isinstance(data, bytes) else data
     )
     plugin_id = raw.get("id")
-    kind = raw.get("kind", "infra")
+    kind = raw.get("kind")
     deps = raw.get("dependencies", ())
     valid_head = (
-        isinstance(plugin_id, str) and bool(plugin_id) and isinstance(kind, str)
+        isinstance(plugin_id, str)
+        and bool(plugin_id)
+        and isinstance(kind, str)
+        and bool(kind)
     )
-    if not valid_head or not isinstance(deps, (list, tuple)):
+    if (
+        not valid_head
+        or not isinstance(deps, (list, tuple))
+        or not all(isinstance(dep, str) and bool(dep) for dep in deps)
+    ):
         raise ValueError(f"{relative}: invalid manifest")
     python_table = (
         table if isinstance(table := raw.get("python"), Mapping) else {}
@@ -62,7 +69,7 @@ def parse_manifest(
         plugin_id=plugin_id,
         kind=kind,
         package=package,
-        dependencies=tuple(str(dep) for dep in deps),
+        dependencies=tuple(deps),
         optional=optional,
         has_rust=has_rust,
         manifest_path=relative,
@@ -170,22 +177,13 @@ def scan_plugin_importers(
     ]
     if not targets:
         return ()
-    leaf_tokens = {
-        spec.package.rsplit(".", 1)[-1].encode("utf-8")
-        for spec in targets
-        if spec.package
-    }
     refs: set[ImporterRef] = set()
     for rel in walk_repo_files(root, "Script", ".py"):
-        if tree_loader is None:
-            raw = (root / rel).read_bytes()
-            if b"plugins" not in raw or not any(
-                token in raw for token in leaf_tokens
-            ):
-                continue
-            tree = ast.parse(raw, rel)
-        else:
-            tree = tree_loader(rel)
+        tree = (
+            ast.parse((root / rel).read_bytes(), rel)
+            if tree_loader is None
+            else tree_loader(rel)
+        )
         for line, module_name in imported_modules(tree, rel):
             for spec in targets:
                 if spec.package and package_matches(module_name, spec.package):

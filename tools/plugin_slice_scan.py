@@ -146,9 +146,9 @@ def scan_slice(
         ).values()
     )
     premise_consts = read_constants(root / premise_file, "Premise")
-    effect_consts = read_constants(
-        root / "Script/Core/constant_effect.py", "BehaviorEffect"
-    )
+    effect_path = root / "Script/Core/constant_effect.py"
+    effect_consts = read_constants(effect_path, "BehaviorEffect")
+    second_effect_consts = read_constants(effect_path, "SecondEffect")
     field_refs: set[FieldRef] = set()
     premises: set[PremiseRef] = set()
     effects: set[EffectRef] = set()
@@ -158,9 +158,15 @@ def scan_slice(
     for rel, raw in raw_by_path.items():
         for domain, fields in target_map.items():
             ok = not fields or any(f.encode("utf-8") in raw for f in fields)
-            if ok and domain.encode("utf-8") in raw:
+            is_domain_file = rel == f"Script/Modules/domains/{domain}.py"
+            if ok and (is_domain_file or domain.encode("utf-8") in raw):
                 fh, ph, eh = scan_script_file(
-                    raw, rel, target_map, premise_consts, effect_consts
+                    raw,
+                    rel,
+                    target_map,
+                    premise_consts,
+                    effect_consts,
+                    second_effect_consts,
                 )
                 field_refs |= fh
                 premises |= ph
