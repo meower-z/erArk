@@ -195,9 +195,7 @@ class NumNoFloatTest(SlowTestCase):
         save_handle.input_load_save(USER_SAVE_ID)
         view.now_panel_id = constant.Panel.IN_SCENE
         plugins.SESSION.enter_session(
-            load_order.LOAD_ORDER,
-            plugins.PluginSelection(),
-            outer_order=load_order.OUTER_BACKEND_ORDER,
+            load_order.LOAD_ORDER, plugins.PluginSelection()
         )
 
         def wait() -> None:

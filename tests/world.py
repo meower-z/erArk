@@ -189,9 +189,7 @@ def act(fn: Callable[[], object]) -> None:
     expected = tuple(m.__name__ for m in load_order.LOAD_ORDER)
     if core.loaded_plugins() != expected or not plugins.SESSION.is_active:
         plugins.SESSION.enter_session(
-            load_order.LOAD_ORDER,
-            plugins.PluginSelection(),
-            outer_order=load_order.OUTER_BACKEND_ORDER,
+            load_order.LOAD_ORDER, plugins.PluginSelection()
         )
     if world_changed(_left):
         core.reset_state(kernel_data.reprojected(core.world()))
@@ -348,9 +346,7 @@ class MinimalWorld:
         from Script.Modules import load_order, plugins
 
         plugins.SESSION.enter_session(
-            load_order.LOAD_ORDER,
-            plugins.PluginSelection(),
-            outer_order=load_order.OUTER_BACKEND_ORDER,
+            load_order.LOAD_ORDER, plugins.PluginSelection()
         )
         kernel_data.reset_clock(start_time(), self._data)
         seed_everything()
@@ -690,9 +686,7 @@ class FullWorld(MinimalWorld):
 
         outside_cache.fresh()
         plugins.SESSION.enter_session(
-            load_order.LOAD_ORDER,
-            plugins.PluginSelection(),
-            outer_order=load_order.OUTER_BACKEND_ORDER,
+            load_order.LOAD_ORDER, plugins.PluginSelection()
         )
 
     def reset(self) -> None:

@@ -378,9 +378,7 @@ def init_game_environment(
     from Script.Modules.save_load import kernel_state
 
     plugins.SESSION.enter_session(
-        load_order.LOAD_ORDER,
-        plugins.PluginSelection(),
-        outer_order=load_order.OUTER_BACKEND_ORDER,
+        load_order.LOAD_ORDER, plugins.PluginSelection()
     )
 
     # 内核时钟拨到开局时刻：建角色与读档时读到的游戏时间都从这里来
@@ -465,9 +463,7 @@ def run_ticks(ticks: int, minutes_per_tick: int) -> None:
         player_pick.choose(constant.Behavior.WAIT, minutes_per_tick)
 
     plugins.SESSION.enter_session(
-        load_order.LOAD_ORDER,
-        plugins.PluginSelection(),
-        outer_order=load_order.OUTER_BACKEND_ORDER,
+        load_order.LOAD_ORDER, plugins.PluginSelection()
     )
     player_pick.chooser = wait
     progress_interval = 1 if ticks <= 20 else max(1, ticks // 10)
