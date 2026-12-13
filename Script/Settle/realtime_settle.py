@@ -6,6 +6,8 @@ import datetime
 import functools
 from types import FunctionType
 from typing import TYPE_CHECKING
+from plugins import action_effect_registry as _effects, clock_beat_registry
+from Script.Kernel import contract
 from Script.Core import game_path_config, constant, get_text, num
 from Script.Design import (
     basement,
@@ -24,7 +26,7 @@ from Script.Modules.domains import (
     flags,
     h_meters,
 )
-from Script.Modules.domains import h_state, hunger, modes, needs, player_ability
+from Script.Modules.domains import h_state, modes, needs, player_ability
 from Script.Modules.domains import playthrough, pregnancy, prison, identity
 from Script.Modules.domains import scene_state
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -345,49 +347,52 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
         d.semen_flow = new_flow_list
 
 
-def settle_semen_absorb(character_id: int, true_add_time: int) -> None:
-    """结算干员体内精液消化吸收及饥饿度降低（在饥饿增长节拍之后运行以保持先涨后扣夹紧顺序）"""
-    if character_id == 0 or true_add_time <= 0:
-        return
-    if dirty.body_semen_amount(character_id, 8) > 0:
-        semen_absorb(character_id, true_add_time, 8)
-    if dirty.body_semen_amount(character_id, 15) > 0:
-        semen_absorb(character_id, true_add_time, 15)
+def settle_post_beat(
+    view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
+) -> contract.Changes:
+    """在主节拍之后结算干员精液消化吸收并按活跃饥饿效果收集变更"""
+    cid = int(beat.who)
+    if not cid or beat.active_minutes <= 0:
+        return ()
+    changes: contract.Changes = ()
+    for part in (8, 15):
+        amount = _absorb_semen(cid, beat.active_minutes, part)
+        if amount > 0 and _effects.has_effect("hunger.feed"):
+            ctx = _effects.ActionEffectContext(beat.who, payload=int(amount))
+            changes += _effects.collect_effect("hunger.feed", view, ctx)
+    return changes
 
 
 def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:
-    """
-    结算精液吸收\n
-    Keyword arguments:\n
-    character_id -- 角色id\n
-    true_add_time -- 实际行动时间\n
-    body_part -- 身体部位id\n
-    """
+    """结算单个身体部位的精液消化吸收，并在饥饿效果激活时提交减饥饿变更"""
+    amount = _absorb_semen(character_id, true_add_time, body_part)
+    if amount > 0 and _effects.has_effect("hunger.feed"):
+        ctx = _effects.ActionEffectContext(
+            str(character_id), payload=int(amount)
+        )
+        _effects.run_effect("hunger.feed", ctx)
+
+
+def _absorb_semen(
+    character_id: int, true_add_time: int, body_part: int
+) -> num.Num:
     now_body_semen = dirty.body_semen_amount(character_id, body_part)
-    # 如果当前部位没有精液则返回
     if now_body_semen <= 0:
-        return
-    # 每分钟吸收 1/5 毫升或当前精液量（整数部分）的 1/500 中较大的那个，即每 5 分钟 1 毫升或 1%；不得高于当前精液量
+        return num.Num(0)
     absorb_ml = min(
         num.Num(max(2000, num.whole(now_body_semen) * 20) * true_add_time),
         now_body_semen,
     )
     with dirty.editing(character_id) as d:
-        # 从角色身体中吸收精液
-        d.body_semen[body_part][1] = num.Num(
-            d.body_semen[body_part][1] - absorb_ml
-        )
-        # 更新吸收精液量
+        remain = num.Num(d.body_semen[body_part][1] - absorb_ml)
         d.absorbed_total_semen = num.Num(d.absorbed_total_semen + absorb_ml)
-        # 根据吸收的精液量来减少饥饿度
-        hunger.feed(character_id, absorb_ml)
-        # 如果现存量小于3ml，则清零
-        if d.body_semen[body_part][1] < num.from_int(3):
-            d.body_semen[body_part][1] = num.Num(0)
-        # 更新等级
+        d.body_semen[body_part][1] = (
+            num.Num(0) if remain < num.from_int(3) else remain
+        )
         d.body_semen[body_part][2] = attr_calculation.get_semen_now_level(
             d.body_semen[body_part][1], body_part, 0
         )
+    return absorb_ml
 
 
 def change_character_persistent_state(character_id: int) -> None:

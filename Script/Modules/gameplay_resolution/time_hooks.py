@@ -42,6 +42,8 @@ SETTLED_DAY = "settled_day"
 """ GameState 的全局键：已跑过新一天结算的游戏日（同 actions.SETTLED_DAY） """
 LEGACY_REALTIME_SETTLE_BEAT = "legacy.realtime_settle"
 """ 旧版 realtime_settle 在 clock_beat_registry 登记表中的节拍名称 """
+LEGACY_REALTIME_POST_SETTLE_BEAT = "legacy.realtime_settle_post"
+""" 旧版 realtime_settle 在主节拍之后执行的收尾节拍名称 """
 
 
 def _active_minutes(key: str, character_id: int, since: int, until: int) -> int:
@@ -67,10 +69,24 @@ def _legacy_realtime_settle_beat(
     return ()
 
 
+def _legacy_realtime_post_settle_beat(
+    view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
+) -> contract.Changes:
+    from Script.Settle import realtime_settle
+
+    return realtime_settle.settle_post_beat(view, beat)
+
+
 clock_beat_registry.register_beat(
     LEGACY_REALTIME_SETTLE_BEAT,
     _legacy_realtime_settle_beat,
     owner=__name__,
+)
+clock_beat_registry.register_beat(
+    LEGACY_REALTIME_POST_SETTLE_BEAT,
+    _legacy_realtime_post_settle_beat,
+    owner=__name__,
+    phase=1,
 )
 
 
@@ -196,7 +212,6 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     if clock <= since:
         return effects
     from Script.Design import handle_npc_ai
-    from Script.Settle import realtime_settle
     from Script.System.Field_Commission_System import field_commission_function
 
     stops: list[core.Effect] = []
@@ -205,21 +220,16 @@ def evolve_time(effects: core.Effects) -> core.Effects:
         character_data = identity.get(character_id)
         if character_data is None or activity.dead(character_data.cid):
             continue
-        active_minutes = _active_minutes(key, character_id, since, clock)
         clock_beat_registry.run_character_beat(
             clock_beat_registry.CharacterBeat(
                 who=key,
                 since=since,
                 until=clock,
-                active_minutes=active_minutes,
+                active_minutes=_active_minutes(key, character_id, since, clock),
                 time_stop=False,
             )
         )
         if character_id:
-            if active_minutes > 0:
-                realtime_settle.settle_semen_absorb(
-                    character_id, active_minutes
-                )
             act = world.action(key)
             if (
                 act.status is core.ActionStatus.IN_PROGRESS

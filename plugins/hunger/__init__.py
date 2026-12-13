@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from plugins import clock_beat_registry
+from plugins import action_effect_registry, clock_beat_registry
 from Script.Kernel import contract
 
 HUNGER_MIN: int = 0
@@ -31,6 +31,8 @@ NEEDS_LEGACY_KEY: str = "body.needs"
 """ 过渡期经 manifest legacy_reads 只读访问的生理需求旧表键名 """
 GROWTH_BEAT_NAME: str = "hunger.growth"
 """ 饥饿增长在 clock_beat_registry 中的节拍名称 """
+FEED_EFFECT_ID: str = "hunger.feed"
+""" 经 action_effect_registry 登记的减饥饿效果标识 """
 
 PLUGIN = contract.Plugin("hunger", schema_version=1)
 """ 饥饿插件契约声明对象 """
@@ -164,6 +166,17 @@ def _adopt_hunger(view: contract.BaseView) -> contract.Changes:
     return tuple(changes)
 
 
+def _feed_effect(
+    _view: contract.BaseView,
+    context: action_effect_registry.ActionEffectContext,
+) -> contract.Changes:
+    if type(context.payload) is not int:
+        raise TypeError(
+            f"hunger.feed payload must be int, got {context.payload!r}"
+        )
+    return feed(context.who, context.payload)
+
+
 PLUGIN.claim("body.needs", _claim_legacy_hunger)
 PLUGIN.adopt(_adopt_hunger)
 clock_beat_registry.register_beat(
@@ -171,9 +184,15 @@ clock_beat_registry.register_beat(
     growth_beat,
     owner=PLUGIN.id,
 )
+action_effect_registry.register_effect(
+    FEED_EFFECT_ID,
+    _feed_effect,
+    owner=PLUGIN.id,
+)
 
 __all__ = (
     "DEFAULT_LEVEL",
+    "FEED_EFFECT_ID",
     "GROWTH_BEAT_NAME",
     "HUNGER_MAX",
     "HUNGER_MIN",
