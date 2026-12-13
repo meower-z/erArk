@@ -379,6 +379,7 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(
             set(ids),
             {
+                "clock_beat_registry",
                 "condition_filter",
                 "seasonal_calendar",
                 "graph",
@@ -387,6 +388,17 @@ class PluginManifestTest(FastTestCase):
             },
         )
         by_id = {m.id: m for m in discovered}
+        clock_beat_registry_manifest = by_id["clock_beat_registry"]
+        self.assertEqual(clock_beat_registry_manifest.kind, "infra")
+        self.assertEqual(clock_beat_registry_manifest.dependencies, ())
+        self.assertIsNone(clock_beat_registry_manifest.rust)
+        self.assertEqual(
+            clock_beat_registry_manifest.python,
+            PythonComponent(
+                package="plugins.clock_beat_registry", optional=None
+            ),
+        )
+        self.assertIsNone(clock_beat_registry_manifest.optional)
         for plugin_id in (
             "condition_filter",
             "seasonal_calendar",

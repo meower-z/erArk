@@ -23,23 +23,31 @@ from Script.Kernel._contract_commit import (
     mark_pending_changes,
 )
 from Script.Kernel._contract_fields import IndexDef
+from Script.Kernel._contract_indexes import (
+    order_indexes,
+    refresh_index_list,
+    verify_index_list,
+)
 from Script.Kernel._contract_plugin import (
     ActionDef,
     CommandDef,
     EventDef,
     Plugin,
 )
+from Script.Kernel._contract_session import (
+    SESSION_ACTIVATION,
+    SessionActivation,
+)
 from Script.Kernel._contract_view import (
     TriggerView,
     View,
     WatchSet,
-    compile_watch,
 )
 from Script.Kernel._world_boundary import Boundary
 from Script.Kernel.schema import default_schema
-from Script.Kernel.state import Action, frozen
+from Script.Kernel.state import Action
 from Script.Kernel.world import World
-from Script.Kernel.world_views import CLOCK, ROSTER, ReadOnlyWorldView, Slot
+from Script.Kernel.world_views import ReadOnlyWorldView, Slot
 
 
 def _check_changes(result: object, origin: str) -> Changes:
@@ -48,64 +56,6 @@ def _check_changes(result: object, origin: str) -> Changes:
             f"{origin} must return tuple[Change, ...], got {result!r}"
         )
     return cast(Changes, result)
-
-
-def _slots_match_watch(
-    slots: set[Slot] | frozenset[Slot], watch: WatchSet
-) -> bool:
-    for slot in slots:
-        tag = slot[0]
-        if slot == CLOCK and watch.clock:
-            return True
-        if slot == ROSTER and watch.roster:
-            return True
-        if tag == "a" and watch.actions:
-            return True
-        if tag in ("g", "gf") and len(slot) >= 2 and slot[1] in watch.tables:
-            return True
-        if tag in ("c", "cf") and len(slot) >= 3 and slot[2] in watch.tables:
-            return True
-        if (
-            tag in ("i", "is", "ip")
-            and len(slot) >= 2
-            and slot[1] in watch.indexes
-        ):
-            return True
-    return False
-
-
-def _order_indexes(
-    indexes: Sequence[IndexDef],
-) -> list[tuple[IndexDef, WatchSet]]:
-    compiled = [(idx, compile_watch(idx.sources)) for idx in indexes]
-    by_key = {idx.key: pos for pos, (idx, _) in enumerate(compiled)}
-    dependents: list[list[int]] = [[] for _ in compiled]
-    in_deg = [0] * len(compiled)
-    for pos, (idx, watch) in enumerate(compiled):
-        for dep_key in watch.indexes:
-            dep_pos = by_key.get(dep_key)
-            if dep_pos is None:
-                continue
-            if dep_pos == pos:
-                raise ValueError(f"derived index {idx.key!r} depends on itself")
-            in_deg[pos] += 1
-            dependents[dep_pos].append(pos)
-    ready = [pos for pos, deg in enumerate(in_deg) if deg == 0]
-    ordered: list[tuple[IndexDef, WatchSet]] = []
-    while ready:
-        cur = ready.pop(0)
-        ordered.append(compiled[cur])
-        for nxt in dependents[cur]:
-            in_deg[nxt] -= 1
-            if in_deg[nxt] == 0:
-                ready.append(nxt)
-                ready.sort()
-    if len(ordered) != len(compiled):
-        cycle = sorted(
-            compiled[p][0].key for p, deg in enumerate(in_deg) if deg > 0
-        )
-        raise ValueError(f"cyclic derived index dependency: {', '.join(cycle)}")
-    return ordered
 
 
 def _claim_unique(name: str, seen: set[str], label: str) -> None:
@@ -117,7 +67,7 @@ def _claim_unique(name: str, seen: set[str], label: str) -> None:
 class ContractRuntime:
     """管理当前对局会话挂载的契约插件、待提交变更缓冲、索引维护与提交后 Emit"""
 
-    def __init__(self) -> None:
+    def __init__(self, activation: SessionActivation | None = None) -> None:
         self._plugins: tuple[Plugin, ...] = ()
         self._by_id: dict[str, Plugin] = {}
         self._order: dict[str, int] = {}
@@ -130,6 +80,9 @@ class ContractRuntime:
         self._pending_emits: list[Emit] = []
         self._strict_watch: bool = False
         self._time_hook_installed: bool = False
+        self._activation: SessionActivation = (
+            SessionActivation() if activation is None else activation
+        )
 
     @property
     def strict_watch(self) -> bool:
@@ -168,9 +121,14 @@ class ContractRuntime:
         """当前会话是否存在已挂载的契约派生索引"""
         return bool(self._indexes)
 
-    def _make_view(self, plugin_id: str) -> View:
+    def view(self, plugin_id: str = "") -> View:
+        """构造当前步 pre-write 边界只读视图，供契约插件与基础设施钩子读取"""
         from Script.Kernel import core
 
+        if (active := core._world_rt.active_world_view()) is not None:
+            active.mark_untracked()
+        else:
+            core._world_rt.flush_if_idle(core._context, core._ends)
         ctx = core._context
         w = core._world_rt.ensure_world(ctx.state, sub=ctx.sub)
         return View(w, ctx.boundary, sub=ctx.sub, plugin_id=plugin_id)
@@ -183,7 +141,7 @@ class ContractRuntime:
         def _on_time_elapse(start: int, end: int) -> tuple[int, int]:
             for plugin in self._plugins:
                 for fn in plugin._time_elapse:
-                    view = self._make_view(plugin.id)
+                    view = self.view(plugin.id)
                     changes = _check_changes(
                         fn(view, start, end), f"{plugin.id}.time_elapse"
                     )
@@ -221,6 +179,7 @@ class ContractRuntime:
         self._clear_mounted(core)
         default_schema().sync_owner_tables({})
         core._invalidate_runtime()
+        self._activation.set_mounted(())
 
     def _validate_mount(
         self, core: Any, plugins: Sequence[Plugin]
@@ -262,7 +221,7 @@ class ContractRuntime:
             for idx_def in plugin._indexes.values():
                 _claim_unique(idx_def.key, seen_indexes, "index")
                 raw_indexes.append(idx_def)
-        return _order_indexes(raw_indexes)
+        return order_indexes(raw_indexes)
 
     def mount_plugins(self, plugins: Sequence[Plugin]) -> None:
         """在空闲态按拓扑序原子挂载会话契约插件并重建 Schema 与内核登记表"""
@@ -271,9 +230,7 @@ class ContractRuntime:
         core._require_idle("mount_plugins")
         ordered_indexes = self._validate_mount(core, plugins)
         if not plugins:
-            self._clear_mounted(core)
-            default_schema().sync_owner_tables({})
-            core._invalidate_runtime()
+            self.unmount_plugins()
             return
         specs_by_owner = {p.id: p.table_specs() for p in plugins}
         default_schema().sync_owner_tables(specs_by_owner)
@@ -296,12 +253,13 @@ class ContractRuntime:
                     sub_def.handler
                 )
         core._invalidate_runtime()
+        self._activation.set_mounted(tuple(self._by_id))
 
     def _register_action(
         self, core: Any, core_mod: str, defn: ActionDef
     ) -> None:
         def _start_wrap(act: Action) -> tuple[()]:
-            view = self._make_view(defn.owner)
+            view = self.view(defn.owner)
             changes = _check_changes(defn.start(view, act), defn.name)
             self.submit(changes)
             return ()
@@ -314,7 +272,7 @@ class ContractRuntime:
             end_fn = defn.end
 
             def _end_wrap(act: Action) -> tuple[()]:
-                view = self._make_view(defn.owner)
+                view = self.view(defn.owner)
                 changes = _check_changes(end_fn(view, act), f"{defn.name}.end")
                 self.submit(changes)
                 return ()
@@ -337,7 +295,7 @@ class ContractRuntime:
             return defn.trigger(tv, *rest)
 
         def _handler_wrap(data: Any) -> tuple[()]:
-            view = self._make_view(defn.owner)
+            view = self.view(defn.owner)
             changes = _check_changes(defn.handler(view, data), defn.name)
             self.submit(changes)
             return ()
@@ -401,52 +359,16 @@ class ContractRuntime:
         force_rebuild: bool = False,
     ) -> None:
         """按拓扑序刷新挂载插件声明的派生索引，并向依赖索引的下游传递索引变更槽"""
-        if not self._indexes:
-            return
-        active_slots: set[Slot] | None = (
-            None if changed_slots is None else set(changed_slots)
+        refresh_index_list(
+            self._indexes,
+            world,
+            changed_slots,
+            force_rebuild=force_rebuild,
         )
-        for idx, watch in self._indexes:
-            if (
-                not force_rebuild
-                and active_slots is not None
-                and idx.key in world._index
-                and not _slots_match_watch(active_slots, watch)
-            ):
-                continue
-            view = View(
-                world, Boundary(world), sub=world.sub, plugin_id=idx.owner
-            )
-            if (
-                not force_rebuild
-                and idx.update is not None
-                and idx.key in world._index
-                and active_slots is not None
-            ):
-                value = idx.update(
-                    view, world.get_index(idx.key), frozenset(active_slots)
-                )
-            else:
-                value = idx.build(view)
-            prev_map = world._index
-            world.set_index(idx.key, frozen(value))
-            if active_slots is not None and world._index is not prev_map:
-                active_slots.add(("i", idx.key))
 
     def verify_index_parity(self, world: World) -> None:
         """校验每个挂载插件的派生索引当前值与 build(view) 规范全量结果一致"""
-        from Script.Kernel._world_draft import same_json
-
-        for idx, _ in self._indexes:
-            view = View(
-                world, Boundary(world), sub=world.sub, plugin_id=idx.owner
-            )
-            expected = frozen(idx.build(view))
-            actual = world.get_index(idx.key)
-            if not same_json(actual, expected):
-                raise AssertionError(
-                    f"derived index {idx.key!r} mismatch: {actual!r} != {expected!r}"
-                )
+        verify_index_list(self._indexes, world)
 
     def run_command(self, name: str, args: Any = None) -> tuple[Emit, ...]:
         """在空闲静止边界执行零耗时管理命令并原子提交变更、刷新索引与派发 Emit"""
@@ -492,4 +414,4 @@ class ContractRuntime:
                     commit_changes(world, changes, self._order)
 
 
-RUNTIME = ContractRuntime()
+RUNTIME = ContractRuntime(activation=SESSION_ACTIVATION)

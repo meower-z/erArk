@@ -1,0 +1,8 @@
+id = "clock_beat_registry"
+kind = "infra"
+version = "0.1.0"
+display_name = "时钟节拍"
+description = "提供按会话重建的角色时间流逝节拍登记表，供常规时间推进与时停名义结算共用"
+
+[python]
+package = "plugins.clock_beat_registry"
