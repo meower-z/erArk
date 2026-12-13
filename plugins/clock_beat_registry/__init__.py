@@ -156,12 +156,16 @@ class BeatRegistry:
         return tuple(collected)
 
     def run_character_beat(self, beat: CharacterBeat) -> None:
-        """按活跃顺序为单个角色依次执行全部激活节拍并向契约运行时提交变更"""
-        for entry in tuple(self._active):
-            view = contract.view(entry.owner)
+        """按活跃顺序为单个角色收集全部激活节拍变更，并在本轮结束后统一提交契约运行时"""
+        entries = tuple(self._active)
+        views = tuple(contract.view(entry.owner) for entry in entries)
+        collected: list[contract.Change] = []
+        for entry, view in zip(entries, views, strict=True):
             changes = _check_beat_changes(entry.handler(view, beat), entry.name)
             if changes:
-                contract.submit(changes)
+                collected.extend(changes)
+        if collected:
+            contract.submit(tuple(collected))
 
 
 _REGISTRY = BeatRegistry()
