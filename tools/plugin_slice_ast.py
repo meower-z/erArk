@@ -10,9 +10,12 @@ from pathlib import Path
 from tools.plugin_manifest_ast import resolve_import_from
 
 WRITE_VERBS = frozenset(
-    "add clear delete drop put remove replace reset set setdefault update".split()
+    (
+        "add append change clear delete drop fill put record "
+        "remove replace reset set setdefault toggle update with"
+    ).split()
 )
-KW_WRITE_METHODS = frozenset({"set", "update", "with_field", "set_fields"})
+KW_WRITE_METHODS = frozenset({"set", "update", "set_fields"})
 IGNORED_KWARGS = frozenset({None, "game", "state", "min", "max", "default"})
 SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -49,6 +52,7 @@ class EffectRef:
     handler_path: str
     handler_line: int
     handler_name: str
+    stage: str = "behavior"
 
 
 def const_str(node: ast.AST | None) -> str | None:
@@ -191,6 +195,7 @@ def _collect_decorators(
                         relative,
                         node.lineno,
                         node.name,
+                        "behavior",
                     )
                 )
             elif dec_name == "add_settle_second_behavior_effect":
@@ -201,6 +206,7 @@ def _collect_decorators(
                         relative,
                         node.lineno,
                         node.name,
+                        "second",
                     )
                 )
     return premises, effects
@@ -259,17 +265,30 @@ def scan_script_file(
         elif isinstance(node, ast.Call) and id(node) not in consumed:
             if hit := match_alias_attr(node.func, aliases):
                 domain, method = hit
-                fields = [
-                    kw.arg
-                    for kw in node.keywords
-                    if method in KW_WRITE_METHODS
-                    and kw.arg not in IGNORED_KWARGS
-                ]
-                fields.extend(
-                    val
-                    for arg in node.args[:2]
-                    if (val := const_str(arg)) is not None
-                )
+                if method == "with_field":
+                    fields = [
+                        val
+                        for arg in node.args[2:3]
+                        if (val := const_str(arg)) is not None
+                    ]
+                    fields.extend(
+                        val
+                        for kw in node.keywords
+                        if kw.arg == "field"
+                        and (val := const_str(kw.value)) is not None
+                    )
+                else:
+                    fields = [
+                        kw.arg
+                        for kw in node.keywords
+                        if method in KW_WRITE_METHODS
+                        and kw.arg not in IGNORED_KWARGS
+                    ]
+                    fields.extend(
+                        val
+                        for arg in node.args[:2]
+                        if (val := const_str(arg)) is not None
+                    )
                 for field_name in fields:
                     record(node.lineno, domain, field_name, method)
             elif (
