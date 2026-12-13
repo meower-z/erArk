@@ -1,7 +1,7 @@
 """
 角色时间流逝节拍登记表（plugins.clock_beat_registry）
-==========================================
-基础设施插件：维护按当前对局会话重建的角色时间流逝节拍处理表，
+==================================================
+基础设施插件：维护启动期登记的角色时间流逝节拍处理表，
 统一承接常规时间推进与时停名义结算，不携带任何玩法领域语义。
 """
 
@@ -45,7 +45,7 @@ type BeatHandler = Callable[
 
 @dataclass(frozen=True, slots=True)
 class BeatEntry:
-    """已激活的单个角色时间流逝节拍登记项"""
+    """已登记的单个角色时间流逝节拍项"""
 
     name: str
     owner: str
@@ -73,23 +73,18 @@ def _check_beat_changes(result: object, name: str) -> contract.Changes:
 
 
 class BeatRegistry:
-    """按阶段与会话活跃归属顺序就地重建的角色时间流逝节拍登记表"""
+    """按阶段与登记顺序排列的角色时间流逝节拍登记表"""
 
     def __init__(self) -> None:
         self._active: tuple[BeatEntry, ...] = ()
-        self._entries: dict[str, BeatEntry] = {}
-        self._active_owners: tuple[str, ...] = ()
+        self._entries: dict[str, tuple[int, BeatEntry]] = {}
+        self._seq: int = 0
 
-    def rebuild(self, active_owners: tuple[str, ...]) -> None:
-        """按阶段与当前会话活跃归属顺序就地重建激活节拍表"""
-        self._active_owners = tuple(dict.fromkeys(active_owners))
-        order = {name: i for i, name in enumerate(self._active_owners)}
-        self._active = tuple(
-            sorted(
-                (e for e in self._entries.values() if e.owner in order),
-                key=lambda e: (e.phase, order[e.owner]),
-            )
+    def _refresh(self) -> None:
+        ordered = sorted(
+            self._entries.values(), key=lambda item: (item[1].phase, item[0])
         )
+        self._active = tuple(entry for _seq, entry in ordered)
 
     def register(
         self,
@@ -99,7 +94,7 @@ class BeatRegistry:
         owner: str | None = None,
         phase: int = 0,
     ) -> None:
-        """登记角色时间流逝节拍处理函数；归属处于当前会话活跃列表时立即生效"""
+        """登记角色时间流逝节拍处理函数"""
         if not isinstance(name, str) or not name:
             raise ValueError(f"beat name must be non-empty str, got {name!r}")
         if not callable(handler):
@@ -114,32 +109,34 @@ class BeatRegistry:
         if type(phase) is not int:
             raise TypeError(f"beat phase must be int, got {phase!r}")
         prev = self._entries.get(name)
-        if prev is not None and prev.owner != resolved_owner:
-            del self._entries[name]
-        self._entries[name] = BeatEntry(name, resolved_owner, handler, phase)
-        if resolved_owner in self._active_owners or (
-            prev is not None and prev.owner in self._active_owners
-        ):
-            self.rebuild(self._active_owners)
+        if prev is not None and prev[1].owner == resolved_owner:
+            seq = prev[0]
+        else:
+            self._seq += 1
+            seq = self._seq
+        self._entries[name] = (
+            seq,
+            BeatEntry(name, resolved_owner, handler, phase),
+        )
+        self._refresh()
 
     def unregister(self, name: str) -> None:
-        """移除已登记的角色节拍定义并在当前会话活跃时同步重建"""
-        removed = self._entries.pop(name, None)
-        if removed is not None and removed.owner in self._active_owners:
-            self.rebuild(self._active_owners)
+        """移除已登记的角色节拍定义"""
+        if self._entries.pop(name, None) is not None:
+            self._refresh()
 
     def active_beats(self) -> tuple[BeatEntry, ...]:
-        """按执行顺序返回当前会话已激活的全部节拍登记项"""
+        """按执行顺序返回全部已登记的节拍项"""
         return self._active
 
     def beat_names(self) -> tuple[str, ...]:
-        """按执行顺序返回当前会话已激活的全部节拍名称"""
+        """按执行顺序返回全部已登记的节拍名称"""
         return tuple(entry.name for entry in self._active)
 
     def collect_beat(
         self, view: contract.BaseView, beat: CharacterBeat
     ) -> contract.Changes:
-        """使用指定只读视图纯函数式收集全部激活节拍返回的变更，不提交内核"""
+        """使用指定只读视图纯函数式收集全部节拍返回的变更，不提交内核"""
         collected: list[contract.Change] = []
         for entry in self._active:
             changes = _check_beat_changes(entry.handler(view, beat), entry.name)
@@ -148,7 +145,7 @@ class BeatRegistry:
         return tuple(collected)
 
     def run_character_beat(self, beat: CharacterBeat) -> None:
-        """按活跃顺序为单个角色收集全部激活节拍变更，并在本轮结束后统一提交契约运行时"""
+        """按执行顺序为单个角色收集全部节拍变更，并在本轮结束后统一提交契约运行时"""
         entries = self._active
         views = tuple(contract.view(entry.owner) for entry in entries)
         collected: list[contract.Change] = []
@@ -161,7 +158,6 @@ class BeatRegistry:
 
 
 _REGISTRY = BeatRegistry()
-contract.on_activate(_REGISTRY.rebuild)
 
 register_beat = _REGISTRY.register
 unregister_beat = _REGISTRY.unregister

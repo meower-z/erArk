@@ -32,7 +32,7 @@ class NpcGoalLoadValidatorTest(FastTestCase):
     """读档校验：npc_ai.goal 引用禁用插件行动时抛 PluginSaveRefused 并点名插件"""
 
     def tearDown(self) -> None:
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
         super().tearDown()
 
@@ -96,29 +96,33 @@ class NpcGoalLoadValidatorTest(FastTestCase):
                 runtime_act.action_id,
             )
 
-        core.load(())
-        for kind, beh in (
-            ("eat_bag_food", "eat_food"),
-            ("hunger_zero", "eat_food"),
-            ("buy_food", "buy_food"),
-            ("hunger_mock.eat_bag_food", "eat_food"),
+        with mock.patch.object(
+            core, "active_actions", return_value=frozenset({core.idle.name})
         ):
-            with self.subTest(kind=kind):
-                w = self._idle_world_with_goal(kind, beh)
-                with self.assertRaises(
-                    plugin_saves.PluginSaveRefused
-                ) as raised:
-                    plugin_saves.validate_world_for_load(
-                        w, save_id="slot_g", catalog=cat
-                    )
-                msg = str(raised.exception)
-                self.assertIn("饥饿系统", msg)
-                self.assertIn("hunger_mock", msg)
+            for kind, beh in (
+                ("eat_bag_food", "eat_food"),
+                ("hunger_zero", "eat_food"),
+                ("buy_food", "buy_food"),
+                ("hunger_mock.eat_bag_food", "eat_food"),
+            ):
+                with self.subTest(kind=kind):
+                    w = self._idle_world_with_goal(kind, beh)
+                    with self.assertRaises(
+                        plugin_saves.PluginSaveRefused
+                    ) as raised:
+                        plugin_saves.validate_world_for_load(
+                            w, save_id="slot_g", catalog=cat
+                        )
+                    msg = str(raised.exception)
+                    self.assertIn("饥饿系统", msg)
+                    self.assertIn("hunger_mock", msg)
 
-        w_legacy = self._idle_world_with_goal("move", constant.Behavior.MOVE)
-        plugin_saves.validate_world_for_load(
-            w_legacy, save_id="slot_ok", catalog=cat
-        )
+            w_legacy = self._idle_world_with_goal(
+                "move", constant.Behavior.MOVE
+            )
+            plugin_saves.validate_world_for_load(
+                w_legacy, save_id="slot_ok", catalog=cat
+            )
 
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
         w_unknown = self._idle_world_with_goal("removed_mod.eat", "eat_food")
@@ -165,14 +169,16 @@ class NpcGoalLoadValidatorTest(FastTestCase):
         self.assertFalse(w.has_character("1"))
         self.assertTrue(w.has_table(None, domain_store.OFFSTAGE))
 
-        core.load(())
-        with self.assertRaisesRegex(
-            plugin_saves.PluginSaveRefused,
-            "饥饿系统.*hunger_offstage",
+        with mock.patch.object(
+            core, "active_actions", return_value=frozenset({core.idle.name})
         ):
-            plugin_saves.validate_world_for_load(
-                w, save_id="slot_off", catalog=cat
-            )
+            with self.assertRaisesRegex(
+                plugin_saves.PluginSaveRefused,
+                "饥饿系统.*hunger_offstage",
+            ):
+                plugin_saves.validate_world_for_load(
+                    w, save_id="slot_off", catalog=cat
+                )
 
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
         plugin_saves.validate_world_for_load(
@@ -210,15 +216,19 @@ class NpcGoalLoadValidatorTest(FastTestCase):
                 (save_dir / index.SAVE_FILE).write_text(
                     json.dumps(doc), encoding="utf-8"
                 )
-                core.load(())
                 core.reset_state(
                     core.GameState(12, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
                 )
                 before_world = core.world()
-                with self.assertRaisesRegex(
-                    index.SaveRefused, "饥饿系统.*hunger_offstage"
+                with mock.patch.object(
+                    core,
+                    "active_actions",
+                    return_value=frozenset({core.idle.name}),
                 ):
-                    kernel_state.load("offstage_goal_refuse")
+                    with self.assertRaisesRegex(
+                        index.SaveRefused, "饥饿系统.*hunger_offstage"
+                    ):
+                        kernel_state.load("offstage_goal_refuse")
                 self.assertIs(core.world(), before_world)
                 self.assertEqual(core.clock(), 12)
 
@@ -276,14 +286,18 @@ class NpcGoalLoadValidatorTest(FastTestCase):
                 (save_dir / index.SAVE_FILE).write_text(
                     json.dumps(doc), encoding="utf-8"
                 )
-                core.load(())
                 core.reset_state(
                     core.GameState(12, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
                 )
                 before_world = core.world()
-                with self.assertRaisesRegex(
-                    index.SaveRefused, "饥饿玩法.*hunger_disabled"
+                with mock.patch.object(
+                    core,
+                    "active_actions",
+                    return_value=frozenset({core.idle.name}),
                 ):
-                    kernel_state.load("goal_refuse_slot")
+                    with self.assertRaisesRegex(
+                        index.SaveRefused, "饥饿玩法.*hunger_disabled"
+                    ):
+                        kernel_state.load("goal_refuse_slot")
                 self.assertIs(core.world(), before_world)
                 self.assertEqual(core.clock(), 12)

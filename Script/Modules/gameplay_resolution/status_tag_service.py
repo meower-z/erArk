@@ -361,7 +361,6 @@ for _tag_name, _tag_order, _tag_rule in _LEGACY_TAG_SPECS:
         _legacy_contributor(_tag_rule),
         owner=__name__,
         order=_tag_order,
-        always_on=True,
         display_group=_LEGACY_DISPLAY_GROUPS.get(_tag_name),
     )
 

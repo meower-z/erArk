@@ -26,7 +26,7 @@ from Script.Kernel import core, state as kernel_state_mod
 from Script.Modules.domains import abilities, body_manage, economy, flags
 from Script.Modules.domains import fridge, h_meters, inventory, needs
 from Script.Modules.domains import scene_state, status, tallies, warehouse
-from Script.Modules.gameplay_resolution import actions, starts
+from Script.Modules.gameplay_resolution import actions, derived_registry, starts
 from Script.Modules.save_load import index, kernel_state, kernel_values, upgrade
 from tests import legacy_save
 from tests.fast.base import FastTestCase
@@ -215,10 +215,15 @@ class SaveCodecTest(FastTestCase):
             world.set_index("plugin.second", first)
 
         toy = Toy()
-        core.load((starts, toy.module))
-        kernel_state.register_derived(
-            "plugin.transient", owner=toy.module.__name__
+        self.enterContext(
+            mock.patch.dict(
+                derived_registry._derived,
+                derived_registry._derived.copy(),
+                clear=True,
+            )
         )
+        core.load((starts, toy.module))
+        kernel_state.register_derived("plugin.transient")
         kernel_state.register_derived("plugin.first", toy.own(rebuild_first))
         kernel_state.register_derived("plugin.second", toy.own(rebuild_second))
         saved = core.GameState(
@@ -316,8 +321,15 @@ class SaveCodecTest(FastTestCase):
     def test_encode_omits_map_paths_and_derived_keys(self) -> None:
         """存档编码不再写出 map_paths，GameState.index 天然不落盘；解码将所有 JSON 对象统一还原为持久化 Map"""
         toy = Toy()
+        self.enterContext(
+            mock.patch.dict(
+                derived_registry._derived,
+                derived_registry._derived.copy(),
+                clear=True,
+            )
+        )
         core.load((toy.module,))
-        kernel_state.register_derived("plugin.map", owner=toy.module.__name__)
+        kernel_state.register_derived("plugin.map")
         bare = core.GameState(
             10,
             Map(

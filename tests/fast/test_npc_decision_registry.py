@@ -2,12 +2,12 @@
 plugins.npc_decision_registry 决策登记表与 NPC AI 接入快速测试
 ==============================================================
 验证 NpcDecisionRegistry 参数校验、重复拒绝、确定性分层排序、SyntheticView 纯求值、
-infra 导入边界、contract.on_activate 会话联动与 handle_npc_ai/choose 集成消费。
+infra 导入边界与 handle_npc_ai/choose 集成消费。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 import types
 from typing import cast
 from unittest import mock
@@ -61,17 +61,11 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
         with self.assertRaises(TypeError):
             reg.register_rule("a.r", 11, "a.d", owner="a", order=cast(int, 1.5))
         with self.assertRaises(TypeError):
-            reg.register_rule(
-                "a.r", 11, "a.d", owner="a", always_on=cast(bool, 1)
-            )
-        with self.assertRaises(TypeError):
             reg.register_builder(
                 "a.d",
                 cast(decision_plugin.DecisionBuilder, 123),
                 owner="a",
             )
-        with self.assertRaises(TypeError):
-            reg.on_rebuild(cast(Callable[[], None], 123))
 
         reg.register_rule(
             "a.bad_eval",
@@ -90,7 +84,6 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
             cast(decision_plugin.DecisionBuilder, lambda _v, _w: "not_plan"),
             owner="a",
         )
-        reg.rebuild(("a",))
         view = contract.SyntheticView(clock=10, characters={"1": {}})
         bad_rule = reg.get_rule("a.bad_eval")
         prem_rule = reg.get_rule("a.needs_prem")
@@ -105,26 +98,15 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
         with self.assertRaises(KeyError):
             reg.collect_decision("a.missing", view, "1")
 
-    def test_lifecycle_ordering_override_and_synthetic_eval(self) -> None:
-        """规则按 (order, owner_rank, seq) 确定排序，构建器支持活跃覆盖与卸载还原。"""
+    def test_ordering_duplicate_rejection_and_synthetic_eval(self) -> None:
+        """规则按 (order, seq) 确定排序，构建器拒绝重名并支持 SyntheticView 纯求值。"""
         reg = decision_plugin.NpcDecisionRegistry()
         plugin = contract.Plugin("alpha")
         meter = plugin.character_field(
             "alpha.meter", contract.ValueKind.INT, default=0
         )
-        rebuilds = 0
 
-        def on_change() -> None:
-            nonlocal rebuilds
-            rebuilds += 1
-
-        reg.on_rebuild(on_change)
-        reg.on_rebuild(on_change)
-        self.assertEqual(rebuilds, 2)
-
-        reg.register_rule(
-            "base.r", 11, "base.d", owner="base", order=0, always_on=True
-        )
+        reg.register_rule("base.r", 11, "base.d", owner="base", order=0)
         reg.register_rule(
             "alpha.hi",
             11,
@@ -142,12 +124,6 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
 
         reg.register_builder(
             "shared.d",
-            lambda _v, _w: decision_plugin.DecisionPlan("legacy.act", 5),
-            owner="base",
-            always_on=True,
-        )
-        reg.register_builder(
-            "shared.d",
             lambda _v, _w: decision_plugin.DecisionPlan(
                 "alpha.act", 15, {"k": 1}
             ),
@@ -160,18 +136,6 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
                 owner="beta",
             )
 
-        self.assertEqual(reg.rule_ids(), ("base.r",))
-        self.assertEqual(reg.builder_ids(), ("shared.d",))
-        view = contract.SyntheticView(
-            clock=20, characters={"1": {meter: 80}, "2": {meter: 10}}
-        )
-        base_plan = reg.collect_decision("shared.d", view, "1")
-        assert base_plan is not None
-        self.assertEqual(base_plan.action_id, "legacy.act")
-
-        reg.rebuild(("beta", "alpha", "beta"))
-        self.assertEqual(reg.active_owners(), ("beta", "alpha"))
-        self.assertTrue(reg.is_owner_active("alpha"))
         self.assertEqual(reg.active_tiers(), (11,))
         self.assertEqual(
             tuple(r.rule_id for r in reg.rules_for_tier(11)),
@@ -181,6 +145,9 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
         assert alpha_rule is not None
         self.assertEqual(alpha_rule.premises, ("p.a",))
 
+        view = contract.SyntheticView(
+            clock=20, characters={"1": {meter: 80}, "2": {meter: 10}}
+        )
         hits_1 = reg.collect_tier_candidates(
             11, view, "1", premise_eval=lambda _n: 2.0
         )
@@ -195,28 +162,20 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
             [(r.rule_id, w) for r, w in hits_2],
             [("base.r", 1.0), ("beta.mid", 1.0)],
         )
-        overridden = reg.collect_decision("shared.d", view, "1")
-        assert overridden is not None
-        self.assertEqual(overridden.action_id, "alpha.act")
-        self.assertEqual(overridden.duration, 15)
-        self.assertEqual(overridden.action_data, {"k": 1})
+        plan = reg.collect_decision("shared.d", view, "1")
+        assert plan is not None
+        self.assertEqual(plan.action_id, "alpha.act")
+        self.assertEqual(plan.duration, 15)
+        self.assertEqual(plan.action_data, {"k": 1})
 
-        reg.rebuild(())
-        restored = reg.collect_decision("shared.d", view, "1")
-        assert restored is not None
-        self.assertEqual(restored.action_id, "legacy.act")
         reg.unregister_rule("alpha.hi", owner="wrong")
-        reg.rebuild(("alpha",))
         self.assertTrue(reg.has_rule("alpha.hi"))
         reg.unregister_rule("alpha.hi", owner="alpha")
         self.assertFalse(reg.has_rule("alpha.hi"))
+        reg.unregister_builder("shared.d", owner="wrong")
+        self.assertTrue(reg.has_builder("shared.d"))
         reg.unregister_builder("shared.d", owner="alpha")
-        self.assertEqual(
-            reg.get_builder("shared.d"),
-            decision_plugin.DecisionBuilderEntry(
-                "shared.d", "base", reg.active_builders()[0].builder, True
-            ),
-        )
+        self.assertFalse(reg.has_builder("shared.d"))
 
     def test_npc_decision_registry_stays_within_infra_boundary(self) -> None:
         """plugins.npc_decision_registry 各模块仅绑定 Script.Kernel.contract 与标准库。"""
@@ -227,7 +186,7 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
                 if isinstance(val, types.ModuleType)
                 and val.__name__.startswith("Script.")
             ]
-            self.assertEqual(imported_scripts, ["Script.Kernel.contract"])
+            self.assertTrue(set(imported_scripts) <= {"Script.Kernel.contract"})
 
 
 class NpcDecisionIntegrationTest(FastTestCase):
@@ -243,13 +202,13 @@ class NpcDecisionIntegrationTest(FastTestCase):
             decision_plugin.unregister_rule(rid)
         for bid in (self.BUILDER_ID, self.NONE_BUILDER_ID):
             decision_plugin.unregister_builder(bid)
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         super().tearDown()
 
-    def test_mounted_plugin_rule_and_builder_drive_choose_and_clean_on_unmount(
+    def test_mounted_plugin_rule_and_builder_drive_choose(
         self,
     ) -> None:
-        """挂载插件后 choose 命中插件规则与构建器产出行动，卸载后自动恢复旧版选择。"""
+        """登记插件规则与构建器后 choose 产出插件行动，注销后恢复旧版选择。"""
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅")
 
@@ -278,9 +237,6 @@ class NpcDecisionIntegrationTest(FastTestCase):
             ),
             owner="test_dec_plug",
         )
-
-        self.assertFalse(decision_plugin.has_rule(self.RULE_ID))
-        self.assertFalse(decision_plugin.has_builder(self.BUILDER_ID))
 
         contract.mount_plugins((plugin,))
         self.assertTrue(decision_plugin.has_rule(self.RULE_ID))
@@ -329,7 +285,8 @@ class NpcDecisionIntegrationTest(FastTestCase):
                 data["behavior_id"], constant.Behavior.SHARE_BLANKLY
             )
 
-        contract.unmount_plugins()
+        decision_plugin.unregister_rule(self.RULE_ID)
+        decision_plugin.unregister_builder(self.BUILDER_ID)
         self.assertFalse(decision_plugin.has_rule(self.RULE_ID))
         self.assertFalse(decision_plugin.has_builder(self.BUILDER_ID))
         self.assertNotEqual(handle_npc_ai.choose_decision(1), self.BUILDER_ID)

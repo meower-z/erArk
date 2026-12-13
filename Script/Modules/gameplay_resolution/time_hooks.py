@@ -81,6 +81,7 @@ clock_beat_registry.register_beat(
     LEGACY_REALTIME_SETTLE_BEAT,
     _legacy_realtime_settle_beat,
     owner=__name__,
+    phase=-1,
 )
 clock_beat_registry.register_beat(
     LEGACY_REALTIME_POST_SETTLE_BEAT,

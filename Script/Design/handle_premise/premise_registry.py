@@ -1,8 +1,8 @@
 """
-前提会话登记桥与软引用查询（premise_registry）
-==============================================
-将旧版前提处理函数与 plugins.premise_registry 衔接为按会话重建的统一映射，
-就地同步 Script.Core.constant.handle_premise_data，并提供 <plugin>.<name> 软引用
+前提登记桥与软引用查询（premise_registry）
+========================================
+将旧版前提处理函数与 plugins.premise_registry 衔接为统一映射，
+同步 Script.Core.constant.handle_premise_data，并提供 <plugin>.<name> 软引用
 （未启用时仅读清单 [premises] 离线值，零插件导入）与 target:<premise> 交互对象组合器解析。
 """
 
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from plugins import premise_registry as _premise_registry
 from Script.Core import constant
-from Script.Kernel import contract
+from Script.Kernel import contract, core
 
 if TYPE_CHECKING:
     from Script.Modules.plugins.catalog import ManifestCatalog
@@ -74,12 +74,7 @@ def _sync_premises() -> None:
     _managed_active.update(desired)
 
 
-_premise_registry.on_rebuild(_sync_premises, on_put=_sync_one_premise)
-
-
-def rebuild_active_premises(active_owners: tuple[str, ...]) -> None:
-    """按常驻基线与当前会话活跃归属顺序就地重建 constant.handle_premise_data"""
-    _premise_registry.rebuild_premises(active_owners)
+_premise_registry.on_change(_sync_premises, on_put=_sync_one_premise)
 
 
 def register_premise(
@@ -87,11 +82,9 @@ def register_premise(
     func: PremiseFunc,
     *,
     owner: str | None = None,
-    always_on: bool | None = None,
 ) -> PremiseFunc:
     """
-    按前提id登记前提处理函数并同步到当前会话活跃前提表。
-    未显式指定 owner 时默认作为常驻旧版前提登记；显式传入 owner 时按会话活跃归属启停。
+    按前提id登记前提处理函数并同步到活跃前提表。
     前提id已登记时抛出 ValueError。
     """
     if not isinstance(premise, str) or not premise:
@@ -99,11 +92,6 @@ def register_premise(
     if not callable(func):
         raise TypeError(
             f"premise handler for {premise!r} must be callable, got {func!r}"
-        )
-    is_always_on = (owner is None) if always_on is None else always_on
-    if not isinstance(is_always_on, bool):
-        raise TypeError(
-            f"always_on for {premise!r} must be bool, got {is_always_on!r}"
         )
     if (
         premise not in _managed_active
@@ -126,7 +114,6 @@ def register_premise(
         premise,
         adapter,
         owner=resolved_owner,
-        always_on=is_always_on,
     )
     return func
 
@@ -136,10 +123,7 @@ def add_premise(
     *,
     owner: str | None = None,
 ) -> Callable[[PremiseFunc], PremiseFunc]:
-    """
-    按前提id注册前提处理函数的装饰器；每个前提id只能注册一次。
-    省略 owner 时以常驻旧版前提登记，传入 owner 时按当前会话活跃归属重建启停。
-    """
+    """按前提id注册前提处理函数的装饰器；每个前提id只能注册一次。"""
 
     def decorator(func: PremiseFunc) -> PremiseFunc:
         return register_premise(premise, func, owner=owner)
@@ -148,7 +132,7 @@ def add_premise(
 
 
 def unregister_premise(premise: str, *, owner: str | None = None) -> None:
-    """移除已登记的前提处理函数并在当前会话受影响时同步重建"""
+    """移除已登记的前提处理函数并同步更新活跃前提表"""
     _premise_registry.unregister_premise(premise, owner=owner)
 
 
@@ -156,12 +140,13 @@ def _is_owner_active(
     plugin_id: str,
     manifest: PluginManifest,
 ) -> bool:
-    if _premise_registry.is_owner_active(plugin_id):
+    if contract.active_plugin(plugin_id) is not None:
         return True
     opt = manifest.optional
-    return opt is not None and any(
-        _premise_registry.is_owner_active(mod) for mod in opt.modules
-    )
+    if opt is None:
+        return False
+    loaded = core.loaded_plugins()
+    return any(mod in loaded for mod in opt.modules)
 
 
 def lookup_premise_off_value(

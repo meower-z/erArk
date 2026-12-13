@@ -151,9 +151,14 @@ class MapOperandReplayTest(FastTestCase):
                 core.frozen_data({"rebuilt": len(world.character_keys())}),
             )
 
-        derived_registry.register_derived(
-            "plugin.transient_map", owner=toy.module.__name__
+        self.enterContext(
+            mock.patch.dict(
+                derived_registry._derived,
+                derived_registry._derived.copy(),
+                clear=True,
+            )
         )
+        derived_registry.register_derived("plugin.transient_map")
         derived_registry.register_derived(
             "plugin.formerly_persisted", toy.own(rebuild_formerly_persisted)
         )

@@ -66,7 +66,7 @@ class DynamicSchemaAndManifestContractTest(FastTestCase):
     """验证会话级动态 Schema 重建、禁用回调拒绝与扩展清单契约字段"""
 
     def tearDown(self) -> None:
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         super().tearDown()
 
     def test_equal_length_schema_swap_rebuilds_world_and_blocks_old_callbacks(
@@ -245,6 +245,6 @@ class DynamicSchemaAndManifestContractTest(FastTestCase):
             self.assertIs(contract.active_plugin("sess_on"), p_on)
             self.assertIn(lvl.key, schema.default_schema().tables())
 
-            session.leave_session(())
+            contract.mount_plugins(())
             self.assertEqual(contract.active_plugins(), ())
             self.assertNotIn(lvl.key, schema.default_schema().tables())

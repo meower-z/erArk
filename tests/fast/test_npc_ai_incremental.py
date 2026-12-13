@@ -86,7 +86,7 @@ class NpcIncrementalFilterTest(FastTestCase):
         from Script.Modules import load_order, plugins
 
         self.assertEqual(self.match(1), [])
-        core.unload()
+        core.load(())
         try:
             kernel_data.put(flags.set, 1, sleep=1)
             game_config.config_target_premise_data["b"] = {"sleep_flag_1"}

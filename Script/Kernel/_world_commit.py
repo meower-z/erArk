@@ -121,7 +121,7 @@ def tables_from_feed(
 
 
 class WorldCommitTable:
-    """按模块名登记 World 级提交监听器，随 core.load()/unload() 编译稀疏表索引"""
+    """按模块名登记 World 级提交监听器，随 core.load() 编译稀疏表索引"""
 
     __slots__ = (
         "_by_module",

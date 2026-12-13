@@ -131,5 +131,4 @@ def register_legacy_hooks(owner: str) -> None:
             phase=PHASE_BASE,
             owner=owner,
             order=order,
-            always_on=True,
         )

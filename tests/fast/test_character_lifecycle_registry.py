@@ -66,12 +66,6 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
                     "a", _noop, phase="c", owner="a", order=cast(int, True)
                 ),
             ),
-            (
-                TypeError,
-                lambda: reg.register(
-                    "a", _noop, phase="c", owner="a", always_on=cast(bool, 1)
-                ),
-            ),
             (TypeError, lambda: cl_reg.wrap_step(cast(Any, 123))),
             (ValueError, lambda: reg.active_hooks("")),
             (ValueError, lambda: reg.unregister("")),
@@ -82,7 +76,6 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
 
         bad_ret = cast(cl_reg.CharacterLifecycleHandler, lambda _v, _c: [])
         reg.register("a.wrong", bad_ret, phase="enter", owner="a")
-        reg.rebuild(("a",))
         view = contract.SyntheticView(clock=1440, characters={"1": {}})
         ctx = cl_reg.CharacterLifecycleContext(who="1", payload={"tag": 1})
         bad_ctx = cast(cl_reg.CharacterLifecycleContext, "1")
@@ -99,8 +92,10 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
         with self.assertRaises(TypeError):
             reg.run_phase("unused", bad_ctx)
 
-    def test_rebuilds_deterministically_by_order_owner_and_phase(self) -> None:
-        """按开放阶段隔离、跨归属冲突拒绝、排序位与活跃归属确定性重建并收集变更。"""
+    def test_orders_deterministically_by_order_registration_and_phase(
+        self,
+    ) -> None:
+        """按开放阶段隔离、跨归属冲突拒绝、排序位与登记顺序确定排列并收集变更。"""
         reg = cl_reg.CharacterLifecycleRegistry()
         pa = contract.Plugin("alpha")
         fa = pa.character_field("alpha.ready", contract.ValueKind.INT, 0)
@@ -114,23 +109,20 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
             phase="enter",
             owner="l",
             order=10,
-            always_on=True,
         )
+        reg.register("l.last", _noop, phase="enter", owner="l", order=30)
         reg.register(
-            "l.last", _noop, phase="enter", owner="l", order=30, always_on=True
+            "b.tie",
+            lambda _v, _c: (fb.add(1),),
+            phase="enter",
+            owner="beta",
+            order=20,
         )
         reg.register(
             "a.enter",
             lambda _v, c: (fa.set(c.who, 7),),
             phase="enter",
             owner="alpha",
-            order=20,
-        )
-        reg.register(
-            "b.tie",
-            lambda _v, _c: (fb.add(1),),
-            phase="enter",
-            owner="beta",
             order=20,
         )
         reg.register(
@@ -147,11 +139,6 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
         with self.assertRaises(ValueError):
             reg.register("b.tie", _noop, phase="leave", owner="alpha")
 
-        self.assertEqual(reg.hook_names("enter"), ("l.first", "l.last"))
-        self.assertEqual(reg.hook_names("leave"), ())
-        self.assertEqual(reg.hook_names("custom"), ())
-
-        reg.rebuild(("beta", "alpha", "beta"))
         self.assertEqual(
             reg.hook_names(),
             ("c.custom", "l.first", "b.tie", "a.enter", "l.last", "b.leave"),
@@ -197,12 +184,11 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         for name in (
             "test.lifecycle.on_hook",
             "test.lifecycle.off_hook",
-            "test.lifecycle.rollback",
         ):
             cl_reg.unregister_hook(name)
         contract._RUNTIME.clear_pending()
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
     def _replay_pick(self, chosen: player_pick.Chosen) -> None:
@@ -326,8 +312,8 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             [plugin.emit("departure", {"who": who}) for who in ("1", "2")],
         )
 
-    def test_legacy_hooks_and_session_lifecycle(self) -> None:
-        """旧版上下线钩子常驻保序；插件钩子随会话加载、回滚与启停准确生效。"""
+    def test_legacy_hooks_and_plugin_slot_order(self) -> None:
+        """旧版上下线钩子保序；插件钩子按 order 插槽定位且启动装载后正常生效。"""
         self.assertEqual(
             cl_reg.hook_names(svc.PHASE_OFF_LINE),
             ("legacy.roster.off_line",),
@@ -335,27 +321,6 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         self.assertEqual(
             cl_reg.hook_names(svc.PHASE_ON_LINE),
             ("legacy.roster.on_line",),
-        )
-
-        bad_mod = types.ModuleType("test_lifecycle_registry_bad_mod")
-
-        def _boom() -> None:
-            raise RuntimeError("boom")
-
-        _boom.__module__ = bad_mod.__name__
-        core.on_load(_boom)
-        cl_reg.register_hook(
-            "test.lifecycle.rollback",
-            _noop,
-            phase=svc.PHASE_ON_LINE,
-            owner=bad_mod.__name__,
-            order=20,
-        )
-        with self.assertRaises(RuntimeError):
-            core.load((bad_mod,))
-        self.assertNotIn(
-            "test.lifecycle.rollback",
-            cl_reg.hook_names(svc.PHASE_ON_LINE),
         )
 
         plugin = contract.Plugin("session_lifecycle")
@@ -396,7 +361,7 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             cl_reg.hook_names(svc.PHASE_ON_LINE),
             ("legacy.roster.on_line", "test.lifecycle.on_hook"),
         )
-        session.leave_session((time_hooks,))
+        cl_reg.unregister_hook("test.lifecycle.on_hook")
         self.assertEqual(
             cl_reg.hook_names(svc.PHASE_ON_LINE),
             ("legacy.roster.on_line",),

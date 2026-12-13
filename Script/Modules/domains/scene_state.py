@@ -300,12 +300,6 @@ def _on_load() -> None:
     rebuild_world(core.world())
 
 
-@core.on_unload
-def _on_unload() -> None:
-    core.world().delete_index(BY_ROOM)
-    core.world().delete_index(CHAR_ROOM)
-
-
 def location_changes(
     world: core.World,
     feed: tuple[tuple[int, int, int], ...],

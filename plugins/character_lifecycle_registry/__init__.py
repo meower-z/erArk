@@ -1,7 +1,7 @@
 """
 角色生命周期钩子登记表（plugins.character_lifecycle_registry）
 ==========================================================
-基础设施插件：维护按当前对局会话重建的角色生命周期钩子处理表，
+基础设施插件：维护启动期登记的角色生命周期钩子处理表，
 支持任意非空阶段标识与显式排序位，不携带任何玩法领域语义。
 """
 
@@ -41,7 +41,6 @@ class CharacterLifecycleEntry:
     owner: str
     handler: CharacterLifecycleHandler
     order: int = 0
-    always_on: bool = False
 
 
 def wrap_step(
@@ -89,40 +88,27 @@ def _check_changes(result: object, name: str) -> contract.Changes:
 
 
 class CharacterLifecycleRegistry:
-    """按会话活跃归属与显式排序位就地重建的角色生命周期钩子登记表"""
+    """按显式排序位与登记顺序排列的角色生命周期钩子登记表"""
 
     def __init__(self) -> None:
         self._active: dict[str, tuple[CharacterLifecycleEntry, ...]] = {}
         self._defs: dict[str, tuple[int, CharacterLifecycleEntry]] = {}
         self._seq: int = 0
-        self._active_owners: tuple[str, ...] = ()
         self._active_run: (
             tuple[dict[str, contract.View], list[contract.Change]] | None
         ) = None
 
-    def rebuild(self, active_owners: tuple[str, ...]) -> None:
-        """按排序位、常驻优先、活跃归属顺序与登记顺序就地重建各阶段激活钩子表"""
-        deduped = tuple(dict.fromkeys(active_owners))
-        self._active_owners = deduped
-        owner_rank = {owner: idx for idx, owner in enumerate(deduped)}
-        selected: dict[
-            str, list[tuple[int, int, int, CharacterLifecycleEntry]]
-        ] = {}
+    def _refresh(self) -> None:
+        grouped: dict[str, list[tuple[int, int, CharacterLifecycleEntry]]] = {}
         for seq, entry in self._defs.values():
-            if entry.always_on:
-                rank = -1
-            elif entry.owner in owner_rank:
-                rank = owner_rank[entry.owner]
-            else:
-                continue
-            selected.setdefault(entry.phase, []).append(
-                (entry.order, rank, seq, entry)
+            grouped.setdefault(entry.phase, []).append(
+                (entry.order, seq, entry)
             )
         self._active.clear()
-        for phase in sorted(selected):
-            bucket = selected[phase]
-            bucket.sort(key=lambda item: (item[0], item[1], item[2]))
-            self._active[phase] = tuple(item[3] for item in bucket)
+        for phase in sorted(grouped):
+            bucket = grouped[phase]
+            bucket.sort(key=lambda item: (item[0], item[1]))
+            self._active[phase] = tuple(item[2] for item in bucket)
 
     def register(
         self,
@@ -132,9 +118,8 @@ class CharacterLifecycleRegistry:
         phase: str,
         owner: str | None = None,
         order: int = 0,
-        always_on: bool = False,
     ) -> None:
-        """登记角色生命周期钩子函数；跨归属重名拒绝，同归属覆盖更新，常驻或归属活跃时立即生效"""
+        """登记角色生命周期钩子函数；跨归属重名拒绝，同归属覆盖更新"""
         checked_name = _check_str(name, "hook name")
         checked_phase = _check_str(phase, "phase")
         if not callable(handler):
@@ -147,10 +132,6 @@ class CharacterLifecycleRegistry:
         if type(order) is not int:
             raise TypeError(
                 f"character-lifecycle order for {checked_name!r} must be int, got {order!r}"
-            )
-        if not isinstance(always_on, bool):
-            raise TypeError(
-                f"character-lifecycle always_on for {checked_name!r} must be bool, got {always_on!r}"
             )
         prev = self._defs.get(checked_name)
         if prev is None:
@@ -169,31 +150,26 @@ class CharacterLifecycleRegistry:
             resolved_owner,
             handler,
             order,
-            always_on,
         )
-        was_always = prev is not None and prev[1].always_on
         self._defs[checked_name] = (seq, entry)
-        if always_on or was_always or resolved_owner in self._active_owners:
-            self.rebuild(self._active_owners)
+        self._refresh()
 
     def unregister(self, name: str, *, owner: str | None = None) -> None:
-        """移除已登记的角色生命周期钩子并在当前会话受影响时同步重建"""
+        """移除已登记的角色生命周期钩子"""
         checked_name = _check_str(name, "hook name")
         checked_owner = None if owner is None else _check_str(owner, "owner")
         existing = self._defs.get(checked_name)
         if existing is None:
             return
-        entry = existing[1]
-        if checked_owner is not None and entry.owner != checked_owner:
+        if checked_owner is not None and existing[1].owner != checked_owner:
             return
         self._defs.pop(checked_name, None)
-        if entry.always_on or entry.owner in self._active_owners:
-            self.rebuild(self._active_owners)
+        self._refresh()
 
     def active_hooks(
         self, phase: str | None = None
     ) -> tuple[CharacterLifecycleEntry, ...]:
-        """按执行顺序返回指定阶段或全部阶段当前会话已激活的角色生命周期钩子项"""
+        """按执行顺序返回指定阶段或全部阶段已登记的角色生命周期钩子项"""
         if phase is None:
             return tuple(
                 entry for bucket in self._active.values() for entry in bucket
@@ -201,7 +177,7 @@ class CharacterLifecycleRegistry:
         return self._active.get(_check_str(phase, "phase"), ())
 
     def hook_names(self, phase: str | None = None) -> tuple[str, ...]:
-        """按执行顺序返回指定阶段或全部阶段当前会话已激活的角色生命周期钩子名称"""
+        """按执行顺序返回指定阶段或全部阶段已登记的角色生命周期钩子名称"""
         return tuple(entry.name for entry in self.active_hooks(phase))
 
     def _collect(
@@ -224,7 +200,7 @@ class CharacterLifecycleRegistry:
         view: contract.BaseView,
         context: CharacterLifecycleContext,
     ) -> contract.Changes:
-        """使用指定只读视图纯函数式收集指定阶段全部激活钩子返回的变更，不提交内核"""
+        """使用指定只读视图纯函数式收集指定阶段全部钩子返回的变更，不提交内核"""
         entries = self._active.get(_check_str(phase, "phase"), ())
         checked_context = _check_context(context)
         collected: list[contract.Change] = []
@@ -232,7 +208,7 @@ class CharacterLifecycleRegistry:
         return tuple(collected)
 
     def run_phase(self, phase: str, context: CharacterLifecycleContext) -> None:
-        """按活跃顺序执行指定阶段全部激活钩子，并在最外层阶段结束后统一提交契约变更"""
+        """按顺序执行指定阶段全部钩子，并在最外层阶段结束后统一提交契约变更"""
         entries = self._active.get(_check_str(phase, "phase"), ())
         checked_context = _check_context(context)
         if not entries:
@@ -262,7 +238,6 @@ class CharacterLifecycleRegistry:
 
 
 _REGISTRY = CharacterLifecycleRegistry()
-contract.on_activate(_REGISTRY.rebuild)
 
 register_hook = _REGISTRY.register
 unregister_hook = _REGISTRY.unregister

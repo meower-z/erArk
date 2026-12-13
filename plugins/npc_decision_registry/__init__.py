@@ -1,7 +1,7 @@
 """
 NPC 决策登记表（plugins.npc_decision_registry）
 ==============================================
-基础设施插件：维护按当前对局会话重建的 NPC 候选规则与只读行动计划构建器表，
+基础设施插件：维护启动期登记的 NPC 候选规则与只读行动计划构建器表，
 供旧版 NPC AI 与玩法插件以统一契约接入，不携带任何玩法领域语义。
 """
 
@@ -18,10 +18,8 @@ from plugins.npc_decision_registry._models import (
 from plugins.npc_decision_registry._registry import (
     NpcDecisionRegistry as NpcDecisionRegistry,
 )
-from Script.Kernel import contract
 
 _REGISTRY = NpcDecisionRegistry()
-contract.on_activate(_REGISTRY.rebuild)
 
 register_rule = _REGISTRY.register_rule
 unregister_rule = _REGISTRY.unregister_rule
@@ -42,10 +40,6 @@ eval_rule_live = _REGISTRY.eval_rule_live
 collect_tier_candidates = _REGISTRY.collect_tier_candidates
 collect_decision = _REGISTRY.collect_decision
 build_decision = _REGISTRY.build_decision
-active_owners = _REGISTRY.active_owners
-is_owner_active = _REGISTRY.is_owner_active
-on_rebuild = _REGISTRY.on_rebuild
-rebuild_decisions = _REGISTRY.rebuild
 
 __all__ = (
     "CandidateEvaluator",
@@ -56,7 +50,6 @@ __all__ = (
     "DecisionPlan",
     "NpcDecisionRegistry",
     "active_builders",
-    "active_owners",
     "active_rules",
     "active_tiers",
     "build_decision",
@@ -69,9 +62,6 @@ __all__ = (
     "get_rule",
     "has_builder",
     "has_rule",
-    "is_owner_active",
-    "on_rebuild",
-    "rebuild_decisions",
     "register_builder",
     "register_rule",
     "rule_ids",

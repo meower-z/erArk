@@ -12,7 +12,6 @@ from Script.Modules.npc_action_choice import choose, goals
 
 
 @core.on_load
-@core.on_unload
 def reset_target_filters() -> None:
     npc_ai_target_filter.clear_target_filters()
 

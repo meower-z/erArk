@@ -37,7 +37,7 @@ import json, sys
 from Script.Kernel import _native, core
 from Script.Modules.plugins import manifest, registry
 from Script.Modules.plugins.catalog import register_discovered_plugins
-pid, mod_name, attr, loaded_j, unloaded_j = sys.argv[1:6]
+pid, mod_name, attr, loaded_j = sys.argv[1:5]
 assert _native.require_native().ABI_VERSION == _native.EXPECTED_ABI_VERSION
 assert pid in {m.id for m in manifest.discover_plugins()}
 register_discovered_plugins(strict=True)
@@ -48,8 +48,6 @@ core.load(mods)
 assert mod_name in core.loaded_plugins()
 probe_mod = next(m for m in mods if m.__name__ == mod_name)
 assert vars(probe_mod)[attr] == json.loads(loaded_j)
-core.unload()
-assert vars(probe_mod)[attr] == json.loads(unloaded_j)
 print("PLUGIN_PROBE_OK")
 """
 
@@ -63,8 +61,6 @@ _TOML_TMPL = (
 _PY_BODY = (
     "from Script.Kernel import core\nEVENTS: list[str] = []\n"
     '@core.on_load\ndef _on_load() -> None:\n    EVENTS.append("loaded")\n'
-    "@core.on_unload\ndef _on_unload() -> None:\n"
-    '    EVENTS.append("unloaded")\n'
 )
 _NATIVE_BODY = (
     "from Script.Kernel import core\n"
@@ -72,7 +68,6 @@ _NATIVE_BODY = (
     "RESULT = 0\n"
     "@core.on_load\ndef _on_load() -> None:\n"
     "    global RESULT\n    RESULT = _ext_native_probe.probe_add(19, 23)\n"
-    "@core.on_unload\ndef _on_unload() -> None:\n    pass\n"
 )
 _CARGO_TOML = (
     '[workspace]\n\n[package]\nname = "ext_native_probe"\nversion = "0.1.0"\n'
@@ -188,7 +183,7 @@ def verify_runtime_probe(
 
 
 def verify_external_python_plugin(bundle_dir: Path, launcher: Path) -> None:
-    """验证外部纯 Python 插件热投递发现、注册、加载与卸载。"""
+    """验证外部纯 Python 插件发现、注册与启动加载。"""
     pid, pkg = "erark_ext_py_probe", "_erark_ext_py_probe"
     plugin_dir = bundle_dir / "plugins" / pkg
     shutil.rmtree(plugin_dir, ignore_errors=True)
@@ -199,7 +194,6 @@ def verify_external_python_plugin(bundle_dir: Path, launcher: Path) -> None:
             f"plugins.{pkg}.plugin",
             "EVENTS",
             '["loaded"]',
-            '["loaded", "unloaded"]',
         ]
         if "PLUGIN_PROBE_OK" not in _run_probe(launcher, _PLUGIN_PROBE, args):
             raise RuntimeError("external Python plugin probe failed")
@@ -243,7 +237,7 @@ def verify_independent_pyo3_plugin(
             _install_probe(plugin_dir, pid, pkg, _NATIVE_BODY)
             dst = plugin_dir / _ext_name(plat, "_ext_native_probe")
             shutil.copy2(built, dst)
-            args = [pid, f"plugins.{pkg}.plugin", "RESULT", "42", "42"]
+            args = [pid, f"plugins.{pkg}.plugin", "RESULT", "42"]
             out = _run_probe(launcher, _PLUGIN_PROBE, args)
             if "PLUGIN_PROBE_OK" not in out:
                 raise RuntimeError("independent PyO3 plugin probe failed")

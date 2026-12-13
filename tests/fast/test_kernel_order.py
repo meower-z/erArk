@@ -95,7 +95,7 @@ class AdvanceClockSubStepTest(KernelTestCase):
     """验证 advance_clock 在时钟推进、同刻后续步与零分钟流逝时的子步一致性"""
 
     def tearDown(self) -> None:
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         super().tearDown()
 
     def test_advance_clock_resets_sub_for_time_elapse_view_and_index(
@@ -209,7 +209,7 @@ class AdvanceClockSubStepTest(KernelTestCase):
             contract.mount_plugins(tuple(plugins))
             while not rolls:
                 core.step()
-            contract.unmount_plugins()
+            contract.mount_plugins(())
             self.assertEqual(len(pre_sub), 1)
             self.assertEqual(len(rolls), 1)
             return pre_sub[0], rolls[0]

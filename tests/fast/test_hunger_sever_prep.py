@@ -40,7 +40,7 @@ class HungerSeverPrepTest(FastTestCase):
             if plugins:
                 contract.mount_plugins(plugins)
             else:
-                contract.unmount_plugins()
+                contract.mount_plugins(())
             core.reset_world(
                 core.World(schema.default_schema(), clock=core.world().clock)
             )
@@ -49,7 +49,7 @@ class HungerSeverPrepTest(FastTestCase):
             if prev:
                 contract.mount_plugins(prev)
             else:
-                contract.unmount_plugins()
+                contract.mount_plugins(())
             self.world.reset()
 
     def _make_demo_plugin(

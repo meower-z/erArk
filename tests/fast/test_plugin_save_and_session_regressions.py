@@ -78,7 +78,7 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
     """验证清单解析、会话回滚、停放存档与键归属隔离的审查回归用例"""
 
     def tearDown(self) -> None:
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         super().tearDown()
 
     def test_manifest_default_enabled_and_always_on_entry_mounting(
@@ -134,7 +134,7 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
             block["version"] = 3
             with self.assertRaisesRegex(index.SaveRefused, p_always.id):
                 kernel_state.decode_world(doc, tagged=True)
-            session.leave_session(())
+            contract.mount_plugins(())
             self.assertEqual(contract.active_plugins(), ())
 
     def test_settled_gamestate_encode_and_rollback_preserve_plugins_and_parked(
@@ -257,8 +257,8 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
         with self.assertRaises(ValueError):
             kernel_state.decode_world(bad_char, tagged=True)
 
-    def test_session_error_recovery_and_leave_order(self) -> None:
-        """enter_session 失败时模块与契约同步回滚且不掩盖非空闲错误，leave_session 先换模块再卸载契约"""
+    def test_session_non_idle_and_action_collision_fail_fast(self) -> None:
+        """非空闲态与行动名冲突直接 fail-fast 抛错，不做运行期回滚或卸载"""
         p_ok = contract.Plugin("sess_ok")
         p_ok.global_field("v", contract.ValueKind.INT, 1)
         mod_ok = _toy_module("sess_ok_mod")
@@ -270,14 +270,6 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
         mod_bad.__dict__["PLUGIN"] = p_bad
 
         base = _toy_module("sess_base_mod")
-        fail_unload = False
-
-        def on_unload_ok() -> None:
-            if fail_unload:
-                raise RuntimeError("unload failed")
-
-        on_unload_ok.__module__ = mod_ok.__name__
-        core.on_unload(on_unload_ok)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -307,23 +299,13 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
                 (base,), PluginSelection(enabled={"sess_ok": True})
             )
             self.assertEqual(contract.active_plugins(), (p_ok,))
-            loaded_ok = core.loaded_plugins()
 
             with self.assertRaises(ValueError):
                 session.enter_session(
                     (base,),
                     PluginSelection(enabled={"sess_ok": True, "kernel": True}),
                 )
-            self.assertEqual(core.loaded_plugins(), loaded_ok)
-            self.assertEqual(contract.active_plugins(), (p_ok,))
 
-            fail_unload = True
-            with self.assertRaisesRegex(RuntimeError, "unload failed"):
-                session.leave_session((base,))
-            fail_unload = False
-            session.enter_session(
-                (base,), PluginSelection(enabled={"sess_ok": True})
-            )
             prev_phase = core._context.phase
             core._context.phase = "settle"
             try:
@@ -332,12 +314,9 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
                         (base,), PluginSelection(enabled={"sess_ok": False})
                     )
                 self.assertEqual(contract.active_plugins(), (p_ok,))
-                with self.assertRaisesRegex(RuntimeError, "load\\(\\) inside"):
-                    session.leave_session((base,))
-                self.assertEqual(contract.active_plugins(), (p_ok,))
             finally:
                 core._context.phase = prev_phase
-            session.leave_session((base,))
+            contract.mount_plugins(())
             self.assertEqual(contract.active_plugins(), ())
 
     def test_validate_world_for_load_settled_vs_unsettled_interrupted(

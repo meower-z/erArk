@@ -77,7 +77,7 @@ class KernelStateWithoutTkUiTest(FastTestCase):
                 "settled_note": "kept",
                 "orders_loaded": False,
                 "scene_state_loaded": False,
-                "derived_keys": [],
+                "derived_keys": ["roster.active"],
             },
         )
 

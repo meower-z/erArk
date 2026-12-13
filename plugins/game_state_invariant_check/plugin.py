@@ -1,7 +1,7 @@
 # -*- coding: UTF-8 -*-
 """
 静态检查系统 - 可选内核插件入口
-通过 core.on_load / on_unload 管理后台检查工作线程生命周期，
+通过 core.on_load 与 atexit 管理后台检查工作线程生命周期，
 在 core.reset 输出钩子与 core.pick_next_action 玩家输入钩子提交不可变状态快照。
 严格保持无界面与异常全隔离，绝不阻断或改写任何游戏逻辑。
 """
@@ -63,9 +63,8 @@ def on_plugin_load() -> None:
         check_log.write_self_error_log(exc)
 
 
-@core.on_unload
 def on_plugin_unload() -> None:
-    """插件从内核卸载时分离并停止后台工作线程，防止线程泄漏。"""
+    """进程退出或测试清理时分离并停止后台工作线程，防止线程泄漏。"""
     global _worker
     try:
         with _lock:

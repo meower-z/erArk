@@ -1,7 +1,7 @@
 """
 角色状态标识登记表（plugins.status_tag_registry）
 ================================================
-基础设施插件：维护按当前对局会话重建的角色状态标识贡献表，
+基础设施插件：维护启动期登记的角色状态标识贡献表，
 供旧版状态栏与玩法插件以统一契约贡献角色头部状态标识，不携带任何玩法领域语义。
 """
 
@@ -38,7 +38,6 @@ class StatusTagEntry:
     owner: str
     handler: StatusTagHandler
     order: int = 0
-    always_on: bool = False
     display_group: str | None = None
 
 
@@ -99,31 +98,18 @@ def _check_status_tag(result: object, name: str) -> StatusTag | None:
 
 
 class StatusTagRegistry:
-    """按会话活跃归属与显式排序位就地重建的角色状态标识登记表"""
+    """按显式排序位与登记顺序排列的角色状态标识登记表"""
 
     def __init__(self) -> None:
-        self._active: list[StatusTagEntry] = []
+        self._active: tuple[StatusTagEntry, ...] = ()
         self._defs: dict[str, tuple[int, StatusTagEntry]] = {}
         self._seq: int = 0
-        self._active_owners: tuple[str, ...] = ()
 
-    def rebuild(self, active_owners: tuple[str, ...]) -> None:
-        """按排序位、活跃归属顺序与登记顺序就地重建激活状态标识表"""
-        deduped = tuple(dict.fromkeys(active_owners))
-        self._active_owners = deduped
-        owner_rank = {owner: idx for idx, owner in enumerate(deduped)}
-        selected: list[tuple[int, int, int, StatusTagEntry]] = []
-        for seq, entry in self._defs.values():
-            if entry.always_on:
-                rank = -1
-            elif entry.owner in owner_rank:
-                rank = owner_rank[entry.owner]
-            else:
-                continue
-            selected.append((entry.order, rank, seq, entry))
-        selected.sort(key=lambda item: (item[0], item[1], item[2]))
-        self._active.clear()
-        self._active.extend(item[3] for item in selected)
+    def _refresh(self) -> None:
+        ordered = sorted(
+            self._defs.values(), key=lambda item: (item[1].order, item[0])
+        )
+        self._active = tuple(entry for _seq, entry in ordered)
 
     def register(
         self,
@@ -132,10 +118,9 @@ class StatusTagRegistry:
         *,
         owner: str | None = None,
         order: int = 0,
-        always_on: bool = False,
         display_group: str | None = None,
     ) -> None:
-        """登记角色状态标识贡献函数；常驻或归属处于当前会话活跃列表时立即生效"""
+        """登记角色状态标识贡献函数"""
         if not isinstance(name, str) or not name:
             raise ValueError(
                 f"status tag name must be non-empty str, got {name!r}"
@@ -153,10 +138,6 @@ class StatusTagRegistry:
             raise TypeError(
                 f"status tag order for {name!r} must be int, got {order!r}"
             )
-        if not isinstance(always_on, bool):
-            raise TypeError(
-                f"status tag always_on for {name!r} must be bool, got {always_on!r}"
-            )
         checked_group = _check_display_group(display_group, name)
         prev = self._defs.get(name)
         if prev is not None and prev[1].owner == resolved_owner:
@@ -169,31 +150,22 @@ class StatusTagRegistry:
             owner=resolved_owner,
             handler=handler,
             order=order,
-            always_on=always_on,
             display_group=checked_group,
         )
-        was_active = prev is not None and (
-            prev[1].always_on or prev[1].owner in self._active_owners
-        )
         self._defs[name] = (seq, entry)
-        if always_on or resolved_owner in self._active_owners or was_active:
-            self.rebuild(self._active_owners)
+        self._refresh()
 
     def unregister(self, name: str) -> None:
-        """移除已登记的状态标识贡献函数并在当前会话活跃时同步重建"""
-        removed = self._defs.pop(name, None)
-        if removed is None:
-            return
-        entry = removed[1]
-        if entry.always_on or entry.owner in self._active_owners:
-            self.rebuild(self._active_owners)
+        """移除已登记的状态标识贡献函数"""
+        if self._defs.pop(name, None) is not None:
+            self._refresh()
 
     def active_tags(self) -> tuple[StatusTagEntry, ...]:
-        """按展示顺序返回当前会话已激活的全部状态标识登记项"""
-        return tuple(self._active)
+        """按展示顺序返回全部已登记的状态标识项"""
+        return self._active
 
     def tag_names(self) -> tuple[str, ...]:
-        """按展示顺序返回当前会话已激活的全部状态标识名称"""
+        """按展示顺序返回全部已登记的状态标识名称"""
         return tuple(entry.name for entry in self._active)
 
     def collect_tags(
@@ -203,11 +175,11 @@ class StatusTagRegistry:
         *,
         hidden_groups: Collection[str] | None = None,
     ) -> list[StatusTag]:
-        """使用指定只读视图纯函数式收集单个角色的全部可见激活状态标识"""
+        """使用指定只读视图纯函数式收集单个角色的全部可见状态标识"""
         checked_who = _check_who(who)
         hidden = _check_hidden_groups(hidden_groups)
         collected: list[StatusTag] = []
-        for entry in tuple(self._active):
+        for entry in self._active:
             if hidden and entry.display_group in hidden:
                 continue
             tag = _check_status_tag(
@@ -223,11 +195,11 @@ class StatusTagRegistry:
         *,
         hidden_groups: Collection[str] | None = None,
     ) -> list[StatusTag]:
-        """按活跃展示顺序为单个角色依次求值全部可见激活状态标识"""
+        """按展示顺序为单个角色依次求值全部可见状态标识"""
         checked_who = _check_who(who)
         hidden = _check_hidden_groups(hidden_groups)
         collected: list[StatusTag] = []
-        for entry in tuple(self._active):
+        for entry in self._active:
             if hidden and entry.display_group in hidden:
                 continue
             view = contract.view(entry.owner)
@@ -240,7 +212,6 @@ class StatusTagRegistry:
 
 
 _REGISTRY = StatusTagRegistry()
-contract.on_activate(_REGISTRY.rebuild)
 
 register_tag = _REGISTRY.register
 unregister_tag = _REGISTRY.unregister

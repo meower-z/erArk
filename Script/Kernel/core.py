@@ -47,9 +47,6 @@ from Script.Kernel.hooks import (
 )
 from Script.Kernel.journal import Journal as Journal
 from Script.Kernel.plugins import (
-    ActionTable,
-    ActivateCallback as ActivateCallback,
-    BodyTable,
     EventTable,
     LifecycleCallback as LifecycleCallback,
     PluginLifecycle,
@@ -130,8 +127,7 @@ class _RunContext:
 CYCLE_LIMIT = 2000
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
 _context = _RunContext(_EMPTY, _EMPTY)
-_body_table = BodyTable(__name__)
-_bodies: dict[str, Callable[..., Any]] = _body_table.bodies
+_bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
 _world_commit_hooks = WorldCommitTable()
 on_world_commit = _world_commit_hooks.on_world_commit
@@ -145,11 +141,11 @@ _event_table = EventTable(
 )
 _lifecycle = PluginLifecycle(__name__)
 on_load = _lifecycle.add_load
-on_unload = _lifecycle.add_unload
-on_activate = _lifecycle.add_activate
 loaded_plugins = _lifecycle.loaded
 _dispatch = _hooks.dispatch
-_hook_only: set[str] = _body_table.hook_only
+_hook_only: set[str] = set()
+_actions: set[str] = set()
+_ends: set[str] = set()
 
 
 def _invalidate_runtime() -> None:
@@ -163,11 +159,43 @@ def _invalidate_runtime() -> None:
             _world_rt.commit_reset(snap, None, lazy=True)
 
 
-_action_table = ActionTable(
-    __name__, _body_table, on_ends_change=_invalidate_runtime
-)
-_actions: set[str] = _action_table.actions
-_ends: set[str] = _action_table.ends
+def _register_action(name: str, fn: Callable[..., Any]) -> None:
+    def checked(act: Action) -> Any:
+        if act.action_id != name:
+            raise RuntimeError(f"{name} got an action of {act.action_id}")
+        return fn(act)
+
+    _bodies[name] = checked
+    _hook_only.add(name)
+    _actions.add(name)
+
+
+def _register_end(name: str, fn: Callable[..., Any]) -> None:
+    if name not in _actions:
+        raise RuntimeError(f"{name} is not a registered action")
+    if name in _ends:
+        raise RuntimeError(f"{name} already has an end")
+    _bodies[f"{name}.end"] = fn
+    _hook_only.add(f"{name}.end")
+    _ends.add(name)
+    _invalidate_runtime()
+
+
+def _remove_body(name: str) -> None:
+    _bodies.pop(name, None)
+    _hook_only.discard(name)
+
+
+def _remove_action(name: str) -> None:
+    had_end = name in _ends
+    _actions.discard(name)
+    _ends.discard(name)
+    _remove_body(name)
+    _remove_body(f"{name}.end")
+    if had_end:
+        _invalidate_runtime()
+
+
 _seals = SealTable(_hooks)
 _sealed: dict[str, str] = _seals.sealed
 _active_seals: dict[str, str] = _seals.active
@@ -262,7 +290,8 @@ def export[*Ts, R](
     """装饰器：把函数登记为钩子点 name 的本体，返回可以直接调用的句柄 Export"""
 
     def register(fn: Callable[[*Ts], R]) -> Export[*Ts, R]:
-        _body_table.add(name, fn.__module__, fn, hook_only=False)
+        _bodies[name] = fn
+        _hook_only.discard(name)
         return Export(name)
 
     return register
@@ -274,7 +303,8 @@ def hook_only[*Ts, R](
     """装饰器：把函数登记为只由内核循环调用的钩子点 name，返回句柄 HookOnly"""
 
     def register(fn: Callable[[*Ts], R]) -> HookOnly[*Ts, R]:
-        _body_table.add(name, fn.__module__, fn, hook_only=True)
+        _bodies[name] = fn
+        _hook_only.add(name)
         return HookOnly(name)
 
     return register
@@ -425,12 +455,12 @@ class Start(HookOnly[Action, Effects]):
 
 
 def action(
-    name: str, *, owner: str | None = None
+    name: str,
 ) -> Callable[[Callable[[Action], Effects]], Start]:
     """装饰器：把函数登记为行动 name 的开始函数，返回行动句柄 Start；action_id 不符时报错"""
 
     def register(fn: Callable[[Action], Effects]) -> Start:
-        _action_table.register_action(name, fn, owner)
+        _register_action(name, fn)
         return Start(name)
 
     return register
@@ -455,12 +485,12 @@ class End(HookOnly[Action, Effects]):
 
 
 def action_end(
-    start: Start, *, owner: str | None = None
+    start: Start,
 ) -> Callable[[Callable[[Action], Effects]], End]:
     """装饰器：把函数登记为行动 start 的结束函数（"<行动名>.end"）；未登记或重复登记时报错"""
 
     def register(fn: Callable[[Action], Effects]) -> End:
-        _action_table.register_end(start.name, fn, owner)
+        _register_end(start.name, fn)
         return End(f"{start.name}.end")
 
     return register
@@ -771,8 +801,10 @@ def event[D](
     def register(fn: Callable[[D], Effects]) -> Event[D]:
         mod = fn.__module__
         raw_trig = cast(Callable[..., Any], trigger)
-        _body_table.add(f"{name}.trigger", mod, raw_trig, hook_only=True)
-        _body_table.add(name, mod, fn, hook_only=True)
+        _bodies[f"{name}.trigger"] = raw_trig
+        _hook_only.add(f"{name}.trigger")
+        _bodies[name] = fn
+        _hook_only.add(name)
         _event_table.add(name, mod, spec)
         return Event(name)
 
@@ -903,13 +935,10 @@ def _end_one() -> bool:
 
 
 def _activate_plugins(plugins: tuple[str, ...]) -> None:
-    _body_table.load(plugins)
-    _action_table.load(plugins)
     _hooks.load(plugins)
     _world_commit_hooks.load(plugins)
     _event_table.load(plugins)
     _seals.activate(plugins)
-    _lifecycle.notify_activate(plugins)
     _context.triggers.invalidate()
     _context.scheduler.invalidate()
 
@@ -926,14 +955,7 @@ def load(load_order: Sequence[ModuleType]) -> None:
     _require_idle("load")
     plugins = (__name__, *(m.__name__ for m in load_order))
     _seals.validate(plugins)
-    _lifecycle.transition(plugins, _activate_plugins)
-
-
-def unload() -> None:
-    """卸载全部插件并回到仅含内核的状态，在一步或生命周期回调内调用时报错"""
-    _require_idle("unload")
-    _cr.RUNTIME.unmount_plugins()
-    _lifecycle.transition((__name__,), _activate_plugins)
+    _lifecycle.load(plugins, _activate_plugins)
 
 
 def step() -> None:

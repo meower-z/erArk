@@ -264,18 +264,12 @@ def rebuild_world(world: core.World) -> None:
 
 
 derived_registry.register_derived(INDEX, rebuild_world)
-derived_registry.register_derived(LOCATIONS, owner=__name__)
+derived_registry.register_derived(LOCATIONS)
 
 
 @core.on_load
 def _on_load() -> None:
     rebuild_world(core.world())
-
-
-@core.on_unload
-def _on_unload() -> None:
-    core.world().delete_index(INDEX)
-    core.world().delete_index(LOCATIONS)
 
 
 @core.on_world_commit(

@@ -48,16 +48,9 @@ class PremiseRegistryUnitTest(FastTestCase):
         with self.assertRaises(ValueError):
             reg.register("alpha.empty_owner", lambda _v, _w: 1, owner="")
         with self.assertRaises(TypeError):
-            reg.register(
-                "alpha.bad_flag",
-                lambda _v, _w: 1,
-                owner="alpha",
-                always_on=cast(bool, 1),
-            )
+            reg.on_change(cast(Callable[[], None], 123))
         with self.assertRaises(TypeError):
-            reg.on_rebuild(cast(Callable[[], None], 123))
-        with self.assertRaises(TypeError):
-            reg.on_rebuild(
+            reg.on_change(
                 lambda: None,
                 on_put=cast(
                     Callable[[premise_registry_plugin.PremiseEntry], None], 123
@@ -74,7 +67,6 @@ class PremiseRegistryUnitTest(FastTestCase):
             cast(premise_registry_plugin.PremiseHandler, lambda _v, _w: "bad"),
             owner="alpha",
         )
-        reg.rebuild(("alpha",))
         view = contract.SyntheticView(clock=10, characters={"1": {}})
 
         val = reg.collect_premise("alpha.bool_ok", view, "1")
@@ -88,24 +80,17 @@ class PremiseRegistryUnitTest(FastTestCase):
         with self.assertRaises(KeyError):
             reg.collect_premise("alpha.missing", view, "1")
 
-    def test_duplicate_rejection_and_owner_scoped_lifecycle(self) -> None:
-        """常驻与插件前提互斥拒绝重复登记，按会话活跃归属启停并支持按归属注销。"""
+    def test_duplicate_rejection_and_owner_scoped_unregister(self) -> None:
+        """同名重复登记抛出 ValueError，支持纯 SyntheticView 求值与按归属注销。"""
         reg = premise_registry_plugin.PremiseRegistry()
         plugin = contract.Plugin("alpha")
         meter = plugin.character_field(
             "alpha.meter", contract.ValueKind.INT, default=0
         )
 
-        reg.register(
-            "legacy.base",
-            lambda _v, _w: 1,
-            owner="legacy",
-            always_on=True,
-        )
+        reg.register("legacy.base", lambda _v, _w: 1, owner="legacy")
         with self.assertRaises(ValueError):
-            reg.register(
-                "legacy.base", lambda _v, _w: 2, owner="legacy", always_on=True
-            )
+            reg.register("legacy.base", lambda _v, _w: 2, owner="legacy")
         with self.assertRaises(ValueError):
             reg.register("legacy.base", lambda _v, _w: 2, owner="alpha")
 
@@ -118,25 +103,13 @@ class PremiseRegistryUnitTest(FastTestCase):
             reg.register("alpha.high", lambda _v, _w: 1, owner="alpha")
         with self.assertRaises(ValueError):
             reg.register("alpha.high", lambda _v, _w: 1, owner="beta")
-        with self.assertRaises(ValueError):
-            reg.register(
-                "alpha.high", lambda _v, _w: 1, owner="legacy", always_on=True
-            )
 
         self.assertTrue(reg.has("legacy.base"))
-        self.assertFalse(reg.has("alpha.high"))
-        self.assertEqual(reg.active_owners(), ())
-        self.assertFalse(reg.is_owner_active("alpha"))
-
-        reg.rebuild(("alpha", "alpha"))
-        self.assertEqual(reg.active_owners(), ("alpha",))
-        self.assertTrue(reg.is_owner_active("alpha"))
         self.assertTrue(reg.has("alpha.high"))
         entry = reg.get("alpha.high")
         self.assertIsNotNone(entry)
         assert entry is not None
         self.assertEqual(entry.owner, "alpha")
-        self.assertFalse(entry.always_on)
 
         view = contract.SyntheticView(
             clock=10,
@@ -148,36 +121,32 @@ class PremiseRegistryUnitTest(FastTestCase):
         reg.unregister("alpha.high", owner="wrong_owner")
         self.assertTrue(reg.has("alpha.high"))
 
-        reg.rebuild(())
+        reg.unregister("alpha.high", owner="alpha")
         self.assertFalse(reg.has("alpha.high"))
         self.assertTrue(reg.has("legacy.base"))
-
-        reg.unregister("alpha.high", owner="alpha")
-        reg.rebuild(("alpha",))
-        self.assertFalse(reg.has("alpha.high"))
 
         reg.unregister("legacy.base", owner="legacy")
         self.assertFalse(reg.has("legacy.base"))
 
-    def test_always_on_incremental_put_avoids_full_rebuild(self) -> None:
-        """常驻前提登记走增量 on_put 通知，避免启动期全量重建。"""
+    def test_incremental_put_avoids_full_resync(self) -> None:
+        """前提登记走增量 on_put 通知，避免启动期全量重同步。"""
         reg = premise_registry_plugin.PremiseRegistry()
-        full_rebuilds = 0
+        full_syncs = 0
         puts: list[str] = []
 
         def on_full() -> None:
-            nonlocal full_rebuilds
-            full_rebuilds += 1
+            nonlocal full_syncs
+            full_syncs += 1
 
         def on_put(entry: premise_registry_plugin.PremiseEntry) -> None:
             puts.append(entry.name)
 
-        reg.on_rebuild(on_full, on_put=on_put)
-        reg.on_rebuild(on_full, on_put=on_put)
-        self.assertEqual(full_rebuilds, 2)
-        reg.register("p.one", lambda _v, _w: 1, owner="legacy", always_on=True)
-        reg.register("p.two", lambda _v, _w: 2, owner="legacy", always_on=True)
-        self.assertEqual(full_rebuilds, 2)
+        reg.on_change(on_full, on_put=on_put)
+        reg.on_change(on_full, on_put=on_put)
+        self.assertEqual(full_syncs, 2)
+        reg.register("p.one", lambda _v, _w: 1, owner="legacy")
+        reg.register("p.two", lambda _v, _w: 2, owner="legacy")
+        self.assertEqual(full_syncs, 2)
         self.assertEqual(puts, ["p.one", "p.two"])
         self.assertEqual(reg.premise_names(), ("p.one", "p.two"))
 
@@ -202,14 +171,14 @@ class PremisePluginIntegrationTest(FastTestCase):
         premise_registry_plugin.unregister_premise(self.TEST_PREMISE)
         legacy_bridge.unregister_premise(self.TEST_UNMANAGED)
         constant.handle_premise_data.pop(self.TEST_UNMANAGED, None)
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
     def test_contract_plugin_premise_sync_eval_target_and_off_fallback(
         self,
     ) -> None:
-        """契约插件直接通过 plugins.premise_registry 登记前提，挂载生效、卸载回落离线值。"""
+        """未启用插件走清单离线值，启用登记后同步至 handle_premise_data 并支持 target: 组合器。"""
         self.world.chara(0, "博士")
         self.world.chara(1, "甲")
         self.world.chara(2, "乙")
@@ -217,12 +186,6 @@ class PremisePluginIntegrationTest(FastTestCase):
         plugin = contract.Plugin("test_contract_prem")
         meter = plugin.character_field(
             "test_contract_prem.meter", contract.ValueKind.INT, default=0
-        )
-
-        premise_registry_plugin.register_premise(
-            self.TEST_PREMISE,
-            lambda view, who: 1 if cast(int, view.get(meter, who)) >= 50 else 0,
-            owner="test_contract_prem",
         )
 
         manifest = PluginManifest(
@@ -247,6 +210,11 @@ class PremisePluginIntegrationTest(FastTestCase):
                 handle_premise.handle_premise(self.TEST_PREMISE, 1), 0
             )
 
+        premise_registry_plugin.register_premise(
+            self.TEST_PREMISE,
+            lambda view, who: 1 if cast(int, view.get(meter, who)) >= 50 else 0,
+            owner="test_contract_prem",
+        )
         contract.mount_plugins((plugin,))
         self.assertIn(self.TEST_PREMISE, constant.handle_premise_data)
         self.assertTrue(premise_registry_plugin.has_premise(self.TEST_PREMISE))
@@ -281,7 +249,7 @@ class PremisePluginIntegrationTest(FastTestCase):
             self.assertEqual(weight, 1)
             self.assertEqual(cache[f"target:{self.TEST_PREMISE}"], 1)
 
-        contract.unmount_plugins()
+        premise_registry_plugin.unregister_premise(self.TEST_PREMISE)
         self.assertNotIn(self.TEST_PREMISE, constant.handle_premise_data)
         self.assertFalse(premise_registry_plugin.has_premise(self.TEST_PREMISE))
 

@@ -1,9 +1,9 @@
 """
 内核插件重载事件过滤与生命周期测试
 ==================================
-验证 EventTable 与 PluginLifecycle 的事件按模块过滤、重载清理、重排与重复模块去重、
-动态补登事件失效边界、on_load/on_unload 顺序与幂等性、阶段与重入护栏、异常回滚语义，
-以及空闲会话边界的卸载与再挂载全流程。
+验证 EventTable 与 PluginLifecycle 的事件按模块过滤、重排与重复模块去重、
+动态补登事件失效边界、on_load 顺序与幂等性、阶段与重入护栏，
+以及空闲会话边界退回后保持启动已挂载插件的全流程。
 """
 
 import operator
@@ -81,9 +81,6 @@ class KernelPluginReloadTest(KernelTestCase):
             self.assertFalse(core._fire_event())
             names.clear()
             self.assertFalse(core._fire_event())
-            names[:] = [b.name]
-            with self.assertRaisesRegex(RuntimeError, "not active"):
-                core._fire_event()
             core.load((second.module,))
         self.assertEqual(list(active), [b.name])
         self.assertFalse(core._fire_event())
@@ -209,9 +206,7 @@ class KernelPluginReloadTest(KernelTestCase):
         mod_a, mod_b = Toy(), Toy()
         log: list[str] = []
         mod_a.on_load(_record(log, "load_a"))
-        mod_a.on_unload(_record(log, "unload_a"))
         mod_b.on_load(_record(log, "load_b"))
-        mod_b.on_unload(_record(log, "unload_b"))
         ev_a = mod_a.event("EvA", lambda _g: None)(lambda _v: ())
         ev_b = mod_b.event("EvB", lambda _g: None)(lambda _v: ())
 
@@ -224,8 +219,7 @@ class KernelPluginReloadTest(KernelTestCase):
         self.assertEqual(core._events, [ev_b.name, ev_a.name])
         self.assertEqual(log, [])
 
-        core.unload()
-        self.assertEqual(log, ["unload_a", "unload_b"])
+        core.load(())
         self.assertEqual(core._events, [])
 
     def test_late_event_registration_and_trigger_invalidation(self) -> None:
@@ -281,10 +275,10 @@ class KernelPluginReloadTest(KernelTestCase):
         core.step()
         self.assertEqual(fired, ["live"])
 
-    def test_lifecycle_order_idempotency_export_body_and_state_preserved(
+    def test_lifecycle_order_idempotency_and_state_preserved(
         self,
     ) -> None:
-        """载入由内到外、卸载由外到内且同模块逆序；重复加载卸载幂等；卸载停用本体并保留状态"""
+        """载入由内到外按序执行 on_load，重复加载幂等，并保留当前状态"""
         inner, outer = Toy(), Toy()
         log: list[str] = []
 
@@ -292,10 +286,7 @@ class KernelPluginReloadTest(KernelTestCase):
         outer.output_hook(point)(lambda x: x * 10)
         inner.on_load(_record(log, "in_l1"))
         inner.on_load(_record(log, "in_l2"))
-        inner.on_unload(_record(log, "in_u1"))
-        inner.on_unload(_record(log, "in_u2"))
         outer.on_load(_record(log, "out_l"))
-        outer.on_unload(_record(log, "out_u"))
 
         init = core.with_value(game(5, {"a": 10}), None, "keep", 42)
         core.reset_state(init)
@@ -312,23 +303,12 @@ class KernelPluginReloadTest(KernelTestCase):
         core.load((inner.module, outer.module))
         self.assertEqual(log, [])
 
-        core.unload()
-        self.assertEqual(core.loaded_plugins(), ())
-        self.assertEqual(log, ["out_u", "in_u2", "in_u1"])
-        with self.assertRaisesRegex(RuntimeError, "not active"):
-            point(2)
-        self.assertEqual(core.world().snapshot_with_index(), init)
-
         core.load((inner.module,))
         self.assertEqual(point(2), 3)
-        core.unload()
-
-        log.clear()
-        core.unload()
-        self.assertEqual(log, [])
+        self.assertEqual(core.world().snapshot_with_index(), init)
 
     def test_phase_and_reentrancy_guards(self) -> None:
-        """选行动与结算阶段禁止 load/unload；生命周期回调内禁止重入 load/unload/step/reset_state"""
+        """选行动与结算阶段禁止 load；on_load 回调内禁止重入 load/step/reset_state"""
         toy = Toy()
         mode = ["pick_load"]
 
@@ -336,35 +316,28 @@ class KernelPluginReloadTest(KernelTestCase):
         def probe(_act: core.Action) -> core.Effects:
             if mode[0] == "settle_load":
                 core.load(())
-            elif mode[0] == "settle_unload":
-                core.unload()
             return ()
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
             if mode[0] == "pick_load":
                 core.load(())
-            elif mode[0] == "pick_unload":
-                core.unload()
             return core.Intercept(core.new_action(probe, who, 1))
 
         self.start(game(0, {"a": 0}), toy)
         for case, pattern in (
             ("pick_load", r"load\(\) inside a step"),
-            ("pick_unload", r"unload\(\) inside a step"),
             ("settle_load", r"load\(\) inside a step"),
-            ("settle_unload", r"unload\(\) inside a step"),
         ):
             core.reset_state(game(0, {"a": 0}))
             mode[0] = case
             with self.assertRaisesRegex(RuntimeError, pattern):
                 core.step()
 
-        core.unload()
+        core.load(())
         reenter = Toy()
         calls: dict[str, Callable[[], None]] = {
             "load": lambda: core.load(()),
-            "unload": core.unload,
             "step": core.step,
             "reset": lambda: core.reset_state(game(0, {"a": 1})),
         }
@@ -375,81 +348,24 @@ class KernelPluginReloadTest(KernelTestCase):
             if action[0].startswith("l:"):
                 calls[action[0][2:]]()
 
-        @reenter.on_unload
-        def on_u() -> None:
-            if action[0].startswith("u:"):
-                calls[action[0][2:]]()
-
         checks = (
             ("load", r"load\(\) inside a lifecycle callback"),
-            ("unload", r"unload\(\) inside a lifecycle callback"),
             ("step", r"step\(\) inside a lifecycle callback"),
             ("reset", r"reset_state\(\) inside a lifecycle callback"),
         )
         for kind, pattern in checks:
+            core.load(())
             action[0] = f"l:{kind}"
             with self.assertRaisesRegex(RuntimeError, pattern):
                 core.load((reenter.module,))
-            self.assertEqual(core.loaded_plugins(), ())
 
-        for kind, pattern in checks:
-            action[0] = ""
-            core.load((reenter.module,))
-            action[0] = f"u:{kind}"
-            with self.assertRaisesRegex(RuntimeError, pattern):
-                core.unload()
-            self.assertEqual(core.loaded_plugins(), ())
-
-    def test_unload_and_load_failure_semantics(self) -> None:
-        """卸载出错仍跑完其余卸载、保持已停用且不挂载新插件；载入出错回滚已挂入场模块并恢复保留集合"""
-        kept, dep1, dep2, arr1, arr2 = Toy(), Toy(), Toy(), Toy(), Toy()
-        log: list[str] = []
-        kept_ev = kept.event("Kept", lambda _g: None)(lambda _v: ())
-        dep1.event("Dep1", lambda _g: None)(lambda _v: ())
-        arr1.event("Arr1", lambda _g: None)(lambda _v: ())
-
-        dep1.on_unload(_record(log, "dep1_u", ValueError("dep1 boom")))
-        dep2.on_unload(_record(log, "dep2_u", KeyError("dep2 boom")))
-        arr1.on_load(_record(log, "arr1_l"))
-        arr1.on_unload(_record(log, "arr1_u", RuntimeError("rollback noise")))
-        arr2.on_load(_record(log, "arr2_l", ValueError("arr2 load boom")))
-
-        core.load((kept.module, dep1.module))
-        log.clear()
-        with self.assertRaisesRegex(ValueError, "dep1 boom"):
-            core.load((kept.module, arr1.module))
-        self.assertEqual(log, ["dep1_u"])
-        self.assertEqual(core.loaded_plugins(), (kept.module.__name__,))
-        self.assertEqual(core._events, [kept_ev.name])
-
-        core.load((kept.module, dep1.module, dep2.module))
-        log.clear()
-        with self.assertRaises(ExceptionGroup) as ctx:
-            core.load((kept.module, arr1.module))
-        self.assertEqual(log, ["dep2_u", "dep1_u"])
-        self.assertEqual(
-            [type(e) for e in ctx.exception.exceptions], [KeyError, ValueError]
-        )
-        self.assertEqual(core.loaded_plugins(), (kept.module.__name__,))
-        self.assertEqual(core._events, [kept_ev.name])
-
-        log.clear()
-        with self.assertRaisesRegex(ValueError, "arr2 load boom"):
-            core.load((kept.module, arr1.module, arr2.module))
-        self.assertEqual(log, ["arr1_l", "arr2_l", "arr1_u"])
-        self.assertEqual(core.loaded_plugins(), (kept.module.__name__,))
-        self.assertEqual(core._events, [kept_ev.name])
-
-    def test_idle_session_boundary_unwind_unload_and_remount(self) -> None:
-        """对局以 BaseException 退回空闲态后卸载可选插件，新局零残留，再次挂载后完整生效"""
+    def test_idle_session_boundary_unwind_preserves_loaded_plugins(
+        self,
+    ) -> None:
+        """对局以 BaseException 退回空闲态后，启动加载的插件保持挂载且下一局正常生效"""
         base, optional = Toy(), Toy()
-        unloaded_runs = [0]
         opt_events = [0]
         trigger_exit = [False]
-
-        @optional.on_unload
-        def clean() -> None:
-            unloaded_runs[0] += 1
 
         @optional.event(
             "OptPing",
@@ -478,18 +394,7 @@ class KernelPluginReloadTest(KernelTestCase):
         with self.assertRaises(_SessionExit):
             core.step()
 
-        core.unload()
-        self.assertEqual(unloaded_runs[0], 1)
-        self.assertEqual(core.loaded_plugins(), ())
-
         trigger_exit[0] = False
-        core.load((base.module,))
-        core.reset_state(session_state)
-        core.step()
-        self.assertEqual(opt_events[0], 1)
-        self.assertEqual(core._events, [])
-
-        core.load((base.module, optional.module))
         core.reset_state(session_state)
         core.step()
         self.assertEqual(opt_events[0], 2)
