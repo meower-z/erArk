@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import types
 from typing import cast
+from unittest.mock import call, patch
 
 from plugins import status_tag_registry
 from Script.Kernel import contract, core
@@ -196,7 +197,16 @@ class StatusTagSessionIntegrationTest(FastTestCase):
 
         with kernel_data.scratch():
             contract.submit((flag.set("1", True),))
-            tags = status_tag_service.status_tags(1)
+            with patch.object(contract, "view", wraps=contract.view) as view:
+                tags = status_tag_service.status_tags(1)
+                owners = [
+                    call(status_tag_service.__name__),
+                    call("test_tag_plugin"),
+                ]
+                self.assertCountEqual(view.call_args_list, owners)
+                view.reset_mock()
+                self.assertEqual(status_tag_service.status_tags(1), tags)
+                self.assertCountEqual(view.call_args_list, owners)
             self.assertEqual(len(tags), 18)
             self.assertEqual(
                 tags[names.index("test_tag_plugin.marker")],

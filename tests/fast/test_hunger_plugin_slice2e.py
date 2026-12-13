@@ -288,7 +288,7 @@ class HungerSlice2eRuntimeTest(FastTestCase):
         self.assertEqual(hunger.get(1), num.Num(0))
 
         hunger.set(1, num.from_int(240))
-        npc_starters.hunger_zero(1, intent.Intent(behavior_id="eat"))
+        npc_starters.hunger_zero(1, intent.Intent(behavior_id="eat", minutes=1))
         self.assertEqual(
             contract.view("hunger").get(hunger_plugin.LEVEL, "1"), 0
         )

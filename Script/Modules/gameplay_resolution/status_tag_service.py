@@ -354,9 +354,11 @@ def status_tags(character_id: int) -> list[StatusTag]:
     who = str(character_id)
     draw_setting = normal_config.system_setting.draw_setting
     collected: list[StatusTag] = []
+    views: dict[str, contract.View] = {}
     for entry in status_tag_registry.active_tags():
-        view = contract.view(entry.owner)
-        tag = entry.handler(view, who)
+        if entry.owner not in views:
+            views[entry.owner] = contract.view(entry.owner)
+        tag = entry.handler(views[entry.owner], who)
         if tag is None:
             continue
         if not isinstance(tag, StatusTag):
