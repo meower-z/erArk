@@ -21,9 +21,32 @@ SettleParams = ParamSpec("SettleParams")
 SettleReturn = TypeVar("SettleReturn")
 """ 结算函数的返回值 """
 
-_legacy_behavior_effects: dict[
-    action_effect_registry.EffectId, Callable[..., object]
-] = {}
+
+class _LegacyEffectAdapter:
+    """包装旧版行为结算函数以便统一登记至 action_effect_registry 并保留原始可调用对象"""
+
+    __slots__ = ("effect_id", "func")
+
+    def __init__(
+        self,
+        effect_id: action_effect_registry.EffectId,
+        func: Callable[..., object],
+    ) -> None:
+        self.effect_id = effect_id
+        self.func = func
+
+    def __call__(
+        self,
+        _view: contract.BaseView,
+        ctx: action_effect_registry.ActionEffectContext,
+    ) -> contract.Changes:
+        payload = ctx.payload
+        if not isinstance(payload, tuple) or len(payload) != 2:
+            raise TypeError(
+                f"legacy effect {self.effect_id!r} requires (change_data, now_time) payload"
+            )
+        self.func(int(ctx.who), ctx.add_time, payload[0], payload[1])
+        return ()
 
 
 def _dispatch_plugin_effect(
@@ -42,19 +65,28 @@ def _dispatch_plugin_effect(
     action_effect_registry.run_effect(effect_id, ctx)
 
 
+def _sync_one_behavior_effect(
+    entry: action_effect_registry.EffectEntry,
+) -> None:
+    if isinstance(entry.handler, _LegacyEffectAdapter) and entry.always_on:
+        constant.settle_behavior_effect_data[entry.effect_id] = (
+            entry.handler.func
+        )
+    else:
+        constant.settle_behavior_effect_data[entry.effect_id] = partial(
+            _dispatch_plugin_effect, entry.effect_id
+        )
+
+
 def _sync_behavior_effects() -> None:
     constant.settle_behavior_effect_data.clear()
     for entry in action_effect_registry.active_effects():
-        legacy = _legacy_behavior_effects.get(entry.effect_id)
-        if legacy is not None and entry.always_on:
-            constant.settle_behavior_effect_data[entry.effect_id] = legacy
-        else:
-            constant.settle_behavior_effect_data[entry.effect_id] = partial(
-                _dispatch_plugin_effect, entry.effect_id
-            )
+        _sync_one_behavior_effect(entry)
 
 
-action_effect_registry.on_rebuild(_sync_behavior_effects)
+action_effect_registry.on_rebuild(
+    _sync_behavior_effects, on_put=_sync_one_behavior_effect
+)
 
 
 def add_settle_behavior_effect(
@@ -75,26 +107,13 @@ def add_settle_behavior_effect(
         ) -> SettleReturn:
             return func(*args, **kwargs)
 
-        def _adapter(
-            _view: contract.BaseView,
-            ctx: action_effect_registry.ActionEffectContext,
-        ) -> contract.Changes:
-            payload = ctx.payload
-            if not isinstance(payload, tuple) or len(payload) != 2:
-                raise TypeError(
-                    f"legacy effect {behavior_effect_id!r} requires (change_data, now_time) payload"
-                )
-            cast(Callable[..., object], return_wrapper)(
-                int(ctx.who), ctx.add_time, payload[0], payload[1]
-            )
-            return ()
-
+        adapter = _LegacyEffectAdapter(
+            behavior_effect_id, cast(Callable[..., object], return_wrapper)
+        )
         is_always_on = owner is None
-        if is_always_on:
-            _legacy_behavior_effects[behavior_effect_id] = return_wrapper
         action_effect_registry.register_effect(
             behavior_effect_id,
-            _adapter,
+            adapter,
             owner=func.__module__ if owner is None else owner,
             always_on=is_always_on,
         )
@@ -109,10 +128,4 @@ def unregister_settle_behavior_effect(
     owner: str | None = None,
 ) -> None:
     """移除已登记的行为结算效果并同步重建 constant.settle_behavior_effect_data"""
-    if owner is None:
-        _legacy_behavior_effects.pop(behavior_effect_id, None)
-    else:
-        legacy = _legacy_behavior_effects.get(behavior_effect_id)
-        if legacy is not None and legacy.__module__ == owner:
-            _legacy_behavior_effects.pop(behavior_effect_id, None)
     action_effect_registry.unregister_effect(behavior_effect_id, owner=owner)

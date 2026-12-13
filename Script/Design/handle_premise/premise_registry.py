@@ -29,6 +29,7 @@ TARGET_PREFIX = "target:"
 _always_on: dict[str, PremiseHandler] = {}
 _by_owner: dict[str, dict[str, PremiseHandler]] = {}
 _owners: dict[str, str] = {}
+_managed_active: set[str] = set()
 _active_owners: tuple[str, ...] = ()
 _active_owner_set: frozenset[str] = frozenset()
 
@@ -39,12 +40,17 @@ def rebuild_active_premises(active_owners: tuple[str, ...]) -> None:
     deduped = tuple(dict.fromkeys(active_owners))
     _active_owners = deduped
     _active_owner_set = frozenset(deduped)
-    constant.handle_premise_data.clear()
-    constant.handle_premise_data.update(_always_on)
+    desired: dict[str, PremiseHandler] = dict(_always_on)
     for owner in deduped:
         bucket = _by_owner.get(owner)
         if bucket is not None:
-            constant.handle_premise_data.update(bucket)
+            desired.update(bucket)
+    for key in _managed_active - desired.keys():
+        constant.handle_premise_data.pop(key, None)
+    for key, fn in desired.items():
+        constant.handle_premise_data[key] = fn
+    _managed_active.clear()
+    _managed_active.update(desired)
 
 
 contract.on_activate(rebuild_active_premises)
@@ -91,6 +97,7 @@ def register_premise(
     if is_always_on:
         _always_on[premise] = func
         constant.handle_premise_data[premise] = func
+        _managed_active.add(premise)
         return func
     resolved_owner = func.__module__ if owner is None else owner
     if not isinstance(resolved_owner, str) or not resolved_owner:
@@ -125,6 +132,7 @@ def unregister_premise(premise: str) -> None:
     removed_always = _always_on.pop(premise, None) is not None
     if removed_always:
         constant.handle_premise_data.pop(premise, None)
+        _managed_active.discard(premise)
     owner = _owners.pop(premise, None)
     if owner is not None:
         bucket = _by_owner.get(owner)

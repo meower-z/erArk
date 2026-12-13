@@ -361,3 +361,35 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
             )
             with self.assertRaises(KeyError):
                 talk_test_service._premise_met("definitely_missing_xyz", 1)
+
+    def test_rebuild_triggers_dict_proxy_setitem_and_preserves_unmanaged(
+        self,
+    ) -> None:
+        """会话重建通过下标写入触发字典代理（如性能分析代理），并保留表外直写条目。"""
+        setitem_keys: list[str] = []
+
+        class _Proxy(dict):
+            def __setitem__(self, key: str, value: object) -> None:
+                setitem_keys.append(key)
+                super().__setitem__(key, value)
+
+        def custom_fn(_cid: int) -> float:
+            return 9.0
+
+        proxy = _Proxy(constant.handle_premise_data)
+        proxy["unmanaged_direct_entry"] = custom_fn
+        setitem_keys.clear()
+
+        with mock.patch.object(constant, "handle_premise_data", proxy):
+            premise_registry.register_premise(
+                "test_prem_plugin.flag",
+                lambda _cid: 2.0,
+                owner="test_prem_plugin",
+            )
+            plugin = contract.Plugin("test_prem_plugin")
+            contract.mount_plugins((plugin,))
+            self.assertIn("test_prem_plugin.flag", setitem_keys)
+            self.assertIs(proxy["unmanaged_direct_entry"], custom_fn)
+            contract.unmount_plugins()
+            self.assertNotIn("test_prem_plugin.flag", proxy)
+            self.assertIs(proxy["unmanaged_direct_entry"], custom_fn)

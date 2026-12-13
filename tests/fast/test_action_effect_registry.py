@@ -140,6 +140,60 @@ class ActionEffectRegistryUnitTest(FastTestCase):
         reg.unregister(34, owner="legacy")
         self.assertFalse(reg.has(34))
 
+    def test_always_on_incremental_put_and_mode_flip_cleanup(self) -> None:
+        """常驻登记走增量 on_put 避免全量重建，同一归属切换 always_on 自动清理旧表。"""
+        reg = action_effect_registry.ActionEffectRegistry()
+        full_rebuilds = 0
+        puts: list[action_effect_registry.EffectId] = []
+
+        def on_full() -> None:
+            nonlocal full_rebuilds
+            full_rebuilds += 1
+
+        def on_put(entry: action_effect_registry.EffectEntry) -> None:
+            puts.append(entry.effect_id)
+
+        reg.on_rebuild(on_full, on_put=on_put)
+        self.assertEqual(full_rebuilds, 1)
+        reg.register(101, lambda _v, _c: (), owner="legacy", always_on=True)
+        reg.register(102, lambda _v, _c: (), owner="legacy", always_on=True)
+        self.assertEqual(full_rebuilds, 1)
+        self.assertEqual(puts, [101, 102])
+
+        plugin = contract.Plugin("beta")
+        counter = plugin.character_field(
+            "beta.counter", contract.ValueKind.INT, default=0
+        )
+        view = contract.SyntheticView(clock=10, characters={"1": {}})
+        ctx = action_effect_registry.ActionEffectContext("1", add_time=1)
+
+        reg.register(
+            "beta.x",
+            lambda _v, c: (counter.set(c.who, 1),),
+            owner="beta",
+            always_on=False,
+        )
+        reg.rebuild(("beta",))
+        reg.register(
+            "beta.x",
+            lambda _v, c: (counter.set(c.who, 2),),
+            owner="beta",
+            always_on=True,
+        )
+        reg.rebuild(("beta",))
+        self.assertEqual(
+            reg.collect_effect("beta.x", view, ctx), (counter.set("1", 2),)
+        )
+
+        reg.register(
+            "beta.x",
+            lambda _v, c: (counter.set(c.who, 3),),
+            owner="beta",
+            always_on=False,
+        )
+        reg.rebuild(())
+        self.assertFalse(reg.has("beta.x"))
+
     def test_action_effect_registry_stays_within_infra_boundary(self) -> None:
         """action_effect_registry 仅绑定 Script.Kernel.contract 与标准库。"""
         imported_scripts = [
@@ -263,3 +317,51 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
             self.TEST_EVENT_ID, constant.settle_behavior_effect_data
         )
         self.assertIn(self.TEST_LEGACY_ID, constant.settle_behavior_effect_data)
+
+    def test_always_on_replacement_and_invalid_decorator_safety(self) -> None:
+        """经 register_effect 替换常驻旧版效果时派发新处理函数，非法装饰器不污染表。"""
+        self.world.chara(0, "博士")
+        self.world.chara(1, "甲")
+        legacy_hits: list[int] = []
+        replaced_hits: list[str] = []
+
+        @settle_behavior.add_settle_behavior_effect(self.TEST_LEGACY_ID)
+        def _old_legacy(
+            character_id: int,
+            _add_time: int,
+            _change: game_type.CharacterStatusChange,
+            _now: object,
+        ) -> None:
+            legacy_hits.append(character_id)
+
+        def _replacement(
+            _view: contract.BaseView,
+            ctx: action_effect_registry.ActionEffectContext,
+        ) -> contract.Changes:
+            replaced_hits.append(ctx.who)
+            return ()
+
+        action_effect_registry.register_effect(
+            self.TEST_LEGACY_ID,
+            _replacement,
+            owner="replacement_owner",
+            always_on=True,
+        )
+        with kernel_data.scratch():
+            behave(1, behavior_id="rest")
+            constant.settle_behavior_effect_data[self.TEST_LEGACY_ID](
+                1, 5, game_type.CharacterStatusChange(), game_time.now()
+            )
+        self.assertEqual(legacy_hits, [])
+        self.assertEqual(replaced_hits, ["1"])
+
+        before_one = constant.settle_behavior_effect_data.get(1)
+        with self.assertRaises(ValueError):
+
+            @settle_behavior.add_settle_behavior_effect(cast(int, True))
+            def _bad_bool_effect(
+                _cid: int, _t: int, _c: object, _n: object
+            ) -> None:
+                return None
+
+        self.assertIs(constant.settle_behavior_effect_data.get(1), before_one)

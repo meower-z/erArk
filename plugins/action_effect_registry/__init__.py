@@ -87,18 +87,38 @@ class ActionEffectRegistry:
         self._always_on: dict[EffectId, EffectEntry] = {}
         self._by_owner: dict[str, dict[EffectId, EffectEntry]] = {}
         self._active_owners: tuple[str, ...] = ()
-        self._listeners: list[Callable[[], None]] = []
+        self._listeners: list[
+            tuple[Callable[[], None], Callable[[EffectEntry], None] | None]
+        ] = []
 
-    def _notify(self) -> None:
-        for listener in tuple(self._listeners):
-            listener()
+    def _notify_rebuild(self) -> None:
+        for fn, _on_put in tuple(self._listeners):
+            fn()
 
-    def on_rebuild(self, fn: Callable[[], None]) -> None:
+    def _notify_put(self, entry: EffectEntry) -> None:
+        for fn, on_put in tuple(self._listeners):
+            if on_put is not None:
+                on_put(entry)
+            else:
+                fn()
+
+    def on_rebuild(
+        self,
+        fn: Callable[[], None],
+        *,
+        on_put: Callable[[EffectEntry], None] | None = None,
+    ) -> None:
         """登记重建同步回调（去重），先立即调用一次并在后续每次活跃表变更时通知"""
         if not callable(fn):
             raise TypeError(f"rebuild listener must be callable, got {fn!r}")
-        if fn not in self._listeners:
-            self._listeners.append(fn)
+        if on_put is not None and not callable(on_put):
+            raise TypeError(f"put listener must be callable, got {on_put!r}")
+        for idx, (existing_fn, _existing_put) in enumerate(self._listeners):
+            if existing_fn == fn:
+                self._listeners[idx] = (fn, on_put)
+                break
+        else:
+            self._listeners.append((fn, on_put))
         fn()
 
     def rebuild(self, active_owners: tuple[str, ...]) -> None:
@@ -111,7 +131,14 @@ class ActionEffectRegistry:
             bucket = self._by_owner.get(owner)
             if bucket is not None:
                 self._active.update(bucket)
-        self._notify()
+        self._notify_rebuild()
+
+    def _is_overridden_by_active_owner(self, effect_id: EffectId) -> bool:
+        for owner in self._active_owners:
+            bucket = self._by_owner.get(owner)
+            if bucket is not None and effect_id in bucket:
+                return True
+        return False
 
     def register(
         self,
@@ -143,11 +170,27 @@ class ActionEffectRegistry:
             always_on=always_on,
         )
         if always_on:
+            removed_scoped = False
+            bucket = self._by_owner.get(resolved_owner)
+            if bucket is not None and bucket.pop(checked_id, None) is not None:
+                removed_scoped = True
+                if not bucket:
+                    self._by_owner.pop(resolved_owner, None)
             self._always_on[checked_id] = entry
-            self.rebuild(self._active_owners)
+            if removed_scoped and resolved_owner in self._active_owners:
+                self.rebuild(self._active_owners)
+                return
+            if not self._is_overridden_by_active_owner(checked_id):
+                self._active[checked_id] = entry
+                self._notify_put(entry)
             return
+        removed_always = False
+        prev_always = self._always_on.get(checked_id)
+        if prev_always is not None and prev_always.owner == resolved_owner:
+            self._always_on.pop(checked_id, None)
+            removed_always = True
         self._by_owner.setdefault(resolved_owner, {})[checked_id] = entry
-        if resolved_owner in self._active_owners:
+        if removed_always or resolved_owner in self._active_owners:
             self.rebuild(self._active_owners)
 
     def unregister(
