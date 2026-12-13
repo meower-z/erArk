@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         GlobalField,
         GlobalMap,
     )
+    from Script.Kernel._contract_plugin import Plugin
     from Script.Kernel._contract_view import BaseView
     from Script.Kernel.world import World
 
@@ -179,6 +180,48 @@ def emit(topic: str, payload: JSON = None, *, owner: str = "") -> Emit:
     if type(topic) is not str or not topic:
         raise TypeError(f"topic must be non-empty str, got {topic!r}")
     return Emit(owner, topic, frozen(payload))
+
+
+def encode_change(change: Change) -> JSON:
+    match change:
+        case FieldSet(owner, field, who, value):
+            return ("set", owner, field.key, who, value)
+        case FieldAdd(owner, field, who, delta):
+            return ("add", owner, field.key, who, delta)
+        case MapPut(owner, table, who, key, value):
+            return ("put", owner, table.key, who, key, value)
+        case MapDelete(owner, table, who, key):
+            return ("delete", owner, table.key, who, key)
+        case InterruptChange(owner, who):
+            return ("interrupt", owner, who)
+        case Emit(owner, topic, payload):
+            return ("emit", owner, topic, payload)
+
+
+def decode_change(
+    raw: JSON, plugin_of: Callable[[str], Plugin | None]
+) -> Change:
+    match raw:
+        case ("emit", str(owner), str(topic), payload):
+            return emit(topic, payload, owner=owner)
+        case ("interrupt", str(owner), str(who)):
+            return interrupt(who, owner=owner)
+        case (op, str(owner), str(key), (str() | None) as who, *args):
+            plugin = plugin_of(owner)
+            if plugin is None:
+                raise RuntimeError(f"inactive pick draft plugin {owner!r}")
+            match op, args:
+                case "set", [value]:
+                    return FieldSet(owner, plugin._fields[key], who, value)
+                case "add", [delta] if isinstance(
+                    delta, int | float | Fraction
+                ):
+                    return FieldAdd(owner, plugin._fields[key], who, delta)
+                case "put", [str(subkey), value]:
+                    return MapPut(owner, plugin._maps[key], who, subkey, value)
+                case "delete", [str(subkey)]:
+                    return MapDelete(owner, plugin._maps[key], who, subkey)
+    raise RuntimeError(f"invalid pick draft change {raw!r}")
 
 
 class ClaimContext:

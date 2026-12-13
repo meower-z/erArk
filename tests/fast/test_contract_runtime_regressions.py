@@ -61,9 +61,7 @@ class ContractRuntimeRegressionsTest(FastTestCase):
         contract.unmount_plugins()
         super().tearDown()
 
-    def test_draft_preserves_earlier_changes_and_replays_one_batch(
-        self,
-    ) -> None:
+    def test_draft_preserves_queue_and_replays_one_batch(self) -> None:
         plugin = contract.Plugin("draft")
         total = plugin.global_field("total", contract.ValueKind.INT, 0)
         value = plugin.character_field("value", contract.ValueKind.INT, 0)
@@ -93,6 +91,31 @@ class ContractRuntimeRegressionsTest(FastTestCase):
         contract.submit((value.set("1", 8),))
         with self.assertRaises(contract.ConflictingWrites):
             core.state()
+
+    def test_abandoned_draft_drops_contract_interrupt(self) -> None:
+        core.load(())
+        core.reset_state(_idle_game())
+        w = core.world()
+        w.set_action("1", core.new_action(core.idle, "1", 5))
+
+        def pick() -> None:
+            core.begin_pick_draft()
+            contract.submit((contract.interrupt("1"),))
+
+        core._world_rt.call_read_only(core.state(), 0, pick)
+        self.assertIs(
+            core.state().characters["1"].action.status, ActionStatus.IN_PROGRESS
+        )
+        draft = core.begin_pick_draft()
+        contract.submit((contract.interrupt("1"),))
+        carried, interrupts = core.end_pick_draft(draft)
+        self.assertIs(
+            core.state().characters["1"].action.status, ActionStatus.IN_PROGRESS
+        )
+        core.replay_pick_draft(carried, interrupts)
+        self.assertIs(
+            core.state().characters["1"].action.status, ActionStatus.INTERRUPTED
+        )
 
     def test_idle_submit_flushes_on_read_and_before_next_step(self) -> None:
         """空闲态 submit 在读状态或下一步前即回流并派发 Emit，不随下一步失败回滚"""

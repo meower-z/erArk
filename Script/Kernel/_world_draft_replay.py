@@ -12,6 +12,8 @@ from fractions import Fraction
 from typing import cast
 
 from Script.Kernel import _world_undo
+from Script.Kernel._contract_changes import Change, decode_change
+from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
 from Script.Kernel._world_store import _ScopeStore
 from Script.Kernel.journal import (
     LANE_CHAR_CELL,
@@ -337,13 +339,18 @@ def replay_pick_draft(
 ) -> None:
     """按基线校验将选择草稿增量与打断原子重放到目标 World，失败时回滚至重放前"""
     world._require_writable()
+    changes: list[Change] = []
     dirty_snap = _world_undo.snapshot_dirty(world)
     mark_id = world._journal.mark()
     try:
         for item in carried:
             entry = cast(Mapping[str, JSON], item)
             op = entry.get("op")
-            if op == "add_character":
+            if op == "contract":
+                changes.append(
+                    decode_change(entry["change"], _contract_rt.plugin)
+                )
+            elif op == "add_character":
                 who = str(entry["who"])
                 if world.has_character(who):
                     raise RuntimeError(
@@ -428,6 +435,8 @@ def replay_pick_draft(
                 raise RuntimeError(f"unsupported pick draft entry {entry!r}")
         for who in interrupts:
             interrupt_fn(str(who))
+        if changes:
+            _contract_rt.submit(changes)
     except BaseException:
         rollback_mark(world, mark_id, dirty_snap)
         raise

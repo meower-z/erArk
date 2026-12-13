@@ -11,6 +11,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from Script.Kernel import _world_undo
+from Script.Kernel._contract_changes import encode_change
+from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
 from Script.Kernel._world_draft_replay import (
     collect_touched,
     emit_action_diff,
@@ -38,6 +40,7 @@ class PickDraft:
     dirty_snap: _world_undo._DirtySnapshot
     target_scalar: int
     target_obj: int
+    target_changes: int
     saved_world_ro: int
     saved_rt_ro: int
     interrupts: dict[str, None] = field(default_factory=dict)
@@ -96,6 +99,7 @@ def discard_active_draft(
     if not draft.active:
         return
     draft.active = False
+    _contract_rt.take_pending(draft.target_changes)
     w = draft.world
     try:
         if not w._detached:
@@ -156,6 +160,7 @@ def begin_pick_draft(world: World, rt: WorldRuntime | None = None) -> PickDraft:
         dirty_snap=dirty_snap,
         target_scalar=target_scalar,
         target_obj=target_obj,
+        target_changes=_contract_rt.pending_count(),
         saved_world_ro=saved_world_ro,
         saved_rt_ro=saved_rt_ro,
     )
@@ -172,6 +177,7 @@ def end_pick_draft(
         return ((), ())
     _active_draft = None
     draft.active = False
+    changes = _contract_rt.take_pending(draft.target_changes)
     w = draft.world
     (
         touched_roster,
@@ -257,6 +263,9 @@ def end_pick_draft(
         emit_table_diff(
             carried, who, key, *table_slot(w, who, key), *post_char[(who, key)]
         )
+    carried.extend(
+        {"op": "contract", "change": encode_change(c)} for c in changes
+    )
     return (tuple(carried), tuple(draft.interrupts))
 
 

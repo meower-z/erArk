@@ -120,6 +120,20 @@ class ContractRuntime:
         """当前步是否存在尚未提交的契约变更"""
         return bool(self._pending_changes)
 
+    def pending_count(self) -> int:
+        return len(self._pending_changes)
+
+    def take_pending(self, start: int = 0) -> Changes:
+        pending = self._pending_changes
+        if start >= len(pending):
+            return ()
+        batch = tuple(pending[start:] if start else pending)
+        del pending[start:]
+        clear_pending_targets()
+        if pending:
+            mark_pending_changes(pending)
+        return batch
+
     def has_indexes(self) -> bool:
         """当前会话是否存在已挂载的契约派生索引"""
         return bool(self._indexes)
@@ -177,9 +191,7 @@ class ContractRuntime:
         self._commands.clear()
         self._indexes.clear()
         self._emit_subs.clear()
-        self._pending_changes.clear()
-        self._pending_emits.clear()
-        clear_pending_targets()
+        self.clear_pending()
 
     def unmount_plugins(self) -> None:
         """卸载全部当前挂载的契约插件并清理其 Schema、行动、事件、命令与索引"""
@@ -359,11 +371,9 @@ class ContractRuntime:
 
     def commit_pending(self, world: World) -> tuple[bool, frozenset[Slot]]:
         """原子提交待提交变更并将产生的 Emit 暂存至提交后统一派发"""
-        if not self._pending_changes:
+        batch = self.take_pending()
+        if not batch:
             return False, frozenset()
-        batch = tuple(self._pending_changes)
-        self._pending_changes.clear()
-        clear_pending_targets()
         _, changed = commit_changes(
             world, batch, self._order, emit_sink=self._pending_emits
         )
