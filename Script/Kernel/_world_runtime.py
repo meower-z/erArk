@@ -248,6 +248,9 @@ class WorldRuntime:
         before = context.state
         w = before.world
         w.set_clock(end)
+        if end != before.clock:
+            w.set_sub(0)
+            context.sub = 0
         idx_slots: set[Slot] = set()
         if _contract_rt.has_indexes():
             _contract_rt.refresh_indexes(w, frozenset((CLOCK,)))
@@ -291,7 +294,9 @@ class WorldRuntime:
         w.bump_epoch()
         self._mark_synced(after, w)
 
-    def rollback_step(self, w: World, mark: int, before: State) -> None:
+    def rollback_step(
+        self, w: World, mark: int, before: State, sub: int = 0
+    ) -> None:
         """步异常失败时经 Journal 精确回滚实时 World 并递增 epoch"""
         if self._world is w:
             w.journal.rollback_to(mark, w)
@@ -300,7 +305,11 @@ class WorldRuntime:
             w.bump_epoch()
             self._mark_synced(before, w)
         else:
-            self.commit_reset(freeze(before), None)
+            fresh = self.commit_reset(freeze(before), None)
+            if fresh is not None and sub:
+                fresh.set_sub(sub)
+                fresh.journal.clear()
+                fresh._clear_dirty()
         _contract_rt.clear_pending()
 
     def _has_pending_flush(self) -> bool:
