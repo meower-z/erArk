@@ -93,10 +93,12 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
             return 1 if cid == 1 else 0
 
         self.assertNotIn("test_prem_plugin.flag", constant.handle_premise_data)
-        self.assertIn("hunger_le_79", constant.handle_premise_data)
+        self.assertIn("urinate_le_79", constant.handle_premise_data)
+        self.assertIn("hunger.le_79", constant.handle_premise_data)
 
         contract.mount_plugins((plugin,))
         self.assertIn("test_prem_plugin.flag", constant.handle_premise_data)
+        self.assertNotIn("hunger.le_79", constant.handle_premise_data)
         self.assertEqual(
             handle_premise.handle_premise("test_prem_plugin.flag", 1), 1
         )
@@ -106,7 +108,7 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
 
         contract.unmount_plugins()
         self.assertNotIn("test_prem_plugin.flag", constant.handle_premise_data)
-        self.assertIn("hunger_le_79", constant.handle_premise_data)
+        self.assertIn("urinate_le_79", constant.handle_premise_data)
 
         bad_mod = types.ModuleType("test_prem_rollback_mod")
 

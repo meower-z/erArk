@@ -161,7 +161,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
             status_tag_service.StatusTag, status_tag_registry.StatusTag
         )
         self.assertEqual(len(status_tag_registry.tag_names()), 18)
-        self.assertEqual(status_tag_registry.tag_names()[3], "legacy.hunger")
+        self.assertEqual(status_tag_registry.tag_names()[3], "hunger.hungry")
 
         plugin = contract.Plugin("test_tag_plugin")
         flag = plugin.character_field(
@@ -184,19 +184,20 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         contract.mount_plugins((plugin,))
         names = status_tag_registry.tag_names()
         self.assertIn("test_tag_plugin.marker", names)
+        self.assertNotIn("hunger.hungry", names)
         self.assertEqual(
             names.index("test_tag_plugin.marker"),
             names.index("legacy.angry") + 1,
         )
         self.assertEqual(
-            names.index("legacy.hunger"),
+            names.index("legacy.urinate"),
             names.index("test_tag_plugin.marker") + 1,
         )
 
         with kernel_data.scratch():
             contract.submit((flag.set("1", True),))
             tags = status_tag_service.status_tags(1)
-            self.assertEqual(len(tags), 19)
+            self.assertEqual(len(tags), 18)
             self.assertEqual(
                 tags[names.index("test_tag_plugin.marker")],
                 status_tag_registry.StatusTag(" <标>", "coral", "测试标识"),
@@ -206,7 +207,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         self.assertNotIn(
             "test_tag_plugin.marker", status_tag_registry.tag_names()
         )
-        self.assertEqual(len(status_tag_service.status_tags(1)), 18)
+        self.assertEqual(len(status_tag_service.status_tags(1)), 17)
 
     def test_failed_core_load_rolls_back_status_tag_activation(self) -> None:
         """core.load 失败回滚后，失败模块登记的状态标识不留在活跃表中。"""

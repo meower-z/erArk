@@ -1,8 +1,8 @@
 """
 角色状态标识服务（status_tag_service）
 ======================================
-本模块按固定顺序计算角色信息头部的 18 项状态标识数据。
-本模块公开数据类 StatusTag 与函数 status_tags。
+本模块向 status_tag_registry 登记旧版 17 项常驻状态标识，并按当前会话激活顺序汇总全部状态标识。
+本模块公开数据类 StatusTag 与函数 status_tags，并对插件贡献的标识统一处理绘制设置与本地化文本。
 本模块不执行界面绘制，也不导入 Script.UI、Script.Settle 或 Tk 模块。
 """
 
@@ -14,7 +14,7 @@ from Script.Config import game_config, normal_config
 from Script.Core import constant, get_text
 from Script.Design import attr_calculation, game_time, handle_premise
 from Script.Kernel import contract
-from Script.Modules.domains import abilities, action_info, activity
+from Script.Modules.domains import abilities, action_info
 from Script.Modules.domains import flags, h_state
 from Script.Modules.domains import hypnosis, identity, needs
 from Script.Modules.gameplay_resolution import class_tip_service
@@ -22,9 +22,6 @@ from Script.Modules.gameplay_resolution import hypnosis_service
 
 _: FunctionType = get_text._
 """ 翻译api """
-
-_MEAL_HOURS = frozenset({6, 7, 8, 11, 12, 13, 16, 17, 18})
-""" 非玩家角色显示饥饿标识 <饿> 所需的行为开始小时集合。 """
 
 
 StatusTag = status_tag_registry.StatusTag
@@ -61,21 +58,6 @@ def _angry(character_id: int) -> StatusTag:
             angry_text, "coral", _("当前心情愉快，部分行为实行值提升")
         )
     return StatusTag(angry_text, "red", _("当前心情不佳，部分行为实行值下降"))
-
-
-def _hunger(character_id: int) -> StatusTag:
-    hungry = handle_premise.handle_hunger_ge_80
-    tooltip = _("肚子饿了，想要吃点东西")
-    if character_id != 0:
-        hunger_text = _(" <饿>") if hungry(character_id) else ""
-        start_hour = activity.start_datetime(character_id).hour
-        if start_hour not in _MEAL_HOURS:
-            hunger_text = ""
-        return StatusTag(hunger_text, "beige", tooltip)
-    if normal_config.system_setting.draw_setting.get(17, 1) == 1:
-        hunger_text = _(" <饿>") if hungry(character_id) else ""
-        return StatusTag(hunger_text, "beige", tooltip)
-    return StatusTag(style="beige")
 
 
 def _urinate(character_id: int) -> StatusTag:
@@ -323,7 +305,6 @@ _LEGACY_TAG_SPECS: tuple[tuple[str, int, Callable[[int], StatusTag]], ...] = (
     ("legacy.follow", 10, _follow),
     ("legacy.class", 20, _class),
     ("legacy.angry", 30, _angry),
-    ("legacy.hunger", 40, _hunger),
     ("legacy.urinate", 50, _urinate),
     ("legacy.sleep", 60, _sleep),
     ("legacy.drunk", 70, _drunk),
@@ -339,7 +320,7 @@ _LEGACY_TAG_SPECS: tuple[tuple[str, int, Callable[[int], StatusTag]], ...] = (
     ("legacy.exhibitionism", 170, _exhibitionism),
     ("legacy.first_sex", 180, _first_sex),
 )
-""" 旧版 18 项状态标识在 status_tag_registry 中的注册名、排序位与规则函数。 """
+""" 旧版 17 项常驻状态标识在 status_tag_registry 中的注册名、排序位与规则函数。 """
 
 
 def _legacy_contributor(
@@ -364,10 +345,39 @@ for _tag_name, _tag_order, _tag_rule in _LEGACY_TAG_SPECS:
 def status_tags(character_id: int) -> list[StatusTag]:
     """
     经 status_tag_registry 按当前会话激活顺序计算角色的全部状态标识。
-    未触发的旧版标识仍以空文本占位，并保留对应规则设定的样式与悬停提示。
+    对声明了 player_setting 的插件标识在玩家侧按绘制设置显隐，并对插件文本做本地化翻译。
     Keyword arguments:
     character_id -- int，角色编号
     Return arguments:
     list[StatusTag] -- 按展示顺序排列的状态标识列表
     """
-    return status_tag_registry.status_tags(str(character_id))
+    who = str(character_id)
+    draw_setting = normal_config.system_setting.draw_setting
+    collected: list[StatusTag] = []
+    for entry in status_tag_registry.active_tags():
+        view = contract.view(entry.owner)
+        tag = entry.handler(view, who)
+        if tag is None:
+            continue
+        if not isinstance(tag, StatusTag):
+            raise TypeError(
+                f"status_tag_registry {entry.name!r} must return StatusTag | None, got {tag!r}"
+            )
+        if (
+            character_id == 0
+            and entry.player_setting is not None
+            and draw_setting.get(entry.player_setting, 1) == 0
+        ):
+            collected.append(StatusTag(style=tag.style))
+            continue
+        if entry.owner == __name__:
+            collected.append(tag)
+        else:
+            collected.append(
+                StatusTag(
+                    _(tag.text) if tag.text else "",
+                    tag.style,
+                    _(tag.tooltip) if tag.tooltip else "",
+                )
+            )
+    return collected

@@ -218,7 +218,7 @@ def check_registry(rows: "list[TargetRow]") -> None:
 
     game_config.init()
     from Script.Core import constant
-    import Script.Design.handle_premise  # noqa 触发前提注册
+    from Script.Design import handle_premise
     import Script.StateMachine.default  # noqa 触发状态机注册
 
     for row in rows:
@@ -226,7 +226,7 @@ def check_registry(rows: "list[TargetRow]") -> None:
             # "0" 是占位值，表示无前提
             if not premise or premise == "0":
                 continue
-            if premise not in constant.handle_premise_data:
+            if handle_premise.resolve_premise(premise) is None:
                 report(
                     "R5 前提名无法解析（该行永远不会被选中）",
                     "第{}行 cid {} 的前提 {}".format(

@@ -36,7 +36,7 @@ class EducationBootstrapSessionTest(FastTestCase):
     def test_enter_session_mounts_hunger_and_invalidates_target_tier(
         self,
     ) -> None:
-        """经 edu_session.enter_session 进入会话并重建世界后，hunger.level 命中有效列槽并失效 hunger_ge_80 缓存"""
+        """经 edu_session.enter_session 进入会话并重建世界后，hunger.level 命中有效列槽并正确匹配 hunger.ge_80"""
         plugins.SESSION.leave_session(load_order.LOAD_ORDER)
         core.unload()
         self.assertIsNone(contract.active_plugin("hunger"))
@@ -58,7 +58,7 @@ class EducationBootstrapSessionTest(FastTestCase):
         self.enterContext(
             mock.patch.object(targets, "_target_tier_filters", {})
         )
-        premises = {"hungry": {"hunger_ge_80"}}
+        premises = {"hungry": {"hunger.ge_80"}}
         self.enterContext(
             mock.patch.object(
                 game_config, "config_target_premise_data", premises

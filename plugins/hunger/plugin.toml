@@ -3,9 +3,19 @@ kind = "gameplay"
 version = "0.1.0"
 schema_version = 1
 display_name = "饥饿"
-description = "角色饥饿度状态、时间流逝增长与旧档迁移"
-dependencies = ["action_effect_registry", "clock_beat_registry"]
-legacy_reads = ["body.needs"]
+description = "角色饥饿度状态、时间流逝增长、前提判定、状态标识、结算效果与旧档迁移"
+dependencies = [
+    "action_effect_registry",
+    "clock_beat_registry",
+    "premise_registry",
+    "status_tag_registry",
+]
+legacy_reads = ["body.needs", "activity.behavior", "roster.offstage"]
+
+[premises]
+ge_80 = false
+le_79 = true
+le_20 = false
 
 [python]
 package = "plugins.hunger"

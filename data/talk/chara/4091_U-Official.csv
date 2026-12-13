@@ -142,7 +142,7 @@ str,str,int,str,str
 137,chat,4091,CVP_A3|4091_G_GE_2&CVP_A3|4091_T|14_E_1&place_0&CVP_A3|4091_T|26_E_1&place_10,“只有這種時候，人家才會想起我們本業是個醫療公司來著...”\n拿著一大疊檢查表單的尤里卡如是說
 138,wait,4091,place_0&in_broadcast_center,“大家好，我是你們的主播，尤里卡!  讓我們看看信箱，今天又是怎麼樣的一天呢?”\n
 139,stroke,4091,CVP_A3|4091_G_GE_2&CVP_A3|4091_T|14_E_1&place_0&CVP_A3|4091_T|26_E_1&place_10,“嗚~~”\n尤里卡依偎在你懷裡\n“懷孕之後就算什麼都沒做，還是好累喔~~”
-140,stroke,4091,CVP_A3|4091_G_GE_2&CVP_A3|4091_T|14_E_1&place_0&CVP_A3|4091_T|26_E_1&place_10&have_food&hunger_ge_80,“{PlayerName}~~”\n尤里卡在你的懷裡撒著嬌\n“人家餓了，餵餵人家好不好嘛~~”
+140,stroke,4091,CVP_A3|4091_G_GE_2&CVP_A3|4091_T|14_E_1&place_0&CVP_A3|4091_T|26_E_1&place_10&have_food&hunger.ge_80,“{PlayerName}~~”\n尤里卡在你的懷裡撒著嬌\n“人家餓了，餵餵人家好不好嘛~~”
 141,birth_control_pills_before,4091,CVP_A3|4091_T|14_E_1,“真是的，明明人家不介意的....”\n話雖如此，但尤里卡還是乖乖地把藥片吞了下去\n
 142,birth_control_pills_before,4091,CVP_A3|4091_T|14_E_1,“要檢查嗎，人家有乖乖吞下去喔~”\n尤里卡向你展示著乾淨的口腔，與粉嫩、顫顫葳葳的舌頭\n
 143,birth_control_pills_before,4091,CVP_A3|4091_T|13_E_1,“謝謝”\n尤里卡接過你遞來的藥片，一口吞了下去\n

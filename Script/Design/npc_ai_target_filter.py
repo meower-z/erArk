@@ -13,7 +13,6 @@ from Script.Modules.domains import (
     chara_life,
     flags,
     h_state,
-    hunger,
     modes,
     needs,
     physical_exam,
@@ -108,7 +107,6 @@ _NEED_CHECKS: dict[str, tuple[str, Callable[[int], bool]]] = {
 _TARGET_COLUMNS: dict[str, tuple[str, str | None]] = {
     **{name: (flags.KEY, key) for name, (key, _) in _FLAG_CHECKS.items()},
     **{name: (needs.KEY, key) for name, (key, _) in _NEED_CHECKS.items()},
-    "hunger_ge_80": (hunger.KEY, None),
     "work_type": (chara_life.work_type.key, None),
     "dormitory_admin_phase": (chara_life.dormitory_admin_phase.key, None),
 }
@@ -125,6 +123,7 @@ _BEHAVIOR_CHECKS: dict[str, Callable[[int], bool]] = {
 }
 
 _SHARED_PRED_PREMISES = (
+    "hunger.ge_80",
     "unnormal_2",
     "normal_1267",
     "normal_123467",
@@ -156,7 +155,6 @@ def _init_target_premise_gates() -> dict[str, Condition]:
         "tired_ge_10": AttrEq("tired_ge_10", True),
         "urinate_ge_125": AttrEq("urinate_ge_125", True),
         "urinate_ge_80": AttrEq("urinate_ge_80", True),
-        "hunger_ge_80": AttrEq("hunger_ge_80", True),
         "milk_ge_80": AttrEq("has_milk", True),
         "mp_0": AttrEq("mana_is_0", True),
         "desire_point_ge_100": AttrEq("desire_ge_100", True),
@@ -255,12 +253,6 @@ class TargetSnapshot:
         if (beh_fn := _BEHAVIOR_CHECKS.get(name)) is not None:
             return beh_fn(self.character_id)
         raise AttributeError(name)
-
-    @property
-    def hunger_ge_80(self) -> bool:
-        """返回角色饥饿度是否严格大于 80% 阈值。"""
-        v = hunger.get(self.character_id)
-        return v > 240 * 7900 and v > 240 * 8000
 
     @property
     def in_player_scene(self) -> bool:

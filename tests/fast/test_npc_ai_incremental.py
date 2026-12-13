@@ -4,7 +4,7 @@ from Script.Config import game_config
 from Script.Core import num
 from Script.Design import npc_ai_target_filter as targets
 from Script.Kernel import core
-from Script.Modules.domains import flags, hunger, needs
+from Script.Modules.domains import chara_life, flags, needs
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
@@ -20,9 +20,9 @@ class NpcIncrementalFilterTest(FastTestCase):
             mock.patch.object(targets, "_target_tier_filters", {})
         )
         premises = {
-            "b": {"hunger_ge_80"},
+            "b": {"dormitory_manager_action_0"},
             "e": {"tired_ge_85"},
-            "c": {"sleep_flag_1", "hunger_ge_80"},
+            "c": {"sleep_flag_1", "dormitory_manager_action_0"},
             "a": {"sleep_flag_1"},
         }
         self.enterContext(
@@ -37,7 +37,7 @@ class NpcIncrementalFilterTest(FastTestCase):
         )
         for cid in (1, 2):
             needs.set(cid, tired=num.from_int(10))
-            hunger.set(cid, num.from_int(50))
+            chara_life.dormitory_admin_phase.set(cid, 1)
             flags.set(cid, sleep=0)
 
     def match(self, cid: int) -> list[str]:
@@ -49,15 +49,19 @@ class NpcIncrementalFilterTest(FastTestCase):
         self.assertEqual(self.match(1), [])
         self.assertEqual(self.match(2), [])
         needs.set(2, tired=num.from_int(150))
-        hunger.set(1, num.from_int(230))
+        chara_life.dormitory_admin_phase.set(1, 0)
         with (
-            mock.patch.object(hunger, "get", wraps=hunger.get) as read_hunger,
+            mock.patch.object(
+                chara_life,
+                "dormitory_admin_phase",
+                wraps=chara_life.dormitory_admin_phase,
+            ) as read_phase,
             mock.patch.object(needs, "get", wraps=needs.get) as read_needs,
             mock.patch.object(flags, "get", wraps=flags.get) as read_flag,
         ):
             self.assertEqual(self.match(1), ["b"])
             self.assertEqual(self.match(1), ["b"])
-            read_hunger.assert_called_once_with(1)
+            read_phase.assert_called_once_with(1)
             read_needs.assert_not_called()
             read_flag.assert_not_called()
         self.assertEqual(self.match(2), ["e"])
@@ -70,7 +74,7 @@ class NpcIncrementalFilterTest(FastTestCase):
         self.assertEqual(self.match(1), [])
         world = core.world()
         with world.speculate():
-            hunger.set(1, num.from_int(220))
+            chara_life.dormitory_admin_phase.set(1, 0)
             flags.set(1, sleep=1)
             self.assertEqual(self.match(1), ["b", "c", "a"])
         self.assertEqual(self.match(1), [])

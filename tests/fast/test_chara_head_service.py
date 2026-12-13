@@ -32,7 +32,8 @@ import contextlib, datetime, io
 from Script.Config import game_config, normal_config
 from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
-from Script.Kernel import core
+from Script.Kernel import contract, core
+from plugins import hunger as hunger_plugin
 from Script.Modules.domains import abilities, action_info, activity, flags
 from Script.Modules.domains import h_meters, h_state, hunger, hypnosis, identity
 from Script.Modules.domains import inventory, needs, relations
@@ -41,6 +42,16 @@ from Script.Modules.gameplay_resolution import class_tip_service
 from Script.Modules.gameplay_resolution import status_tag_service
 from Script.System.Education_System import education_constant as edu
 from types import MappingProxyType
+contract.mount_plugins(
+    (hunger_plugin.PLUGIN,),
+    legacy_reads={
+        hunger_plugin.PLUGIN.id: (
+            hunger_plugin.NEEDS_LEGACY_KEY,
+            hunger_plugin.BEHAVIOR_LEGACY_KEY,
+            hunger_plugin.OFFSTAGE_LEGACY_KEY,
+        )
+    },
+)
 start = game_time.minutes(game_time.to_game_time(datetime.datetime(2020, 12, 22, 10)))
 core.reset_state(core.GameState(start, MappingProxyType({}), MappingProxyType({})))
 setting = normal_config.system_setting.draw_setting

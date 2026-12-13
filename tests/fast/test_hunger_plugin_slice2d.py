@@ -208,7 +208,13 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         """默认会话通过 manifest 自动为 hunger 挂载 legacy_reads 并按序激活 growth 节拍"""
         self.assertEqual(
             contract.legacy_reads_of(hunger_plugin.PLUGIN.id),
-            frozenset({hunger_plugin.NEEDS_LEGACY_KEY}),
+            frozenset(
+                {
+                    hunger_plugin.NEEDS_LEGACY_KEY,
+                    hunger_plugin.BEHAVIOR_LEGACY_KEY,
+                    hunger_plugin.OFFSTAGE_LEGACY_KEY,
+                }
+            ),
         )
         names = clock_beat_registry.beat_names()
         legacy = names.index(time_hooks.LEGACY_REALTIME_SETTLE_BEAT)
@@ -345,14 +351,14 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         toy = ModuleType(toy_name)
         sys.modules[toy_name] = toy
         act_name = "test.slice2d.sate_then_read"
-        seen: list[tuple[int, int]] = []
+        seen: list[tuple[int, float]] = []
 
         def _sate_and_read(_act: core.Action) -> core.Effects:
             hunger.sate(activity.target(0))
             seen.append(
                 (
                     int(hunger.get(1)),
-                    handle_premise.handle_target_hunger_ge_80(0),
+                    handle_premise.handle_premise("target:hunger.ge_80", 0),
                 )
             )
             return ()
@@ -400,8 +406,11 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         with contract.stale_read_guard(True):
             core.step()
 
-        self.assertEqual(seen, [(0, 0)])
+        self.assertEqual(seen, [(0, 140.0)])
         self.assertEqual(hunger.get(1), num.Num(0))
+        self.assertEqual(
+            handle_premise.handle_premise("target:hunger.ge_80", 0), 0
+        )
 
     def test_growth_beat_uses_pre_write_boundary_across_rest_sleep_drunk_and_semen(
         self,

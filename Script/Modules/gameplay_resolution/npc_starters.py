@@ -198,14 +198,26 @@ def eat_bag_food(who: int, data: intent.Intent) -> None:
 @starts.starter("hunger_zero")
 def hunger_zero(who: int, data: intent.Intent) -> None:
     """背包里没有食物：清空饥饿值和进食状态，防止进食失败的死循环"""
+    from plugins import action_effect_registry
+    from Script.Core import constant_effect
     from Script.Design import game_time
     from Script.Settle import default
 
-    for settle in (
-        default.handle_hunger_point_zero,
-        default.handle_eat_food_flag_to_0,
+    now = game_time.now()
+    change = game_type.CharacterStatusChange()
+    if action_effect_registry.has_effect(
+        constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
     ):
-        settle(who, 1, game_type.CharacterStatusChange(), game_time.now())
+        action_effect_registry.run_effect(
+            constant_effect.BehaviorEffect.HUNGER_POINT_ZERO,
+            action_effect_registry.ActionEffectContext(
+                who=str(who),
+                add_time=1,
+                target=str(activity.target(who)),
+                payload=(change, now),
+            ),
+        )
+    default.handle_eat_food_flag_to_0(who, 1, change, now)
 
 
 def _surgery_patient(who: int, patient_id: int) -> object | None:

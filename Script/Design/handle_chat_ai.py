@@ -7,7 +7,7 @@
 """
 
 from types import FunctionType
-from Script.Core import get_text, constant
+from Script.Core import constant, constant_promise, get_text
 from Script.Config import game_config, normal_config
 from Script.Design import handle_premise, attr_calculation, game_time, attr_text
 import os
@@ -574,7 +574,9 @@ def create_tem_sned_data_flags(npc_character_id: int) -> dict[int, bool]:
             continue
         # 饥饿
         if cid == 31:
-            if handle_premise.handle_hunger_le_79(npc_character_id):
+            if handle_premise.handle_premise(
+                constant_promise.Premise.HUNGER_LE_79, npc_character_id
+            ):
                 tem_send_data_flags[cid] = False
         # 尿意
         elif cid == 32:

@@ -433,9 +433,21 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(hunger_manifest.kind, "gameplay")
         self.assertEqual(
             hunger_manifest.dependencies,
-            ("action_effect_registry", "clock_beat_registry"),
+            (
+                "action_effect_registry",
+                "clock_beat_registry",
+                "premise_registry",
+                "status_tag_registry",
+            ),
         )
-        self.assertEqual(hunger_manifest.legacy_reads, ("body.needs",))
+        self.assertEqual(
+            hunger_manifest.legacy_reads,
+            ("body.needs", "activity.behavior", "roster.offstage"),
+        )
+        self.assertEqual(
+            dict(hunger_manifest.premises),
+            {"ge_80": False, "le_79": True, "le_20": False},
+        )
         self.assertIsNone(hunger_manifest.optional)
         self.assertEqual(
             hunger_manifest.python,

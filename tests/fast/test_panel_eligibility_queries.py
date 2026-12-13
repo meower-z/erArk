@@ -35,7 +35,9 @@ QUESTION = {
 }
 """ 评分测试使用的标准四选项烹饪题目字典。 """
 CHILD_RUN = """
+from plugins import hunger as hunger_plugin
 from Script.Core import num
+from Script.Kernel import contract
 from Script.Modules.domains import hunger, identity
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import make_food_service
@@ -44,6 +46,16 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim
 from tests.world import STANDARD_OUTFIT, start_time
 
+contract.mount_plugins(
+    (hunger_plugin.PLUGIN,),
+    legacy_reads={
+        hunger_plugin.PLUGIN.id: (
+            hunger_plugin.NEEDS_LEGACY_KEY,
+            hunger_plugin.BEHAVIOR_LEGACY_KEY,
+            hunger_plugin.OFFSTAGE_LEGACY_KEY,
+        )
+    },
+)
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1))

@@ -39,6 +39,7 @@ class StatusTagEntry:
     handler: StatusTagHandler
     order: int = 0
     always_on: bool = False
+    player_setting: int | None = None
 
 
 def _check_who(who: object) -> str:
@@ -92,6 +93,7 @@ class StatusTagRegistry:
         owner: str | None = None,
         order: int = 0,
         always_on: bool = False,
+        player_setting: int | None = None,
     ) -> None:
         """登记角色状态标识贡献函数；常驻或归属处于当前会话活跃列表时立即生效"""
         if not isinstance(name, str) or not name:
@@ -115,6 +117,10 @@ class StatusTagRegistry:
             raise TypeError(
                 f"status tag always_on for {name!r} must be bool, got {always_on!r}"
             )
+        if player_setting is not None and type(player_setting) is not int:
+            raise TypeError(
+                f"status tag player_setting for {name!r} must be int | None, got {player_setting!r}"
+            )
         prev = self._defs.get(name)
         if prev is not None and prev[1].owner == resolved_owner:
             seq = prev[0]
@@ -127,6 +133,7 @@ class StatusTagRegistry:
             handler=handler,
             order=order,
             always_on=always_on,
+            player_setting=player_setting,
         )
         was_active = prev is not None and (
             prev[1].always_on or prev[1].owner in self._active_owners
