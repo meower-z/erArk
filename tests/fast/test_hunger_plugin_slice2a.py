@@ -19,7 +19,6 @@ from Script.Kernel.state import Action, ActionStatus, Character, GameState
 from Script.Modules.domains import _store, hunger, needs
 from Script.Modules.save_load import (
     kernel_state,
-    migrate_hunger,
     plugin_migrations,
     upgrade,
 )
@@ -55,7 +54,7 @@ class HungerPluginSlice2aTest(FastTestCase):
                 "3": {hunger_plugin.LEVEL: 1_200_000},
             },
         )
-        changes = migrate_hunger.adopt(view)
+        changes = hunger_plugin.adopt(view)
         self.assertEqual(
             changes,
             (
@@ -73,7 +72,7 @@ class HungerPluginSlice2aTest(FastTestCase):
                 "3": {hunger_plugin.LEVEL: 1_200_000},
             },
         )
-        self.assertEqual(migrate_hunger.adopt(clean_view), ())
+        self.assertEqual(hunger_plugin.adopt(clean_view), ())
 
     def test_claim_migrates_active_and_offstage_and_preserves_other_needs(
         self,

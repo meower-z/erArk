@@ -3,12 +3,13 @@
 =============================================
 声明角色标量字段 hunger.level（四位定点整数，区间 [0, 240 × 10_000]，默认满饥饿 240），
 通过 clock_beat_registry 登记时间流逝饥饿增长节拍（经 legacy_reads 读取步前 body.needs），
-导出只读查询与 sate/feed/set_level 变更构造器。
+导出只读查询、sate/feed/set_level 变更构造器与旧档 claim_legacy/adopt 迁移回调。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Any
 
 from plugins import action_effect_registry, clock_beat_registry
 from Script.Kernel import contract
@@ -60,11 +61,7 @@ def clamp_level(value: object) -> int:
     """把原始饥饿度值归一化到定点合法区间 [HUNGER_MIN, HUNGER_MAX]，非精确整数归零"""
     if type(value) is not int:
         return HUNGER_MIN
-    if value < HUNGER_MIN:
-        return HUNGER_MIN
-    if value > HUNGER_MAX:
-        return HUNGER_MAX
-    return value
+    return min(max(value, HUNGER_MIN), HUNGER_MAX)
 
 
 def level(view: contract.BaseView, who: str) -> int:
@@ -140,6 +137,30 @@ def growth_beat(
     return (LEVEL.add(beat.who, delta),)
 
 
+def claim_legacy(ctx: Any) -> None:
+    """将旧档 body.needs["hunger"] 迁移至 hunger.level（覆盖在编与离场角色）并清理旧子键"""
+    for who in ctx.characters():
+        raw_needs = ctx.get_legacy(NEEDS_LEGACY_KEY, who)
+        if isinstance(raw_needs, Mapping) and "hunger" in raw_needs:
+            if not ctx.has_field(LEVEL, who):
+                ctx.set_field(LEVEL, clamp_level(raw_needs["hunger"]), who)
+            ctx.delete_legacy_field(NEEDS_LEGACY_KEY, "hunger", who)
+        if ctx.has_field(LEVEL, who):
+            raw = ctx.get_legacy(KEY, who)
+            if (clamped := clamp_level(raw)) != raw or type(raw) is not int:
+                ctx.set_field(LEVEL, clamped, who)
+
+
+def adopt(view: contract.BaseView) -> contract.Changes:
+    """幂等接管在编角色的饥饿度值，将越界或损坏值拉回合法定点区间"""
+    return tuple(
+        LEVEL.set(who, clamped)
+        for who in view.characters()
+        for raw in (view.get(LEVEL, who),)
+        if (clamped := clamp_level(raw)) != raw or type(raw) is not int
+    )
+
+
 def _feed_effect(
     _view: contract.BaseView,
     context: action_effect_registry.ActionEffectContext,
@@ -176,6 +197,8 @@ __all__ = (
     "LEVEL",
     "NEEDS_LEGACY_KEY",
     "PLUGIN",
+    "adopt",
+    "claim_legacy",
     "clamp_level",
     "feed",
     "growth_beat",
