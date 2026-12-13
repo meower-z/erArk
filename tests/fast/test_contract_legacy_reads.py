@@ -26,7 +26,6 @@ from Script.Modules.plugins import (
     PluginStore,
     register_discovered_plugins,
 )
-from Script.Modules.save_load import plugin_migrations as saves
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import Toy
 
@@ -299,11 +298,10 @@ class ContractLegacyReadsTest(FastTestCase):
             held[0].read_legacy(k_scalar, "1")
 
     def test_runtime_enforces_legacy_reads_across_all_entrypoints(self) -> None:
-        """运行时在 view、command、event、index、time_elapse 与 adopt 全入口隔离校验"""
+        """运行时在 view、command、event、index 与 time_elapse 全入口隔离校验"""
         p1 = contract.Plugin("reader_a")
         p2 = contract.Plugin("reader_b")
         out = p1.global_field("out", contract.ValueKind.INT, 0)
-        adopted = p1.global_field("adopted", contract.ValueKind.INT, 0)
         elapse_seen: list[Any] = []
 
         p1.command(
@@ -317,9 +315,6 @@ class ContractLegacyReadsTest(FastTestCase):
             sources=("legacy.a",),
             build=lambda view: view.read_legacy("legacy.a", default=0),
         )
-
-        def adopt(view: contract.BaseView) -> contract.Changes:
-            return (adopted.set(view.read_legacy("legacy.a", default=0)),)
 
         p1.on_time_elapse(
             lambda view, _s, _e: (
@@ -382,8 +377,6 @@ class ContractLegacyReadsTest(FastTestCase):
         contract.refresh_indexes(w, force_rebuild=True)
         self.assertEqual(w.get_index(idx.key), 3)
         contract.verify_index_parity(w)
-        saves.run_claim_and_adopt(w, {p1: saves.Migration(adopts=(adopt,))})
-        self.assertEqual(w.get_table(None, adopted.key), 3)
 
         contract.set_strict_watch(True)
         w.set_table(None, "legacy.a", 5)

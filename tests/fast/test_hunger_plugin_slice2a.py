@@ -1,15 +1,15 @@
 """
-Phase 3 Slice 2a 饥饿插件状态迁移、认领接管与预言机投影快速测试
-==============================================================
-验证 plugins/hunger 的契约边界（仅依赖 Script.Kernel.contract 与标准库、非可选常驻挂载）、
-旧档 body.needs["hunger"] 到 hunger.level 的在编与离场认领迁移（claim）、
-幂等边界收敛（adopt）、v36 命名空间编解码往返，以及 step_oracle 键名投影位级一致。
+Phase 3 Slice 2a 饥饿插件状态迁移与预言机投影快速测试
+=====================================================
+验证旧档 body.needs["hunger"] 到 hunger.level 的在编与离场单遍迁移与幂等边界收敛、
+v36 命名空间编解码往返、step_oracle 键名投影位级一致，以及插件挂载后的 Schema 列重建。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, cast
+from unittest import mock
 
 from immutables import Map
 
@@ -41,38 +41,44 @@ def _idle_action(who: str, clock: int = 0) -> Action:
 
 
 class HungerPluginSlice2aTest(FastTestCase):
-    """覆盖 plugins/hunger 的 claim/adopt 迁移、v36 存档命名空间与预言机投影"""
+    """覆盖 plugins/hunger 的单遍旧档迁移、v36 存档命名空间与预言机投影"""
 
-    def test_synthetic_view_adopt_clamps_and_is_idempotent(self) -> None:
-        """纯 SyntheticView 下 adopt 将越界与损坏值收敛至合法区间，合法态返回空变更"""
-        view = contract.SyntheticView(
-            clock=10,
-            characters={
-                "0": {hunger_plugin.LEVEL: -50_000},
-                "1": {hunger_plugin.LEVEL: 9_999_999},
-                "2": {hunger_plugin.LEVEL: True},
-                "3": {hunger_plugin.LEVEL: 1_200_000},
+    def test_migration_clamps_stored_levels_and_preserves_absent_keys(
+        self,
+    ) -> None:
+        w = core.World(schema.default_schema(), clock=0)
+        for who in ("0", "1", "2"):
+            w.add_character(who, _idle_action(who))
+        w.set_table("0", hunger.KEY, -50_000)
+        w.set_table("1", hunger.KEY, 1_200_000)
+        w.set_table(
+            None,
+            _store.OFFSTAGE,
+            {
+                "3": {hunger.KEY: False},
+                "4": {hunger.KEY: None, needs.KEY: {"hunger": 50_000}},
+                "5": {needs.KEY: {"hunger": "bad"}},
+                "6": {needs.KEY: {"mana": 30_000}},
             },
         )
-        changes = hunger_plugin.adopt(view)
-        self.assertEqual(
-            changes,
-            (
-                hunger_plugin.LEVEL.set("0", 0),
-                hunger_plugin.LEVEL.set("1", hunger_plugin.HUNGER_MAX),
-                hunger_plugin.LEVEL.set("2", 0),
-            ),
-        )
-        clean_view = contract.SyntheticView(
-            clock=10,
-            characters={
-                "0": {hunger_plugin.LEVEL: 0},
-                "1": {hunger_plugin.LEVEL: hunger_plugin.HUNGER_MAX},
-                "2": {hunger_plugin.LEVEL: 0},
-                "3": {hunger_plugin.LEVEL: 1_200_000},
-            },
-        )
-        self.assertEqual(hunger_plugin.adopt(clean_view), ())
+        with mock.patch.object(
+            core.World, "snapshot_with_index", side_effect=AssertionError
+        ):
+            plugin_migrations.run_claim_and_adopt(w)
+        self.assertEqual(w.get_table("0", hunger.KEY), 0)
+        self.assertEqual(w.get_table("1", hunger.KEY), 1_200_000)
+        self.assertFalse(w.has_table("2", hunger.KEY))
+        off = w.get_table(None, _store.OFFSTAGE)
+        assert isinstance(off, Mapping)
+        for who in ("3", "4", "5"):
+            row = off[who]
+            assert isinstance(row, Mapping)
+            self.assertEqual(row, Map({hunger.KEY: 0}))
+            self.assertIs(type(row[hunger.KEY]), int)
+        self.assertEqual(off["6"], Map({needs.KEY: Map({"mana": 30_000})}))
+        before = w.to_game_state()
+        plugin_migrations.run_claim_and_adopt(w)
+        self.assertEqual(w.to_game_state(), before)
 
     def test_claim_migrates_active_and_offstage_and_preserves_other_needs(
         self,

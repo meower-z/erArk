@@ -5,7 +5,7 @@
 1. 冻结 v36 全局版本，无契约插件与停放数据时省略 plugins 段（与旧存档逐字节一致）；
 2. ON -> OFF -> 存档 -> ON 完整停放往返，禁用期间不导入插件且原样保留数据；
 3. 插件 schema_version 过高时以 SaveRefused 拒绝读档；
-4. claim + adopt 幂等迁移在编角色与 roster.offstage 离场角色；
+4. 单遍幂等迁移在编角色与 roster.offstage 离场角色；
 5. 未完成禁用插件行动与强活跃引用以 index.SaveRefused 拒载并点名所需插件，
    已完成且已收尾的历史禁用插件行动规整为关闭态 kernel.Idle。
 """
@@ -36,7 +36,7 @@ from tests.fast.base import FastTestCase
 
 
 class PluginParkedSavesAndRefusalTest(FastTestCase):
-    """验证每插件停放命名空间、claim/adopt 迁移与读档期禁用插件拒载"""
+    """验证每插件停放命名空间、单遍旧档迁移与读档期禁用插件拒载"""
 
     def tearDown(self) -> None:
         contract.unmount_plugins()
@@ -119,43 +119,33 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
             p.id, "0.1.0", p.id, Path("/tmp/ver_demo"), schema_version=2
         )
         catalog = ManifestCatalog((manifest,))
-        with mock.patch.object(plugin_saves, "MANIFESTS", catalog):
-            world = kernel_state.decode_world(doc, tagged=True)
-            saved = plugin_saves.encode_plugins(world)
-            self.assertEqual(saved[p.id]["version"], 2)
+        world = kernel_state.decode_world(doc, tagged=True, catalog=catalog)
+        saved = plugin_saves.encode_plugins(world, catalog=catalog)
+        self.assertEqual(saved[p.id]["version"], 2)
+        state = kernel_state.decode(doc, tagged=True, catalog=catalog)
+        encoded = kernel_state.encode(state, catalog=catalog)
+        self.assertEqual(encoded["plugins"], saved)
 
-    def test_claim_and_adopt_cover_active_and_offstage_idempotently(
+    def test_migration_covers_active_and_offstage_idempotently(
         self,
     ) -> None:
-        """claim 同时迁移在编与离场停放表，adopt 幂等夹紧并归一化"""
+        """单遍迁移在编与离场停放表并幂等夹紧归一化"""
         p = contract.Plugin("mig_demo")
         lvl = p.character_field(
             "lvl", contract.ValueKind.INT, 0, min_value=0, max_value=100
         )
 
-        def claim_legacy(ctx: plugin_migrations.ClaimContext) -> None:
+        def migrate(ctx: plugin_migrations.ClaimContext) -> None:
             for who in ctx.characters():
-                if ctx.has_field(lvl, who):
+                if ctx.has_field(lvl.key, who):
                     continue
                 raw = ctx.get_legacy("legacy.needs", who)
                 if isinstance(raw, Mapping) and "h" in raw:
                     raw_h = raw["h"]
                     assert isinstance(raw_h, int)
-                    val = min(max(raw_h, 0), 100)
-                    ctx.set_field(lvl, val, who)
+                    ctx.set_field(lvl.key, min(max(raw_h, 10), 100), who)
 
-        def adopt_floor(view: contract.BaseView) -> contract.Changes:
-            out: list[contract.Change] = []
-            for who in view.characters():
-                cur = view.get(lvl, who)
-                assert isinstance(cur, int)
-                if cur < 10:
-                    out.append(lvl.set(who, 10))
-            return tuple(out)
-
-        migration = plugin_migrations.Migration(
-            claims=(claim_legacy,), adopts=(adopt_floor,)
-        )
+        migrations = {p.id: migrate}
 
         core.load(())
         contract.mount_plugins((p,))
@@ -176,7 +166,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         w.set_table("1", "legacy.needs", {"h": 5})
         w.set_table(None, "roster.offstage", {"2": {"legacy.needs": {"h": 60}}})
 
-        plugin_migrations.run_claim_and_adopt(w, {p: migration})
+        plugin_migrations.run_claim_and_adopt(w, migrations)
         self.assertEqual(w.get_table("1", lvl.key), 10)
         off = w.get_table(None, "roster.offstage")
         assert isinstance(off, Mapping)
@@ -184,7 +174,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         assert isinstance(row2, Mapping)
         self.assertEqual(row2[lvl.key], 60)
 
-        plugin_migrations.run_claim_and_adopt(w, {p: migration})
+        plugin_migrations.run_claim_and_adopt(w, migrations)
         self.assertEqual(w.get_table("1", lvl.key), 10)
         off2 = w.get_table(None, "roster.offstage")
         assert isinstance(off2, Mapping)
@@ -297,7 +287,9 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with (
                 mock.patch.object(index, "SAVE_DIR", tmp),
-                mock.patch.object(plugin_saves, "MANIFESTS", cat),
+                mock.patch.object(
+                    plugin_saves, "mounted_catalog", return_value=cat
+                ),
             ):
                 save_dir = Path(tmp) / "refuse_slot"
                 save_dir.mkdir(parents=True, exist_ok=True)

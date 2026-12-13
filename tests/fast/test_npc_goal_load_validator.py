@@ -182,7 +182,9 @@ class NpcGoalLoadValidatorTest(FastTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with (
                 mock.patch.object(index, "SAVE_DIR", tmp),
-                mock.patch.object(plugin_saves, "MANIFESTS", cat),
+                mock.patch.object(
+                    plugin_saves, "mounted_catalog", return_value=cat
+                ),
             ):
                 save_dir = Path(tmp) / "offstage_goal_refuse"
                 save_dir.mkdir(parents=True, exist_ok=True)
@@ -237,7 +239,9 @@ class NpcGoalLoadValidatorTest(FastTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with (
                 mock.patch.object(index, "SAVE_DIR", tmp),
-                mock.patch.object(plugin_saves, "MANIFESTS", cat),
+                mock.patch.object(
+                    plugin_saves, "mounted_catalog", return_value=cat
+                ),
             ):
                 save_dir = Path(tmp) / "goal_refuse_slot"
                 save_dir.mkdir(parents=True, exist_ok=True)

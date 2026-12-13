@@ -15,7 +15,8 @@ from typing import Any
 from Script.Kernel import contract, core
 from Script.Kernel.state import map_set
 from Script.Modules.domains import _store
-from Script.Modules.plugins.catalog import MANIFESTS, ManifestCatalog
+from Script.Modules.plugins.catalog import ManifestCatalog
+from Script.Modules.plugins.session import mounted_catalog
 from Script.Modules.save_load import index, kernel_values
 
 PARKED_PLUGINS_KEY = "_save_load.parked_plugins"
@@ -77,17 +78,20 @@ def owned_state_keys() -> frozenset[str]:
     return owned_global_keys() | owned_character_keys()
 
 
-def _schema_version(plugin_id: str) -> int:
-    manifest = MANIFESTS.get(plugin_id)
+def _schema_version(plugin_id: str, catalog: ManifestCatalog) -> int:
+    manifest = catalog.get(plugin_id)
     return manifest.schema_version if manifest is not None else 1
 
 
 def encode_plugins_from_tables(
     global_table: Mapping[str, core.JSON],
     char_tables: Mapping[str, Mapping[str, core.JSON]],
+    *,
+    catalog: ManifestCatalog | None = None,
 ) -> dict[str, Any]:
     """从全局与角色表编码活跃契约插件命名空间，并原样保留已停放的禁用插件命名空间"""
     out: dict[str, Any] = {}
+    catalog = catalog or mounted_catalog()
     active = contract.active_plugins()
     active_ids: set[str] = set()
     raw_offstage = global_table.get(_store.OFFSTAGE)
@@ -127,7 +131,7 @@ def encode_plugins_from_tables(
             if off_out:
                 data_block["offstage"] = off_out
             out[plugin.id] = {
-                "version": _schema_version(plugin.id),
+                "version": _schema_version(plugin.id, catalog),
                 "data": data_block,
             }
     raw_parked = global_table.get(PARKED_PLUGINS_KEY)
@@ -139,7 +143,11 @@ def encode_plugins_from_tables(
     return out
 
 
-def encode_plugins(source: core.World | core.GameState) -> dict[str, Any]:
+def encode_plugins(
+    source: core.World | core.GameState,
+    *,
+    catalog: ManifestCatalog | None = None,
+) -> dict[str, Any]:
     """编码 World 或 GameState 的活跃契约插件与已停放禁用插件命名空间"""
     if isinstance(source, core.World):
         global_table = source.global_data()
@@ -152,7 +160,9 @@ def encode_plugins(source: core.World | core.GameState) -> dict[str, Any]:
             who: source.characters[who].data
             for who in sorted(source.characters)
         }
-    return encode_plugins_from_tables(global_table, char_tables)
+    return encode_plugins_from_tables(
+        global_table, char_tables, catalog=catalog
+    )
 
 
 def _check_owned_keys(
@@ -254,7 +264,11 @@ def _decode_plugin_characters(
 
 
 def decode_plugins(
-    world: core.World, raw_plugins: object, tagged: bool
+    world: core.World,
+    raw_plugins: object,
+    tagged: bool,
+    *,
+    catalog: ManifestCatalog | None = None,
 ) -> None:
     """解码 save.json 的 plugins 映射：活跃插件校验版本与键归属后还原，禁用插件原样停放"""
     world.delete_table(None, PARKED_PLUGINS_KEY)
@@ -262,6 +276,7 @@ def decode_plugins(
         return
     if not isinstance(raw_plugins, dict):
         raise TypeError(f"plugins section {raw_plugins!r} is not a JSON object")
+    catalog = catalog or mounted_catalog()
     parked: dict[str, core.JSON] = {}
     if world.has_table(None, _store.OFFSTAGE):
         cur_off = world.get_table(None, _store.OFFSTAGE)
@@ -286,7 +301,7 @@ def decode_plugins(
         if plugin is None:
             parked[pid] = kernel_values.decode_value(block, tagged)
             continue
-        current = _schema_version(pid)
+        current = _schema_version(pid, catalog)
         if version > current:
             raise PluginSaveRefused(
                 f"需要更高版本的插件 {pid}（存档版本 {version} > 当前版本 {current}）"
@@ -338,7 +353,7 @@ def validate_world_for_load(
     active_actions: Collection[str] | None = None,
 ) -> None:
     """读档前校验未完成行动与强活跃引用：所需插件被禁用时抛 PluginSaveRefused 并点名插件"""
-    active_catalog = MANIFESTS if catalog is None else catalog
+    active_catalog = catalog or mounted_catalog()
     actions = (
         core.active_actions() if active_actions is None else active_actions
     )
