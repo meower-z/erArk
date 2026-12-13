@@ -11,6 +11,11 @@ from Script.Modules.plugins.catalog import (
     query_manifest_extensions,
     register_discovered_plugins,
 )
+from Script.Modules.plugins.contract_fields import (
+    EMPTY_PREMISES,
+    PremiseMap,
+    PremiseOffValue,
+)
 from Script.Modules.plugins.extensions import (
     EMPTY_EXTENSIONS,
     PLUGIN_ID_RE,
@@ -67,6 +72,7 @@ __all__ = [
     "DEFAULT_PLUGINS_DIRNAME",
     "DagNode",
     "EMPTY_EXTENSIONS",
+    "EMPTY_PREMISES",
     "ExtensionMap",
     "ExtensionSection",
     "ExtensionValue",
@@ -89,6 +95,8 @@ __all__ = [
     "PluginSelection",
     "PluginSession",
     "PluginStore",
+    "PremiseMap",
+    "PremiseOffValue",
     "PythonComponent",
     "REGISTRY",
     "RustComponent",

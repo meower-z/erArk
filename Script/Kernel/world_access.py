@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from Script.Kernel import _world_structs, core
+from Script.Kernel._contract_commit import check_stale_read
 from Script.Kernel.journal import MISSING, MissingType
 from Script.Kernel.schema import ScopeLayout
 from Script.Kernel.state import EMPTY_DATA, JSON, map_delete, map_set
@@ -23,6 +24,7 @@ def reader(game: StateView | None = None) -> StateView:
 
 
 def stored_value(world: World, who: str | None, key: str) -> JSON | MissingType:
+    check_stale_read(who, key)
     if who is None:
         store, row = world._global_store, 0
     else:
@@ -50,6 +52,7 @@ def stored_value(world: World, who: str | None, key: str) -> JSON | MissingType:
 def get_field(
     world: World, who: str | None, key: str, field: str, default: JSON
 ) -> JSON | MissingType:
+    check_stale_read(who, key)
     if who is None:
         store, row = world._global_store, 0
     else:
@@ -79,6 +82,7 @@ class Field:
         return slot
 
     def read(self, world: World, who: str) -> JSON | MissingType:
+        check_stale_read(who, self.key)
         store = world._char_store
         row = world._key_to_row.get(who)
         if row is None or (slot := self.slot(store.layout)) is None:
@@ -138,6 +142,7 @@ class Family:
         return slot
 
     def read(self, world: World, who: str) -> JSON | MissingType:
+        check_stale_read(who, self.key)
         store = world._char_store
         row = world._key_to_row.get(who)
         if row is None or (slot := self.slot(store.layout)) is None:

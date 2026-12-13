@@ -6,12 +6,14 @@ from typing import TYPE_CHECKING, Any
 
 from Script.Kernel.journal import (
     MISSING,
+    OBJ_ACTION,
     OBJ_ADD_CHAR,
+    OBJ_INDEX,
     OBJ_REMOVE_CHAR,
     SCOPE_CHARACTER,
     SCOPE_GLOBAL,
 )
-from Script.Kernel.state import JSON, Action, GameState, with_action
+from Script.Kernel.state import JSON, Action, GameState, StateData, with_action
 
 if TYPE_CHECKING:
     from Script.Kernel._world_store import _ScopeStore
@@ -114,6 +116,31 @@ class Boundary:
             return who in self.snapshot.characters
         return self.originals().roster.get(who, self.world.has_character(who))
 
+    def character_keys(self) -> tuple[str, ...]:
+        if self.snapshot is not None:
+            return tuple(sorted(self.snapshot.characters))
+        return self.originals().character_keys(self.world)
+
+    def action(self, who: str) -> Action:
+        if self.pending_action is not None and self.pending_action.who == who:
+            return self.pending_action
+        if self.snapshot is not None:
+            return self.snapshot.characters[who].action
+        old = self.originals()
+        if who in old.roster:
+            if not old.roster[who]:
+                raise KeyError(who)
+            return self.freeze().characters[who].action
+        return old.action(self.world, who)
+
+    def index_map(self) -> StateData:
+        if self.snapshot is not None:
+            return self.snapshot.index
+        return self.originals().index(self.world)
+
+    def index_value(self, key: str) -> JSON:
+        return self.index_map().get(key)
+
 
 class _Originals:
     __slots__ = ("position", "generation", "scalar", "objects", "roster")
@@ -200,6 +227,26 @@ class _Originals:
                 (store.extras[row] or {}).get(key),
             )
         return None if old is MISSING else old
+
+    def character_keys(self, world: World) -> tuple[str, ...]:
+        if not self.roster:
+            return world.character_keys()
+        keys = set(world.character_keys())
+        for who, existed in self.roster.items():
+            if existed:
+                keys.add(who)
+            else:
+                keys.discard(who)
+        return tuple(sorted(keys))
+
+    def action(self, world: World, who: str) -> Action:
+        row = world._key_to_row[who]
+        act = self.objects.get((OBJ_ACTION, row, 0), world._actions[row])
+        assert isinstance(act, Action)
+        return act
+
+    def index(self, world: World) -> StateData:
+        return self.objects.get((OBJ_INDEX, 0, 0), world._index)
 
 
 type State = GameState | Boundary

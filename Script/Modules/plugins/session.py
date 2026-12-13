@@ -7,11 +7,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 from collections.abc import Callable, Sequence
+import sys
 from types import ModuleType
 
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.plugins.catalog import MANIFESTS, ManifestCatalog
 from Script.Modules.plugins.extensions import ManifestExtensionEntry
 from Script.Modules.plugins.registry import (
@@ -110,6 +112,49 @@ class PluginSession:
             }
             self._active_selection = PluginSelection(enabled=synced_enabled)
 
+    def _resolve_contract_plugins(
+        self,
+        active_ids: tuple[str, ...],
+        importer: Callable[[str], ModuleType],
+    ) -> tuple[contract.Plugin, ...]:
+        found: list[contract.Plugin] = []
+        for pid in active_ids:
+            manifest = self._catalog.get(pid)
+            if (
+                manifest is None
+                or manifest.python is None
+                or manifest.python.entry is None
+            ):
+                continue
+            mod_name, attr_name = manifest.python.entry.split(":", 1)
+            mod = importer(mod_name)
+            obj = getattr(mod, attr_name, None)
+            if not isinstance(obj, contract.Plugin):
+                raise TypeError(
+                    f"plugin {pid!r} entry {manifest.python.entry!r} is not a contract.Plugin"
+                )
+            if obj.id != pid:
+                raise ValueError(
+                    f"plugin {pid!r} entry declared mismatched id {obj.id!r}"
+                )
+            found.append(obj)
+        return tuple(found)
+
+    def _reconcile_contracts(
+        self, prev_contract: tuple[contract.Plugin, ...]
+    ) -> None:
+        loaded = set(core.loaded_plugins())
+        keep = tuple(
+            plugin
+            for plugin in prev_contract
+            if (spec := self._registry.get(plugin.id)) is None
+            or all(mod in loaded for mod in spec.modules)
+        )
+        if keep == contract.active_plugins():
+            return
+        with contextlib.suppress(RuntimeError):
+            contract.mount_plugins(keep)
+
     def enter_session(
         self,
         base_order: Sequence[ModuleType],
@@ -126,12 +171,31 @@ class PluginSession:
             outer_order=outer_order,
             importer=importer,
         )
+        active_all = self._registry.active_plugin_ids(effective)
+        contract_plugins = self._resolve_contract_plugins(active_all, importer)
+        prev_mod_names = core.loaded_plugins()
+        prev_contract = contract.active_plugins()
         self._active_selection = effective
         try:
             core.load(modules)
         except BaseException:
+            self._reconcile_contracts(prev_contract)
             self._sync_from_kernel(base_order)
             raise
+        if contract_plugins or prev_contract:
+            try:
+                contract.mount_plugins(contract_plugins)
+            except BaseException:
+                prev_modules = tuple(
+                    sys.modules[name]
+                    for name in prev_mod_names
+                    if name in sys.modules
+                )
+                with contextlib.suppress(BaseException):
+                    core.load(prev_modules)
+                self._reconcile_contracts(prev_contract)
+                self._sync_from_kernel(base_order)
+                raise
         self._session_active = True
         self._active_optional_ids = active_ids
         return active_ids
@@ -149,8 +213,14 @@ class PluginSession:
 
     def leave_session(self, base_order: Sequence[ModuleType]) -> None:
         """在空闲态切回基础模块集合以卸载离开的可选插件，并同步会话标记"""
+        prev_contract = contract.active_plugins()
         try:
             core.load(base_order)
+            if prev_contract:
+                contract.unmount_plugins()
+        except BaseException:
+            self._reconcile_contracts(prev_contract)
+            raise
         finally:
             self._sync_from_kernel(base_order)
 

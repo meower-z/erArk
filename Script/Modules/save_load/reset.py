@@ -13,7 +13,7 @@ panel 步骤须由界面经 frontend 登记，否则在任何步骤运行前报 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.domains import _store
 from Script.Modules.gameplay_resolution import derived_registry
 
@@ -117,9 +117,17 @@ def _reconcile_roster_data(
     _store.reconcile_world(world, _has_identity)
 
 
+def _plugin_claim_adopt(
+    world: core.World, why: Mapping[str, core.JSON]
+) -> None:
+    """按拓扑序执行活跃契约插件的旧档键认领迁移（含离场停放表）与幂等接管"""
+    contract.run_claim_and_adopt(world, offstage_key=_store.OFFSTAGE)
+
+
 def _rebuild_derived(world: core.World, why: Mapping[str, core.JSON]) -> None:
     """按登记顺序直接在 World 上就地重建全部运行态派生索引"""
     derived_registry.rebuild_world(world)
+    contract.refresh_indexes(world, force_rebuild=True)
 
 
 def _settle_player_target(
@@ -142,6 +150,11 @@ STEPS: tuple[ResetStep, ...] = (
         "reconcile_projected", frozenset({"load"}), _reconcile_roster_data
     ),
     ResetStep("repairs", frozenset({"load"}), _repairs_registered),
+    ResetStep(
+        "plugin_claim_adopt",
+        frozenset({"load", "new_round", "new_game"}),
+        _plugin_claim_adopt,
+    ),
     ResetStep(
         "reconcile_roster_data",
         frozenset({"load", "new_round", "new_game"}),

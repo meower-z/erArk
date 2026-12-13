@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from Script.Kernel import _world_draft as _wd, _world_legacy
+from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
 from Script.Kernel._world_boundary import Boundary, State, freeze
 from Script.Kernel._world_commit import (
     CommitCause,
@@ -22,7 +23,7 @@ from Script.Kernel.schema import Schema
 from Script.Kernel.state import Action, GameState, with_action
 from Script.Kernel.triggers import EventSpec
 from Script.Kernel.world import World
-from Script.Kernel.world_views import ReadOnlyWorldView, Slot
+from Script.Kernel.world_views import CLOCK, ReadOnlyWorldView, Slot
 
 type _WorldHandle = tuple[World | None, State | None, int, int, int, int]
 
@@ -41,7 +42,7 @@ class WorldRuntime:
         "_derived_feed_gen",
         "_derived_roster_synced",
         "_active_world_view",
-        "_schema_table_count",
+        "_schema_version",
         "_read_only_depth",
     )
 
@@ -61,7 +62,7 @@ class WorldRuntime:
         self._derived_feed_gen: int = 0
         self._derived_roster_synced: set[str] = set()
         self._active_world_view: ReadOnlyWorldView | None = None
-        self._schema_table_count: int = -1
+        self._schema_version: int = -1
         self._read_only_depth: int = 0
 
     def active_world_view(self) -> ReadOnlyWorldView | None:
@@ -134,7 +135,7 @@ class WorldRuntime:
             self._synced_state,
             self._synced_epoch,
             self._synced_feed_len,
-            self._schema_table_count,
+            self._schema_version,
             self._read_only_depth,
         )
 
@@ -158,7 +159,7 @@ class WorldRuntime:
             self._synced_state,
             self._synced_epoch,
             self._synced_feed_len,
-            self._schema_table_count,
+            self._schema_version,
             self._read_only_depth,
         ) = handle
 
@@ -180,12 +181,12 @@ class WorldRuntime:
         self._read_only_depth = 0
         if lazy:
             self._clear_empty_state()
-            self._schema_table_count = -1
+            self._schema_version = -1
             return None
         fresh = World.from_game_state(game, self._schema)
         self._world = fresh
         self._mark_synced(game, fresh)
-        self._schema_table_count = len(self._schema.tables())
+        self._schema_version = self._schema.version
         return fresh
 
     def _activate(self, context: Any, w: World) -> None:
@@ -221,12 +222,18 @@ class WorldRuntime:
                     w.journal.pending_feed_count != self._synced_feed_len
                 )
                 w.set_action(who, act)
+                if _contract_rt.has_indexes():
+                    _contract_rt.refresh_indexes(w, frozenset((("a", who),)))
+                    if w._dirty_index_slots:
+                        after = w.snapshot_with_index()
                 if not has_direct:
                     w.journal.clear_feed()
                     self._synced_feed_len = 0
         else:
             pending = self._has_pending_flush()
             w.set_action(who, act)
+            if _contract_rt.has_indexes() and w.has_character(who):
+                _contract_rt.refresh_indexes(w, frozenset((("a", who),)))
             after = Boundary(w)
             if pending:
                 after.position = before.position
@@ -241,6 +248,12 @@ class WorldRuntime:
         before = context.state
         w = before.world
         w.set_clock(end)
+        idx_slots: set[Slot] = set()
+        if _contract_rt.has_indexes():
+            _contract_rt.refresh_indexes(w, frozenset((CLOCK,)))
+            if w._dirty_index_slots:
+                idx_slots = set(w._dirty_index_slots)
+                w._dirty_index_slots.clear()
         after, expired = context.scheduler.on_clock_change(
             before, Boundary(w), ends
         )
@@ -248,6 +261,8 @@ class WorldRuntime:
         w.bump_epoch()
         self._mark_synced(after, w)
         context.triggers.on_clock_change(before, after)
+        if idx_slots:
+            context.triggers.apply_delta(after, after, idx_slots, set(), False)
         for who in expired:
             context.triggers.on_action_change(after, after, who)
         context.boundary = context.state = after
@@ -286,6 +301,7 @@ class WorldRuntime:
             self._mark_synced(before, w)
         else:
             self.commit_reset(freeze(before), None)
+        _contract_rt.clear_pending()
 
     def _has_pending_flush(self) -> bool:
         w = self._world
@@ -302,31 +318,47 @@ class WorldRuntime:
     def flush_direct_writes(
         self, context: Any, ends: set[str], cause: CommitCause
     ) -> None:
-        """若结算期存在对 core.world() 的直接写入，增量回流到状态、维护钩子、调度器与触发器"""
+        """若结算期存在对 core.world() 的直接写入或待提交契约变更，增量回流到状态、维护钩子、调度器与触发器"""
+        contract_changed: frozenset[Slot] = frozenset()
+        if _contract_rt.has_pending():
+            w_cur = self.ensure_world(context.state, sub=context.sub)
+            _, contract_changed = _contract_rt.commit_pending(w_cur)
         if not self._has_pending_flush():
             return
         w = self._world
         assert w is not None
-        feed, roster_touched, unindexed = _world_legacy.absorb_world_writes(
-            self, context, w, ends, cause
+        feed, roster_touched, unindexed, absorbed_slots = (
+            _world_legacy.absorb_world_writes(self, context, w, ends, cause)
         )
+        all_slots: set[Slot] = set(absorbed_slots) | set(contract_changed)
         if self._commit_table.has_loaded() and (feed or roster_touched):
             ran = self._commit_table.dispatch(
                 w, feed, roster_touched, cause, unindexed
             )
             if ran and self._has_pending_flush():
+                _, _, _, commit_slots = _world_legacy.absorb_world_writes(
+                    self, context, w, ends, cause
+                )
+                all_slots.update(commit_slots)
+        if _contract_rt.has_indexes() and all_slots:
+            _contract_rt.refresh_indexes(w, frozenset(all_slots))
+            if self._has_pending_flush():
                 _world_legacy.absorb_world_writes(self, context, w, ends, cause)
 
     def flush_if_idle(self, context: Any, ends: set[str]) -> None:
-        """在 idle 阶段且不处于活跃选择草稿时，若外部直接修改了 core.world()，增量回流到 boundary/state"""
+        """在 idle 阶段且不处于活跃选择草稿时，若存在直接写入或待提交契约变更，增量回流到 boundary/state"""
+        has_contract = _contract_rt.has_pending()
         if (
             context.phase != "idle"
             or _wd.in_pick_draft()
-            or not self._has_pending_flush()
+            or (not self._has_pending_flush() and not has_contract)
         ):
             return
-        w = self._world
-        assert w is not None
+        w = (
+            self.ensure_world(context.state, sub=context.sub)
+            if self._world is None
+            else self._world
+        )
         if not w.journal.has_active_marks:
             self._activate(context, w)
         self.flush_direct_writes(context, ends, "direct")
@@ -334,6 +366,7 @@ class WorldRuntime:
         if isinstance(context.state, Boundary):
             context.state.world.journal.discard_undo()
             context.state.rebase()
+        _contract_rt.after_step_commit()
 
     def sync_derived_live(self) -> None:
         """在不排空步变更流的前提下，将未同步的直接写入增量同步至实时 World 派生索引"""
