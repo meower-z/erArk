@@ -1,18 +1,17 @@
 """
-内核玩法契约不可变变更原语与认领迁移上下文
-==========================================
-定义六种受归属约束的不可变 Change 代数数据类型、契约异常类型，
-以及透明覆盖在编角色与离场停放表的 ClaimContext。
+内核玩法契约不可变变更原语
+==========================
+定义六种受归属约束的不可变 Change 代数数据类型与契约异常类型。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from Script.Kernel.state import EMPTY_DATA, JSON, frozen, map_delete, map_set
+from Script.Kernel.state import JSON, frozen
 from Script.Kernel.world_views import (
     ReadOnlyViolationError as ReadOnlyViolationError,
     StaleViewError as StaleViewError,
@@ -25,8 +24,6 @@ if TYPE_CHECKING:
         GlobalField,
         GlobalMap,
     )
-    from Script.Kernel._contract_view import BaseView
-    from Script.Kernel.world import World
 
 type NumericBound = int | float | Fraction
 
@@ -155,8 +152,6 @@ class Emit:
 
 type Change = FieldSet | FieldAdd | MapPut | MapDelete | InterruptChange | Emit
 type Changes = tuple[Change, ...]
-type ClaimFn = Callable[["ClaimContext"], None]
-type AdoptFn = Callable[["BaseView"], Changes]
 
 
 def is_change(value: object) -> bool:
@@ -179,156 +174,3 @@ def emit(topic: str, payload: JSON = None, *, owner: str = "") -> Emit:
     if type(topic) is not str or not topic:
         raise TypeError(f"topic must be non-empty str, got {topic!r}")
     return Emit(owner, topic, frozen(payload))
-
-
-class ClaimContext:
-    """旧档键认领迁移上下文：透明覆盖在编角色、离场停放角色与全局表"""
-
-    __slots__ = ("_world", "_offstage_key")
-
-    def __init__(self, world: World, offstage_key: str | None = None) -> None:
-        self._world = world
-        self._offstage_key = offstage_key
-
-    def _offstage_map(self) -> Mapping[str, JSON] | None:
-        key = self._offstage_key
-        if key is None or not self._world.has_table(None, key):
-            return None
-        raw = self._world.get_table(None, key)
-        return raw if isinstance(raw, Mapping) else None
-
-    def characters(self) -> tuple[str, ...]:
-        """返回在编角色与离场停放角色的排序键并集"""
-        names = set(self._world.character_keys())
-        off = self._offstage_map()
-        if off is not None:
-            names.update(off.keys())
-        return tuple(sorted(names))
-
-    def is_offstage(self, who: str) -> bool:
-        """判断指定角色当前是否位于离场停放表而非活跃名册"""
-        return not self._world.has_character(who) and (
-            (off := self._offstage_map()) is not None and who in off
-        )
-
-    def get_legacy(self, key: str, who: str | None = None) -> JSON:
-        """读取全局、在编角色或离场停放角色的旧档键值，缺失返回 None"""
-        if who is None:
-            return (
-                self._world.get_table(None, key)
-                if self._world.has_table(None, key)
-                else None
-            )
-        if self._world.has_character(who):
-            return (
-                self._world.get_table(who, key)
-                if self._world.has_table(who, key)
-                else None
-            )
-        off = self._offstage_map()
-        if off is None:
-            return None
-        entry = off.get(who)
-        return entry.get(key) if isinstance(entry, Mapping) else None
-
-    def has_field(
-        self, field: "CharacterField | GlobalField", who: str | None = None
-    ) -> bool:
-        """判断目标插件字段是否已存在于全局、在编角色或离场停放条目中"""
-        if who is None:
-            return self._world.has_table(None, field.key)
-        if self._world.has_character(who):
-            return self._world.has_table(who, field.key)
-        off = self._offstage_map()
-        if off is None:
-            return False
-        entry = off.get(who)
-        return isinstance(entry, Mapping) and field.key in entry
-
-    def set_field(
-        self,
-        field: "CharacterField | GlobalField",
-        value: JSON,
-        who: str | None = None,
-    ) -> None:
-        """校验边界并将迁移值写入全局、在编角色或离场停放表"""
-        from Script.Kernel._contract_fields import validate_column_value
-
-        checked = validate_column_value(
-            field.column,
-            value,
-            min_value=field.min_value,
-            max_value=field.max_value,
-        )
-        if who is None:
-            self._world.set_table(None, field.key, checked)
-            return
-        if self._world.has_character(who):
-            self._world.set_table(who, field.key, checked)
-            return
-        off_key = self._offstage_key
-        if off_key is None:
-            raise KeyError(who)
-        off = self._offstage_map()
-        if off is None or who not in off:
-            raise KeyError(who)
-        entry = off[who]
-        base = entry if isinstance(entry, Mapping) else EMPTY_DATA
-        updated_entry = map_set(base, field.key, checked)
-        self._world.set_table(None, off_key, map_set(off, who, updated_entry))
-
-    def delete_legacy(self, key: str, who: str | None = None) -> None:
-        """删除全局、在编角色或离场停放表中的旧档键"""
-        if who is None:
-            self._world.delete_table(None, key)
-            return
-        if self._world.has_character(who):
-            self._world.delete_table(who, key)
-            return
-        off_key = self._offstage_key
-        if off_key is None:
-            return
-        off = self._offstage_map()
-        if off is None or who not in off:
-            return
-        entry = off[who]
-        if isinstance(entry, Mapping) and key in entry:
-            updated_entry = map_delete(entry, key)
-            self._world.set_table(
-                None, off_key, map_set(off, who, updated_entry)
-            )
-
-    def delete_legacy_field(
-        self, key: str, subkey: str, who: str | None = None
-    ) -> None:
-        """删除全局、在编角色或离场停放表中单个共享结构体/映射表的指定子键"""
-        if who is None or self._world.has_character(who):
-            if not self._world.has_table(who, key):
-                return
-            current = self._world.get_table(who, key)
-            if isinstance(current, Mapping) and subkey in current:
-                updated = map_delete(current, subkey)
-                if updated:
-                    self._world.set_table(who, key, updated)
-                else:
-                    self._world.delete_table(who, key)
-            return
-        off_key = self._offstage_key
-        if off_key is None:
-            return
-        off = self._offstage_map()
-        if off is None or who not in off:
-            return
-        entry = off[who]
-        if not isinstance(entry, Mapping) or key not in entry:
-            return
-        subtable = entry[key]
-        if not isinstance(subtable, Mapping) or subkey not in subtable:
-            return
-        updated_sub = map_delete(subtable, subkey)
-        updated_entry = (
-            map_set(entry, key, updated_sub)
-            if updated_sub
-            else map_delete(entry, key)
-        )
-        self._world.set_table(None, off_key, map_set(off, who, updated_entry))

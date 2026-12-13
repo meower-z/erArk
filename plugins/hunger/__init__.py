@@ -3,7 +3,7 @@
 =============================================
 声明角色标量字段 hunger.level（四位定点整数，区间 [0, 240 × 10_000]，默认满饥饿 240），
 通过 clock_beat_registry 登记时间流逝饥饿增长节拍（经 legacy_reads 读取步前 body.needs），
-导出只读查询与 sate/feed/set_level 变更构造器，以及旧档 claim 与幂等 adopt。
+导出只读查询与 sate/feed/set_level 变更构造器。
 """
 
 from __future__ import annotations
@@ -140,32 +140,6 @@ def growth_beat(
     return (LEVEL.add(beat.who, delta),)
 
 
-def _claim_legacy_hunger(ctx: contract.ClaimContext) -> None:
-    """将旧档 body.needs["hunger"] 迁移至 hunger.level（覆盖在编与离场角色）并清理旧子键"""
-    for who in ctx.characters():
-        raw_needs = ctx.get_legacy("body.needs", who)
-        if isinstance(raw_needs, Mapping) and "hunger" in raw_needs:
-            if not ctx.has_field(LEVEL, who):
-                ctx.set_field(LEVEL, clamp_level(raw_needs["hunger"]), who)
-            ctx.delete_legacy_field("body.needs", "hunger", who)
-        if ctx.has_field(LEVEL, who):
-            raw_level = ctx.get_legacy(KEY, who)
-            clamped = clamp_level(raw_level)
-            if type(raw_level) is not int or raw_level != clamped:
-                ctx.set_field(LEVEL, clamped, who)
-
-
-def _adopt_hunger(view: contract.BaseView) -> contract.Changes:
-    """幂等接管在编角色的饥饿度值，将越界或损坏值拉回合法定点区间"""
-    changes: list[contract.Change] = []
-    for who in view.characters():
-        raw_level = view.get(LEVEL, who)
-        clamped = clamp_level(raw_level)
-        if type(raw_level) is not int or raw_level != clamped:
-            changes.append(LEVEL.set(who, clamped))
-    return tuple(changes)
-
-
 def _feed_effect(
     _view: contract.BaseView,
     context: action_effect_registry.ActionEffectContext,
@@ -177,8 +151,6 @@ def _feed_effect(
     return feed(context.who, context.payload)
 
 
-PLUGIN.claim("body.needs", _claim_legacy_hunger)
-PLUGIN.adopt(_adopt_hunger)
 clock_beat_registry.register_beat(
     GROWTH_BEAT_NAME,
     growth_beat,

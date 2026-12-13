@@ -26,6 +26,7 @@ from Script.Modules.plugins import (
     PluginStore,
     register_discovered_plugins,
 )
+from Script.Modules.save_load import plugin_migrations as saves
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import Toy
 
@@ -316,11 +317,10 @@ class ContractLegacyReadsTest(FastTestCase):
             sources=("legacy.a",),
             build=lambda view: view.read_legacy("legacy.a", default=0),
         )
-        p1.adopt(
-            lambda view: (
-                adopted.set(cast(int, view.read_legacy("legacy.a", default=0))),
-            )
-        )
+
+        def adopt(view: contract.BaseView) -> contract.Changes:
+            return (adopted.set(view.read_legacy("legacy.a", default=0)),)
+
         p1.on_time_elapse(
             lambda view, _s, _e: (
                 elapse_seen.append(view.read_legacy("legacy.a", default=0))
@@ -382,7 +382,7 @@ class ContractLegacyReadsTest(FastTestCase):
         contract.refresh_indexes(w, force_rebuild=True)
         self.assertEqual(w.get_index(idx.key), 3)
         contract.verify_index_parity(w)
-        contract.run_claim_and_adopt(w)
+        saves.run_claim_and_adopt(w, {p1: saves.Migration(adopts=(adopt,))})
         self.assertEqual(w.get_table(None, adopted.key), 3)
 
         contract.set_strict_watch(True)

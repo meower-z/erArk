@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from Script.Kernel import contract, core
 from Script.Modules.domains import _store
 from Script.Modules.gameplay_resolution import derived_registry
+from Script.Modules.save_load import plugin_migrations
 
 type Step = Callable[[core.World, Mapping[str, core.JSON]], None]
 type Repair = Callable[[], None]
@@ -121,7 +122,7 @@ def _plugin_claim_adopt(
     world: core.World, why: Mapping[str, core.JSON]
 ) -> None:
     """按拓扑序执行活跃契约插件的旧档键认领迁移（含离场停放表）与幂等接管"""
-    contract.run_claim_and_adopt(world, offstage_key=_store.OFFSTAGE)
+    plugin_migrations.run_claim_and_adopt(world)
 
 
 def _rebuild_derived(world: core.World, why: Mapping[str, core.JSON]) -> None:

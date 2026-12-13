@@ -25,7 +25,13 @@ from Script.Modules.plugins import (
     PluginManifest,
     PythonComponent,
 )
-from Script.Modules.save_load import index, kernel_state, plugin_saves, upgrade
+from Script.Modules.save_load import (
+    index,
+    kernel_state,
+    plugin_migrations,
+    plugin_saves,
+    upgrade,
+)
 from tests.fast.base import FastTestCase
 
 
@@ -127,7 +133,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
             "lvl", contract.ValueKind.INT, 0, min_value=0, max_value=100
         )
 
-        def claim_legacy(ctx: contract.ClaimContext) -> None:
+        def claim_legacy(ctx: plugin_migrations.ClaimContext) -> None:
             for who in ctx.characters():
                 if ctx.has_field(lvl, who):
                     continue
@@ -147,8 +153,9 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
                     out.append(lvl.set(who, 10))
             return tuple(out)
 
-        p.claim("legacy.needs", claim_legacy)
-        p.adopt(adopt_floor)
+        migration = plugin_migrations.Migration(
+            claims=(claim_legacy,), adopts=(adopt_floor,)
+        )
 
         core.load(())
         contract.mount_plugins((p,))
@@ -169,7 +176,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         w.set_table("1", "legacy.needs", {"h": 5})
         w.set_table(None, "roster.offstage", {"2": {"legacy.needs": {"h": 60}}})
 
-        contract.run_claim_and_adopt(w, offstage_key="roster.offstage")
+        plugin_migrations.run_claim_and_adopt(w, {p: migration})
         self.assertEqual(w.get_table("1", lvl.key), 10)
         off = w.get_table(None, "roster.offstage")
         assert isinstance(off, Mapping)
@@ -177,7 +184,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         assert isinstance(row2, Mapping)
         self.assertEqual(row2[lvl.key], 60)
 
-        contract.run_claim_and_adopt(w, offstage_key="roster.offstage")
+        plugin_migrations.run_claim_and_adopt(w, {p: migration})
         self.assertEqual(w.get_table("1", lvl.key), 10)
         off2 = w.get_table(None, "roster.offstage")
         assert isinstance(off2, Mapping)

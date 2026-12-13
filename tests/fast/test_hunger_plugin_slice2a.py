@@ -17,7 +17,12 @@ from Script.Core import num
 from Script.Kernel import contract, core, schema
 from Script.Kernel.state import Action, ActionStatus, Character, GameState
 from Script.Modules.domains import _store, hunger, needs
-from Script.Modules.save_load import kernel_state, upgrade
+from Script.Modules.save_load import (
+    kernel_state,
+    migrate_hunger,
+    plugin_migrations,
+    upgrade,
+)
 from plugins import hunger as hunger_plugin
 from tests.fast.base import FastTestCase
 from tests.step_oracle_digest import canonical_digest, diff_states
@@ -50,7 +55,7 @@ class HungerPluginSlice2aTest(FastTestCase):
                 "3": {hunger_plugin.LEVEL: 1_200_000},
             },
         )
-        changes = hunger_plugin._adopt_hunger(view)
+        changes = migrate_hunger.adopt(view)
         self.assertEqual(
             changes,
             (
@@ -68,7 +73,7 @@ class HungerPluginSlice2aTest(FastTestCase):
                 "3": {hunger_plugin.LEVEL: 1_200_000},
             },
         )
-        self.assertEqual(hunger_plugin._adopt_hunger(clean_view), ())
+        self.assertEqual(migrate_hunger.adopt(clean_view), ())
 
     def test_claim_migrates_active_and_offstage_and_preserves_other_needs(
         self,
@@ -79,7 +84,9 @@ class HungerPluginSlice2aTest(FastTestCase):
         w.add_character("0", _idle_action("0", 100))
         w.add_character("1", _idle_action("1", 100))
         w.add_character("2", _idle_action("2", 100))
+        w.add_character("3", _idle_action("3", 100))
         w.set_table("2", hunger.KEY, 25_000)
+        w.set_table("3", hunger.KEY, 9_000_000)
         w.set_table("2", needs.KEY, {"hunger": 500_000, "tired": 40_000})
         w.set_table(
             "0",
@@ -102,11 +109,12 @@ class HungerPluginSlice2aTest(FastTestCase):
             },
         )
 
-        contract.run_claim_and_adopt(w, offstage_key=_store.OFFSTAGE)
+        plugin_migrations.run_claim_and_adopt(w)
 
         self.assertEqual(w.get_table("0", hunger.KEY), 800_000)
         self.assertEqual(w.get_table("1", hunger.KEY), 0)
         self.assertEqual(w.get_table("2", hunger.KEY), 25_000)
+        self.assertEqual(w.get_table("3", hunger.KEY), hunger_plugin.HUNGER_MAX)
         self.assertEqual(w.get_table("2", needs.KEY), Map({"tired": 40_000}))
         needs0 = cast(Mapping[str, Any], w.get_table("0", needs.KEY))
         self.assertNotIn("hunger", needs0)
@@ -128,7 +136,7 @@ class HungerPluginSlice2aTest(FastTestCase):
         self.assertEqual(off["10"][hunger.KEY], hunger_plugin.HUNGER_MAX)
 
         before_second = w.to_game_state()
-        contract.run_claim_and_adopt(w, offstage_key=_store.OFFSTAGE)
+        plugin_migrations.run_claim_and_adopt(w)
         self.assertEqual(w.to_game_state(), before_second)
 
     def test_v36_plugin_namespace_encode_decode_roundtrip(self) -> None:

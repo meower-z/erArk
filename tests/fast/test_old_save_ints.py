@@ -22,9 +22,8 @@ import datetime
 
 from Script.Core import game_type, save_handle
 from Script.Design import game_time
-from Script.Kernel import contract, core
+from Script.Kernel import core
 from Script.Modules.domains import (
-    _store,
     dirty,
     h_meters,
     hunger,
@@ -34,7 +33,7 @@ from Script.Modules.domains import (
     pregnancy,
     status,
 )
-from Script.Modules.save_load import upgrade
+from Script.Modules.save_load import plugin_migrations, upgrade
 from Script.Settle import realtime_settle
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -218,9 +217,7 @@ class OldSaveIntsTest(FastTestCase):
             upgrade.adopt_v0(loaded)
             raw_needs = cast(dict[str, Any], needs.of(1))
             self.assertEqual(raw_needs["hunger"], 2_400_000)
-            contract.run_claim_and_adopt(
-                core.world(), offstage_key=_store.OFFSTAGE
-            )
+            plugin_migrations.run_claim_and_adopt(core.world())
             got = needs.of(1)
             got_hunger = hunger.get(1)
             strategy = power.strategy_of(4)
@@ -256,9 +253,7 @@ class OldSaveIntsTest(FastTestCase):
             upgrade.adopt_v0(loaded)
             raw_needs = cast(dict[str, Any], needs.of(1))
             self.assertEqual(raw_needs["hunger"], 0)
-            contract.run_claim_and_adopt(
-                core.world(), offstage_key=_store.OFFSTAGE
-            )
+            plugin_migrations.run_claim_and_adopt(core.world())
             got = needs.of(1)
             got_hunger = hunger.get(1)
             strategies = power.strategies()
