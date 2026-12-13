@@ -1,16 +1,18 @@
 """
-前提会话登记与软引用查询（premise_registry）
-============================================
-维护按当前对局会话活跃归属就地重建的前提表 Script.Core.constant.handle_premise_data，
-并提供 <plugin>.<name> 软引用（未启用时仅读清单 [premises] 离线值，零插件导入）与
-target:<premise> 交互对象组合器解析。
+前提会话登记桥与软引用查询（premise_registry）
+==============================================
+将旧版前提处理函数与 plugins.premise_registry 衔接为按会话重建的统一映射，
+就地同步 Script.Core.constant.handle_premise_data，并提供 <plugin>.<name> 软引用
+（未启用时仅读清单 [premises] 离线值，零插件导入）与 target:<premise> 交互对象组合器解析。
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, TypeVar
 
+from plugins import premise_registry as _premise_registry
 from Script.Core import constant
 from Script.Kernel import contract
 
@@ -23,28 +25,47 @@ PremiseFunc = TypeVar("PremiseFunc", bound=Callable[[int], float])
 type PremiseHandler = Callable[[int], float]
 """ 已登记或解析得到的前提判定函数类型 """
 
-TARGET_PREFIX = "target:"
+TARGET_PREFIX = _premise_registry.TARGET_PREFIX
 """ 交互对象组合器前缀：将内层前提改在 activity.target(character_id) 上求值 """
 
-_always_on: dict[str, PremiseHandler] = {}
-_by_owner: dict[str, dict[str, PremiseHandler]] = {}
-_owners: dict[str, str] = {}
 _managed_active: set[str] = set()
-_active_owners: tuple[str, ...] = ()
-_active_owner_set: frozenset[str] = frozenset()
 
 
-def rebuild_active_premises(active_owners: tuple[str, ...]) -> None:
-    """按常驻基线与当前会话活跃归属顺序就地重建 constant.handle_premise_data"""
-    global _active_owners, _active_owner_set
-    deduped = tuple(dict.fromkeys(active_owners))
-    _active_owners = deduped
-    _active_owner_set = frozenset(deduped)
-    desired: dict[str, PremiseHandler] = dict(_always_on)
-    for owner in deduped:
-        bucket = _by_owner.get(owner)
-        if bucket is not None:
-            desired.update(bucket)
+class _LegacyPremiseAdapter:
+    """包装旧版前提函数以便统一登记至 plugins.premise_registry 并保留原始可调用对象"""
+
+    __slots__ = ("name", "func")
+
+    def __init__(self, name: str, func: PremiseHandler) -> None:
+        self.name = name
+        self.func = func
+
+    def __call__(self, _view: contract.BaseView, who: str) -> float:
+        return self.func(int(who))
+
+
+def _dispatch_plugin_premise(premise: str, character_id: int) -> float:
+    return _premise_registry.eval_premise(premise, str(character_id))
+
+
+def _entry_to_legacy_callable(
+    entry: _premise_registry.PremiseEntry,
+) -> PremiseHandler:
+    if isinstance(entry.handler, _LegacyPremiseAdapter):
+        return entry.handler.func
+    return partial(_dispatch_plugin_premise, entry.name)
+
+
+def _sync_one_premise(entry: _premise_registry.PremiseEntry) -> None:
+    constant.handle_premise_data[entry.name] = _entry_to_legacy_callable(entry)
+    _managed_active.add(entry.name)
+
+
+def _sync_premises() -> None:
+    desired = {
+        entry.name: _entry_to_legacy_callable(entry)
+        for entry in _premise_registry.active_premises()
+    }
     for key in _managed_active - desired.keys():
         constant.handle_premise_data.pop(key, None)
     for key, fn in desired.items():
@@ -53,7 +74,12 @@ def rebuild_active_premises(active_owners: tuple[str, ...]) -> None:
     _managed_active.update(desired)
 
 
-contract.on_activate(rebuild_active_premises)
+_premise_registry.on_rebuild(_sync_premises, on_put=_sync_one_premise)
+
+
+def rebuild_active_premises(active_owners: tuple[str, ...]) -> None:
+    """按常驻基线与当前会话活跃归属顺序就地重建 constant.handle_premise_data"""
+    _premise_registry.rebuild_premises(active_owners)
 
 
 def register_premise(
@@ -79,35 +105,29 @@ def register_premise(
         raise TypeError(
             f"always_on for {premise!r} must be bool, got {is_always_on!r}"
         )
-    existing_owner = _owners.get(premise)
-    existing_fn: PremiseHandler | None = None
-    if is_always_on:
-        existing_fn = constant.handle_premise_data.get(premise)
-        if existing_fn is None and existing_owner is not None:
-            existing_fn = _by_owner[existing_owner].get(premise)
-    else:
-        existing_fn = _always_on.get(premise)
-        if existing_fn is None and existing_owner is not None:
-            existing_fn = _by_owner[existing_owner].get(premise)
-    if existing_fn is not None:
+    if (
+        premise not in _managed_active
+        and premise in constant.handle_premise_data
+    ):
+        existing_fn = constant.handle_premise_data[premise]
+        existing_mod = getattr(
+            existing_fn, "__module__", type(existing_fn).__module__
+        )
+        existing_qual = getattr(
+            existing_fn, "__qualname__", type(existing_fn).__qualname__
+        )
         raise ValueError(
-            f"前提id {premise} 已注册给 {existing_fn.__module__}.{existing_fn.__qualname__}，"
+            f"前提id {premise} 已注册给 {existing_mod}.{existing_qual}，"
             f"不能再注册给 {func.__module__}.{func.__qualname__}"
         )
-    if is_always_on:
-        _always_on[premise] = func
-        constant.handle_premise_data[premise] = func
-        _managed_active.add(premise)
-        return func
     resolved_owner = func.__module__ if owner is None else owner
-    if not isinstance(resolved_owner, str) or not resolved_owner:
-        raise ValueError(
-            f"premise owner must be non-empty str, got {resolved_owner!r}"
-        )
-    _owners[premise] = resolved_owner
-    _by_owner.setdefault(resolved_owner, {})[premise] = func
-    if resolved_owner in _active_owner_set:
-        rebuild_active_premises(_active_owners)
+    adapter = _LegacyPremiseAdapter(premise, func)
+    _premise_registry.register_premise(
+        premise,
+        adapter,
+        owner=resolved_owner,
+        always_on=is_always_on,
+    )
     return func
 
 
@@ -127,32 +147,21 @@ def add_premise(
     return decorator
 
 
-def unregister_premise(premise: str) -> None:
+def unregister_premise(premise: str, *, owner: str | None = None) -> None:
     """移除已登记的前提处理函数并在当前会话受影响时同步重建"""
-    removed_always = _always_on.pop(premise, None) is not None
-    if removed_always:
-        constant.handle_premise_data.pop(premise, None)
-        _managed_active.discard(premise)
-    owner = _owners.pop(premise, None)
-    if owner is not None:
-        bucket = _by_owner.get(owner)
-        if bucket is not None:
-            bucket.pop(premise, None)
-            if not bucket:
-                _by_owner.pop(owner, None)
-        if owner in _active_owner_set:
-            rebuild_active_premises(_active_owners)
+    _premise_registry.unregister_premise(premise, owner=owner)
 
 
 def _is_owner_active(
     plugin_id: str,
     manifest: PluginManifest,
-    active_owners: frozenset[str],
 ) -> bool:
-    if plugin_id in active_owners:
+    if _premise_registry.is_owner_active(plugin_id):
         return True
     opt = manifest.optional
-    return opt is not None and any(mod in active_owners for mod in opt.modules)
+    return opt is not None and any(
+        _premise_registry.is_owner_active(mod) for mod in opt.modules
+    )
 
 
 def lookup_premise_off_value(
@@ -177,7 +186,7 @@ def lookup_premise_off_value(
         plugin_id = premise[:idx]
         manifest = active_catalog.get(plugin_id)
         if manifest is not None:
-            if _is_owner_active(plugin_id, manifest, _active_owner_set):
+            if _is_owner_active(plugin_id, manifest):
                 return None
             raw = manifest.premise_off_value(premise)
             if raw is None:
