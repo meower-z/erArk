@@ -253,7 +253,7 @@ H 状态、群交模式、逆推、隐奸。
 | NUM-24 | 精液槽与临时精液槽范围 | chara.semen_point在[0, semen_point_max]，chara.tem_extra_semen_point在[0, semen_point_max*4] |
 | NUM-25 | 基地资源键集覆盖配表且为非负整数 | config_resouce的每个id都在base.stock中存在（配表⊆资源，方向同NUM-02：读档只补缺的配置资源，不删已下线的资源id，多余键合法），且值为非负整数（各面板按固定id直接取库存，没有统一的max(0,...)兜底，负库存意味着某条支付路径漏判） |
 | NUM-26 | 仓库容量为非负整数 | warehouse.capacity()为非负整数 |
-| NUM-27 | 疲劳/饥饿/熟睡/醉酒在各自量程内 | body.needs的tired∈[0,160]、hunger∈[0,240]、sleep∈[0,100]、drunk∈[0,100]，都须是int或Fraction |
+| NUM-27 | 疲劳/饥饿/熟睡/醉酒在各自量程内 | body.needs的tired∈[0,160]、sleep∈[0,100]、drunk∈[0,100]与hunger.level∈[0,240]，都须是int或Fraction |
 | NUM-28 | 尿意值非负且为整数 | body.needs的urine是非负的int或Fraction |
 | NUM-29 | 角色尿意值不超过300 | 所有角色（含玩家cid=0）body.needs的urine不超过300（设计上界，realtime_settle、drunk_sex_common与default.py加尿意时都用它封顶），失败记录带[warning]前缀 |
 | NUM-30 | 欲望值为非负整数且不设上限 | body.needs的desire为非负整数，不查<=100。逐日结算按欲望等级累加欲望值而不封顶，前提函数在>=100时权重仍随数值增长 |

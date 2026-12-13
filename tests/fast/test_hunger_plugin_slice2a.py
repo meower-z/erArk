@@ -20,7 +20,7 @@ from Script.Modules.domains import _store, hunger, needs
 from Script.Modules.save_load import kernel_state, upgrade
 from plugins import hunger as hunger_plugin
 from tests.fast.base import FastTestCase
-from tests.step_oracle_digest import canonical_digest
+from tests.step_oracle_digest import canonical_digest, diff_states
 
 
 def _idle_action(who: str, clock: int = 0) -> Action:
@@ -232,5 +232,85 @@ class HungerPluginSlice2aTest(FastTestCase):
         self.assertEqual(
             canonical_digest(migrated_state), canonical_digest(legacy_state)
         )
+        self.assertEqual(diff_states(migrated_state, legacy_state), [])
         self.assertEqual(hunger.get(0, migrated_state), num.from_int(90))
         self.assertEqual(hunger.get(1, migrated_state), num.from_int(240))
+
+        mixed_state = GameState(
+            clock=50,
+            characters=Map(
+                {
+                    "0": Character(
+                        _idle_action("0", 50),
+                        core.frozen_data(
+                            {
+                                needs.KEY: legacy_needs_0,
+                                hunger.KEY: 123_456,
+                            }
+                        ),
+                    ),
+                }
+            ),
+            data=core.EMPTY_DATA,
+        )
+        legacy_only_0 = GameState(
+            clock=50,
+            characters=Map(
+                {
+                    "0": Character(
+                        _idle_action("0", 50),
+                        core.frozen_data({needs.KEY: legacy_needs_0}),
+                    ),
+                }
+            ),
+            data=core.EMPTY_DATA,
+        )
+        self.assertNotEqual(
+            canonical_digest(mixed_state), canonical_digest(legacy_only_0)
+        )
+        self.assertTrue(diff_states(mixed_state, legacy_only_0))
+
+    def test_reset_world_rebuilds_stale_schema_layout_after_plugin_mount(
+        self,
+    ) -> None:
+        """在挂载插件前构造的旧布局 World 经 core.reset_world 换入时自动重建为含 hunger.level 列的新布局"""
+        prev = contract.active_plugins()
+        try:
+            core.load(())
+            contract.unmount_plugins()
+            game = GameState(
+                clock=10,
+                characters=Map(
+                    {
+                        "1": Character(
+                            _idle_action("1", 10),
+                            core.frozen_data({hunger.KEY: 500_000}),
+                        )
+                    }
+                ),
+                data=core.EMPTY_DATA,
+            )
+            stale_world = core.World.from_game_state(
+                game, schema.default_schema()
+            )
+            self.assertNotIn(
+                (hunger.KEY, None), stale_world._layout.character.column_index
+            )
+
+            contract.mount_plugins((hunger_plugin.PLUGIN,))
+            core.reset_world(stale_world)
+            live = core.world()
+            slot = live._layout.character.column_index.get((hunger.KEY, None))
+            self.assertIsNotNone(slot)
+            self.assertEqual(hunger.get(1), num.from_int(50))
+
+            live.journal.clear_feed()
+            with live.transaction():
+                hunger.set(1, num.from_int(210))
+            feed = live.journal.peek_feed()
+            self.assertIn((1, live._key_to_row["1"], slot), feed)
+        finally:
+            if prev:
+                contract.mount_plugins(prev)
+            else:
+                contract.unmount_plugins()

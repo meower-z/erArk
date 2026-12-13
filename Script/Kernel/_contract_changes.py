@@ -257,16 +257,6 @@ class ClaimContext:
         if who is None or self._world.has_character(who):
             if not self._world.has_table(who, key):
                 return
-            store = (
-                self._world._global_store
-                if who is None
-                else self._world._char_store
-            )
-            if key in store.struct_index:
-                self._world.delete_struct_field(who, key, subkey)
-                if self._world._struct_is_empty(who, key):
-                    self._world.delete_table(who, key)
-                return
             current = self._world.get_table(who, key)
             if isinstance(current, Mapping) and subkey in current:
                 updated = map_delete(current, subkey)

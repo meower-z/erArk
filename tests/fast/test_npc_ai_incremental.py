@@ -91,6 +91,9 @@ class NpcIncrementalFilterTest(FastTestCase):
             kernel_data.put(flags.set, 1, sleep=1)
             game_config.config_target_premise_data["b"] = {"sleep_flag_1"}
         finally:
-            core.load(load_order.LOAD_ORDER)
-            plugins.SESSION.mount_always_on()
+            plugins.SESSION.enter_session(
+                load_order.LOAD_ORDER,
+                plugins.PluginSelection(),
+                outer_order=load_order.OUTER_BACKEND_ORDER,
+            )
         self.assertEqual(self.match(1), ["b", "a"])

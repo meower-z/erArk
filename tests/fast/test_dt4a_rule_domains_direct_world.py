@@ -21,6 +21,7 @@ from Script.Modules.domains import (
     economy,
     fridge,
     h_meters,
+    hunger,
     inventory,
     needs,
     roster,
@@ -151,6 +152,7 @@ class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
         self.assertEqual(set(got_needs), set(needs.DEFAULT))
         self.assertEqual(got_needs["tired"], 3_333)
         self.assertEqual(got_needs["urine"], 0)
+        self.assertEqual(hunger.get(1), 2_400_000)
         self.assertIs(type(got_needs["tired"]), int)
         self.assertEqual(needs.get(1, "tired"), 3_333)
 
@@ -163,6 +165,7 @@ class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
         self.assertEqual(fridge.table(fridge.URINE), {})
         snap = w.to_game_state()
         self.assertEqual(needs.of(1, snap)["tired"], 3_333)
+        self.assertEqual(hunger.get(1, snap), 2_400_000)
         self.assertEqual(h_meters.of(1, snap)["eja"], 25_000)
         self.assertEqual(fridge.table(fridge.MILK, snap), {1: 40})
 
@@ -272,6 +275,7 @@ class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
         self.assertEqual(abilities.talent(1)[10], 2)
         self.assertEqual(needs.get(1, "tired"), 120_000)
         self.assertEqual(needs.of(1)["urine"], 0)
+        self.assertEqual(hunger.get(1), 2_400_000)
         self.assertEqual(h_meters.of(1)["semen_max"], 200)
         self.assertEqual(h_meters.of(1)["semen"], 400_000)
         self.assertEqual(inventory.items(1)[55], 7)

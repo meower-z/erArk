@@ -63,6 +63,7 @@ class _WorldBase(WorldReader):
 
     __slots__ = (
         "_schema",
+        "_schema_version",
         "_layout",
         "_interner",
         "_clock",
@@ -117,6 +118,7 @@ class _WorldBase(WorldReader):
         resolved = default_schema() if schema is None else schema
         layout = resolved.column_layout()
         self._schema: Schema = resolved
+        self._schema_version: int = resolved.version
         self._layout: SchemaLayout = layout
         self._interner: EnumInterner = EnumInterner()
         self._clock: int = clock

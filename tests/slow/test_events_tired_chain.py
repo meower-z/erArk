@@ -183,7 +183,13 @@ class EventsTiredChainTest(SlowTestCase):
                 with self.assertRaises(core.EventCycle):
                     self.instruct(constant.Instruct.WAIT)
         finally:
-            core.load(load_order.LOAD_ORDER)
+            from Script.Modules import plugins
+
+            plugins.SESSION.enter_session(
+                load_order.LOAD_ORDER,
+                plugins.PluginSelection(),
+                outer_order=load_order.OUTER_BACKEND_ORDER,
+            )
 
     def test_player_spent_not_when_other_end_queued(self) -> None:
         """

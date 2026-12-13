@@ -374,10 +374,14 @@ def init_game_environment(
 
     # 内核加载各模块：新游戏与读档的 Reset 步骤是 save_load.reset 的钩子，须在第一次换 GameState 之前加载
     from Script.Kernel import core, schema
-    from Script.Modules import load_order
+    from Script.Modules import load_order, plugins
     from Script.Modules.save_load import kernel_state
 
-    core.load(load_order.LOAD_ORDER)
+    plugins.SESSION.enter_session(
+        load_order.LOAD_ORDER,
+        plugins.PluginSelection(),
+        outer_order=load_order.OUTER_BACKEND_ORDER,
+    )
 
     # 内核时钟拨到开局时刻：建角色与读档时读到的游戏时间都从这里来
     kernel_state.reset_clock(kernel_state.first_clock())
@@ -450,7 +454,7 @@ def run_ticks(ticks: int, minutes_per_tick: int) -> None:
     """
     from Script.Core import constant
     from Script.Kernel import core
-    from Script.Modules import load_order
+    from Script.Modules import load_order, plugins
     from Script.Modules.tk_ui import player_pick
 
     if ticks <= 0:
@@ -460,7 +464,11 @@ def run_ticks(ticks: int, minutes_per_tick: int) -> None:
         """玩家的选择：等待 minutes_per_tick 分钟"""
         player_pick.choose(constant.Behavior.WAIT, minutes_per_tick)
 
-    core.load(load_order.LOAD_ORDER)
+    plugins.SESSION.enter_session(
+        load_order.LOAD_ORDER,
+        plugins.PluginSelection(),
+        outer_order=load_order.OUTER_BACKEND_ORDER,
+    )
     player_pick.chooser = wait
     progress_interval = 1 if ticks <= 20 else max(1, ticks // 10)
     for i in range(ticks):

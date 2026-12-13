@@ -182,6 +182,7 @@ class NumNoFloatTest(SlowTestCase):
         save_handle = importlib.import_module("Script.Core.save_handle")
         core = importlib.import_module("Script.Kernel.core")
         load_order = importlib.import_module("Script.Modules.load_order")
+        plugins = importlib.import_module("Script.Modules.plugins")
         player_pick = importlib.import_module(
             "Script.Modules.tk_ui.player_pick"
         )
@@ -193,7 +194,11 @@ class NumNoFloatTest(SlowTestCase):
             self.skipTest("用户存档 99 没装在 save/99")
         save_handle.input_load_save(USER_SAVE_ID)
         view.now_panel_id = constant.Panel.IN_SCENE
-        core.load(load_order.LOAD_ORDER)
+        plugins.SESSION.enter_session(
+            load_order.LOAD_ORDER,
+            plugins.PluginSelection(),
+            outer_order=load_order.OUTER_BACKEND_ORDER,
+        )
 
         def wait() -> None:
             """处于 H 状态时执行 H 内等待五分钟，其余时候执行日常等待五分钟"""
