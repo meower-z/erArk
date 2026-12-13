@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from Script.Kernel import contract
@@ -39,6 +39,47 @@ class StatusTagEntry:
     handler: StatusTagHandler
     order: int = 0
     always_on: bool = False
+    display_group: str | None = None
+
+
+_EMPTY_GROUPS: frozenset[str] = frozenset()
+
+
+def _check_display_group(group: object, name: str) -> str | None:
+    if group is None:
+        return None
+    if not isinstance(group, str):
+        raise TypeError(
+            f"status tag display_group for {name!r} must be str | None, got {group!r}"
+        )
+    if not group:
+        raise ValueError(
+            f"status tag display_group for {name!r} must be non-empty str, got {group!r}"
+        )
+    return group
+
+
+def _check_hidden_groups(hidden_groups: object) -> frozenset[str]:
+    if hidden_groups is None:
+        return _EMPTY_GROUPS
+    if isinstance(hidden_groups, str | bytes) or not isinstance(
+        hidden_groups, Collection
+    ):
+        raise TypeError(
+            f"hidden_groups must be Collection[str] | None, got {hidden_groups!r}"
+        )
+    if not hidden_groups:
+        return _EMPTY_GROUPS
+    checked: set[str] = set()
+    for group in hidden_groups:
+        if not isinstance(group, str):
+            raise TypeError(f"hidden_groups entries must be str, got {group!r}")
+        if not group:
+            raise ValueError(
+                f"hidden_groups entries must be non-empty str, got {group!r}"
+            )
+        checked.add(group)
+    return frozenset(checked)
 
 
 def _check_who(who: object) -> str:
@@ -92,6 +133,7 @@ class StatusTagRegistry:
         owner: str | None = None,
         order: int = 0,
         always_on: bool = False,
+        display_group: str | None = None,
     ) -> None:
         """登记角色状态标识贡献函数；常驻或归属处于当前会话活跃列表时立即生效"""
         if not isinstance(name, str) or not name:
@@ -115,6 +157,7 @@ class StatusTagRegistry:
             raise TypeError(
                 f"status tag always_on for {name!r} must be bool, got {always_on!r}"
             )
+        checked_group = _check_display_group(display_group, name)
         prev = self._defs.get(name)
         if prev is not None and prev[1].owner == resolved_owner:
             seq = prev[0]
@@ -127,6 +170,7 @@ class StatusTagRegistry:
             handler=handler,
             order=order,
             always_on=always_on,
+            display_group=checked_group,
         )
         was_active = prev is not None and (
             prev[1].always_on or prev[1].owner in self._active_owners
@@ -153,12 +197,19 @@ class StatusTagRegistry:
         return tuple(entry.name for entry in self._active)
 
     def collect_tags(
-        self, view: contract.BaseView, who: str
+        self,
+        view: contract.BaseView,
+        who: str,
+        *,
+        hidden_groups: Collection[str] | None = None,
     ) -> list[StatusTag]:
-        """使用指定只读视图纯函数式收集单个角色的全部激活状态标识"""
+        """使用指定只读视图纯函数式收集单个角色的全部可见激活状态标识"""
         checked_who = _check_who(who)
+        hidden = _check_hidden_groups(hidden_groups)
         collected: list[StatusTag] = []
         for entry in tuple(self._active):
+            if hidden and entry.display_group in hidden:
+                continue
             tag = _check_status_tag(
                 entry.handler(view, checked_who), entry.name
             )
@@ -166,11 +217,19 @@ class StatusTagRegistry:
                 collected.append(tag)
         return collected
 
-    def status_tags(self, who: str) -> list[StatusTag]:
-        """按活跃展示顺序为单个角色依次求值全部激活状态标识"""
+    def status_tags(
+        self,
+        who: str,
+        *,
+        hidden_groups: Collection[str] | None = None,
+    ) -> list[StatusTag]:
+        """按活跃展示顺序为单个角色依次求值全部可见激活状态标识"""
         checked_who = _check_who(who)
+        hidden = _check_hidden_groups(hidden_groups)
         collected: list[StatusTag] = []
         for entry in tuple(self._active):
+            if hidden and entry.display_group in hidden:
+                continue
             view = contract.view(entry.owner)
             tag = _check_status_tag(
                 entry.handler(view, checked_who), entry.name

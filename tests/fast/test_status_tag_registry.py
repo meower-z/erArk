@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import types
 from typing import cast
+from unittest import mock
 
 from plugins import status_tag_registry
+from Script.Config import normal_config
 from Script.Kernel import contract, core
 from Script.Modules.gameplay_resolution import status_tag_service
 from tests import kernel_data
@@ -47,6 +49,20 @@ class StatusTagRegistryUnitTest(FastTestCase):
                 owner="alpha",
                 always_on=cast(bool, 1),
             )
+        with self.assertRaises(TypeError):
+            reg.register(
+                "alpha.bad",
+                lambda _v, _w: None,
+                owner="alpha",
+                display_group=cast(str, 17),
+            )
+        with self.assertRaises(ValueError):
+            reg.register(
+                "alpha.bad",
+                lambda _v, _w: None,
+                owner="alpha",
+                display_group="",
+            )
 
         bad_handler = cast(
             status_tag_registry.StatusTagHandler, lambda _v, _w: "not-a-tag"
@@ -58,6 +74,19 @@ class StatusTagRegistryUnitTest(FastTestCase):
             reg.collect_tags(view, "")
         with self.assertRaises(TypeError):
             reg.collect_tags(view, "0")
+        for bad_groups in ("vitals", b"vitals", 123, [17]):
+            with self.assertRaises(TypeError):
+                reg.collect_tags(
+                    view, "0", hidden_groups=cast(tuple[str, ...], bad_groups)
+                )
+            with self.assertRaises(TypeError):
+                reg.status_tags(
+                    "0", hidden_groups=cast(tuple[str, ...], bad_groups)
+                )
+        with self.assertRaises(ValueError):
+            reg.collect_tags(view, "0", hidden_groups=("",))
+        with self.assertRaises(ValueError):
+            reg.status_tags("0", hidden_groups=("",))
 
     def test_rebuilds_in_order_and_collects_with_synthetic_view(self) -> None:
         """按 order、常驻优先与活跃归属顺序重建，纯 SyntheticView 收集并跳过 None。"""
@@ -130,6 +159,82 @@ class StatusTagRegistryUnitTest(FastTestCase):
         reg.unregister("alpha.mid")
         self.assertEqual(reg.tag_names(), ("legacy.first", "legacy.third"))
 
+    def test_collect_tags_filters_hidden_display_groups_without_calling_handler(
+        self,
+    ) -> None:
+        """collect_tags 跳过隐藏分组项且不调用其处理函数，未分组与其他分组项保留。"""
+        reg = status_tag_registry.StatusTagRegistry()
+        called: list[str] = []
+
+        def _vital(
+            _v: contract.BaseView, _w: str
+        ) -> status_tag_registry.StatusTag:
+            called.append("vital")
+            return status_tag_registry.StatusTag(" <生>", "beige", "vital")
+
+        def _other(
+            _v: contract.BaseView, _w: str
+        ) -> status_tag_registry.StatusTag:
+            called.append("other")
+            return status_tag_registry.StatusTag(" <他>", "coral", "other")
+
+        def _plain(
+            _v: contract.BaseView, _w: str
+        ) -> status_tag_registry.StatusTag:
+            called.append("plain")
+            return status_tag_registry.StatusTag(" <无>", "standard", "")
+
+        reg.register(
+            "alpha.vital",
+            _vital,
+            owner="alpha",
+            order=10,
+            display_group="vitals",
+        )
+        reg.register(
+            "alpha.other",
+            _other,
+            owner="alpha",
+            order=20,
+            display_group="extra",
+        )
+        reg.register("alpha.plain", _plain, owner="alpha", order=30)
+        reg.rebuild(("alpha",))
+
+        view = contract.SyntheticView(clock=10, characters={"0": {}})
+        self.assertEqual(
+            [t.text for t in reg.collect_tags(view, "0")],
+            [" <生>", " <他>", " <无>"],
+        )
+        self.assertEqual(called, ["vital", "other", "plain"])
+
+        called.clear()
+        self.assertEqual(
+            [
+                t.text
+                for t in reg.collect_tags(view, "0", hidden_groups=("vitals",))
+            ],
+            [" <他>", " <无>"],
+        )
+        self.assertEqual(called, ["other", "plain"])
+
+        called.clear()
+        reg.register(
+            "alpha.vital",
+            _vital,
+            owner="alpha",
+            order=10,
+            display_group="extra",
+        )
+        self.assertEqual(
+            [
+                t.text
+                for t in reg.collect_tags(view, "0", hidden_groups=("vitals",))
+            ],
+            [" <生>", " <他>", " <无>"],
+        )
+        self.assertEqual(called, ["vital", "other", "plain"])
+
     def test_status_tag_registry_stays_within_infra_boundary(self) -> None:
         """status_tag_registry 仅绑定 Script.Kernel.contract 与标准库。"""
         imported_scripts = [
@@ -146,6 +251,8 @@ class StatusTagSessionIntegrationTest(FastTestCase):
 
     def tearDown(self) -> None:
         status_tag_registry.unregister_tag("test_tag_plugin.marker")
+        status_tag_registry.unregister_tag("test_tag_plugin.vital")
+        status_tag_registry.unregister_tag("test_tag_plugin.partial")
         status_tag_registry.unregister_tag("test_tag_plugin.rollback")
         contract.unmount_plugins()
         core.unload()
@@ -207,6 +314,88 @@ class StatusTagSessionIntegrationTest(FastTestCase):
             "test_tag_plugin.marker", status_tag_registry.tag_names()
         )
         self.assertEqual(len(status_tag_service.status_tags(1)), 18)
+
+    def test_status_tags_filters_display_groups_and_localizes_safely(
+        self,
+    ) -> None:
+        """registry.status_tags 与 status_tag_service 一致遵循分组过滤，且仅本地化非空文本与提示。"""
+        self.world.chara(0, "博士")
+        self.world.chara(1, "甲")
+        plugin = contract.Plugin("test_tag_plugin")
+        vital_calls: list[str] = []
+
+        def _vital_tag(
+            _view: contract.BaseView, who: str
+        ) -> status_tag_registry.StatusTag:
+            vital_calls.append(who)
+            return status_tag_registry.StatusTag(" <测生>", "beige", "生理提示")
+
+        status_tag_registry.register_tag(
+            "test_tag_plugin.vital",
+            _vital_tag,
+            owner="test_tag_plugin",
+            order=45,
+            display_group=status_tag_service.DISPLAY_GROUP_VITALS,
+        )
+        status_tag_registry.register_tag(
+            "test_tag_plugin.partial",
+            lambda _v, _w: status_tag_registry.StatusTag(
+                " <测标>", "coral", ""
+            ),
+            owner="test_tag_plugin",
+            order=46,
+        )
+        contract.mount_plugins((plugin,))
+
+        with kernel_data.scratch():
+            reg_hidden = status_tag_registry.status_tags(
+                "0", hidden_groups=(status_tag_service.DISPLAY_GROUP_VITALS,)
+            )
+            self.assertNotIn(" <测生>", [t.text for t in reg_hidden])
+            self.assertIn(" <测标>", [t.text for t in reg_hidden])
+            self.assertEqual(vital_calls, [])
+
+            with mock.patch.dict(
+                normal_config.system_setting.draw_setting, {17: 0}
+            ):
+                player_hidden = status_tag_service.status_tags(0)
+                npc_visible = status_tag_service.status_tags(1)
+            self.assertNotIn(" <测生>", [t.text for t in player_hidden])
+            self.assertIn(" <测标>", [t.text for t in player_hidden])
+            self.assertIn(" <测生>", [t.text for t in npc_visible])
+            self.assertEqual(vital_calls, ["1"])
+
+            translated_calls: list[str] = []
+            translations = {
+                " <测生>": " <Vital>",
+                "生理提示": "Vital tooltip",
+                " <测标>": " <Badge>",
+            }
+
+            def _strict_translate(message: str) -> str:
+                if not message:
+                    raise AssertionError("_('') must not be called")
+                translated_calls.append(message)
+                return translations.get(message, message)
+
+            with (
+                mock.patch.dict(
+                    normal_config.system_setting.draw_setting, {17: 1}
+                ),
+                mock.patch.object(status_tag_service, "_", _strict_translate),
+            ):
+                localized = status_tag_service.status_tags(0)
+            self.assertIn(
+                status_tag_registry.StatusTag(
+                    " <Vital>", "beige", "Vital tooltip"
+                ),
+                localized,
+            )
+            self.assertIn(
+                status_tag_registry.StatusTag(" <Badge>", "coral", ""),
+                localized,
+            )
+            self.assertNotIn("", translated_calls)
 
     def test_failed_core_load_rolls_back_status_tag_activation(self) -> None:
         """core.load 失败回滚后，失败模块登记的状态标识不留在活跃表中。"""

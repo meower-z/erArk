@@ -26,6 +26,12 @@ _: FunctionType = get_text._
 _MEAL_HOURS = frozenset({6, 7, 8, 11, 12, 13, 16, 17, 18})
 """ 非玩家角色显示饥饿标识 <饿> 所需的行为开始小时集合。 """
 
+DISPLAY_GROUP_VITALS: str = "vitals"
+""" 饥饿与尿意等生理需求标识所属的展示分组名。 """
+
+_HIDDEN_PLAYER_VITALS: frozenset[str] = frozenset({DISPLAY_GROUP_VITALS})
+""" 玩家关闭绘制设置 17 时隐藏的状态标识展示分组集合。 """
+
 
 StatusTag = status_tag_registry.StatusTag
 
@@ -66,30 +72,21 @@ def _angry(character_id: int) -> StatusTag:
 def _hunger(character_id: int) -> StatusTag:
     hungry = handle_premise.handle_hunger_ge_80
     tooltip = _("肚子饿了，想要吃点东西")
-    if character_id != 0:
-        hunger_text = _(" <饿>") if hungry(character_id) else ""
-        start_hour = activity.start_datetime(character_id).hour
-        if start_hour not in _MEAL_HOURS:
-            hunger_text = ""
-        return StatusTag(hunger_text, "beige", tooltip)
-    if normal_config.system_setting.draw_setting.get(17, 1) == 1:
-        hunger_text = _(" <饿>") if hungry(character_id) else ""
-        return StatusTag(hunger_text, "beige", tooltip)
-    return StatusTag(style="beige")
+    hunger_text = _(" <饿>") if hungry(character_id) else ""
+    if (
+        character_id != 0
+        and activity.start_datetime(character_id).hour not in _MEAL_HOURS
+    ):
+        hunger_text = ""
+    return StatusTag(hunger_text, "beige", tooltip)
 
 
 def _urinate(character_id: int) -> StatusTag:
-    urinate_text = ""
-    tooltip = ""
     if handle_premise.handle_urinate_ge_80(character_id):
-        urinate_text = _(" <尿>")
-        tooltip = _("有较强的尿意，想要去洗手间解决")
-    if (
-        character_id == 0
-        and normal_config.system_setting.draw_setting.get(17, 1) == 0
-    ):
-        urinate_text = ""
-    return StatusTag(urinate_text, "khaki", tooltip)
+        return StatusTag(
+            _(" <尿>"), "khaki", _("有较强的尿意，想要去洗手间解决")
+        )
+    return StatusTag(style="khaki")
 
 
 def _sleep(character_id: int) -> StatusTag:
@@ -342,6 +339,13 @@ _LEGACY_TAG_SPECS: tuple[tuple[str, int, Callable[[int], StatusTag]], ...] = (
 """ 旧版 18 项状态标识在 status_tag_registry 中的注册名、排序位与规则函数。 """
 
 
+_LEGACY_DISPLAY_GROUPS: dict[str, str] = {
+    "legacy.hunger": DISPLAY_GROUP_VITALS,
+    "legacy.urinate": DISPLAY_GROUP_VITALS,
+}
+""" 旧版状态标识与展示分组的映射；未列出的标识不属于任何可隐藏分组。 """
+
+
 def _legacy_contributor(
     rule: Callable[[int], StatusTag],
 ) -> status_tag_registry.StatusTagHandler:
@@ -358,16 +362,38 @@ for _tag_name, _tag_order, _tag_rule in _LEGACY_TAG_SPECS:
         owner=__name__,
         order=_tag_order,
         always_on=True,
+        display_group=_LEGACY_DISPLAY_GROUPS.get(_tag_name),
     )
+
+
+def _hidden_display_groups(character_id: int) -> frozenset[str] | None:
+    if (
+        character_id == 0
+        and normal_config.system_setting.draw_setting.get(17, 1) == 0
+    ):
+        return _HIDDEN_PLAYER_VITALS
+    return None
+
+
+def _localize_tag(tag: StatusTag) -> StatusTag:
+    text = _(tag.text) if tag.text else ""
+    tooltip = _(tag.tooltip) if tag.tooltip else ""
+    if text == tag.text and tooltip == tag.tooltip:
+        return tag
+    return StatusTag(text, tag.style, tooltip)
 
 
 def status_tags(character_id: int) -> list[StatusTag]:
     """
-    经 status_tag_registry 按当前会话激活顺序计算角色的全部状态标识。
-    未触发的旧版标识仍以空文本占位，并保留对应规则设定的样式与悬停提示。
+    经 status_tag_registry 按当前会话激活顺序计算角色的全部可见状态标识。
+    玩家关闭绘制设置 17 时按展示分组隐藏生理需求标识，并统一本地化非空文本与提示。
     Keyword arguments:
     character_id -- int，角色编号
     Return arguments:
     list[StatusTag] -- 按展示顺序排列的状态标识列表
     """
-    return status_tag_registry.status_tags(str(character_id))
+    tags = status_tag_registry.status_tags(
+        str(character_id),
+        hidden_groups=_hidden_display_groups(character_id),
+    )
+    return [_localize_tag(tag) for tag in tags]
