@@ -10,10 +10,11 @@ from Script.Config import character_config, game_config
 from Script.Design import attr_calculation, character_handle, child_stage_gate
 from typing import Any, TypedDict
 from Script.Design import game_time
+from Script.Kernel import contract
 from Script.Modules.domains import abilities, action_info, activity, body_manage
 from Script.Modules.domains import commission, diplomacy, dirty, economy
 from Script.Modules.domains import education, first_record, flags, fridge
-from Script.Modules.domains import growth, h_meters, h_state, hunger, hypnosis
+from Script.Modules.domains import _store, growth, h_meters, h_state, hypnosis
 from Script.Modules.domains import inventory, library, maintenance, medical
 from Script.Modules.domains import modes, needs, physical_exam, player_ability
 from Script.Modules.domains import player_collection, playthrough, power
@@ -459,6 +460,25 @@ def migrate_old_save_data(loaded_dict: dict[str, Any]) -> int:
     return update_count
 
 
+def _copy_plugin_character_keys(old_id: int, new_id: int) -> None:
+    old_who = str(old_id)
+    new_who = str(new_id)
+    w = _store.writable_world()
+    onstage = w.has_character(new_who)
+    for plugin in contract.active_plugins():
+        for key in plugin.character_keys():
+            raw = _store.stored_value(old_who, key)
+            if raw is None:
+                if onstage:
+                    w.delete_table(new_who, key)
+                else:
+                    _store.delete_table(new_who, key)
+            elif onstage:
+                w.set_table(new_who, key, raw)
+            else:
+                _store.put(new_who, key, raw)
+
+
 def migrate_character_replacement(
     loaded_dict: dict, old_to_new_id_map: dict
 ) -> int:
@@ -536,7 +556,7 @@ def migrate_character_replacement(
         h_meters.copy_replaced(old_character, new_character, old_id, new_id)
         if not upgrade.copy_v0_needs(old_character, new_character):
             needs.set(new_id, **needs.of(old_id))
-            hunger.set(new_id, hunger.get(old_id))
+        _copy_plugin_character_keys(old_id, new_id)
         if not upgrade.copy_pickled(
             old_character, new_character, new_tem.Hp, new_tem.Mp
         ):
