@@ -8,6 +8,7 @@ Script/Settle/default.py 中的 ASSISTANT_RESET、CHARA_OFF_LINE 与 CHARA_ON_LI
 
 import datetime
 
+from plugins import character_lifecycle_registry
 from Script.Config import game_config
 from Script.Core import constant, num
 from Script.Design import attr_calculation
@@ -21,6 +22,11 @@ from Script.Modules.domains import (
     needs,
 )
 from Script.Modules.domains import relations, roster, status
+
+PHASE_OFF_LINE = "off_line"
+""" 角色离线生命周期阶段标识 """
+PHASE_ON_LINE = "on_line"
+""" 角色上线生命周期阶段标识 """
 
 
 def clear_assistant(character_id: int) -> None:
@@ -38,17 +44,10 @@ def clear_assistant(character_id: int) -> None:
         relations.assistant_character_id.set(0, 0)
 
 
-def chara_off_line(character_id: int) -> None:
-    """
-    使角色离线并归零离线相关状态：重置行动与事件数据，调用 clear_assistant 清零助理数据，
-    调用 dirty.reset 与 h_state.reset 重置污浊和 H 状态，将配置类型为 0 的角色状态全部归零，
-    清除 is_follow 跟随标记，若角色在当前在编名册中则移出，并将位置设为 ["0", "0"] 以离开地图。
-    其余特殊状态标记（如 imprisonment、escaping）保持不变。
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    无
-    """
+def _legacy_off_line(
+    context: character_lifecycle_registry.CharacterLifecycleContext,
+) -> None:
+    character_id = int(context.who)
     activity.set_behavior(character_id)
     activity.set_event(character_id)
     clear_assistant(character_id)
@@ -63,21 +62,15 @@ def chara_off_line(character_id: int) -> None:
     activity.set_position(character_id, ["0", "0"])
 
 
-def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
-    """
-    使角色上线并重置在编基础状态：将 hit、mana 设为各自上限，hunger、tired、urine、sleep 归零；
-    重置全部特殊状态标记后始终恢复 in_diplomatic_visit，若重置前 imprisonment 为真则一并恢复。
-    in_diplomatic_visit 需跨上线保留，否则外交官随罗德岛抵达驻在国回岛后会丢失驻在国信息。
-    随后将交互目标设为自身，向当前行动合并空闲行为（SHARE_BLANKLY、自 now_time 起 0 分钟，
-    与内核加入角色时赋予的空闲行为一致），保留移动目标等其余行动字段；
-    状态设为 STATUS_ARDER，并经 core.interrupt 直接打断当前行动；
-    若角色尚未在当前在编名册中则加入。
-    Keyword arguments:
-    character_id -- 角色id
-    now_time -- 当前游戏时间
-    Return arguments:
-    无
-    """
+def _legacy_on_line(
+    context: character_lifecycle_registry.CharacterLifecycleContext,
+) -> None:
+    character_id = int(context.who)
+    if not isinstance(context.payload, datetime.datetime):
+        raise TypeError(
+            f"on_line payload must be datetime, got {context.payload!r}"
+        )
+    now_time = context.payload
     needs.set(character_id, hit=num.from_int(needs.of(character_id)["hit_max"]))
     needs.set(
         character_id, mana=num.from_int(needs.of(character_id)["mana_max"])
@@ -102,3 +95,59 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     core.interrupt(str(character_id))
     if not roster.has(character_id):
         roster.add(character_id)
+
+
+character_lifecycle_registry.register_hook(
+    "legacy.roster.off_line",
+    character_lifecycle_registry.wrap_step(_legacy_off_line),
+    phase=PHASE_OFF_LINE,
+    owner=__name__,
+    order=10,
+    always_on=True,
+)
+character_lifecycle_registry.register_hook(
+    "legacy.roster.on_line",
+    character_lifecycle_registry.wrap_step(_legacy_on_line),
+    phase=PHASE_ON_LINE,
+    owner=__name__,
+    order=10,
+    always_on=True,
+)
+
+
+def chara_off_line(character_id: int) -> None:
+    """
+    使角色离线并归零离线相关状态：经 character_lifecycle_registry 执行 off_line 阶段全部活跃钩子，
+    旧版步骤重置行动与事件数据、清零助理数据、重置污浊和 H 状态、归零类型 0 状态、
+    清除 is_follow 标记、移出在编名册并将位置设为 ["0", "0"]。其余特殊状态标记保持不变。
+    Keyword arguments:
+    character_id -- 角色id
+    Return arguments:
+    无
+    """
+    character_lifecycle_registry.run_phase(
+        PHASE_OFF_LINE,
+        character_lifecycle_registry.CharacterLifecycleContext(
+            who=str(character_id)
+        ),
+    )
+
+
+def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
+    """
+    使角色上线并重置在编基础状态：经 character_lifecycle_registry 执行 on_line 阶段全部活跃钩子，
+    旧版步骤重置需求与饥饿度、重置标记并保留 in_diplomatic_visit 与原 imprisonment、
+    合并空闲行为并设为 STATUS_ARDER、打断当前行动并在缺失时加入在编名册。
+    Keyword arguments:
+    character_id -- 角色id
+    now_time -- 当前游戏时间
+    Return arguments:
+    无
+    """
+    character_lifecycle_registry.run_phase(
+        PHASE_ON_LINE,
+        character_lifecycle_registry.CharacterLifecycleContext(
+            who=str(character_id),
+            payload=now_time,
+        ),
+    )
