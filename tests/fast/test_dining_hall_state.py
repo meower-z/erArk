@@ -75,17 +75,17 @@ class DiningHallStateTest(FastTestCase):
             self.assertEqual(dict(economy.shelf(rid)), {})
         self.assertEqual(dict(economy.shelf(economy.STALL)), {})
 
-    def test_restock_shop_splits_canteen_and_restaurants(self) -> None:
-        """on-demand restock_shop 按 shop==-1 与 shop>=0 严格隔离食堂与餐馆，负数餐馆号报错"""
+    def test_canteen_restock_refreshes_all_restaurants(self) -> None:
         self.world.chara(1, "干员1")
         self.world.chara(2, "干员2")
         roster.set_active({1, 2})
         existing = _food("自制便当", 7)
         kitchen.stock("7", existing)
-        first_rid, second_rid = list(game_config.config_restaurant)[:2]
         sentinel_shelf = {"1": {"keep-uid": 5}}
-        economy.stock(first_rid, sentinel_shelf)
-        economy.stock(second_rid, sentinel_shelf)
+        for rid in game_config.config_restaurant:
+            economy.stock(rid, sentinel_shelf)
+        economy.stock(economy.STALL, sentinel_shelf)
+        stall_before = economy.shelf(economy.STALL)
 
         canteen_intent: intent.Intent = {
             "behavior_id": "restock",
@@ -98,16 +98,18 @@ class DiningHallStateTest(FastTestCase):
         ]
         self.assertEqual(len(canteen_foods), 7)
         self.assertIsNotNone(kitchen.find("7", str(existing.uid)))
-        self.assertEqual(
-            {r: dict(s) for r, s in economy.shelf(first_rid).items()},
-            sentinel_shelf,
-        )
-        self.assertEqual(
-            {r: dict(s) for r, s in economy.shelf(second_rid).items()},
-            sentinel_shelf,
-        )
-        self.assertEqual(dict(economy.shelf(economy.STALL)), {})
+        for rid in game_config.config_restaurant:
+            self.assertEqual(
+                sum(len(row) for row in economy.shelf(rid).values()), 2, rid
+            )
+        self.assertEqual(economy.shelf(economy.STALL), stall_before)
 
+    def test_restaurant_restock_only_refreshes_target(self) -> None:
+        roster.set_active({1, 2})
+        kitchen.stock("7", _food("自制便当", 7))
+        first_rid, second_rid = list(game_config.config_restaurant)[:2]
+        sentinel_shelf = {"1": {"keep-uid": 5}}
+        economy.stock(second_rid, sentinel_shelf)
         canteen_before = kitchen.shelves()
         rest_intent: intent.Intent = {
             "behavior_id": "restock",
@@ -161,6 +163,14 @@ class DiningHallStateTest(FastTestCase):
                     continue
                 items.append((rid, rng.randint(3, 7)))
             expected_restaurants[rest_id] = items
+
+        self.addCleanup(random.setstate, random.getstate())
+        random.seed(seed)
+        npc_starters.restock_shop(
+            1, {"behavior_id": "restock", "minutes": 1, "args": {"shop": -1}}
+        )
+        self.assertEqual(random.getstate(), rng.getstate())
+
         stall_pool = [
             x
             for x in game_config.config_recipes
@@ -170,16 +180,10 @@ class DiningHallStateTest(FastTestCase):
             (rng.choice(stall_pool), rng.randint(1, 8)) for _ in range(2)
         ]
 
-        saved_state = random.getstate()
-        try:
-            random.seed(seed)
-            cooking.restock_canteen(clear=True)
-            cooking.restock_restaurants(include_stall=True)
-            after_state = random.getstate()
-        finally:
-            random.setstate(saved_state)
-
-        self.assertEqual(after_state, rng.getstate())
+        random.seed(seed)
+        cooking.restock_canteen(clear=True)
+        cooking.restock_restaurants(include_stall=True)
+        self.assertEqual(random.getstate(), rng.getstate())
         actual_canteen = sorted(
             (f.recipe, f.quality)
             for shelf in kitchen.shelves().values()
@@ -219,15 +223,10 @@ class DiningHallStateTest(FastTestCase):
         kitchen.stock("1", _food("旧食物", 1))
         ctx = new_day_registry.NewDayContext(day=1, weekday=0)
         view = contract.SyntheticView(clock=1440, characters={"0": {}})
-        saved_state = random.getstate()
-        try:
-            random.seed(seed)
-            for entry in hook_entries:
-                entry.handler(view, ctx)
-            hook_rng_state = random.getstate()
-        finally:
-            random.setstate(saved_state)
-        self.assertEqual(hook_rng_state, rng.getstate())
+        random.seed(seed)
+        for entry in hook_entries:
+            entry.handler(view, ctx)
+        self.assertEqual(random.getstate(), rng.getstate())
         self.assertEqual(
             sorted(
                 (f.recipe, f.quality)
