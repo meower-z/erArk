@@ -1,0 +1,8 @@
+id = "character_lifecycle_registry"
+kind = "infra"
+version = "0.1.0"
+display_name = "角色生命周期"
+description = "提供按会话重建的角色生命周期钩子登记表，供旧版生命周期服务与玩法插件按确定顺序执行角色状态转换"
+
+[python]
+package = "plugins.character_lifecycle_registry"

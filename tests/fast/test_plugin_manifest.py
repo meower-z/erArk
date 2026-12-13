@@ -380,6 +380,7 @@ class PluginManifestTest(FastTestCase):
             set(ids),
             {
                 "action_effect_registry",
+                "character_lifecycle_registry",
                 "clock_beat_registry",
                 "condition_filter",
                 "new_day_registry",
@@ -396,6 +397,7 @@ class PluginManifestTest(FastTestCase):
         by_id = {m.id: m for m in discovered}
         for pure_infra_id in (
             "action_effect_registry",
+            "character_lifecycle_registry",
             "clock_beat_registry",
             "new_day_registry",
             "npc_decision_registry",
