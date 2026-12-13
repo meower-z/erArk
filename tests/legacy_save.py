@@ -20,6 +20,10 @@ from Script.Core import game_type, num
 from Script.Modules.domains import _store
 from Script.Modules.save_load import index, kernel_state, kernel_values
 from Script.Modules.save_load import migrate_fixed_point
+from tests.step_oracle_projections import (
+    PLUGIN_PROJECTIONS,
+    StructFieldProjection,
+)
 
 NAMES = ("Cache", "Character", "Rhodes_Island")
 """ 旧存档替身类的类名列表 """
@@ -171,61 +175,57 @@ def _unscale_character_fixed_point(cdata: dict[str, Any]) -> None:
                         )
 
 
-def _fold_hunger_plugin_to_legacy(doc: dict[str, Any]) -> None:
-    raw_plugins = doc.get("plugins")
-    if not isinstance(raw_plugins, dict):
-        return
-    block = raw_plugins.pop("hunger", None)
-    if not raw_plugins:
-        doc.pop("plugins", None)
-    if not isinstance(block, dict):
-        return
-    payload = block.get("data")
-    if not isinstance(payload, dict):
-        return
-    chars = doc.get("characters")
-    if isinstance(chars, dict) and isinstance(
-        p_chars := payload.get("characters"), dict
-    ):
-        for who, fields in p_chars.items():
-            if not isinstance(fields, dict) or "hunger.level" not in fields:
-                continue
-            ch = chars.get(who)
-            if isinstance(ch, dict) and isinstance(ch.get("data"), dict):
-                raw_needs = ch["data"].setdefault("body.needs", {})
-                if isinstance(raw_needs, dict):
-                    raw_needs["hunger"] = fields["hunger.level"]
-    gdata = doc.get("data")
-    if (
-        isinstance(gdata, dict)
-        and isinstance(offstage := gdata.get(_store.OFFSTAGE), dict)
-        and isinstance(p_off := payload.get("offstage"), dict)
-    ):
-        for who, fields in p_off.items():
-            if not isinstance(fields, dict) or "hunger.level" not in fields:
-                continue
-            cdata = offstage.get(who)
-            if isinstance(cdata, dict):
-                raw_needs = cdata.setdefault("body.needs", {})
-                if isinstance(raw_needs, dict):
-                    raw_needs["hunger"] = fields["hunger.level"]
+def _dict_or_empty(raw: object) -> dict[str, Any]:
+    return raw if isinstance(raw, dict) else {}
+
+
+def _fold_character_fields(
+    roster: dict[str, Any],
+    rows: dict[str, Any],
+    rules: tuple[StructFieldProjection, ...],
+) -> None:
+    for who, fields in rows.items():
+        row = roster.get(who)
+        if not isinstance(row, dict) or not isinstance(fields, dict):
+            continue
+        for rule in rules:
+            if rule.source_key in fields:
+                target = row.setdefault(rule.struct_key, {})
+                if isinstance(target, dict):
+                    target[rule.field_name] = fields[rule.source_key]
 
 
 def unscale_fixed_point_document(doc: dict[str, Any]) -> None:
     """将 v36+ 存档 JSON 中的定点数连续字段还原为 v35 以前的未缩放表示。"""
-    _fold_hunger_plugin_to_legacy(doc)
-    chars = doc.get("characters")
-    if isinstance(chars, dict):
-        for ch in chars.values():
-            if isinstance(ch, dict) and isinstance(ch.get("data"), dict):
-                _unscale_character_fixed_point(ch["data"])
-    gdata = doc.get("data")
-    if isinstance(gdata, dict):
-        offstage = gdata.get(_store.OFFSTAGE)
-        if isinstance(offstage, dict):
-            for cdata in offstage.values():
-                if isinstance(cdata, dict):
-                    _unscale_character_fixed_point(cdata)
+    data = _dict_or_empty(doc.get("data"))
+    rosters = {
+        "characters": {
+            who: ch.get("data")
+            for who, ch in _dict_or_empty(doc.get("characters")).items()
+            if isinstance(ch, dict)
+        },
+        "offstage": _dict_or_empty(data.get(_store.OFFSTAGE)),
+    }
+    plugins = doc.get("plugins")
+    if isinstance(plugins, dict):
+        for plugin_id, projection in PLUGIN_PROJECTIONS.items():
+            block = _dict_or_empty(plugins.pop(plugin_id, None))
+            payload = _dict_or_empty(block.get("data"))
+            global_fields = payload.get("global")
+            if projection.legacy_globals and isinstance(global_fields, dict):
+                data.update(projection.legacy_globals(global_fields))
+            for scope, roster in rosters.items():
+                _fold_character_fields(
+                    roster,
+                    _dict_or_empty(payload.get(scope)),
+                    projection.characters,
+                )
+        if not plugins:
+            del doc["plugins"]
+    for roster in rosters.values():
+        for row in roster.values():
+            if isinstance(row, dict):
+                _unscale_character_fixed_point(row)
 
 
 def to_legacy(save_id: str, cache: object, version: int = 27) -> None:

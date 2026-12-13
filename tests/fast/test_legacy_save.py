@@ -1,7 +1,13 @@
 from typing import Any
+from unittest import mock
 
 from tests import legacy_save
 from tests.fast.base import FastTestCase
+from tests.step_oracle_projections import (
+    PLUGIN_PROJECTIONS,
+    PluginProjection,
+    StructFieldProjection,
+)
 
 
 class LegacySaveTest(FastTestCase):
@@ -25,3 +31,40 @@ class LegacySaveTest(FastTestCase):
             active, {"body.needs": {"tired": 3, "hunger": {"$frac": "5/4"}}}
         )
         self.assertEqual(offstage, {"body.needs": {"hunger": 2}})
+
+    def test_legacy_save_folds_only_declared_plugins(self) -> None:
+        rule = StructFieldProjection(
+            "demo.shop.count", "stats", "visits", 0, {}
+        )
+        projection = PluginProjection(
+            characters=(rule,),
+            legacy_globals=lambda fields: {"stock": fields["demo.shop.items"]},
+        )
+        payload = {
+            "global": {"demo.shop.items": {"1": 4}},
+            "characters": {"0": {"demo.shop.count": 2}},
+            "offstage": {"7": {"demo.shop.count": 0}},
+        }
+        doc: dict[str, Any] = {
+            "characters": {"0": {"data": {}}},
+            "data": {"roster.offstage": {"7": {}}},
+            "plugins": {
+                "demo.shop": {"version": 1, "data": payload},
+                "demo": {"version": 3, "data": {"global": {"demo.x": 1}}},
+            },
+        }
+
+        with mock.patch.dict(PLUGIN_PROJECTIONS, {"demo.shop": projection}):
+            legacy_save.unscale_fixed_point_document(doc)
+
+        self.assertEqual(doc["data"]["stock"], {"1": 4})
+        self.assertEqual(
+            doc["characters"]["0"]["data"], {"stats": {"visits": 2}}
+        )
+        self.assertEqual(
+            doc["data"]["roster.offstage"]["7"], {"stats": {"visits": 0}}
+        )
+        self.assertEqual(
+            doc["plugins"],
+            {"demo": {"version": 3, "data": {"global": {"demo.x": 1}}}},
+        )
