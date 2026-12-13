@@ -7,12 +7,13 @@
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from types import FunctionType
 
+from plugins import status_tag_registry
 from Script.Config import game_config, normal_config
 from Script.Core import constant, get_text
 from Script.Design import attr_calculation, game_time, handle_premise
+from Script.Kernel import contract
 from Script.Modules.domains import abilities, action_info, activity
 from Script.Modules.domains import flags, h_state
 from Script.Modules.domains import hypnosis, identity, needs
@@ -26,17 +27,7 @@ _MEAL_HOURS = frozenset({6, 7, 8, 11, 12, 13, 16, 17, 18})
 """ 非玩家角色显示饥饿标识 <饿> 所需的行为开始小时集合。 """
 
 
-@dataclass(frozen=True, slots=True)
-class StatusTag:
-    """
-    角色信息头部的单条状态标识数据。
-    属性 text 为显示文本，style 为绘制样式名，tooltip 为悬停提示文本。
-    默认值分别为空字符串、"standard" 与空字符串。
-    """
-
-    text: str = ""
-    style: str = "standard"
-    tooltip: str = ""
+StatusTag = status_tag_registry.StatusTag
 
 
 def _follow(character_id: int) -> StatusTag:
@@ -328,36 +319,55 @@ def _first_sex(character_id: int) -> StatusTag:
     return StatusTag(text, "crimson", tooltip)
 
 
-_TAG_RULES: tuple[Callable[[int], StatusTag], ...] = (
-    _follow,
-    _class,
-    _angry,
-    _hunger,
-    _urinate,
-    _sleep,
-    _drunk,
-    _tired,
-    _hypnosis,
-    _bag,
-    _visitor,
-    _active_h,
-    _orgasm_edge,
-    _imprisonment,
-    _time_stop,
-    _hidden,
-    _exhibitionism,
-    _first_sex,
+_LEGACY_TAG_SPECS: tuple[tuple[str, int, Callable[[int], StatusTag]], ...] = (
+    ("legacy.follow", 10, _follow),
+    ("legacy.class", 20, _class),
+    ("legacy.angry", 30, _angry),
+    ("legacy.hunger", 40, _hunger),
+    ("legacy.urinate", 50, _urinate),
+    ("legacy.sleep", 60, _sleep),
+    ("legacy.drunk", 70, _drunk),
+    ("legacy.tired", 80, _tired),
+    ("legacy.hypnosis", 90, _hypnosis),
+    ("legacy.bag", 100, _bag),
+    ("legacy.visitor", 110, _visitor),
+    ("legacy.active_h", 120, _active_h),
+    ("legacy.orgasm_edge", 130, _orgasm_edge),
+    ("legacy.imprisonment", 140, _imprisonment),
+    ("legacy.time_stop", 150, _time_stop),
+    ("legacy.hidden", 160, _hidden),
+    ("legacy.exhibitionism", 170, _exhibitionism),
+    ("legacy.first_sex", 180, _first_sex),
 )
-""" 按固定展示顺序排列的 18 项状态标识规则函数元组。 """
+""" 旧版 18 项状态标识在 status_tag_registry 中的注册名、排序位与规则函数。 """
+
+
+def _legacy_contributor(
+    rule: Callable[[int], StatusTag],
+) -> status_tag_registry.StatusTagHandler:
+    def _run(_view: contract.BaseView, who: str) -> StatusTag:
+        return rule(int(who))
+
+    return _run
+
+
+for _tag_name, _tag_order, _tag_rule in _LEGACY_TAG_SPECS:
+    status_tag_registry.register_tag(
+        _tag_name,
+        _legacy_contributor(_tag_rule),
+        owner=__name__,
+        order=_tag_order,
+        always_on=True,
+    )
 
 
 def status_tags(character_id: int) -> list[StatusTag]:
     """
-    按 _TAG_RULES 顺序计算角色的全部 18 项状态标识。
-    未触发的标识以空文本占位，并保留对应规则设定的样式与悬停提示。
+    经 status_tag_registry 按当前会话激活顺序计算角色的全部状态标识。
+    未触发的旧版标识仍以空文本占位，并保留对应规则设定的样式与悬停提示。
     Keyword arguments:
     character_id -- int，角色编号
     Return arguments:
-    list[StatusTag] -- 长度为 18 的状态标识列表
+    list[StatusTag] -- 按展示顺序排列的状态标识列表
     """
-    return [rule(character_id) for rule in _TAG_RULES]
+    return status_tag_registry.status_tags(str(character_id))

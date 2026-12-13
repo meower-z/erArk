@@ -26,7 +26,10 @@ from Script.Design.handle_premise.handle_premise_assistant import *
 from Script.Design.handle_premise.handle_premise_body_manage import *
 from Script.Design.handle_premise.handle_premise_work import *
 from Script.Design.handle_premise.handle_premise_food import *
-from Script.Design.handle_premise.premise_registry import add_premise
+from Script.Design.handle_premise.premise_registry import (
+    add_premise,
+    resolve_premise,
+)
 from Script.Modules.domains import (
     abilities,
     action_info,
@@ -72,7 +75,7 @@ def handle_premise(premise: str, character_id: int) -> float:
     Return arguments:
     float -- 前提权重加成
     """
-    handler = constant.handle_premise_data.get(premise)
+    handler = resolve_premise(premise)
     if handler is not None:
         return handler(character_id)
     if "CVP" in premise:
@@ -112,7 +115,6 @@ def get_weight_from_premise_dict(
         # 如果有已计算的前提，则直接使用
         now_premise_data = calculated_premise_dict
     fixed_weight = 0  # 固定权重
-    premise_handlers = constant.handle_premise_data
 
     # 无意识模式判定
     # 平然催眠下目标仍正常与博士互动，口上照常放行
@@ -196,7 +198,7 @@ def get_weight_from_premise_dict(
             # 其他正常口上判定
             else:
                 # 正常前提
-                handler = premise_handlers.get(premise)
+                handler = resolve_premise(premise)
                 if handler is not None:
                     now_add_weight = handler(character_id)
                     now_premise_data[premise] = now_add_weight

@@ -1,0 +1,8 @@
+id = "action_effect_registry"
+kind = "infra"
+version = "0.1.0"
+display_name = "行动效果"
+description = "提供按会话重建的行动结算效果登记表，供旧版行为结算器与玩法插件统一登记与派发效果"
+
+[python]
+package = "plugins.action_effect_registry"

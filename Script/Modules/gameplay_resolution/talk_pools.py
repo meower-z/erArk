@@ -124,7 +124,7 @@ class TalkSnapshot:
             val = handle_premise.handle_comprehensive_value_premise(
                 self.character_id, name.split("_")[1:]
             )
-        elif (handler := constant.handle_premise_data.get(name)) is not None:
+        elif (handler := handle_premise.resolve_premise(name)) is not None:
             val = handler(self.character_id)
         else:
             val = 0

@@ -9,7 +9,10 @@ add_premise 返回的装饰器把前提处理函数存入 constant.handle_premis
 """
 
 from Script.Core import constant
-from Script.Design.handle_premise.premise_registry import add_premise
+from Script.Design.handle_premise.premise_registry import (
+    add_premise,
+    unregister_premise,
+)
 from tests.fast.base import FastTestCase
 
 PREMISE_ID = "test_duplicate_premise_id"
@@ -49,6 +52,7 @@ class PremiseRegistryDuplicateIdTest(FastTestCase):
         Return arguments:
         无
         """
+        unregister_premise(PREMISE_ID)
         constant.handle_premise_data.pop(PREMISE_ID, None)
 
     def test_second_registration_raises(self) -> None:
