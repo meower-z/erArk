@@ -228,6 +228,34 @@ class _Originals:
             )
         return None if old is MISSING else old
 
+    def read_table(
+        self, store: _ScopeStore, row: int, key: str, default: JSON
+    ) -> JSON:
+        if key in store.derived_tables:
+            return default
+        if (slot := store.scalar_tables.get(key)) is not None:
+            return self.cell(store, row, slot, default)
+        if (fid := store.layout.family_index.get(key)) is not None:
+            index = row * store.fam_count + fid
+            old = self.objects.get(
+                (store.tags.obj_family, index, 0), store.families[index]
+            )
+            return default if old is MISSING else old
+        if (bid := store.layout.bag_index.get(key)) is not None:
+            index = row * store.bag_count + bid
+            old = self.objects.get(
+                (store.tags.obj_bag, index, 0), store.bags[index]
+            )
+            return default if old is MISSING else old
+        extra_key = (store.tags.obj_extra, row, key)
+        if extra_key in self.objects:
+            old = self.objects[extra_key]
+            return default if old is MISSING else old
+        extras = store.extras[row]
+        if extras is not None and key in extras:
+            return extras[key]
+        return default
+
     def character_keys(self, world: World) -> tuple[str, ...]:
         if not self.roster:
             return world.character_keys()
@@ -281,6 +309,34 @@ def stored(
         if who is None
         else state.characters[who].data.get(key)
     )
+
+
+def read_table(
+    state: State, who: str | None, key: str, default: JSON = None
+) -> JSON:
+    if isinstance(state, Boundary):
+        if who is not None and not state.has_character(who):
+            raise KeyError(who)
+        if state.snapshot is None:
+            old = state.originals()
+            world = state.world
+            if who is None or who not in old.roster:
+                store, row = world._scope_target(who)
+                if (sid := store.struct_index.get(key)) is not None:
+                    flat = row * store.struct_count + sid
+                    flag, _ = old.scalar.get(
+                        (store.tags.lane_struct_present, flat),
+                        (store.struct_present[flat], 0),
+                    )
+                    if not flag:
+                        return default
+                else:
+                    return old.read_table(store, row, key, default)
+        state = state.freeze()
+    elif who is not None and who not in state.characters:
+        raise KeyError(who)
+    data = state.data if who is None else state.characters[who].data
+    return data.get(key, default)
 
 
 def collect_field_slots(

@@ -14,6 +14,8 @@ from Script.Kernel._contract_changes import (
     ReadOnlyViolationError,
     StaleViewError,
     UndeclaredWatchError,
+    normalize_legacy_reads,
+    validate_legacy_read,
 )
 from Script.Kernel._contract_fields import (
     WATCH_ACTIONS,
@@ -27,7 +29,13 @@ from Script.Kernel._contract_fields import (
     WatchTarget,
 )
 from Script.Kernel._contract_rng import SAVE_SEED_KEY, KeyedRng
-from Script.Kernel._world_boundary import Boundary, State, freeze, stored
+from Script.Kernel._world_boundary import (
+    Boundary,
+    State,
+    freeze,
+    read_table,
+    stored,
+)
 from Script.Kernel.journal import MISSING
 from Script.Kernel.state import EMPTY_DATA, JSON, Action
 from Script.Kernel.world import World
@@ -125,6 +133,15 @@ class BaseView:
     def lookup(self, index: IndexDef | str, key: object = _UNSET) -> JSON:
         raise NotImplementedError
 
+    def read_legacy(
+        self,
+        key: str,
+        who: str | None = None,
+        *,
+        default: JSON = None,
+    ) -> JSON:
+        raise NotImplementedError
+
 
 def _read_boundary_field(
     boundary: State,
@@ -182,13 +199,32 @@ def _read_boundary_map(
 
 
 class _KernelViewBase(BaseView):
-    __slots__ = ("_world", "_boundary", "_epoch", "_sub")
+    __slots__ = (
+        "_world",
+        "_boundary",
+        "_epoch",
+        "_sub",
+        "_plugin_id",
+        "_legacy_reads",
+    )
 
-    def __init__(self, world: World, boundary: State, sub: int) -> None:
+    def __init__(
+        self,
+        world: World,
+        boundary: State,
+        sub: int,
+        *,
+        plugin_id: str = "",
+        legacy_reads: Iterable[str] | None = None,
+    ) -> None:
         object.__setattr__(self, "_world", world)
         object.__setattr__(self, "_boundary", boundary)
         object.__setattr__(self, "_epoch", world.epoch)
         object.__setattr__(self, "_sub", sub)
+        object.__setattr__(self, "_plugin_id", plugin_id)
+        object.__setattr__(
+            self, "_legacy_reads", normalize_legacy_reads(legacy_reads)
+        )
 
     def _fresh_world(self) -> World:
         w: World = self._world
@@ -256,11 +292,22 @@ class _KernelViewBase(BaseView):
             return raw.get(key)
         return None
 
+    def read_legacy(
+        self,
+        key: str,
+        who: str | None = None,
+        *,
+        default: JSON = None,
+    ) -> JSON:
+        self._fresh_world()
+        validate_legacy_read(self._plugin_id, self._legacy_reads, key, who)
+        return read_table(self._boundary, who, key, default)
+
 
 class View(_KernelViewBase):
     """步开始 pre-write 边界只读视图，提供键控确定性随机数 rng(tag, who)"""
 
-    __slots__ = ("_plugin_id",)
+    __slots__ = ()
 
     def __init__(
         self,
@@ -269,9 +316,15 @@ class View(_KernelViewBase):
         *,
         sub: int = 0,
         plugin_id: str = "",
+        legacy_reads: Iterable[str] | None = None,
     ) -> None:
-        super().__init__(world, boundary, sub)
-        object.__setattr__(self, "_plugin_id", plugin_id)
+        super().__init__(
+            world,
+            boundary,
+            sub,
+            plugin_id=plugin_id,
+            legacy_reads=legacy_reads,
+        )
 
     def rng(self, tag: str, who: str | None = None) -> KeyedRng:
         """按当前存档种子、时钟、子步、插件标识、标签与角色派生确定性随机数"""
@@ -297,8 +350,16 @@ class TriggerView(_KernelViewBase):
         reads: set[Slot] | None = None,
         watch: WatchSet | None = None,
         strict_watch: bool = False,
+        plugin_id: str = "",
+        legacy_reads: Iterable[str] | None = None,
     ) -> None:
-        super().__init__(world, boundary, sub)
+        super().__init__(
+            world,
+            boundary,
+            sub,
+            plugin_id=plugin_id,
+            legacy_reads=legacy_reads,
+        )
         object.__setattr__(self, "_reads", reads)
         object.__setattr__(self, "_watch", watch)
         object.__setattr__(self, "_strict_watch", strict_watch)
@@ -388,4 +449,24 @@ class TriggerView(_KernelViewBase):
             else:
                 self._reads.add(("ip", idx_key))
                 self._reads.add(("is", idx_key, key))
+        return val
+
+    def read_legacy(
+        self,
+        key: str,
+        who: str | None = None,
+        *,
+        default: JSON = None,
+    ) -> JSON:
+        self._fresh_world()
+        validate_legacy_read(self._plugin_id, self._legacy_reads, key, who)
+        w = self._watch
+        self._require_watch(
+            w is not None and key in w.tables, f"legacy {key!r}"
+        )
+        val = read_table(self._boundary, who, key, default)
+        if self._reads is not None:
+            if who is not None:
+                self._reads.add(("e", who))
+            self._reads.add(("g", key) if who is None else ("c", who, key))
         return val
