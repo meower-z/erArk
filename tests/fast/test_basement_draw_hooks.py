@@ -39,7 +39,8 @@ NEW_DAY_STEPS = (
     (visitor_service, "settle_visitor_arrivals_and_departures"),
     (facility, "refill_aromatherapy"),
     (daily_base_service, "settle_health_check"),
-    (cooking, "init_food_shop_data"),
+    (cooking, "restock_canteen"),
+    (cooking, "restock_restaurants"),
     (prison_service, "settle_prisoners"),
 )
 """

@@ -294,7 +294,8 @@ def new_game_minimal_init() -> None:
 
     # 5. 烹饪 / 食品店 / 其他系统
     try:
-        cooking.init_food_shop_data(new_day_flag=True)
+        cooking.restock_canteen(clear=True)
+        cooking.restock_restaurants(include_stall=True)
     except Exception as e:
         log(f"cooking 初始化忽略异常: {e}")
 

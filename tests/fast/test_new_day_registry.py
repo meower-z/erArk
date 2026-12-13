@@ -70,7 +70,8 @@ EXPECTED_BASE_HOOKS = (
     "legacy.basement.aromatherapy",
     "legacy.basement.pink_certificate",
     "legacy.basement.health_check",
-    "legacy.basement.food_shop",
+    "legacy.basement.canteen_restock",
+    "legacy.basement.restaurant_restock",
     "legacy.basement.prisoners",
 )
 _NOOP_BASE_PATCHES = (
@@ -262,7 +263,7 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
         super().tearDown()
 
     def test_legacy_hooks_and_session_lifecycle(self) -> None:
-        """旧版 3+14 项日结钩子常驻保序；插件钩子随会话加载、回滚与启停准确生效。"""
+        """旧版 3+15 项日结钩子常驻保序；插件钩子随会话加载、回滚与启停准确生效。"""
         base = basement.PHASE_BASE
         self.assertEqual(
             new_day_registry.hook_names(new_day_registry.PHASE_DAY),
@@ -326,8 +327,12 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
         )
         names = new_day_registry.hook_names(base)
         self.assertEqual(
+            names.index("legacy.basement.restaurant_restock"),
+            names.index("legacy.basement.canteen_restock") + 1,
+        )
+        self.assertEqual(
             names.index("test.new_day.base_hook"),
-            names.index("legacy.basement.food_shop") + 1,
+            names.index("legacy.basement.restaurant_restock") + 1,
         )
         self.assertEqual(
             names.index("legacy.basement.prisoners"),
@@ -426,7 +431,8 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
         )
         for mod, attr, lbl in (
             (sex_class_handle, "clean_expired_temp_class", "clean"),
-            (cooking, "init_food_shop_data", "food_shop"),
+            (cooking, "restock_canteen", "canteen_restock"),
+            (cooking, "restock_restaurants", "restaurant_restock"),
             (prison_service, "settle_prisoners", "prisoners"),
             (growth_event_handle, "push_birthday_event", "birthday"),
             (official_event_handle, "check_new_day_official_event", "official"),
@@ -443,7 +449,13 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
             basement.update_base_resouce_newday()
             self.assertEqual(trace, [("canteen.base", day_no, wd)])
             self.assertEqual(
-                order_log, ["food_shop", "canteen.base", "prisoners"]
+                order_log,
+                [
+                    "canteen_restock",
+                    "restaurant_restock",
+                    "canteen.base",
+                    "prisoners",
+                ],
             )
             self.assertEqual(contract.view(plugin.id).get(restocked), day_no)
 
@@ -457,7 +469,8 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
             order_log,
             [
                 "clean",
-                "food_shop",
+                "canteen_restock",
+                "restaurant_restock",
                 "canteen.base",
                 "prisoners",
                 "canteen.day",
