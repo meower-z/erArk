@@ -31,18 +31,20 @@ def start_frame() -> None:
             load_order.LOAD_ORDER,
             outer_order=load_order.OUTER_BACKEND_ORDER,
         )
-        py_cmd.clr_cmd()
-        io_init.begin_panel_frame()
-        width = normal_config.config_normal.text_width
-        err_draw = draw.NormalDraw()
-        err_draw.text = _(
-            "\n可选插件启动失败，已按基础模式进入主菜单，可在插件管理中关闭异常插件：{reason}\n\n"
-        ).format(reason=exc)
-        err_draw.width = width
-        err_draw.style = "warning"
-        err_draw.draw()
-        draw.CenterButton(_("[进入主菜单]"), "continue", width).draw()
-        flow_handle.askfor_all(["continue"])
+        with io_init.channel("panel"):
+            py_cmd.clr_cmd()
+            io_init.begin_panel_frame()
+            width = normal_config.config_normal.text_width
+            err_draw = draw.NormalDraw()
+            err_draw.text = _(
+                "\n可选插件启动失败，已按基础模式进入主菜单，可在插件管理中关闭异常插件：{reason}\n\n"
+            ).format(reason=exc)
+            err_draw.width = width
+            err_draw.style = "warning"
+            err_draw.draw()
+            draw.CenterButton(_("[进入主菜单]"), "continue", width).draw()
+            flow_handle.askfor_all(["continue"])
+            py_cmd.clr_cmd()
     while True:
         if view.now_panel_id in player_pick.PRE_GAME_PANELS:
             py_cmd.clr_cmd()

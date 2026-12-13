@@ -315,6 +315,7 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         shown: list[str] = []
         buttons: list[tuple[str, str]] = []
         asked: list[list[str]] = []
+        channels: list[bool] = []
 
         class FakeNormalDraw:
             def __init__(self) -> None:
@@ -323,6 +324,7 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
                 self.style = ""
 
             def draw(self) -> None:
+                channels.append(io_init.is_panel_channel())
                 shown.append(self.text)
 
         class FakeCenterButton:
@@ -334,9 +336,11 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
                 self.width = width
 
             def draw(self) -> None:
+                channels.append(io_init.is_panel_channel())
                 buttons.append((self.text, self.return_text))
 
         def fake_askfor_all(options: list[str]) -> str:
+            channels.append(io_init.is_panel_channel())
             asked.append(list(options))
             return options[0]
 
@@ -392,3 +396,4 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         self.assertIn("plugin init failed", shown[0])
         self.assertEqual([ret for _, ret in buttons], ["continue"])
         self.assertEqual(asked, [["continue"]])
+        self.assertEqual(channels, [True, True, True])
