@@ -270,6 +270,7 @@ class ContractSubstrateTest(FastTestCase):
             core.step()
         self.assertEqual(delivered, [])
 
+        core.reset_state(_fresh_game())
         core.world().set_table(None, flag.key, 2)
         core.step()
         self.assertEqual(delivered, ["committed"])

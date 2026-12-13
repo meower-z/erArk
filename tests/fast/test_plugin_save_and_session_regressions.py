@@ -186,10 +186,6 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
             kernel_state._settled = prev_settled
             kernel_state._world_settled = prev_world_settled
 
-        before_state = core.state()
-        core._world_rt.rollback_step(
-            core.World(schema.default_schema()), 0, before_state
-        )
         self.assertIn("parked_save", plugin_saves.parked_plugins(core.world()))
 
     def test_decode_plugins_rejects_unowned_keys(self) -> None:

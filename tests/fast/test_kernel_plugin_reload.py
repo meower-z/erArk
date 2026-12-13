@@ -355,6 +355,7 @@ class KernelPluginReloadTest(KernelTestCase):
             ("settle_load", r"load\(\) inside a step"),
             ("settle_unload", r"unload\(\) inside a step"),
         ):
+            core.reset_state(game(0, {"a": 0}))
             mode[0] = case
             with self.assertRaisesRegex(RuntimeError, pattern):
                 core.step()

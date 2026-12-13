@@ -215,15 +215,13 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         )
         self.assertTrue(w2.action("a").end_settled)
 
-    def test_probe5_lazy_exception_rollback_visible_in_step_failed(
+    def test_probe5_lazy_exception_crashes_directly(
         self,
     ) -> None:
-        """探针 6b：惰性态步内异常回滚必须在 StepFailed 运行前完成且使既有视图抛 StaleViewError"""
+        """探针 6b：惰性态步内异常直接向上抛出且退出结算态"""
         toy = Toy()
         val_k = toy.name("val_k")
         trig_k = toy.name("trig_k")
-        captured_views: list[core.ReadOnlyWorldView] = []
-        seen_in_failed: list[tuple[object, bool, bool]] = []
         mode = ["raise"]
 
         @core.event(
@@ -232,23 +230,9 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         )
         @toy.own
         def _on_boom(_d: str) -> core.Effects:
-            captured_views.append(core.read_only_world())
             core.world().set_table("a", val_k, 999)
             if mode[0] == "raise":
                 raise RuntimeError("probe6b_boom")
-            return ()
-
-        @toy.input_hook(core.step_failed)
-        def _on_step_failed() -> tuple[()]:
-            self.assertEqual(len(captured_views), 1)
-            w = core.world()
-            seen_in_failed.append(
-                (
-                    w.get_table("a", val_k),
-                    self._is_stale(captured_views[0]),
-                    w.to_game_state() == core.state(),
-                )
-            )
             return ()
 
         s0 = core.with_value(
@@ -258,15 +242,11 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             ("raise", RuntimeError),
             ("still_true", core.EventStillTrue),
         ):
-            captured_views.clear()
-            seen_in_failed.clear()
             mode[0] = run_mode
             self._start_lazy(s0, toy)
             with self.assertRaises(exc_cls):
                 core.step()
-            self.assertEqual(seen_in_failed, [(1, True, True)])
-            self.assertEqual(core.state().characters["a"].data[val_k], 1)
-            self.assertEqual(core.world().get_table("a", val_k), 1)
+            self.assertEqual(core._context.phase, "idle")
 
     def test_start_action_tracks_dropped_changes_and_syncs_world_commit(
         self,
@@ -298,9 +278,9 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         self.assertTrue(core._world_rt.has_world())
         with self.assertRaises(core.DroppedChanges):
             core.step()
-        self.assertEqual(core.state(), s0)
 
         swallow[0] = False
+        core.reset_state(s0)
         core.step()
         self.assertEqual(
             (
@@ -319,7 +299,6 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         k = toy.name("trail_k")
         mode = ["normal"]
         seen_settle: list[bool] = []
-        failed_hits: list[bool] = []
         trail_act = toy.action("TrailAct")(lambda _act: ())
         toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(trail_act, who, 2))
@@ -345,11 +324,6 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
             if mode[0] == "fail":
                 raise RuntimeError("trail_maintainer_boom")
 
-        @toy.input_hook(core.step_failed)
-        def _on_fail() -> tuple[()]:
-            failed_hits.append(core.world().get_table("a", k) == 1)
-            return ()
-
         s0 = game(0, {"a": 0}, {"a": {k: 1}})
         self._start_lazy(s0, toy)
         core.step()
@@ -369,7 +343,4 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
         self._start_lazy(s0, toy)
         with self.assertRaisesRegex(RuntimeError, "trail_maintainer_boom"):
             core.step()
-        self.assertEqual(
-            (failed_hits, core.state(), core.world().get_table("a", k)),
-            ([True], s0, 1),
-        )
+        self.assertEqual(core._context.phase, "idle")

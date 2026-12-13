@@ -279,8 +279,8 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
         self.assertEqual(core.world().snapshot_with_index(), state)
         self.assertEqual(hash(core.world().snapshot_with_index()), hash(state))
 
-    def test_reset_and_step_exception_rollback_rebuild_cleanly(self) -> None:
-        """reset_state 换入更早时钟世界、以及行动开始抛错回滚后，调度均完全一致"""
+    def test_reset_rebuilds_scheduler_after_step_exception(self) -> None:
+        """行动开始抛错后通过 reset_state 换入新世界，调度重建完全一致"""
         toy = Toy()
         fail_once = [True]
         picked: list[tuple[str, int]] = []
@@ -298,13 +298,9 @@ class SchedulerIsolationAndRecoveryTest(KernelTestCase):
             return core.Intercept(core.new_action(fragile, who, 7))
 
         self.start(game(50, {"z": 50, "m": 60}), toy)
-        before = core.world().snapshot_with_index()
         with self.assertRaisesRegex(RuntimeError, "boom"):
             core.step()
-        self.assertEqual(core.world().snapshot_with_index(), before)
-        core.step()
-        self.assertEqual(picked, [("z", 50), ("z", 50)])
-        self.assertEqual(core.world().action("z").duration, 7)
+        self.assertEqual(core._context.phase, "idle")
 
         core.reset_state(game(5, {"b": 8, "a": 5}))
         picked.clear()

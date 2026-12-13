@@ -6,21 +6,6 @@ from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
 class WorldBoundaryTest(KernelTestCase):
-    def test_schema_rebuild_keeps_pending_write(self) -> None:
-        reg = schema.Schema()
-        reg.declare_scalar("score", "character", schema.Int(0))
-        with patch.object(core._world_rt, "_schema", reg):
-            self.start(game(0, {"1": 0}))
-            old = core.world()
-            old.set_table("1", "score", 1)
-            self.assertEqual(core.boundary_value("1", "score"), 1)
-            old.set_table("1", "score", 2)
-            reg.declare_scalar("added", "global", schema.Int(0))
-            self.assertEqual(core.world().get_table("1", "score"), 2)
-            self.assertEqual(core.state().characters["1"].data["score"], 2)
-            with self.assertRaises(core.StaleViewError):
-                old.set_table("1", "score", 3)
-
     def test_rolled_back_index_does_not_seed_later_snapshots(self) -> None:
         self.start(game(0, {"1": 0}))
         w = core.world()
@@ -295,21 +280,18 @@ class WorldBoundaryTest(KernelTestCase):
             self.assertEqual(live.data["flag"], 2)
             self.assertEqual(live.index["lookup"], "3")
             self.assertEqual(set(live.characters), {"1", "3"})
-            raise ValueError("abort")
+            return ()
 
         toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(act, who, 0))
         )
         self.start(game(0, {"1": 0, "2": 9}, {"2": {"bag": (1, 2)}}), toy)
         core.step()
-        with self.assertRaisesRegex(ValueError, "abort"):
-            core.step()
-        self.assertIs(core.state(), snapshots[0])
-        self.assertEqual(core.world().snapshot_with_index(), snapshots[0])
+        core.step()
+        self.assertEqual(snapshots[0].data["flag"], 1)
+        self.assertEqual(core.state().data["flag"], 2)
 
-    def test_elapse_boundary_is_after_expiry_but_rollback_is_before(
-        self,
-    ) -> None:
+    def test_elapse_boundary_is_after_expiry(self) -> None:
         toy = Toy()
         snapshots = []
 
@@ -329,15 +311,12 @@ class WorldBoundaryTest(KernelTestCase):
             self.assertTrue(snapshot.characters["1"].action.end_settled)
             self.assertNotIn("new", snapshot.data)
             self.assertEqual(core.live_state().data["new"], 1)
-            raise ValueError("fail")
+            return (start, end)
 
         self.start(game(0, {"1": 4}), toy)
-        original = core.state()
-        with self.assertRaisesRegex(ValueError, "fail"):
-            core.step()
-        self.assertIs(core.state(), original)
-        self.assertEqual(core.world().snapshot_with_index(), original)
+        core.step()
         self.assertEqual(snapshots[0].clock, 4)
+        self.assertEqual(core.state().data["new"], 1)
 
     def test_legacy_maintainer_sees_started_action_with_pre_hook_data(
         self,

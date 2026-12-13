@@ -114,8 +114,8 @@ class KernelWorldPreviewAndUndoEdgeTest(KernelTestCase):
         )
         self.assertEqual(seen_feeds, [((1, 0, a_slot),)])
 
-    def test_restore_dirty_and_ensure_world_preserve_index(self) -> None:
-        """restore_dirty 回退分支恢复 _index_written 且 ensure_world 保留待回流索引（I19/I20）"""
+    def test_restore_dirty_preserves_index_flag(self) -> None:
+        """restore_dirty 回退分支恢复 _index_written（I19）"""
         reg = kschema.Schema()
         reg.declare_scalar("c.a", "character", kschema.Int(0))
         w = core.World(reg)
@@ -132,17 +132,6 @@ class KernelWorldPreviewAndUndoEdgeTest(KernelTestCase):
         self.assertEqual(
             w.incremental_snapshot(prev_state, ep).index["idx.k"], 123
         )
-
-        rt = core.WorldRuntime(reg, core.WorldCommitTable())
-        s0 = game(0, {"0": 0}, {"0": {"c.a": 1}})
-        w1 = rt.ensure_world(s0)
-        w1.set_index("my.idx", {"x": 1})
-        reg.declare_scalar("c.b", "character", kschema.Int(0))
-        w2 = rt.ensure_world(s0)
-        self.assertIsNot(w2, w1)
-        self.assertEqual(w2.get_index("my.idx"), kstate.frozen_data({"x": 1}))
-        self.assertTrue(w2._index_written)
-        self.assertIn(("i", "my.idx"), w2._dirty_index_slots)
 
     def test_on_world_commit_index_updates_sync_to_snapshot_and_preview(
         self,

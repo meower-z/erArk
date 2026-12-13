@@ -1,7 +1,7 @@
 """
 内核实时 World 与 Journal 运行时协调器
 ====================================
-管理内核上下文中实时列式 World 的生命周期、只读阶段保护锁、步事务回滚、
+管理内核上下文中实时列式 World 的生命周期、只读阶段保护锁、
 增量效果同步、直接 World 写入回流与 World 原生触发器求值，全模块零领域知识。
 """
 
@@ -25,11 +25,11 @@ from Script.Kernel.triggers import EventSpec
 from Script.Kernel.world import World
 from Script.Kernel.world_views import CLOCK, ReadOnlyWorldView, Slot
 
-type _WorldHandle = tuple[World | None, State | None, int, int, int, int]
+type _WorldHandle = tuple[World | None, State | None, int, int, int]
 
 
 class WorldRuntime:
-    """内核实时 World 运行时宿主：协调同步、只读锁、事务回滚、提交监听与原生触发器"""
+    """内核实时 World 运行时宿主：协调同步、只读锁、提交监听与原生触发器"""
 
     __slots__ = (
         "_schema",
@@ -42,7 +42,6 @@ class WorldRuntime:
         "_derived_feed_gen",
         "_derived_roster_synced",
         "_active_world_view",
-        "_schema_version",
         "_read_only_depth",
     )
 
@@ -62,7 +61,6 @@ class WorldRuntime:
         self._derived_feed_gen: int = 0
         self._derived_roster_synced: set[str] = set()
         self._active_world_view: ReadOnlyWorldView | None = None
-        self._schema_version: int = -1
         self._read_only_depth: int = 0
 
     def active_world_view(self) -> ReadOnlyWorldView | None:
@@ -135,7 +133,6 @@ class WorldRuntime:
             self._synced_state,
             self._synced_epoch,
             self._synced_feed_len,
-            self._schema_version,
             self._read_only_depth,
         )
 
@@ -159,7 +156,6 @@ class WorldRuntime:
             self._synced_state,
             self._synced_epoch,
             self._synced_feed_len,
-            self._schema_version,
             self._read_only_depth,
         ) = handle
 
@@ -181,12 +177,10 @@ class WorldRuntime:
         self._read_only_depth = 0
         if lazy:
             self._clear_empty_state()
-            self._schema_version = -1
             return None
         fresh = World.from_game_state(game, self._schema)
         self._world = fresh
         self._mark_synced(game, fresh)
-        self._schema_version = self._schema.version
         return fresh
 
     def _activate(self, context: Any, w: World) -> None:
@@ -200,15 +194,15 @@ class WorldRuntime:
             if cache._synced_state is before:
                 cache._synced_state = context.state
 
-    def begin_step(self, context: Any) -> tuple[Boundary, int]:
-        """在步开始时同步实时 World、清空残留变更流与待回流标记并压入步事务标记"""
+    def begin_step(self, context: Any) -> Boundary:
+        """在步开始时同步实时 World、清空残留变更流与待回流标记"""
         w = self.ensure_world(context.state, sub=context.sub)
         self._activate(context, w)
         context.boundary = context.state
         w.journal.clear_feed()
         clear_pending_flush(w)
         self._mark_synced(context.state, w)
-        return context.state, w.journal.mark()
+        return context.state
 
     def set_action(
         self, context: Any, who: str, act: Action, ends: set[str]
@@ -276,14 +270,11 @@ class WorldRuntime:
         self._synced_feed_len = 0
         self._reset_derived_tracking(w)
 
-    def commit_step(
-        self, w: World, mark: int, after: State, new_sub: int
-    ) -> None:
-        """步成功结束时写入子步、提交步事务标记、排空变更流并递增 epoch"""
+    def commit_step(self, w: World, after: State, new_sub: int) -> None:
+        """步成功结束时写入子步、清空撤销缓冲与变更流并递增 epoch"""
         if self._world is not w:
             return
         w.set_sub(new_sub)
-        w.journal.commit_mark(mark)
         w.journal.discard_undo()
         if isinstance(after, Boundary):
             after.rebase()
@@ -293,24 +284,6 @@ class WorldRuntime:
         clear_pending_flush(w)
         w.bump_epoch()
         self._mark_synced(after, w)
-
-    def rollback_step(
-        self, w: World, mark: int, before: State, sub: int = 0
-    ) -> None:
-        """步异常失败时经 Journal 精确回滚实时 World 并递增 epoch"""
-        if self._world is w:
-            w.journal.rollback_to(mark, w)
-            w.journal.clear_feed()
-            clear_pending_flush(w)
-            w.bump_epoch()
-            self._mark_synced(before, w)
-        else:
-            fresh = self.commit_reset(freeze(before), None)
-            if fresh is not None and sub:
-                fresh.set_sub(sub)
-                fresh.journal.clear()
-                fresh._clear_dirty()
-        _contract_rt.clear_pending()
 
     def _has_pending_flush(self) -> bool:
         w = self._world

@@ -269,13 +269,12 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
     def test_step_exception_with_active_pick_draft_unwinds_cleanly(
         self,
     ) -> None:
-        """选行动期抛异常未调用 end_pick_draft 时回滚草稿标记并恢复步前世界"""
+        """选行动期抛异常未调用 end_pick_draft 时回滚草稿标记并归零只读深度"""
         toy = Toy()
         reg = schema.Schema()
         k_val = toy.name("val")
         reg.declare_scalar(k_val, "global", schema.Int(0))
         self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
-        failed = 0
 
         def _keep_world_step(
             w: core.World, feed: object, roster: object, cause: object
@@ -290,17 +289,10 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
             core.world().set_table(None, k_val, 77)
             raise ValueError("pick boom")
 
-        @toy.input_hook(core.step_failed)
-        def _note_failed() -> tuple[()]:
-            nonlocal failed
-            failed += 1
-            return ()
-
         base = core.with_value(game(10, {"1": 10}), None, k_val, 5)
         self.start(base, toy)
         with self.assertRaisesRegex(ValueError, "pick boom"):
             core.step()
-        self.assertEqual(failed, 1)
         self.assertFalse(core.in_pick_draft())
         self.assertEqual(core.world().get_table(None, k_val), 5)
         self.assertEqual(core.world().journal.mark_depth, 0)

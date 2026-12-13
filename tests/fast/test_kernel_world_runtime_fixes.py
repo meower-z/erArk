@@ -209,31 +209,23 @@ class KernelWorldRuntimeFixesTest(KernelTestCase):
         core.step()
         self.assertEqual(set(fired), {"global", "char:a"})
 
-    def test_ensure_world_preserves_pending_writes_and_sub_on_schema_change(
+    def test_set_action_on_lazy_rebuild_preserves_sub(
         self,
     ) -> None:
-        """I04：Schema 新增表触发重建时保留未回流直接写入，且 set_action 与重建保留 sub"""
+        """I04：惰性重建后 set_action 保留 context.sub 且正确更新角色行动"""
         toy = Toy()
         reg = schema.Schema()
         reg.declare_scalar("c.keep", "character", schema.Int(0))
         with mock.patch.object(core._world_rt, "_schema", reg):
             self.start(game(0, {"a": 5}), toy)
-            w0 = core.world()
-            w0.set_table("a", "c.keep", 42)
-            reg.declare_scalar("c.added", "character", schema.Int(1))
-            w1 = core.world()
-            self.assertIsNot(w1, w0)
-            self.assertEqual(w1.get_table("a", "c.keep"), 42)
-            self.assertEqual(core.state().characters["a"].data["c.keep"], 42)
-            with self.assertRaises(core.StaleViewError):
-                w0.set_table("a", "c.keep", 1)
-
+            core._world_rt.commit_reset(core.state(), None, lazy=True)
             core._context.sub = 4
-            reg.declare_scalar("c.added2", "character", schema.Int(2))
             act = core.Action("a", core.idle.name, None, 0, 3)
             core._world_rt.set_action(core._context, "a", act, core._ends)
             self.assertEqual(core.world().sub, 4)
             self.assertEqual(core.world().action("a"), act)
+            self.assertFalse(hasattr(core.world(), "_schema_version"))
+            self.assertFalse(hasattr(core._world_rt, "_schema_version"))
 
     def test_clear_feed_inside_rolled_back_speculate_and_transaction(
         self,

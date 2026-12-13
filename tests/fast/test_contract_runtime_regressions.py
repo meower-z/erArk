@@ -380,8 +380,10 @@ class ContractRuntimeRegressionsTest(FastTestCase):
         core.load((toy,))
         self.assertEqual(len(errors), 1)
 
-    def test_rollback_restores_index_without_invoking_build(self) -> None:
-        """步回滚靠 Journal 精确复原索引而不调用 build，防止遮蔽原异常或跳过 StepFailed"""
+    def test_speculate_rollback_restores_index_without_invoking_build(
+        self,
+    ) -> None:
+        """Journal 投机回滚精确复原索引而不调用 build；EventStillTrue 直接向上抛出"""
         p = contract.Plugin("rb_idx")
         x = p.global_field("x", contract.ValueKind.INT, 0)
         fail_build = False
@@ -403,28 +405,21 @@ class ContractRuntimeRegressionsTest(FastTestCase):
             trigger=lambda tv: "hit" if tv.get(x) == 1 else None,
             handler=lambda view, data: (),
         )
-        toy = _toy_module("step_failed_probe")
-        step_failed_ran: list[bool] = []
-
-        def on_failed() -> tuple[()]:
-            step_failed_ran.append(True)
-            return ()
-
-        on_failed.__module__ = toy.__name__
-        core.input_hook(core.step_failed)(on_failed)
-
-        core.load((toy,))
+        core.load(())
         contract.mount_plugins((p,))
         core.reset_state(_idle_game())
         core.world().set_table(None, x.key, 1)
         _ = core.state()
         calls_before = build_calls
         fail_build = True
+        with core.world().speculate() as sw:
+            sw.set_index(idx.key, 99)
+            self.assertEqual(sw.get_index(idx.key), 99)
+        self.assertEqual(build_calls, calls_before)
+        self.assertEqual(core.world().get_index(idx.key), 1)
         with self.assertRaises(core.EventStillTrue):
             core.step()
         self.assertEqual(build_calls, calls_before)
-        self.assertEqual(step_failed_ran, [True])
-        self.assertEqual(core.world().get_index(idx.key), 1)
 
     def test_refresh_indexes_derived_chain_and_clock_action_legacy_writes(
         self,
