@@ -1,20 +1,18 @@
 """
 食堂货架的全局键 base.dining_hall
 =================================
-值是两层嵌套持久化映射 {食谱id的字符串: {食物uid的字符串: 食物记录}}，食物记录见 record。没有这个键时读空表。
+值是两层嵌套持久化映射 {食谱id的字符串: {食物uid的字符串: 食物记录}}，食物记录见 food_record.record。没有这个键时读空表。
 读出时食谱按编号升序、架内食物按品质降序（带制作者优先、uid 升序兜底）排列。卖空的货架作为空表保留。
 上架与取餐对内外两层做持久化局部更新，读出的食物是按记录新建的 Food 对象，改它不改货架。
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields
-from types import MappingProxyType
 from typing import Any, cast
 from uuid import UUID
 
 from Script.Core import game_type
 from Script.Kernel import core, schema, state as kernel_state
-from Script.Modules.domains import _store
+from Script.Modules.domains import _store, food_record
 
 KEY = "base.dining_hall"
 """ 食堂货架在全局数据里的键 """
@@ -29,74 +27,6 @@ schema.declare_family(
 
 def _stored(game: _store.StateView | None = None) -> Shelves:
     return cast(Shelves, _store.get(None, KEY, game))
-
-
-@dataclass(frozen=True, slots=True)
-class FoodView:
-    """
-    食物的只读视图，使用 slots 且实例不可变。视图包含 uid 与 game_type.Food 的九个字段。
-    这九个字段的默认值与 Food() 相同。仅关键字字段 stored 原样保留原始存储记录，不参与比较与 repr。
-    """
-
-    uid: UUID
-    id: str = ""
-    name: str = ""
-    quality: int = 0
-    maker: str = ""
-    recipe: int = -1
-    special_seasoning: int = 0
-    special_seasoning_amount: int = 0
-    milk_ml: int = 0
-    urine_ml: int = 0
-    stored: Mapping[str, core.JSON] = field(
-        kw_only=True, compare=False, repr=False
-    )
-
-
-_VIEW_FIELDS = frozenset(f.name for f in fields(FoodView)) - {"stored"}
-
-
-def food_view(uid: str, stored: Mapping[str, core.JSON]) -> FoodView:
-    """
-    按食物记录构造只读的 FoodView。九个食物字段从记录同名键取值。stored 字段保留整条记录的只读副本
-    Keyword arguments:
-    uid -- 食物uid的字符串
-    stored -- 食物记录映射
-    Return arguments:
-    FoodView -- 对应的只读食物视图，uid 为 UUID(uid)，缺失的食物字段取 FoodView 默认值，stored 为整条记录的只读副本
-    """
-    kept = {k: v for k, v in stored.items() if k in _VIEW_FIELDS}
-    frozen = MappingProxyType(dict(stored))
-    return FoodView(UUID(uid), **cast(Mapping[str, Any], kept), stored=frozen)
-
-
-def record(food: game_type.Food | FoodView) -> dict[str, core.JSON]:
-    """
-    取出食物记录字典。传入 Food 时原样复制除 uid 外的全部属性。传入 FoodView 时原样返回其 stored 记录的新字典副本
-    Keyword arguments:
-    food -- 食物对象或只读食物视图
-    Return arguments:
-    dict -- 食物记录字典（键名到值）
-    """
-    if isinstance(food, FoodView):
-        return dict(food.stored)
-    return {name: v for name, v in vars(food).items() if name != "uid"}
-
-
-def food(uid: str, stored: Mapping[str, core.JSON]) -> game_type.Food:
-    """
-    按食物记录新建 Food 对象
-    Keyword arguments:
-    uid -- 食物uid的字符串
-    stored -- 食物记录
-    Return arguments:
-    game_type.Food -- 属性与记录相同的食物，uid 为 UUID(uid)
-    """
-    # 不调 Food()，因为它会取一个用不上的 uuid4
-    made = object.__new__(game_type.Food)
-    vars(made).update(stored)
-    made.uid = UUID(uid)
-    return made
 
 
 def _recipe_order(recipe: str) -> tuple[int, int, str]:
@@ -127,7 +57,7 @@ def shelves(
     stored = _stored(game)
     return {
         recipe: {
-            UUID(uid): food(uid, stored[recipe][uid])
+            UUID(uid): food_record.food(uid, stored[recipe][uid])
             for uid in sorted(
                 stored[recipe], key=lambda u: _food_order(stored[recipe], u)
             )
@@ -149,7 +79,7 @@ def shelf(
     """
     foods = _stored(game).get(recipe, {})
     return {
-        UUID(uid): food(uid, foods[uid])
+        UUID(uid): food_record.food(uid, foods[uid])
         for uid in sorted(foods, key=lambda u: _food_order(foods, u))
     }
 
@@ -167,7 +97,7 @@ def find(
     game_type.Food | None -- 按记录新建的食物，货架上没有这份食物时为 None
     """
     kept = _stored(game).get(recipe, {}).get(uid)
-    return None if kept is None else food(uid, kept)
+    return None if kept is None else food_record.food(uid, kept)
 
 
 def stock(recipe: str, new_food: game_type.Food) -> None:
@@ -183,7 +113,7 @@ def stock(recipe: str, new_food: game_type.Food) -> None:
         current.get(recipe, kernel_state.EMPTY_DATA),
     )
     updated_shelf = kernel_state.map_set(
-        inner, str(new_food.uid), cast(core.JSON, record(new_food))
+        inner, str(new_food.uid), cast(core.JSON, food_record.record(new_food))
     )
     _store.set_family_entry(None, KEY, recipe, updated_shelf)
 
@@ -204,7 +134,7 @@ def take(recipe: str, uid: str) -> game_type.Food:
         cast(Mapping[str, core.JSON], inner), uid
     )
     _store.set_family_entry(None, KEY, recipe, updated_shelf)
-    return food(uid, kept)
+    return food_record.food(uid, kept)
 
 
 def clear() -> None:
@@ -232,7 +162,9 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
         return 1 if version < 8 else 0
     if shelves:
         hall = {
-            str(recipe): {str(uid): record(f) for uid, f in foods.items()}
+            str(recipe): {
+                str(uid): food_record.record(f) for uid, f in foods.items()
+            }
             for recipe, foods in shelves.items()
         }
         _store.put(None, KEY, cast(core.JSON, hall))

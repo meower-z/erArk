@@ -35,7 +35,13 @@ from Script.Design import attr_calculation, character, clothing, game_time
 from Script.Design import settle_behavior
 from Script.Kernel import core
 from Script.Core import constant, game_type, num
-from Script.Modules.domains import body_manage, flags, inventory, kitchen, modes
+from Script.Modules.domains import (
+    body_manage,
+    flags,
+    food_record,
+    inventory,
+    modes,
+)
 from Script.Modules.domains import player_ability, player_collection
 from Script.Modules.domains import status, wardrobe
 from Script.Modules.tk_ui import player_pick
@@ -230,8 +236,8 @@ class CharaInventoryBodyStateTest(FastTestCase):
         self.assertIs(type(status.of(1, after)[0]), int)
         self.assertEqual(dict(inventory.items(1, after))[100], 4)
         self.assertEqual(
-            kitchen.record(inventory.foods(1, after)[food.uid]),
-            kitchen.record(food),
+            food_record.record(inventory.foods(1, after)[food.uid]),
+            food_record.record(food),
         )
         self.assertEqual(wardrobe.of(1, after).cloth_off[7], (751,))
         self.assertEqual(wardrobe.of(1, after), wardrobe.of(1))

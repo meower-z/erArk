@@ -12,7 +12,7 @@ from uuid import UUID
 
 from Script.Core import constant, game_type
 from Script.Kernel import core
-from Script.Modules.domains import activity, economy, kitchen
+from Script.Modules.domains import activity, economy, food_record, kitchen
 from Script.Modules.domains import maintenance as engineering
 from Script.Modules.gameplay_resolution import (
     hidden_sex_service,
@@ -135,8 +135,8 @@ def restock_shop(who: int, data: intent.Intent) -> None:
 
 
 def _find(
-    foods: Mapping[UUID, kitchen.FoodView] | None, uid: object
-) -> tuple[UUID, kitchen.FoodView] | None:
+    foods: Mapping[UUID, food_record.FoodView] | None, uid: object
+) -> tuple[UUID, food_record.FoodView] | None:
     """
     在食物uid到食物的表里按记成字符串的uid找食物
     Keyword arguments:

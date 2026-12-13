@@ -23,7 +23,7 @@ from Script.System.Pregnancy_System import egg_handle, pregnancy_handle
 from Script.UI.Panel import gift_panel, play_gomoku_panel, talent_up_panel
 from Script.UI.Panel import make_food_confirm_panel, make_food_panel
 from Script.Modules.domains import achievement, activity, inventory, pregnancy
-from Script.Modules.domains import kitchen, modes
+from Script.Modules.domains import food_record, modes
 from tests import chara_abilities as ca, kernel_data, pick_guard
 from tests import world as world_module
 from tests.chara_activity import aim
@@ -301,7 +301,7 @@ class PanelSubMenusReadOnly(FastTestCase):
             (str(recipe_id), "", seasoning, cook_mode, 0), WIDTH, True, True, 0
         )
 
-    def bag(self) -> Iterator[kitchen.FoodView]:
+    def bag(self) -> Iterator[food_record.FoodView]:
         """玩家背包里的食物"""
         return iter(inventory.foods(self.player.cid).values())
 
