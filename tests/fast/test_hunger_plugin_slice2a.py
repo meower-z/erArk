@@ -78,6 +78,9 @@ class HungerPluginSlice2aTest(FastTestCase):
         w = core.World(schema.default_schema(), clock=100)
         w.add_character("0", _idle_action("0", 100))
         w.add_character("1", _idle_action("1", 100))
+        w.add_character("2", _idle_action("2", 100))
+        w.set_table("2", hunger.KEY, 25_000)
+        w.set_table("2", needs.KEY, {"hunger": 500_000, "tired": 40_000})
         w.set_table(
             "0",
             needs.KEY,
@@ -94,6 +97,8 @@ class HungerPluginSlice2aTest(FastTestCase):
                 "8": {
                     needs.KEY: {"hunger": 450_000},
                 },
+                "9": {hunger.KEY: True, needs.KEY: {"hunger": 100_000}},
+                "10": {hunger.KEY: 9_000_000},
             },
         )
 
@@ -101,6 +106,8 @@ class HungerPluginSlice2aTest(FastTestCase):
 
         self.assertEqual(w.get_table("0", hunger.KEY), 800_000)
         self.assertEqual(w.get_table("1", hunger.KEY), 0)
+        self.assertEqual(w.get_table("2", hunger.KEY), 25_000)
+        self.assertEqual(w.get_table("2", needs.KEY), Map({"tired": 40_000}))
         needs0 = cast(Mapping[str, Any], w.get_table("0", needs.KEY))
         self.assertNotIn("hunger", needs0)
         self.assertEqual(needs0["tired"], 10_000)
@@ -117,6 +124,8 @@ class HungerPluginSlice2aTest(FastTestCase):
         self.assertEqual(off["7"][needs.KEY]["tired"], 50_000)
         self.assertEqual(off["8"][hunger.KEY], 450_000)
         self.assertNotIn(needs.KEY, off["8"])
+        self.assertEqual(off["9"], Map({hunger.KEY: 0}))
+        self.assertEqual(off["10"][hunger.KEY], hunger_plugin.HUNGER_MAX)
 
         before_second = w.to_game_state()
         contract.run_claim_and_adopt(w, offstage_key=_store.OFFSTAGE)
