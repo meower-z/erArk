@@ -165,14 +165,6 @@ def _reverts_absent_default(
     return frozen_new is None
 
 
-def _reject_plugin_owned(key: str) -> None:
-    if (owner := schema.default_schema().owner_of(key)) is not None:
-        raise core.ReadOnlyViolationError(
-            f"table {key!r} is owned by plugin {owner!r}; "
-            "use contract.submit() instead of in-place _store writes"
-        )
-
-
 def put(
     who: str | None,
     key: str,
@@ -187,7 +179,6 @@ def put(
         default_for(key) if default is _UNSET else cast(core.JSON, default)
     )
     if who is None or w.has_character(who):
-        _reject_plugin_owned(key)
         raw = w.get_table(who, key) if w.has_table(who, key) else None
         if same(frozen_new, fallback if raw is None else raw):
             return
@@ -238,7 +229,6 @@ def delete_table(who: str | None, key: str) -> None:
     """从当前活跃 World 或 roster.offstage 移除指定表"""
     w = writable_world()
     if who is None or w.has_character(who):
-        _reject_plugin_owned(key)
         w.delete_table(who, key)
         return
     _offstage_delete_key(w, who, key)
@@ -252,8 +242,6 @@ def set_field(
 ) -> None:
     """按列直写结构体单字段（非稀疏缺失表自动以默认值初始化，离场角色 O(log N) 更新）"""
     w = writable_world()
-    if who is None or w.has_character(who):
-        _reject_plugin_owned(key)
     frozen_val = core.frozen(value)
     if world_access.update_field(w, who, key, field, frozen_val):
         return
@@ -313,7 +301,6 @@ def delete_field(who: str | None, key: str, field: str) -> None:
     """清除结构体表的单个字段（离场角色同步更新 roster.offstage 对应映射）"""
     w = writable_world()
     if who is None or w.has_character(who):
-        _reject_plugin_owned(key)
         w.delete_struct_field(who, key, field)
         return
     raw = _offstage_get(w, who, key)
@@ -331,8 +318,6 @@ def set_family_entry(
 ) -> None:
     """以 O(log N) 更新族表单个子键（离场角色同步更新 roster.offstage 对应族表映射）"""
     w = writable_world()
-    if who is None or w.has_character(who):
-        _reject_plugin_owned(key)
     frozen_val = core.frozen(value)
     if who is not None and (family := _families.get(key)) is not None:
         if family.update(w, who, subkey, frozen_val):
@@ -364,8 +349,6 @@ def set_family_entry(
 def delete_family_entry(who: str | None, key: str, subkey: str) -> None:
     """以 O(log N) 删除族表单个子键（离场角色同步更新 roster.offstage 对应族表映射）"""
     w = writable_world()
-    if who is None or w.has_character(who):
-        _reject_plugin_owned(key)
     if who is not None and (family := _families.get(key)) is not None:
         if family.update(w, who, subkey, MISSING):
             return

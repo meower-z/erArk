@@ -185,12 +185,6 @@ def character_aotu_change_value(
         if dirty.has_semen_flow(character_id):
             settle_semen_flow(character_id, true_add_time)
 
-        # 结算精液消化吸收
-        if dirty.body_semen_amount(character_id, 8) > 0:
-            semen_absorb(character_id, true_add_time, 8)
-        if dirty.body_semen_amount(character_id, 15) > 0:
-            semen_absorb(character_id, true_add_time, 15)
-
         # 结算乳汁量，仅结算有泌乳素质的
         if abilities.talent(character_id)[27]:
             add_milk = num.jitter(
@@ -349,6 +343,16 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
     # 更新流动的源头列表
     with dirty.editing(character_id) as d:
         d.semen_flow = new_flow_list
+
+
+def settle_semen_absorb(character_id: int, true_add_time: int) -> None:
+    """结算干员体内精液消化吸收及饥饿度降低（在饥饿增长节拍之后运行以保持先涨后扣夹紧顺序）"""
+    if character_id == 0 or true_add_time <= 0:
+        return
+    if dirty.body_semen_amount(character_id, 8) > 0:
+        semen_absorb(character_id, true_add_time, 8)
+    if dirty.body_semen_amount(character_id, 15) > 0:
+        semen_absorb(character_id, true_add_time, 15)
 
 
 def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:

@@ -148,8 +148,7 @@ def set_thirds(character: "identity.Identity") -> None:
     hunger.set(
         character.cid,
         num.Num(
-            num.from_int(min(max(num.whole(hunger.get(character.cid)), 1), 239))
-            + third
+            num.from_int(max(num.whole(hunger.get(character.cid)), 1)) + third
         ),
     )
 

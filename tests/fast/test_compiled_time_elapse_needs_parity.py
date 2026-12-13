@@ -139,6 +139,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 contract.commit_changes(
                     core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
                 )
+            realtime_settle.settle_semen_absorb(cid, active_min)
             return {**needs.of(cid), "hunger": hunger.get(cid)}
 
     def test_evolve_time_matches_realtime_settle_across_scenarios(

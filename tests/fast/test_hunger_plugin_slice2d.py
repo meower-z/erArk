@@ -1,14 +1,17 @@
 """
-Phase 3 Slice 2d 饥饿增长节拍、插件模式与过期读边界快速测试
+Phase 3 Slice 2d 饥饿增长节拍、适配器语义与过期读边界快速测试
 ==========================================================
-覆盖纯 SyntheticView 下的 growth_beat / level / sate / feed / set_level / adjust、
-清单 dependencies 与 legacy_reads 会话透传、插件自有表拒绝原地 _store 写入、
-REST/SLEEP 步前边界读取与醉酒/精液吸收/时停收尾全链路的 stale_read_guard 校验。
+覆盖纯 SyntheticView 下的 growth_beat / level / sate / feed / set_level、
+清单 dependencies 与 legacy_reads 会话透传、遗留适配器只读守卫/复位留存/同布可读与无冲突、
+0/240 边界先增长后精液吸收顺序与 REST/SLEEP/醉酒/时停收尾的 stale_read_guard 校验。
 """
 
 from __future__ import annotations
 
 import datetime
+from fractions import Fraction
+import sys
+from types import ModuleType
 from typing import Any, cast
 from unittest import mock
 
@@ -16,10 +19,9 @@ from immutables import Map
 
 from plugins import clock_beat_registry, hunger as hunger_plugin
 from Script.Core import constant, num
-from Script.Design import character_behavior, game_time
-from Script.Kernel import contract, core, schema
+from Script.Design import character_behavior, game_time, handle_premise
+from Script.Kernel import contract, core
 from Script.Modules.domains import (
-    _store,
     activity,
     dirty,
     hunger,
@@ -103,8 +105,10 @@ class HungerSlice2dSyntheticTest(FastTestCase):
         with self.assertRaises(TypeError):
             hunger_plugin.growth_beat(tv, beat)
 
-    def test_sate_feed_set_level_and_adjust_constructors(self) -> None:
-        """sate/feed/set_level/adjust 产出精确 Change 并在非法参数或越界时立即报错"""
+    def test_sate_feed_set_level_constructors_and_no_dead_helpers(self) -> None:
+        """sate/feed/set_level 产出精确 Change 并在非法参数或越界时立即报错，冗余入口已移除"""
+        self.assertFalse(hasattr(hunger_plugin, "adjust"))
+        self.assertFalse(hasattr(hunger, "add"))
         self.assertEqual(
             hunger_plugin.sate("1"),
             (hunger_plugin.LEVEL.set("1", hunger_plugin.HUNGER_MIN),),
@@ -118,15 +122,6 @@ class HungerSlice2dSyntheticTest(FastTestCase):
             hunger_plugin.set_level("1", 120 * contract.NUM_SCALE),
             (hunger_plugin.LEVEL.set("1", 120 * contract.NUM_SCALE),),
         )
-        self.assertEqual(
-            hunger_plugin.adjust("1", 15_000),
-            (hunger_plugin.LEVEL.add("1", 15_000),),
-        )
-        self.assertEqual(
-            hunger_plugin.adjust("1", -15_000),
-            (hunger_plugin.LEVEL.add("1", -15_000),),
-        )
-        self.assertEqual(hunger_plugin.adjust("1", 0), ())
 
         with self.assertRaises(ValueError):
             hunger_plugin.feed("1", -1)
@@ -138,8 +133,6 @@ class HungerSlice2dSyntheticTest(FastTestCase):
             hunger_plugin.set_level("1", -1)
         with self.assertRaises(ValueError):
             hunger_plugin.set_level("1", hunger_plugin.HUNGER_MAX + 1)
-        with self.assertRaises(TypeError):
-            hunger_plugin.adjust("1", cast(Any, False))
 
 
 class HungerSlice2dRuntimeTest(FastTestCase):
@@ -220,41 +213,60 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             names.index(hunger_plugin.GROWTH_BEAT_NAME),
         )
 
-    def test_plugin_mode_rejects_in_place_store_writes_and_allows_offstage(
+    def test_adapter_unclamped_set_offstage_and_read_only_guard(
         self,
     ) -> None:
-        """插件自有表在编拒绝一切 _store 原地写入，合法契约接口与离场停放表均正常工作"""
-        self.world.chara(0, "博士")
-        self.world.chara(1, "干员1")
-        self.world.chara(2, "干员2")
-        self.assertEqual(
-            schema.default_schema().owner_of(hunger.KEY),
-            hunger_plugin.PLUGIN.id,
-        )
-
+        """遗留适配器支持调试越界值与离场停放，并在结算期 read_only_guard 下拒绝全部写入"""
+        base = self._prepare_elapse_world((1, 2), save_seed=11)
+        over_max = num.Num(num.from_int(240) + num.exact(Fraction(1, 3)))
         with kernel_data.writing():
-            for bad_call in (
-                lambda: _store.put("1", hunger.KEY, num.from_int(10)),
-                lambda: _store.delete_table("1", hunger.KEY),
-                lambda: _store.set_field("1", hunger.KEY, "x", 1),
-                lambda: _store.delete_field("1", hunger.KEY, "x"),
-                lambda: _store.set_family_entry("1", hunger.KEY, "k", 1),
-                lambda: _store.delete_family_entry("1", hunger.KEY, "k"),
-            ):
-                with self.assertRaises(contract.ReadOnlyViolationError):
-                    bad_call()
-
+            hunger.set(1, num.from_int(-5))
+            self.assertEqual(hunger.get(1), num.from_int(-5))
+            hunger.set(1, over_max)
+            self.assertEqual(hunger.get(1), over_max)
             hunger.set(1, num.from_int(50))
-            self.assertEqual(hunger.get(1), num.from_int(50))
             hunger.feed(1, num.from_int(20))
             self.assertEqual(hunger.get(1), num.from_int(30))
             hunger.feed(1, num.from_int(100))
             self.assertEqual(hunger.get(1), num.Num(0))
-            hunger.add(1, num.from_int(500))
-            self.assertEqual(hunger.get(1), num.from_int(240))
             hunger.sate(1)
             self.assertEqual(hunger.get(1), num.Num(0))
 
+        checked_read_only = False
+
+        def _probe_ro_beat(
+            _view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
+        ) -> contract.Changes:
+            nonlocal checked_read_only
+            if beat.who == "1":
+                with core.world().read_only_guard():
+                    for bad_call in (
+                        lambda: hunger.set(1, num.from_int(10)),
+                        lambda: hunger.sate(1),
+                        lambda: hunger.feed(1, num.from_int(5)),
+                        lambda: hunger.feed(1, num.Num(0)),
+                    ):
+                        with self.assertRaises(core.ReadOnlyViolationError):
+                            bad_call()
+                checked_read_only = True
+            return ()
+
+        from Script.Design import handle_npc_ai
+
+        clock_beat_registry.register_beat(
+            "test.slice2d.ro_probe",
+            _probe_ro_beat,
+            owner=time_hooks.__name__,
+        )
+        self.addCleanup(
+            clock_beat_registry.unregister_beat, "test.slice2d.ro_probe"
+        )
+        with mock.patch.object(handle_npc_ai, "early_end", return_value=False):
+            core.step()
+        self.assertTrue(checked_read_only)
+        self.assertEqual(core.world().clock, base + 5)
+
+        with kernel_data.writing():
             roster.remove(2)
             hunger.set(2, num.from_int(77))
             self.assertEqual(hunger.get(2), num.from_int(77))
@@ -265,18 +277,140 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             roster.add(2)
             self.assertEqual(hunger.get(2), num.Num(0))
 
+    def test_adapter_writes_survive_reset_world_and_reset_state(self) -> None:
+        """Reset 钩子内调用 hunger.set / sate / feed 在 reset_world 与 reset_state 后均留存"""
+        self._prepare_elapse_world((1, 2), save_seed=19)
+        target_hook_ran = 0
+        prev_mods = tuple(
+            sys.modules[name]
+            for name in core.loaded_plugins()
+            if name != core.__name__
+        )
+        toy_name = "tests.fast._slice2d_reset_probe"
+        toy = ModuleType(toy_name)
+        sys.modules[toy_name] = toy
+
+        def _reset_writer(
+            game: core.GameState, why: core.Data
+        ) -> tuple[core.GameState, core.Data]:
+            nonlocal target_hook_ran
+            if why.get("slice2d_reset_probe"):
+                target_hook_ran += 1
+                hunger.set(1, num.from_int(90))
+                hunger.feed(1, num.from_int(15))
+                hunger.sate(2)
+            return (game, why)
+
+        _reset_writer.__module__ = toy_name
+        core.input_hook(core.reset)(_reset_writer)
+
+        def _cleanup_reset_hook() -> None:
+            core.load(prev_mods)
+            sys.modules.pop(toy_name, None)
+
+        self.addCleanup(_cleanup_reset_hook)
+        core.load((*prev_mods, toy))
+
+        snap = core.world().snapshot_with_index()
+        core.reset_state(snap, {"slice2d_reset_probe": True})
+        self.assertEqual(hunger.get(1), num.from_int(75))
+        self.assertEqual(hunger.get(2), num.Num(0))
+
+        kernel_data.put(hunger.set, 1, num.from_int(200))
+        kernel_data.put(hunger.set, 2, num.from_int(200))
+        incoming = core.World.from_game_state(
+            core.world().snapshot_with_index(), core.world()._schema
+        )
+        core.reset_world(incoming, {"slice2d_reset_probe": True})
+        self.assertEqual(target_hook_ran, 2)
+        self.assertEqual(hunger.get(1), num.from_int(75))
+        self.assertEqual(hunger.get(2), num.Num(0))
+
+    def test_sate_visible_to_same_step_post_settle_legacy_reads(self) -> None:
+        """同一步内 hunger.sate 对后续遗留前提与事件读取立即可见且不触发 StaleReadError"""
+        base = self._prepare_elapse_world((1,), save_seed=31)
+        prev_mods = tuple(
+            sys.modules[name]
+            for name in core.loaded_plugins()
+            if name != core.__name__
+        )
+        toy_name = "tests.fast._slice2d_sate_probe"
+        toy = ModuleType(toy_name)
+        sys.modules[toy_name] = toy
+        act_name = "test.slice2d.sate_then_read"
+        seen: list[tuple[int, int]] = []
+
+        def _sate_and_read(_act: core.Action) -> core.Effects:
+            hunger.sate(activity.target(0))
+            seen.append(
+                (
+                    int(hunger.get(1)),
+                    handle_premise.handle_target_hunger_ge_80(0),
+                )
+            )
+            return ()
+
+        def _pick_probe(who: str) -> core.Intercept[core.Action]:
+            return core.Intercept(core.Action(who, act_name, None, base, 5))
+
+        _sate_and_read.__module__ = toy_name
+        _pick_probe.__module__ = toy_name
+        core.action(act_name, owner=toy_name)(_sate_and_read)
+        core.input_hook(core.pick_next_action)(_pick_probe)
+
+        def _cleanup_sate_probe() -> None:
+            core.load(prev_mods)
+            core._action_table.remove(act_name)
+            sys.modules.pop(toy_name, None)
+
+        self.addCleanup(_cleanup_sate_probe)
+        core.load((*prev_mods, toy))
+
+        cur = core.world().snapshot_with_index()
+        done_player = core.Character(
+            core.Action(
+                "0",
+                core.idle.name,
+                None,
+                base,
+                0,
+                core.ActionStatus.FINISHED,
+                None,
+                True,
+            ),
+            cur.characters["0"].data,
+        )
+        core.reset_state(
+            core.GameState(
+                base,
+                cur.characters.set("0", done_player),
+                cur.data,
+            )
+        )
+        kernel_data.put(activity.set_target, 0, 1)
+        kernel_data.put(hunger.set, 1, num.from_int(220))
+
+        with contract.stale_read_guard(True):
+            core.step()
+
+        self.assertEqual(seen, [(0, 0)])
+        self.assertEqual(hunger.get(1), num.Num(0))
+
     def test_growth_beat_uses_pre_write_boundary_across_rest_sleep_drunk_and_semen(
         self,
     ) -> None:
-        """常规 TimeElapse 下 REST/SLEEP 读步前体力气力，醉酒与精液吸收通过 stale_read_guard"""
-        base = self._prepare_elapse_world((1, 2, 3, 4), save_seed=4242)
+        """常规 TimeElapse 保持先增长后夹紧再精液吸收的顺序（含 0/240 边界）并通过 stale_read_guard"""
+        base = self._prepare_elapse_world((1, 2, 3, 4, 5, 6), save_seed=4242)
         start_dt = game_time.at(base)
         behave(1, constant.Behavior.REST, start_time=start_dt, duration=20)
         behave(2, constant.Behavior.SLEEP, start_time=start_dt, duration=20)
         kernel_data.set_needs(3, drunk=num.from_int(30))
+        kernel_data.put(hunger.set, 5, num.Num(0))
+        kernel_data.put(hunger.set, 6, num.Num(hunger_plugin.HUNGER_MAX))
         with kernel_data.writing():
-            with dirty.editing(4) as d:
-                d.body_semen[8] = ["腹", num.from_int(250), 1, 250]
+            for cid in (4, 5, 6):
+                with dirty.editing(cid) as d:
+                    d.body_semen[8] = ["腹", num.from_int(250), 1, 250]
 
         before_snap = core.world().snapshot_with_index()
         end = base + 5
@@ -301,7 +435,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             needs.of(3, after)["drunk"], needs.of(3, before_snap)["drunk"]
         )
 
-        for cid in (1, 2, 3):
+        def _expected_growth(cid: int) -> int:
             sv = contract.SyntheticView(
                 clock=end,
                 sub=0,
@@ -326,35 +460,29 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             add_op = expected_changes[0]
             self.assertIsInstance(add_op, contract.FieldAdd)
             assert isinstance(add_op, contract.FieldAdd)
+            return int(add_op.delta)
+
+        for cid in (1, 2, 3):
             self.assertEqual(
                 hunger.get(cid, after),
-                num.Num(int(hunger.get(cid, before_snap)) + int(add_op.delta)),
+                num.Num(
+                    int(hunger.get(cid, before_snap)) + _expected_growth(cid)
+                ),
             )
 
-        sv4 = contract.SyntheticView(
-            clock=end,
-            sub=0,
-            save_seed=4242,
-            plugin_id=hunger_plugin.PLUGIN.id,
-            characters={
-                "4": {
-                    hunger_plugin.LEVEL: int(hunger.get(4, before_snap)),
-                    "body.needs": cast(
-                        dict[str, core.JSON], dict(needs.of(4, before_snap))
-                    ),
-                }
-            },
-            legacy_reads=(hunger_plugin.NEEDS_LEGACY_KEY,),
-        )
-        beat4 = clock_beat_registry.CharacterBeat("4", base, end, 5, False)
-        add4 = hunger_plugin.growth_beat(sv4, beat4)[0]
-        assert isinstance(add4, contract.FieldAdd)
         absorbed = 250 * 20 * 5
         self.assertEqual(
             hunger.get(4, after),
             num.Num(
-                int(hunger.get(4, before_snap)) + int(add4.delta) - absorbed
+                int(hunger.get(4, before_snap)) + _expected_growth(4) - absorbed
             ),
+        )
+        growth5 = _expected_growth(5)
+        self.assertGreater(growth5, absorbed)
+        self.assertEqual(hunger.get(5, after), num.Num(growth5 - absorbed))
+        self.assertEqual(
+            hunger.get(6, after),
+            num.Num(hunger_plugin.HUNGER_MAX - absorbed),
         )
 
     def test_time_stop_action_end_passes_stale_read_guard_and_commits_hunger(
@@ -411,6 +539,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             drunk=num.from_int(20),
         )
         kernel_data.put(hunger.set, 0, num.from_int(10))
+        ts_snap = core.world().snapshot_with_index()
 
         expected_pct = contract.KeyedRng.derived(
             9001, base, 0, "hunger", hunger_plugin.JITTER_TAG, "0"
@@ -430,10 +559,22 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             num.Num(int(num.from_int(10)) + expected_delta),
         )
 
+        core.reset_state(ts_snap)
+        with (
+            contract.stale_read_guard(True),
+            mock.patch.object(
+                character_behavior,
+                "player_after_end",
+                side_effect=lambda: hunger.sate(0),
+            ),
+        ):
+            core.step()
+        self.assertEqual(hunger.get(0), num.Num(expected_delta))
+
     def test_stale_read_detector_flags_legacy_read_after_pending_hunger_write_and_rolls_back_conflicts(
         self,
     ) -> None:
-        """同一步内提交饥饿变更后再经遗留接口读取会抛 StaleReadError；set 与 add 冲突原子回滚"""
+        """同一步内提交契约饥饿变更后再经遗留接口读取会抛 StaleReadError；set 与 add 冲突原子回滚"""
         base = self._prepare_elapse_world((1,), save_seed=7)
         before_hunger = hunger.get(1)
 
@@ -441,7 +582,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             _view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
         ) -> contract.Changes:
             if beat.who == "1":
-                hunger.sate(1)
+                contract.submit(hunger_plugin.sate("1"))
                 _ = hunger.get(1)
             return ()
 

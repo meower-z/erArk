@@ -3,7 +3,7 @@
 =============================================
 声明角色标量字段 hunger.level（四位定点整数，区间 [0, 240 × 10_000]，默认满饥饿 240），
 通过 clock_beat_registry 登记时间流逝饥饿增长节拍（经 legacy_reads 读取步前 body.needs），
-导出只读查询与 sate/feed/set_level/adjust 变更构造器，以及旧档 claim 与幂等 adopt。
+导出只读查询与 sate/feed/set_level 变更构造器，以及旧档 claim 与幂等 adopt。
 """
 
 from __future__ import annotations
@@ -93,14 +93,9 @@ def set_level(who: str, value: int) -> contract.Changes:
     return (LEVEL.set(who, value),)
 
 
-def adjust(who: str, delta: int) -> contract.Changes:
-    """构造按有符号定点增量调整角色饥饿度的契约变更元组（零增量返回空元组）"""
-    _require_who(who)
-    if type(delta) is not int:
-        raise TypeError(f"adjust delta must be int, got {delta!r}")
-    if delta == 0:
-        return ()
-    return (LEVEL.add(who, delta),)
+def _int_field(mapping: Mapping[str, object], key: str) -> int:
+    val = mapping.get(key, 0)
+    return val if type(val) is int else 0
 
 
 def jitter_growth(
@@ -123,32 +118,21 @@ def growth_beat(
             f"got {type(view).__name__}"
         )
     raw_needs = view.read_legacy(NEEDS_LEGACY_KEY, beat.who)
-    hit = 0
-    hit_max = 0
-    mana = 0
-    mana_max = 0
-    if isinstance(raw_needs, Mapping):
-        raw_hit = raw_needs.get("hit", 0)
-        raw_hit_max = raw_needs.get("hit_max", 0)
-        raw_mana = raw_needs.get("mana", 0)
-        raw_mana_max = raw_needs.get("mana_max", 0)
-        if type(raw_hit) is int:
-            hit = raw_hit
-        if type(raw_hit_max) is int:
-            hit_max = raw_hit_max
-        if type(raw_mana) is int:
-            mana = raw_mana
-        if type(raw_mana_max) is int:
-            mana_max = raw_mana_max
     base = beat.active_minutes * HUNGER_PER_MINUTE
     jittered = jitter_growth(base, view, beat.who)
-    denom = hit_max * mana_max
-    if denom > 0:
-        hit_num = 2 * hit_max - (hit // contract.NUM_SCALE)
-        mana_num = 2 * mana_max - (mana // contract.NUM_SCALE)
-        delta = (jittered * hit_num * mana_num) // denom
-    else:
-        delta = jittered
+    delta = jittered
+    if isinstance(raw_needs, Mapping):
+        hit_max = _int_field(raw_needs, "hit_max")
+        mana_max = _int_field(raw_needs, "mana_max")
+        denom = hit_max * mana_max
+        if denom > 0:
+            hit_num = 2 * hit_max - (
+                _int_field(raw_needs, "hit") // contract.NUM_SCALE
+            )
+            mana_num = 2 * mana_max - (
+                _int_field(raw_needs, "mana") // contract.NUM_SCALE
+            )
+            delta = (jittered * hit_num * mana_num) // denom
     if delta == 0:
         return ()
     return (LEVEL.add(beat.who, delta),)
@@ -201,7 +185,6 @@ __all__ = (
     "LEVEL",
     "NEEDS_LEGACY_KEY",
     "PLUGIN",
-    "adjust",
     "clamp_level",
     "feed",
     "growth_beat",

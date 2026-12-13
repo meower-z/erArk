@@ -1,10 +1,10 @@
 """
-饥饿度遗留读写适配器（Extract 阶段插件模式过渡层）
-=================================================
+饥饿度遗留读写适配器（Extract 阶段过渡层）
+==========================================
 在遗留结算、前提与调试代码尚未完全迁入 plugins/hunger 之前，
-提供与原 needs 接口兼容的读取与插件模式 Change 提交门面：
-在编角色写入一律经 plugins.hunger 构造器与 contract.submit / commit_changes 提交，
-不再原地修改插件自有表；离场角色仍经 roster.offstage 停放表维护。
+提供与原 needs.get/set 一致的实时 World / roster.offstage 读写门面与语义化 sate/feed 入口；
+时间流逝窗口内的在编 feed 经 contract.submit 与增长节拍按序折叠，
+底层键名与默认值均以 plugins.hunger 为唯一真源，本模块不重复声明 Schema 表。
 """
 
 from __future__ import annotations
@@ -22,77 +22,32 @@ DEFAULT: Num = Num(hunger_plugin.DEFAULT_LEVEL)
 """ 角色缺失饥饿度时的默认定点值（240 × 10_000） """
 
 
-def _submit_or_commit(changes: contract.Changes) -> None:
-    if not changes:
-        return
-    if core.in_settlement():
-        contract.submit(changes)
-        return
-    w = _store.writable_world()
-    order = {
-        plugin.id: idx for idx, plugin in enumerate(contract.active_plugins())
-    }
-    contract.commit_changes(w, changes, order)
-
-
 def get(cid: int, game: _store.StateView | None = None) -> Num:
     """读取角色的饥饿度定点值（缺失时返回 DEFAULT）"""
     return cast(Num, _store.get(str(cid), KEY, game, default=DEFAULT))
 
 
+def set(cid: int, value: Num) -> None:
+    """将角色的饥饿度定点值写入实时 World 或离场停放表"""
+    _store.put(str(cid), KEY, value, default=DEFAULT)
+
+
 def sate(cid: int) -> None:
-    """经插件构造器将角色饥饿度归零（在编角色走契约变更，离场角色写停放表）"""
-    who = str(cid)
-    if core.world().has_character(who):
-        _submit_or_commit(hunger_plugin.sate(who))
-        return
-    _store.put(who, KEY, Num(hunger_plugin.HUNGER_MIN), default=DEFAULT)
+    """将角色饥饿度归零（实时写入当前 World 或离场停放表）"""
+    set(cid, Num(hunger_plugin.HUNGER_MIN))
 
 
 def feed(cid: int, amount: Num) -> None:
-    """经插件构造器按非负定点量降低角色饥饿度（在编角色走契约变更，离场角色写停放表）"""
+    """按非负定点量降低角色饥饿度（时间流逝窗口内在编走契约提交，其余实时写入 World 或离场表）"""
     who = str(cid)
     delta = int(amount)
-    if core.world().has_character(who):
-        _submit_or_commit(hunger_plugin.feed(who, delta))
-        return
     if delta < 0:
         raise ValueError(f"feed amount must be >= 0, got {delta}")
+    w = _store.writable_world()
     if delta == 0:
+        return
+    if w.has_character(who) and core.current_time_window() is not None:
+        contract.submit(hunger_plugin.feed(who, delta))
         return
     value = max(hunger_plugin.HUNGER_MIN, int(get(cid)) - delta)
     _store.put(who, KEY, Num(value), default=DEFAULT)
-
-
-def set(cid: int, value: Num) -> None:
-    """经插件构造器将角色饥饿度设为合法定点值（在编角色走契约变更，离场角色写停放表）"""
-    who = str(cid)
-    if core.world().has_character(who):
-        _submit_or_commit(hunger_plugin.set_level(who, int(value)))
-        return
-    _store.put(who, KEY, value, default=DEFAULT)
-
-
-def add(
-    cid: int,
-    by: Num,
-    *,
-    max: Num | None = None,
-    min: Num | None = None,
-) -> None:
-    """给角色饥饿度加上 by，按可选上下界夹紧后经插件契约提交"""
-    who = str(cid)
-    delta = int(by)
-    if (
-        core.world().has_character(who)
-        and (max is None or int(max) == hunger_plugin.HUNGER_MAX)
-        and (min is None or int(min) == hunger_plugin.HUNGER_MIN)
-    ):
-        _submit_or_commit(hunger_plugin.adjust(who, delta))
-        return
-    value = int(get(cid)) + delta
-    if max is not None and value > int(max):
-        value = int(max)
-    if min is not None and value < int(min):
-        value = int(min)
-    set(cid, Num(value))

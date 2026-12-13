@@ -94,8 +94,7 @@ class LoadResetRepairsTest(FastTestCase):
             drunk=num.exact(Fraction(7, 3)),
             angry=-4,
         )
-        with kernel_data.writing():
-            core.world().set_table("1", hunger.KEY, num.from_int(-5))
+        kernel_data.put(hunger.set, 1, num.from_int(-5))
         self.assertTrue(self.failures("NUM-27"))
         self.assertTrue(self.failures("SUPP-05"))
 

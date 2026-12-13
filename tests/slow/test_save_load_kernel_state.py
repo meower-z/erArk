@@ -111,6 +111,7 @@ class SaveLoadKernelStateTest(SlowTestCase):
         等待一次，每个行动至多收尾一次。收尾的行动是读档时还在进行的干员行为或读档后开始的，前者此后结束的都收尾了
         """
         kernel = game("Script.Kernel.core")
+        contract = game("Script.Kernel.contract")
         intent = game("Script.Modules.gameplay_resolution.intent")
         save_handle = game("Script.Core.save_handle")
         index = game("Script.Modules.save_load.index")
@@ -125,6 +126,12 @@ class SaveLoadKernelStateTest(SlowTestCase):
             kept = {
                 who: set(c["data"]) for who, c in data["characters"].items()
             }
+            for pid, block in data.get("plugins", {}).items():
+                if contract.active_plugin(pid) is None:
+                    continue
+                for who, fields in block["data"].get("characters", {}).items():
+                    if who in kept:
+                        kept[who].update(fields)
             for who, c in data["characters"].items():
                 act = c["action"]
                 opened = (

@@ -184,7 +184,7 @@ class SettlePiecesTest(FastTestCase):
         )
 
     def settle_beats(self, who: int, cuts: list[int]) -> None:
-        """按切点依次执行旧 realtime_settle 与饥饿增长节拍并提交契约变更"""
+        """按运行态顺序依次执行 realtime_settle、饥饿增长节拍与精液吸收"""
         start = game_time.now()
         start_min = game_time.minutes(start)
         for since, now in zip(cuts, cuts[1:], strict=False):
@@ -193,6 +193,7 @@ class SettlePiecesTest(FastTestCase):
             active_min = realtime_settle.get_true_add_time(
                 who, until_dt, since_dt
             )
+            realtime_settle.character_aotu_change_value(who, until_dt, since_dt)
             beat = clock_beat_registry.CharacterBeat(
                 str(who), start_min + since, start_min + now, active_min, False
             )
@@ -203,7 +204,7 @@ class SettlePiecesTest(FastTestCase):
                 contract.commit_changes(
                     core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
                 )
-            realtime_settle.character_aotu_change_value(who, until_dt, since_dt)
+            realtime_settle.settle_semen_absorb(who, active_min)
 
     def test_absorb_and_hunger_on_grid(self) -> None:
         """体内 250 ml、饥饿 100、体力气力全满，5 分钟：吸收 25000，饥饿加 37500 再减 25000"""
