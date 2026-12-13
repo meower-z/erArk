@@ -101,10 +101,10 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
         w.set_table(None, k_val, 8)
         self.assertEqual(w.get_table(None, k_val), 8)
 
-    def test_legacy_step_exception_with_active_pick_draft_unmasks_and_clears(
+    def test_pick_exception_with_active_pick_draft_unmasks_and_clears(
         self,
     ) -> None:
-        """#1663: Rust 惰性步路径选行动期活跃草稿抛异常不掩盖原异常、StepFailed 见已清草稿且只读锁归零"""
+        """#1663: 选行动期活跃草稿抛异常不掩盖原异常、StepFailed 见已清草稿且只读锁归零"""
         toy = Toy()
         reg = schema.Schema()
         k_val = toy.name("legacy_val")
@@ -130,9 +130,6 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
 
         base = core.with_value(game(10, {"1": 10}), None, k_val, 5)
         self.start(base, toy)
-        self.assertFalse(
-            core._world_rt.needs_world_step(core._event_table, core._events)
-        )
         with self.assertRaisesRegex(ValueError, "legacy pick boom"):
             core.step()
         self.assertEqual(failed_in_draft, [False])
@@ -148,10 +145,10 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
         self.assertEqual(core.world().get_table(None, k_val), 14)
         self.assertEqual(core.world().action("1").duration, 4)
 
-    def test_legacy_step_rollback_discards_draft_started_in_settle(
+    def test_step_rollback_discards_draft_started_in_settle(
         self,
     ) -> None:
-        """#1663: 即使草稿在非只读阶段开启后步内抛异常，sync_legacy_step_rollback 仍在分离前清草稿"""
+        """#1663: 即使草稿在非只读阶段开启后步内抛异常，步回滚仍在分离前清草稿"""
         toy = Toy()
         reg = schema.Schema()
         k_val = toy.name("settle_val")
@@ -396,10 +393,10 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
         self.assertEqual(w.get_table("3", k_score), 33)
         self.assertEqual(w.action("1"), orig_act_1)
 
-    def test_try_legacy_step_rust_rollback_order_and_detached_draft(
+    def test_detached_draft_discard_clears_read_only_depth(
         self,
     ) -> None:
-        """#1663: 模拟 Rust engine.step() 回滚与 StepFailed 时序，验证原异常不掩盖且不卡只读锁"""
+        """#1663: 已脱离 World 的草稿被 discard_active_draft 清理后不残留活跃态或只读深度"""
         toy = Toy()
         reg = schema.Schema()
         k_val = toy.name("sim_val")
@@ -409,60 +406,6 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
         self.start(base, toy)
 
         rt = core._world_rt
-        failed_in_draft: list[bool] = []
-
-        class _FakePickBoomEngine:
-            def step(self) -> None:
-                before = core._context.state
-                tok = rt.enter_read_only()
-                try:
-                    core.begin_pick_draft()
-                    core.world().set_table(None, k_val, 77)
-                    raise ValueError("rust pick boom")
-                except BaseException:
-                    rt.exit_read_only(tok)
-                    rt.sync_legacy_step_rollback(before)
-                    failed_in_draft.append(core.in_pick_draft())
-                    raise
-
-        with self.assertRaisesRegex(ValueError, "rust pick boom"):
-            rt.try_legacy_step(
-                _FakePickBoomEngine(),
-                core._context,
-                core._event_table,
-                core._events,
-            )
-        self.assertEqual(failed_in_draft, [False])
-        self.assertFalse(core.in_pick_draft())
-        self.assertEqual(rt._read_only_depth, 0)
-        self.assertEqual(core.world().read_only_depth, 0)
-        self.assertEqual(core.world().get_table(None, k_val), 5)
-
-        class _FakeSettleBoomEngine:
-            def step(self) -> None:
-                before = core._context.state
-                try:
-                    core.begin_pick_draft()
-                    core.world().set_table(None, k_val, 66)
-                    raise ValueError("rust settle boom")
-                except BaseException:
-                    rt.sync_legacy_step_rollback(before)
-                    failed_in_draft.append(core.in_pick_draft())
-                    raise
-
-        with self.assertRaisesRegex(ValueError, "rust settle boom"):
-            rt.try_legacy_step(
-                _FakeSettleBoomEngine(),
-                core._context,
-                core._event_table,
-                core._events,
-            )
-        self.assertEqual(failed_in_draft, [False, False])
-        self.assertFalse(core.in_pick_draft())
-        self.assertEqual(rt._read_only_depth, 0)
-        self.assertEqual(core.world().read_only_depth, 0)
-        self.assertEqual(core.world().get_table(None, k_val), 5)
-
         w_det = core.world()
         draft = core.begin_pick_draft()
         w_det.set_table(None, k_val, 99)

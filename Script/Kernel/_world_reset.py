@@ -96,7 +96,6 @@ def _commit_reset_world(
     rt._world = world
     rt._schema_table_count = len(rt._schema.tables())
     rt._mark_synced(game, world)
-    rt._legacy_reset_world = True
 
 
 def reset_hook_body(new: GameState, rt: WorldRuntime) -> GameState:

@@ -2,7 +2,7 @@
 """
 内核实时 World 运行时边界与默认路径回归测试
 ==========================================
-验证默认 Rust 引擎路径上的 WorldRuntime 行为、@on_commit 维护器联动、
+验证默认 WorldRuntime 路径的行为、@on_world_commit 维护器联动、
 同代际名册/speculate/超 64 代际淘汰、惰性触发器只读锁、clock 一致性、
 Notice 直接写入回流以及 ERARK_DISABLE_RUST 开关。
 """
@@ -19,7 +19,7 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
     """覆盖默认引擎路径、提交维护器、脏名册边界、惰性只读锁、时钟、Notice 与原生开关"""
 
     def test_default_engine_world_commit_and_world_trigger(self) -> None:
-        """验证默认运行路径（不屏蔽 _engine）下 on_world_commit 与 world_trigger 完整生效"""
+        """验证默认运行路径下 on_world_commit 与 world_trigger 完整生效"""
         toy = Toy()
         hp_k, noise_k = toy.name("hp"), toy.name("noise")
         commit_hits: list[tuple[frozenset[str], core.CommitCause]] = []
@@ -422,29 +422,3 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
                 os.environ.pop(_native.REQUIRE_RUST_ENV, None)
             else:
                 os.environ[_native.REQUIRE_RUST_ENV] = old_require
-
-    def test_engine_fast_path_gate_and_idle_flush(self) -> None:
-        """验证 _engine 非空时仅在有持久 World 特性时走 Python 路径，且 idle 写入始终回流"""
-        legacy_calls = [0]
-
-        class _StubEngine:
-            def step(self) -> None:
-                legacy_calls[0] += 1
-
-        toy = Toy()
-        self.start(game(0, {"a": 5}), toy)
-        core._world_rt.commit_reset(core.state(), None, lazy=True)
-        stub = _StubEngine()
-        with mock.patch.object(core, "_engine", stub):
-            core.step()
-            self.assertEqual(legacy_calls, [1])
-            core.world().set_table("a", "stub_k", 11)
-            self.assertEqual(core.state().characters["a"].data["stub_k"], 11)
-            core.world().set_clock(7)
-            self.assertEqual(core.clock(), 7)
-            self.assertFalse(
-                core._world_rt.needs_world_step(core._event_table, core._events)
-            )
-            core.step()
-            self.assertEqual(legacy_calls, [2])
-            self.assertFalse(core._world_rt.has_world())

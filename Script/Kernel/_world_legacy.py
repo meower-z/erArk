@@ -1,17 +1,15 @@
 """
-内核 Rust 快速路径与惰性 World 运行时桥接及回流辅助
-================================================
-封装未启用 World 特性时进入 Rust KernelEngine 步循环的收尾、异常回滚兜底、
-步内首次惰性访问 core.world() 时的效果差分同步，以及直接写入回流与提交监听派发；
-全模块零领域知识。
+内核 World 同步、直接写入回流与触发器求值辅助
+============================================
+封装实时列式 World 的惰性重建、直接写入回流、单轮效果同步、派生索引实时刷新、
+离线预览同步与 World 原生触发器求值；全模块零领域知识。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from Script.Kernel import _world_draft as _wd
 from Script.Kernel._world_boundary import (
     Boundary,
     State,
@@ -35,7 +33,6 @@ from Script.Kernel.world_views import Slot
 
 if TYPE_CHECKING:
     from Script.Kernel._world_runtime import WorldRuntime
-    from Script.Kernel.plugins import EventTable
 
 
 def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
@@ -98,66 +95,6 @@ def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
     return fresh
 
 
-def try_legacy_step(
-    rt: WorldRuntime,
-    engine: Any,
-    context: Any,
-    event_table: EventTable,
-    events: Sequence[str],
-) -> bool:
-    """未启用持久 World 特性时执行 Rust 快速路径步循环，并在步内触达 World 时收尾"""
-    if engine is None or rt.needs_world_step(event_table, events):
-        return False
-    if isinstance(context.state, Boundary):
-        context.state = context.boundary = context.state.freeze()
-        if rt._world is not None:
-            rt._world.journal.retain_undo = False
-            rt._mark_synced(context.state, rt._world)
-    rt._legacy_rolled_back = False
-    rt._legacy_reset_world = False
-    try:
-        engine.step()
-    except BaseException:
-        _wd.discard_active_draft(rt)
-        if not rt._legacy_rolled_back and rt._world is not None:
-            rt.commit_reset(context.state, None, lazy=True)
-        raise
-    if rt._world is not None and not rt._legacy_reset_world:
-        finish_legacy_step(rt, context, event_table, events)
-    return True
-
-
-def finish_legacy_step(
-    rt: WorldRuntime,
-    context: Any,
-    event_table: EventTable,
-    events: Sequence[str],
-) -> None:
-    """若 Rust 快速路径步内访问了 World，令视图过期并按需释放临时 World"""
-    w = rt._world
-    if w is None:
-        return
-    if not rt.needs_world_step(event_table, events):
-        rt.commit_reset(context.state, None, lazy=True)
-        return
-    if rt._synced_state is not context.state:
-        rt.commit_reset(context.state, None, lazy=False)
-        w = rt._world
-        assert w is not None
-        if context.sub != 0:
-            w.set_sub(context.sub)
-            w.journal.clear()
-            w._clear_dirty()
-        rt._synced_epoch = w.epoch
-        return
-    w.set_sub(context.sub)
-    w.journal.clear_feed()
-    clear_pending_flush(w)
-    w.bump_epoch()
-    rt._synced_epoch = w.epoch
-    rt._synced_feed_len = 0
-
-
 def absorb_world_writes(
     rt: WorldRuntime,
     context: Any,
@@ -165,7 +102,7 @@ def absorb_world_writes(
     ends: set[str],
     cause: CommitCause,
 ) -> tuple[tuple[tuple[int, int, int], ...], frozenset[str], frozenset[str]]:
-    """将实时 World 上尚未回流的直接写入增量物化至 GameState 并更新维护器/调度器/触发器"""
+    """将实时 World 上尚未回流的直接写入增量物化至状态并更新维护器/调度器/触发器"""
     before = context.state
     evicted = rt._synced_epoch < w._dirty_base_epoch
     feed = w.journal.drain_feed()
@@ -244,35 +181,6 @@ def finish_world_sync(
             absorb_world_writes(rt, context, w, ends, cause)
 
 
-def sync_legacy_after_effects(
-    rt: WorldRuntime,
-    context: Any,
-    before: GameState,
-    after: GameState,
-    cause: CommitCause,
-    ends: set[str],
-) -> None:
-    """Rust 快速路径应用效果后、派发 Notice 前，将结果状态差分同步回惰性 World"""
-    w = rt._world
-    if w is None or rt._synced_state is after:
-        return
-    base = freeze(rt._synced_state) if rt._synced_state is not None else before
-    w.journal.clear_feed()
-    clear_pending_flush(w)
-    diff_roster, diff_tables = sync_world_by_diff(w, base, after)
-    finish_world_sync(
-        rt,
-        context,
-        w,
-        base,
-        after,
-        frozenset(diff_roster),
-        frozenset(diff_tables),
-        cause,
-        ends,
-    )
-
-
 def commit_round(
     rt: WorldRuntime,
     context: Any,
@@ -280,36 +188,32 @@ def commit_round(
     result: tuple[GameState, set[str], set[Slot], set[str]],
     cause: CommitCause,
     ends: set[str],
-    engine: Any,
 ) -> None:
     after, touched, changed, roster = result
     if before is after and not changed and not roster and not touched:
         return
     previous = context.state
     current: State = after
-    w = None
-    if rt.should_sync(engine):
-        w = rt.ensure_world(previous, sub=context.sub)
-        w.journal.clear_feed()
-        clear_pending_flush(w)
-        apply_slots_to_world(w, after, touched, changed, roster)
-        if isinstance(previous, Boundary):
-            current = Boundary(w, after)
+    w = rt.ensure_world(previous, sub=context.sub)
+    w.journal.clear_feed()
+    clear_pending_flush(w)
+    apply_slots_to_world(w, after, touched, changed, roster)
+    if isinstance(previous, Boundary):
+        current = Boundary(w, after)
     context.state = current
     context.scheduler.apply_delta(previous, current, touched, False, ends)
     context.triggers.apply_delta(previous, current, changed, roster, False)
-    if w is not None:
-        finish_world_sync(
-            rt,
-            context,
-            w,
-            before,
-            current,
-            frozenset(roster),
-            frozenset(),
-            cause,
-            ends,
-        )
+    finish_world_sync(
+        rt,
+        context,
+        w,
+        before,
+        current,
+        frozenset(roster),
+        frozenset(),
+        cause,
+        ends,
+    )
 
 
 def sync_derived_live(rt: WorldRuntime) -> None:

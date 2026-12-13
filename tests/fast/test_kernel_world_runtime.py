@@ -101,363 +101,347 @@ class KernelWorldRuntimeTest(KernelTestCase):
 
     def test_live_world_parity_across_step_lifecycle_and_effects(self) -> None:
         """验证纯 Python 循环中 reset/start/end/time_elapse/全类效果与实时 World 一致"""
-        with mock.patch.object(core, "_engine", None):
-            toy = Toy()
-            score_k, note_k, n = toy.name("score"), toy.name("note"), [0]
+        toy = Toy()
+        score_k, note_k, n = toy.name("score"), toy.name("note"), [0]
 
-            def add_score(who: str, delta: int) -> None:
-                w = core.world()
-                cur = w.get_table(who, score_k)
-                base = cur if isinstance(cur, int) else 0
-                w.set_table(who, score_k, base + delta)
+        def add_score(who: str, delta: int) -> None:
+            w = core.world()
+            cur = w.get_table(who, score_k)
+            base = cur if isinstance(cur, int) else 0
+            w.set_table(who, score_k, base + delta)
 
-            @toy.action("Work")
-            def work(act: core.Action) -> core.Effects:
-                n[0] += 1
-                if n[0] == 1:
-                    add_score(act.who, 5)
-                    return (
-                        core.StateChange(act.who, note_k, None, "started"),
-                        core.AddCharacter("c", {note_k: "newbie"}),
-                    )
-                if n[0] == 2:
-                    return (
-                        core.Interrupt("b"),
-                        core.StateChange(None, "g_flag", None, {"k": (1, 2)}),
-                    )
-                return (core.RemoveCharacter("c"),) if n[0] == 3 else ()
-
-            core.action_end(work)(
-                toy.own(lambda act: (add_score(act.who, 1), ())[1])
-            )
-            toy.input_hook(core.pick_next_action)(
-                lambda who: core.Intercept(
-                    core.new_action(work, who, 2)
-                    if who == "a"
-                    else core.new_action(core.idle, who, 5)
+        @toy.action("Work")
+        def work(act: core.Action) -> core.Effects:
+            n[0] += 1
+            if n[0] == 1:
+                add_score(act.who, 5)
+                return (
+                    core.StateChange(act.who, note_k, None, "started"),
+                    core.AddCharacter("c", {note_k: "newbie"}),
                 )
+            if n[0] == 2:
+                return (
+                    core.Interrupt("b"),
+                    core.StateChange(None, "g_flag", None, {"k": (1, 2)}),
+                )
+            return (core.RemoveCharacter("c"),) if n[0] == 3 else ()
+
+        core.action_end(work)(
+            toy.own(lambda act: (add_score(act.who, 1), ())[1])
+        )
+        toy.input_hook(core.pick_next_action)(
+            lambda who: core.Intercept(
+                core.new_action(work, who, 2)
+                if who == "a"
+                else core.new_action(core.idle, who, 5)
+            )
+        )
+
+        @toy.input_hook(core.time_elapse)
+        def _elapse(
+            start: int, end: int
+        ) -> tuple[int, int] | core.Intercept[core.Effects]:
+            cur = core.value(core.state(), None, "elapsed")
+            base = cur if isinstance(cur, int) else 0
+            return core.Intercept(
+                (core.StateChange(None, "elapsed", cur, base + (end - start)),)
             )
 
-            @toy.input_hook(core.time_elapse)
-            def _elapse(
-                start: int, end: int
-            ) -> tuple[int, int] | core.Intercept[core.Effects]:
-                cur = core.value(core.state(), None, "elapsed")
-                base = cur if isinstance(cur, int) else 0
-                return core.Intercept(
-                    (
-                        core.StateChange(
-                            None, "elapsed", cur, base + (end - start)
-                        ),
-                    )
-                )
-
-            self.start(game(0, {"a": 0, "b": 4}), toy)
+        self.start(game(0, {"a": 0, "b": 4}), toy)
+        self.assertEqual(core.world().to_game_state(), core.state())
+        for _ in range(10):
+            core.step()
             self.assertEqual(core.world().to_game_state(), core.state())
-            for _ in range(10):
-                core.step()
-                self.assertEqual(core.world().to_game_state(), core.state())
-                self.assertEqual(core.clock(), core.state().clock)
-            self.assertGreater(core.clock(), 0)
-            self.assertNotIn("c", core.state().characters)
-            self.assertEqual(core.world().get_table("a", note_k), "started")
+            self.assertEqual(core.clock(), core.state().clock)
+        self.assertGreater(core.clock(), 0)
+        self.assertNotIn("c", core.state().characters)
+        self.assertEqual(core.world().get_table("a", note_k), "started")
 
     def test_three_guardrails_live_inside_core_step(self) -> None:
         """验证三条 Python 防呆护栏在 core.step() 的只读阶段、冷读取与视图失效中生效"""
-        with mock.patch.object(core, "_engine", None):
-            toy = Toy()
-            views: list[core.ReadOnlyWorldView] = []
-            ro_hits: list[str] = []
-            cold_hits: list[str] = []
-            clock_stale = [False]
+        toy = Toy()
+        views: list[core.ReadOnlyWorldView] = []
+        ro_hits: list[str] = []
+        cold_hits: list[str] = []
+        clock_stale = [False]
 
-            @toy.input_hook(core.pick_next_action)
-            def _pick(who: str) -> core.Intercept[core.Action]:
-                v = core.read_only_world()
-                views.append(v)
-                _record_ro(
-                    lambda: core.world().set_table(who, "x", 1), ro_hits, "pick"
-                )
-                cold = v.get_table(None, "cold_bag")
-                assert isinstance(cold, Mapping)
-                try:
-                    _try_setitem(cold, "hack", 1)
-                except TypeError:
-                    cold_hits.append("cold")
-                return core.Intercept(core.new_action(core.idle, who, 3))
-
-            @toy.input_hook(core.clamp_time_elapse)
-            def _clamp(start: int, end: int) -> tuple[int, int]:
-                views.append(core.read_only_world())
-                _record_ro(
-                    lambda: core.world().set_clock(start + 1), ro_hits, "clamp"
-                )
-                return (start, end)
-
-            @toy.input_hook(core.time_elapse)
-            def _elapse(start: int, end: int) -> tuple[int, int]:
-                if views:
-                    try:
-                        _ = views[-1].clock
-                    except core.StaleViewError:
-                        clock_stale[0] = True
-                return (start, end)
-
-            def _wt_check(v: core.ReadOnlyWorldView) -> None:
-                views.append(v)
-                _record_ro(
-                    lambda: core.world().set_table(None, "x", 1), ro_hits, "wt"
-                )
-                return None
-
-            core.event(
-                toy.name("RoCheck"),
-                _wt_check,
-                read_clock=True,
-            )(toy.own(lambda _d: ()))
-
-            base = game(0, {"a": 0})
-            self.start(
-                core.GameState(
-                    base.clock,
-                    base.characters,
-                    Map({"cold_bag": Map({"nested": (1, 2)})}),
-                ),
-                toy,
+        @toy.input_hook(core.pick_next_action)
+        def _pick(who: str) -> core.Intercept[core.Action]:
+            v = core.read_only_world()
+            views.append(v)
+            _record_ro(
+                lambda: core.world().set_table(who, "x", 1), ro_hits, "pick"
             )
-            core.step()
-            self.assertTrue({"wt", "pick"}.issubset(ro_hits))
-            self.assertEqual(cold_hits, ["cold"])
-            for v in views:
-                with self.assertRaises(core.StaleViewError):
-                    _ = v.clock
-            views.clear()
-            core.step()
-            self.assertTrue("clamp" in ro_hits and clock_stale[0])
-            for v in views:
-                with self.assertRaises(core.StaleViewError):
-                    _ = v.character_keys()
+            cold = v.get_table(None, "cold_bag")
+            assert isinstance(cold, Mapping)
+            try:
+                _try_setitem(cold, "hack", 1)
+            except TypeError:
+                cold_hits.append("cold")
+            return core.Intercept(core.new_action(core.idle, who, 3))
+
+        @toy.input_hook(core.clamp_time_elapse)
+        def _clamp(start: int, end: int) -> tuple[int, int]:
+            views.append(core.read_only_world())
+            _record_ro(
+                lambda: core.world().set_clock(start + 1), ro_hits, "clamp"
+            )
+            return (start, end)
+
+        @toy.input_hook(core.time_elapse)
+        def _elapse(start: int, end: int) -> tuple[int, int]:
+            if views:
+                try:
+                    _ = views[-1].clock
+                except core.StaleViewError:
+                    clock_stale[0] = True
+            return (start, end)
+
+        def _wt_check(v: core.ReadOnlyWorldView) -> None:
+            views.append(v)
+            _record_ro(
+                lambda: core.world().set_table(None, "x", 1), ro_hits, "wt"
+            )
+            return None
+
+        core.event(
+            toy.name("RoCheck"),
+            _wt_check,
+            read_clock=True,
+        )(toy.own(lambda _d: ()))
+
+        base = game(0, {"a": 0})
+        self.start(
+            core.GameState(
+                base.clock,
+                base.characters,
+                Map({"cold_bag": Map({"nested": (1, 2)})}),
+            ),
+            toy,
+        )
+        core.step()
+        self.assertTrue({"wt", "pick"}.issubset(ro_hits))
+        self.assertEqual(cold_hits, ["cold"])
+        for v in views:
+            with self.assertRaises(core.StaleViewError):
+                _ = v.clock
+        views.clear()
+        core.step()
+        self.assertTrue("clamp" in ro_hits and clock_stale[0])
+        for v in views:
+            with self.assertRaises(core.StaleViewError):
+                _ = v.character_keys()
 
     def test_step_rollback_restores_direct_world_writes(self) -> None:
         """验证步异常回滚通过 Journal 位级复原直接 core.world() 写入并令捕获视图失效"""
-        with mock.patch.object(core, "_engine", None):
-            toy = Toy()
-            captured: list[core.ReadOnlyWorldView] = []
-            should_fail = [True]
+        toy = Toy()
+        captured: list[core.ReadOnlyWorldView] = []
+        should_fail = [True]
 
-            @toy.action("Mutate")
-            def mutate(act: core.Action) -> core.Effects:
-                w = core.world()
-                captured.append(core.read_only_world())
-                w.set_table(act.who, "direct_k", 777)
-                w.set_table(None, "direct_g", "changed")
-                w.add_character("ghost")
-                if should_fail[0]:
-                    raise RuntimeError("boom after direct write")
-                return ()
+        @toy.action("Mutate")
+        def mutate(act: core.Action) -> core.Effects:
+            w = core.world()
+            captured.append(core.read_only_world())
+            w.set_table(act.who, "direct_k", 777)
+            w.set_table(None, "direct_g", "changed")
+            w.add_character("ghost")
+            if should_fail[0]:
+                raise RuntimeError("boom after direct write")
+            return ()
 
-            toy.input_hook(core.pick_next_action)(
-                lambda who: core.Intercept(core.new_action(mutate, who, 1))
-            )
-            self.start(game(0, {"a": 0}, {"a": {"direct_k": 1}}), toy)
-            before = core.state()
-            with self.assertRaisesRegex(RuntimeError, "boom"):
-                core.step()
-            self.assertEqual(core.state(), before)
-            self.assertEqual(core.world().to_game_state(), before)
-            self.assertFalse(core.world().has_character("ghost"))
-            self.assertEqual(core.world().get_table("a", "direct_k"), 1)
-            with self.assertRaises(core.StaleViewError):
-                _ = captured[0].clock
-
-            should_fail[0] = False
+        toy.input_hook(core.pick_next_action)(
+            lambda who: core.Intercept(core.new_action(mutate, who, 1))
+        )
+        self.start(game(0, {"a": 0}, {"a": {"direct_k": 1}}), toy)
+        before = core.state()
+        with self.assertRaisesRegex(RuntimeError, "boom"):
             core.step()
-            self.assertEqual(core.world().to_game_state(), core.state())
-            self.assertTrue(core.world().has_character("ghost"))
-            self.assertEqual(core.state().characters["a"].data["direct_k"], 777)
-            self.assertEqual(core.state().data["direct_g"], "changed")
+        self.assertEqual(core.state(), before)
+        self.assertEqual(core.world().to_game_state(), before)
+        self.assertFalse(core.world().has_character("ghost"))
+        self.assertEqual(core.world().get_table("a", "direct_k"), 1)
+        with self.assertRaises(core.StaleViewError):
+            _ = captured[0].clock
+
+        should_fail[0] = False
+        core.step()
+        self.assertEqual(core.world().to_game_state(), core.state())
+        self.assertTrue(core.world().has_character("ghost"))
+        self.assertEqual(core.state().characters["a"].data["direct_k"], 777)
+        self.assertEqual(core.state().data["direct_g"], "changed")
 
     def test_reset_state_inside_pick_aborts_and_replaces_world(self) -> None:
         """验证 pick 内调用 reset_state 不触发只读报错，替换新 World 并使旧视图过期"""
-        with mock.patch.object(core, "_engine", None):
-            toy = Toy()
-            old_views: list[core.ReadOnlyWorldView] = []
-            reloaded = game(99, {"x": 105}, {"x": {"tag": "loaded"}})
+        toy = Toy()
+        old_views: list[core.ReadOnlyWorldView] = []
+        reloaded = game(99, {"x": 105}, {"x": {"tag": "loaded"}})
 
-            @toy.input_hook(core.pick_next_action)
-            def _pick(who: str) -> core.Intercept[core.Action]:
-                old_views.append(core.read_only_world())
-                core.reset_state(reloaded, {"reason": "load_save"})
-                return core.Intercept(core.new_action(core.idle, who, 1))
+        @toy.input_hook(core.pick_next_action)
+        def _pick(who: str) -> core.Intercept[core.Action]:
+            old_views.append(core.read_only_world())
+            core.reset_state(reloaded, {"reason": "load_save"})
+            return core.Intercept(core.new_action(core.idle, who, 1))
 
-            self.start(game(0, {"a": 0}), toy)
-            core.step()
-            self.assertEqual(core.state(), reloaded)
-            self.assertEqual(core.world().to_game_state(), reloaded)
-            self.assertEqual(
-                (core.world().read_only_depth, core.clock()), (0, 99)
-            )
-            with self.assertRaises(core.StaleViewError):
-                _ = old_views[0].clock
-            core.world().set_table("x", "writable_after_abort", True)
-            self.assertTrue(
-                core.state().characters["x"].data["writable_after_abort"]
-            )
+        self.start(game(0, {"a": 0}), toy)
+        core.step()
+        self.assertEqual(core.state(), reloaded)
+        self.assertEqual(core.world().to_game_state(), reloaded)
+        self.assertEqual((core.world().read_only_depth, core.clock()), (0, 99))
+        with self.assertRaises(core.StaleViewError):
+            _ = old_views[0].clock
+        core.world().set_table("x", "writable_after_abort", True)
+        self.assertTrue(
+            core.state().characters["x"].data["writable_after_abort"]
+        )
 
     def test_on_world_commit_lifecycle_and_filtering(self) -> None:
         """验证 on_world_commit 随 load/unload 启停、按表名与名册过滤并交付准确 feed"""
-        with mock.patch.object(core, "_engine", None):
-            toy_a, toy_b = Toy(), Toy()
-            watched_k, other_k = toy_a.name("watched"), toy_a.name("other")
-            seen_a: list[tuple[int, frozenset[str], core.CommitCause]] = []
-            seen_b: list[str] = []
-            seen_roster: list[frozenset[str]] = []
+        toy_a, toy_b = Toy(), Toy()
+        watched_k, other_k = toy_a.name("watched"), toy_a.name("other")
+        seen_a: list[tuple[int, frozenset[str], core.CommitCause]] = []
+        seen_b: list[str] = []
+        seen_roster: list[frozenset[str]] = []
 
-            @core.on_world_commit(tables=(watched_k,))
-            @toy_a.own
-            def _on_w(
-                _w: core.World,
-                feed: tuple[tuple[int, int, int], ...],
-                roster: frozenset[str],
-                cause: core.CommitCause,
-            ) -> None:
-                self.assertGreater(len(feed), 0)
-                seen_a.append((len(feed), roster, cause))
+        @core.on_world_commit(tables=(watched_k,))
+        @toy_a.own
+        def _on_w(
+            _w: core.World,
+            feed: tuple[tuple[int, int, int], ...],
+            roster: frozenset[str],
+            cause: core.CommitCause,
+        ) -> None:
+            self.assertGreater(len(feed), 0)
+            seen_a.append((len(feed), roster, cause))
 
-            @core.on_world_commit(roster=True)
-            @toy_a.own
-            def _on_r(
-                _w: core.World,
-                feed: tuple[tuple[int, int, int], ...],
-                roster: frozenset[str],
-                _c: core.CommitCause,
-            ) -> None:
-                self.assertTrue(
-                    any(sc == journal.SCOPE_ROSTER for sc, _, _ in feed)
-                )
-                seen_roster.append(roster)
-
-            core.on_world_commit(tables=(watched_k,))(
-                toy_b.own(lambda *_args: seen_b.append("ran"))
+        @core.on_world_commit(roster=True)
+        @toy_a.own
+        def _on_r(
+            _w: core.World,
+            feed: tuple[tuple[int, int, int], ...],
+            roster: frozenset[str],
+            _c: core.CommitCause,
+        ) -> None:
+            self.assertTrue(
+                any(sc == journal.SCOPE_ROSTER for sc, _, _ in feed)
             )
-            idx = [0]
+            seen_roster.append(roster)
 
-            @toy_a.action("Act")
-            def act_fn(act: core.Action) -> core.Effects:
-                idx[0] += 1
-                if idx[0] == 1:
-                    return (core.StateChange(act.who, other_k, None, 1),)
-                if idx[0] == 2:
-                    return (core.StateChange(act.who, watched_k, None, 2),)
-                return (core.AddCharacter("b"),)
+        core.on_world_commit(tables=(watched_k,))(
+            toy_b.own(lambda *_args: seen_b.append("ran"))
+        )
+        idx = [0]
 
-            toy_a.input_hook(core.pick_next_action)(
-                lambda who: core.Intercept(core.new_action(act_fn, who, 0))
-            )
-            self.start(game(0, {"a": 0}), toy_a)
-            core.step()
-            self.assertEqual((seen_a, seen_roster), ([], []))
-            core.step()
-            self.assertEqual(
-                (len(seen_a), seen_a[0][2], seen_roster, seen_b),
-                (1, "action_start", [], []),
-            )
-            core.step()
-            self.assertEqual((seen_roster, seen_b), ([frozenset({"b"})], []))
-            core.unload()
-            self.assertFalse(core._world_commit_hooks.has_loaded())
+        @toy_a.action("Act")
+        def act_fn(act: core.Action) -> core.Effects:
+            idx[0] += 1
+            if idx[0] == 1:
+                return (core.StateChange(act.who, other_k, None, 1),)
+            if idx[0] == 2:
+                return (core.StateChange(act.who, watched_k, None, 2),)
+            return (core.AddCharacter("b"),)
+
+        toy_a.input_hook(core.pick_next_action)(
+            lambda who: core.Intercept(core.new_action(act_fn, who, 0))
+        )
+        self.start(game(0, {"a": 0}), toy_a)
+        core.step()
+        self.assertEqual((seen_a, seen_roster), ([], []))
+        core.step()
+        self.assertEqual(
+            (len(seen_a), seen_a[0][2], seen_roster, seen_b),
+            (1, "action_start", [], []),
+        )
+        core.step()
+        self.assertEqual((seen_roster, seen_b), ([frozenset({"b"})], []))
+        core.unload()
+        self.assertFalse(core._world_commit_hooks.has_loaded())
 
     def test_world_trigger_deps_priority_still_true_and_hook_dispatch(
         self,
     ) -> None:
         """验证触发器静态依赖跳过、优先级/order_key、EventStillTrue 与 trigger 钩子派发"""
-        with mock.patch.object(core, "_engine", None):
-            toy, hook_toy = Toy(), Toy()
-            hp_k, noise_k = toy.name("hp"), toy.name("noise")
-            evals: list[tuple[str, str | None]] = []
-            fired: list[str] = []
-            hook_hits: list[object] = []
+        toy, hook_toy = Toy(), Toy()
+        hp_k, noise_k = toy.name("hp"), toy.name("noise")
+        evals: list[tuple[str, str | None]] = []
+        fired: list[str] = []
+        hook_hits: list[object] = []
 
-            def wt_high(v: core.ReadOnlyWorldView, who: str) -> str | None:
-                evals.append(("high", who))
-                val = v.get_table(who, hp_k)
-                return who if isinstance(val, int) and val < 5 else None
+        def wt_high(v: core.ReadOnlyWorldView, who: str) -> str | None:
+            evals.append(("high", who))
+            val = v.get_table(who, hp_k)
+            return who if isinstance(val, int) and val < 5 else None
 
-            @core.event(
-                toy.name("LowHp"),
-                wt_high,
-                scope="per-protagonist",
-                order_key=int,
-                priority=10,
-                read_tables=(hp_k,),
-            )
-            @toy.own
-            def on_low_hp(who: str) -> core.Effects:
-                fired.append(f"high:{who}")
-                cur = core.value(core.state(), who, hp_k)
-                return (core.StateChange(who, hp_k, cur, 10),)
+        @core.event(
+            toy.name("LowHp"),
+            wt_high,
+            scope="per-protagonist",
+            order_key=int,
+            priority=10,
+            read_tables=(hp_k,),
+        )
+        @toy.own
+        def on_low_hp(who: str) -> core.Effects:
+            fired.append(f"high:{who}")
+            cur = core.value(core.state(), who, hp_k)
+            return (core.StateChange(who, hp_k, cur, 10),)
 
-            @core.event(
-                toy.name("GlobalArm"),
-                lambda v: (
-                    evals.append(("low", None)),
-                    "go" if v.get_table(None, "arm") else None,
-                )[1],
-                priority=1,
-                read_tables=("arm",),
-            )
-            @toy.own
-            def _on_arm(_d: str) -> core.Effects:
-                fired.append("low")
-                return (core.StateChange(None, "arm", True, False),)
+        @core.event(
+            toy.name("GlobalArm"),
+            lambda v: (
+                evals.append(("low", None)),
+                "go" if v.get_table(None, "arm") else None,
+            )[1],
+            priority=1,
+            read_tables=("arm",),
+        )
+        @toy.own
+        def _on_arm(_d: str) -> core.Effects:
+            fired.append("low")
+            return (core.StateChange(None, "arm", True, False),)
 
-            @toy.action("Noise")
-            def noise(act: core.Action) -> core.Effects:
-                cur = core.value(core.state(), act.who, noise_k)
-                nxt = (cur if isinstance(cur, int) else 0) + 1
-                return (core.StateChange(act.who, noise_k, cur, nxt),)
+        @toy.action("Noise")
+        def noise(act: core.Action) -> core.Effects:
+            cur = core.value(core.state(), act.who, noise_k)
+            nxt = (cur if isinstance(cur, int) else 0) + 1
+            return (core.StateChange(act.who, noise_k, cur, nxt),)
 
-            toy.input_hook(core.pick_next_action)(
-                lambda who: core.Intercept(core.new_action(noise, who, 1))
-            )
-            self.start(
-                core.with_value(
-                    game(
-                        0, {"10": 0, "2": 5}, {"10": {hp_k: 1}, "2": {hp_k: 1}}
-                    ),
-                    None,
-                    "arm",
-                    True,
-                ),
-                toy,
-            )
-            for _ in range(3):
-                core.step()
-            self.assertEqual(
-                (fired, hook_hits), (["high:2", "high:10", "low"], [])
-            )
-            evals.clear()
+        toy.input_hook(core.pick_next_action)(
+            lambda who: core.Intercept(core.new_action(noise, who, 1))
+        )
+        self.start(
+            core.with_value(
+                game(0, {"10": 0, "2": 5}, {"10": {hp_k: 1}, "2": {hp_k: 1}}),
+                None,
+                "arm",
+                True,
+            ),
+            toy,
+        )
+        for _ in range(3):
             core.step()
-            self.assertEqual(evals, [])
+        self.assertEqual((fired, hook_hits), (["high:2", "high:10", "low"], []))
+        evals.clear()
+        core.step()
+        self.assertEqual(evals, [])
 
-            def record_hook(res: object) -> object:
-                hook_hits.append(res)
-                return res
+        def record_hook(res: object) -> object:
+            hook_hits.append(res)
+            return res
 
-            hook_toy.output_hook(core.trigger(on_low_hp))(record_hook)
-            core.load((toy.module, hook_toy.module))
-            core.reset_state(game(0, {"2": 5}, {"2": {hp_k: 1}}))
+        hook_toy.output_hook(core.trigger(on_low_hp))(record_hook)
+        core.load((toy.module, hook_toy.module))
+        core.reset_state(game(0, {"2": 5}, {"2": {hp_k: 1}}))
+        core.step()
+        self.assertIn("2", hook_hits)
+
+        stuck_toy = Toy()
+        core.event(
+            stuck_toy.name("StuckWT"),
+            lambda v: ("stuck" if v.get_table(None, "s") else None),
+            read_tables=("s",),
+        )(stuck_toy.own(lambda _d: ()))
+        s_init = core.with_value(game(0, {"a": 5}), None, "s", True)
+        self.start(s_init, stuck_toy)
+        with self.assertRaises(core.EventStillTrue):
             core.step()
-            self.assertIn("2", hook_hits)
-
-            stuck_toy = Toy()
-            core.event(
-                stuck_toy.name("StuckWT"),
-                lambda v: ("stuck" if v.get_table(None, "s") else None),
-                read_tables=("s",),
-            )(stuck_toy.own(lambda _d: ()))
-            s_init = core.with_value(game(0, {"a": 5}), None, "s", True)
-            self.start(s_init, stuck_toy)
-            with self.assertRaises(core.EventStillTrue):
-                core.step()
-            self.assertEqual(core.world().to_game_state(), s_init)
+        self.assertEqual(core.world().to_game_state(), s_init)

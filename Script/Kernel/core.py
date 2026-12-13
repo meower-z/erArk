@@ -6,20 +6,13 @@ step() 每次结算一件事，次序见 _step。一步抛出异常时，step() 
 插件模块按 load() 的顺序给钩子点挂输入钩子与输出钩子。效果（Effects）由 kernel.ApplyEffects 应用到状态上。
 """
 
-import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast, overload
+from typing import Any, Literal, NoReturn, cast, overload
 
 from Script.Kernel import _world_draft as _wd, _world_reset as _wr
-from Script.Kernel._core_engine import (
-    Phase as Phase,
-    _RunContext,
-    build_rust_engine as _build_rust_engine,
-)
 from Script.Kernel._world_legacy import commit_round as _commit_round
-from Script.Kernel._native import load_native
 from Script.Kernel._world_boundary import State, freeze, has_character, stored
 from Script.Kernel._world_commit import (
     CommitCause as CommitCause,
@@ -116,20 +109,27 @@ class EventCycle(RuntimeError):
     """两次行动开始或时间流逝之间结算的事件与收尾步数超过 CYCLE_LIMIT 时抛出"""
 
 
+type Phase = Literal["idle", "pick", "settle"]
+
+
+@dataclass(slots=True)
+class _RunContext:
+    state: State
+    boundary: State
+    phase: Phase = "idle"
+    dead: list[tuple[object, ...]] = field(default_factory=list)
+    sub: int = 0
+    unsettled: int = 0
+    commit_cause: CommitCause = "direct"
+    current_action: Action | None = None
+    current_time_window: tuple[int, int] | None = None
+    scheduler: ActionScheduler = field(default_factory=ActionScheduler)
+    triggers: TriggerTracker = field(default_factory=TriggerTracker)
+
+
 CYCLE_LIMIT = 2000
-_rust = load_native()
-_NATIVE_EFFECT_BATCH: type[Any] | None = (
-    None if _rust is None else _rust.NativeEffectBatch
-)
-_engine: Any = None
 _EMPTY = GameState(0, EMPTY_CHARACTERS, EMPTY_DATA)
-_context: _RunContext
-if not TYPE_CHECKING and _rust is not None:
-    _context = _rust.RunContext(
-        _EMPTY, _EMPTY, ActionScheduler(), TriggerTracker()
-    )
-else:
-    _context = _RunContext(_EMPTY, _EMPTY)
+_context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
 _world_commit_hooks = WorldCommitTable()
@@ -161,19 +161,17 @@ def seal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
         raise TypeError(f"seal target must be a HookOnly, got {target!r}")
     if not isinstance(owner, str) or not owner:
         raise ValueError("seal owner must be a non-empty module name")
-    _seals.seal(target.name, owner, _engine)
+    _seals.seal(target.name, owner)
 
 
 def unseal[*Ts, R](target: HookOnly[*Ts, R], owner: str) -> None:
     """解除 owner 对钩子点 target 的封口；未封口时无操作，非当前封口所有者调用时抛 HookSealed"""
     if not isinstance(target, HookOnly):
         raise TypeError(f"unseal target must be a HookOnly, got {target!r}")
-    _seals.unseal(target.name, owner, _engine)
+    _seals.unseal(target.name, owner)
 
 
 def _send(name: str, args: tuple[object, ...]) -> Any:
-    if _engine is not None:
-        return _engine.send(name, args)
     chain = _dispatch.get(name)
     if chain is None:
         return _tracked(_bodies[name](*args))
@@ -236,15 +234,11 @@ class Export[*Ts, R](HookOnly[*Ts, R]):
 
 def export[*Ts, R](
     name: str,
-    *,
-    native_id: str | None = None,
 ) -> Callable[[Callable[[*Ts], R]], Export[*Ts, R]]:
     """装饰器：把函数登记为钩子点 name 的本体，返回可以直接调用的句柄 Export"""
 
     def register(fn: Callable[[*Ts], R]) -> Export[*Ts, R]:
         _bodies[name] = fn
-        if _engine is not None and native_id is not None:
-            _engine.bind_native_body(name, fn, native_id=native_id)
         return Export(name)
 
     return register
@@ -252,16 +246,12 @@ def export[*Ts, R](
 
 def hook_only[*Ts, R](
     name: str,
-    *,
-    native_id: str | None = None,
 ) -> Callable[[Callable[[*Ts], R]], HookOnly[*Ts, R]]:
     """装饰器：把函数登记为只由内核循环调用的钩子点 name，返回句柄 HookOnly"""
 
     def register(fn: Callable[[*Ts], R]) -> HookOnly[*Ts, R]:
         _bodies[name] = fn
         _hook_only.add(name)
-        if _engine is not None and native_id is not None:
-            _engine.bind_native_body(name, fn, native_id=native_id)
         return HookOnly(name)
 
     return register
@@ -287,17 +277,8 @@ def _add_hook[F: Callable[..., Any]](
     add: Callable[[str, F], F],
     name: str,
     fn: F,
-    *,
-    is_input: bool,
-    native_id: str | None = None,
 ) -> F:
-    if _engine is not None:
-        if is_input:
-            _engine.add_input(fn.__module__, name, fn, native_id=native_id)
-        else:
-            _engine.add_output(fn.__module__, name, fn, native_id=native_id)
-    else:
-        _seals.check_owner(name, fn.__module__)
+    _seals.check_owner(name, fn.__module__)
     add(name, fn)
     if _hooks.is_loaded(fn.__module__):
         _context.triggers.invalidate()
@@ -306,8 +287,6 @@ def _add_hook[F: Callable[..., Any]](
 
 def input_hook[*Ts, R](
     target: HookOnly[*Ts, R],
-    *,
-    native_id: str | None = None,
 ) -> Callable[[InputHook[*Ts, R]], InputHook[*Ts, R]]:
     """
     装饰器：把函数登记为 target 的输入钩子，钩子属于函数所在的模块
@@ -315,23 +294,14 @@ def input_hook[*Ts, R](
     输入钩子收到参数，返回新的参数元组；返回 Intercept 时跳过本体与更里层的钩子
     Keyword arguments:
     target -- 钩子点的句柄
-    native_id -- 可选原生 Rust 回调标识，原生扩展可用时跳过 Python 边界直接执行
     Return arguments:
     Callable -- 装饰器
     """
-    return lambda fn: _add_hook(
-        _hooks.add_input,
-        target.name,
-        fn,
-        is_input=True,
-        native_id=native_id,
-    )
+    return lambda fn: _add_hook(_hooks.add_input, target.name, fn)
 
 
 def output_hook[*Ts, R](
     target: HookOnly[*Ts, R],
-    *,
-    native_id: str | None = None,
 ) -> Callable[[OutputHook[R]], OutputHook[R]]:
     """
     装饰器：把函数登记为 target 的输出钩子，钩子属于函数所在的模块
@@ -339,17 +309,10 @@ def output_hook[*Ts, R](
     输出钩子收到结果，返回新的结果
     Keyword arguments:
     target -- 钩子点的句柄
-    native_id -- 可选原生 Rust 回调标识，原生扩展可用时跳过 Python 边界直接执行
     Return arguments:
     Callable -- 装饰器
     """
-    return lambda fn: _add_hook(
-        _hooks.add_output,
-        target.name,
-        fn,
-        is_input=False,
-        native_id=native_id,
-    )
+    return lambda fn: _add_hook(_hooks.add_output, target.name, fn)
 
 
 def state() -> GameState:
@@ -440,15 +403,12 @@ class Start(HookOnly[Action, Effects]):
 
 def action(
     name: str,
-    *,
-    native_id: str | None = None,
 ) -> Callable[[Callable[[Action], Effects]], Start]:
     """
     装饰器：把函数登记为行动 name 的开始函数，返回行动的句柄 Start
     开始函数收到的行动的 action_id 不是 name 时报错
     Keyword arguments:
     name -- 行动名
-    native_id -- 可选原生 Rust 回调标识
     Return arguments:
     Callable -- 装饰器
     """
@@ -459,7 +419,7 @@ def action(
                 raise RuntimeError(f"{name} got an action of {act.action_id}")
             return fn(act)
 
-        hook_only(name, native_id=native_id)(checked)
+        hook_only(name)(checked)
         _actions.add(name)
         return Start(name)
 
@@ -655,18 +615,11 @@ def apply_effects(effects: Effects) -> bool:
         elif effects:
             before = freeze(current)
             result = _round_tracked(before, effects, track=True)
-            _commit_round(
-                _world_rt, _context, before, result, cause, _ends, _engine
-            )
-        if (
-            _NATIVE_EFFECT_BATCH is None
-            or not isinstance(effects, _NATIVE_EFFECT_BATCH)
-            or effects.has_notices
-        ):
-            for e in effects:
-                if isinstance(e, Notice):
-                    _loop_calls(e.port, *e.args)
-            _world_rt.flush_direct_writes(_context, _ends, "direct")
+            _commit_round(_world_rt, _context, before, result, cause, _ends)
+        for e in effects:
+            if isinstance(e, Notice):
+                _loop_calls(e.port, *e.args)
+        _world_rt.flush_direct_writes(_context, _ends, "direct")
     finally:
         _context.commit_cause = cause
     return True
@@ -725,8 +678,6 @@ def reset_state(new: GameState, why: Mapping[str, JSON] = EMPTY_DATA) -> None:
 
 
 def _resolve[*Ts, R](fn: HookOnly[*Ts, R], *args: *Ts) -> R:
-    if _engine is not None:
-        return cast(R, _engine.resolve(fn.name, tuple(args)))
     _context.dead = []
     result = _loop_calls(fn, *args)
     final = {id(e) for e in _items(result)}
@@ -758,8 +709,6 @@ def event[D](
     *,
     scope: Literal["global"] = "global",
     priority: int = 0,
-    native_id: str | None = None,
-    trigger_native_id: str | None = None,
     read_tables: tuple[str, ...] = (),
     read_clock: bool = False,
     read_actions: bool = False,
@@ -775,8 +724,6 @@ def event[D](
     scope: Literal["per-protagonist"],
     order_key: Callable[[str], Any] | None = None,
     priority: int = 0,
-    native_id: str | None = None,
-    trigger_native_id: str | None = None,
     read_tables: tuple[str, ...] = (),
     read_clock: bool = False,
     read_actions: bool = False,
@@ -791,8 +738,6 @@ def event[D](
     scope: EventScope = "global",
     order_key: Callable[[str], Any] | None = None,
     priority: int = 0,
-    native_id: str | None = None,
-    trigger_native_id: str | None = None,
     read_tables: tuple[str, ...] = (),
     read_clock: bool = False,
     read_actions: bool = False,
@@ -823,11 +768,7 @@ def event[D](
     def register(fn: Callable[[D], Effects]) -> Event[D]:
         raw_trig = cast(Callable[..., Any], trigger)
         hook_only(f"{name}.trigger")(raw_trig)
-        hook_only(name, native_id=native_id)(fn)
-        if _engine is not None and trigger_native_id is not None:
-            _engine.bind_native_trigger(
-                name, raw_trig, native_id=trigger_native_id
-            )
+        hook_only(name)(fn)
         _event_table.add(name, fn.__module__, spec)
         return Event(name)
 
@@ -958,8 +899,6 @@ def _activate_plugins(plugins: tuple[str, ...]) -> None:
     _hooks.load(plugins)
     _world_commit_hooks.load(plugins)
     _event_table.load(plugins)
-    if _engine is not None:
-        _engine.activate_plugins(plugins)
     _seals.activate(plugins)
     _context.triggers.invalidate()
     _context.scheduler.invalidate()
@@ -972,7 +911,7 @@ def load(load_order: Sequence[ModuleType]) -> None:
     if _lifecycle.in_transition:
         raise RuntimeError("load() inside a lifecycle callback")
     plugins = (__name__, *(m.__name__ for m in load_order))
-    _seals.validate(plugins, _engine)
+    _seals.validate(plugins)
     _lifecycle.transition(plugins, _activate_plugins)
 
 
@@ -997,8 +936,6 @@ def step() -> None:
     if _lifecycle.in_transition:
         raise RuntimeError("step() inside a lifecycle callback")
     _world_rt.flush_if_idle(_context, _ends)
-    if _world_rt.try_legacy_step(_engine, _context, _event_table, _events):
-        return
     before, mark = _world_rt.begin_step(_context)
     w = before.world
     try:
@@ -1020,28 +957,6 @@ def step() -> None:
     finally:
         _context.phase = "idle"
         _context.boundary = _context.state
-
-
-_engine = _build_rust_engine(
-    _rust,
-    sys.modules[__name__],
-    _context,
-    _bodies,
-    _actions,
-    _lifecycle,
-    _fire_event,
-    _eval_trigger_check,
-    _send,
-    idle.name,
-    CYCLE_LIMIT,
-    Changelist,
-    DroppedChanges,
-    EventCycle,
-    EventStillTrue,
-    HookSealed,
-    _PickAborted,
-    _world_rt,
-)
 
 
 def run(game: GameState, load_order: Sequence[ModuleType]) -> NoReturn:

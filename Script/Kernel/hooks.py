@@ -3,15 +3,10 @@
 ==================
 按模块名登记输入与输出钩子，load() 时按由内到外的拓扑序预编译成按钩子点索引的稀疏邻接表。
 无钩子的调用点不在派发表里，运行时 O(1) 直调本体；有钩子的调用点只遍历实际挂上的回调。
-存在原生扩展时将模块序过滤与编译委托给 Rust HookIndex。
 """
 
 from collections.abc import Callable
 from typing import Any
-
-from Script.Kernel._native import load_native
-
-_rust = load_native()
 
 type IndexedHook = tuple[int, Callable[..., Any]]
 type IndexedHooks = tuple[IndexedHook, ...]
@@ -41,10 +36,7 @@ class SealTable:
                     f"{name} is sealed by {owner}; {module} cannot hook it"
                 )
 
-    def validate(self, plugins: tuple[str, ...], engine: Any) -> None:
-        if engine is not None:
-            engine.validate_seals(plugins)
-            return
+    def validate(self, plugins: tuple[str, ...]) -> None:
         if not self.sealed:
             return
         loaded = set(plugins)
@@ -60,13 +52,7 @@ class SealTable:
                     f"loaded module(s) {offenders} cannot hook it"
                 )
 
-    def seal(self, name: str, owner: str, engine: Any) -> None:
-        if engine is not None:
-            engine.seal(name, owner)
-            if self._hooks.is_loaded(owner):
-                self.active[name] = owner
-            self.sealed[name] = owner
-            return
+    def seal(self, name: str, owner: str) -> None:
         existing = self.sealed.get(name)
         if existing is not None and existing != owner:
             raise HookSealed(f"{name} is already sealed by {existing}")
@@ -80,9 +66,7 @@ class SealTable:
             self.active[name] = owner
         self.sealed[name] = owner
 
-    def unseal(self, name: str, owner: str, engine: Any) -> None:
-        if engine is not None:
-            engine.unseal(name, owner)
+    def unseal(self, name: str, owner: str) -> None:
         existing = self.sealed.get(name)
         if existing is None:
             return
@@ -104,8 +88,6 @@ class HookTable:
 
     def __init__(self) -> None:
         """初始化空的钩子登记表与稀疏派发表"""
-        self._index: Any = None if _rust is None else _rust.HookIndex()
-        self._callbacks: list[Callable[..., Any]] = []
         self._inputs: _ModuleHooks = {}
         self._outputs: _ModuleHooks = {}
         self._hook_modules: dict[str, set[str]] = {}
@@ -122,12 +104,6 @@ class HookTable:
         F -- 同一个函数
         """
         self._hook_modules.setdefault(name, set()).add(fn.__module__)
-        if self._index is not None:
-            cb_id = len(self._callbacks)
-            self._callbacks.append(fn)
-            if self._index.add_input(fn.__module__, name, cb_id):
-                self._sync_one(name)
-            return fn
         return self._add(self._inputs, name, fn)
 
     def add_output[F: Callable[..., Any]](self, name: str, fn: F) -> F:
@@ -140,12 +116,6 @@ class HookTable:
         F -- 同一个函数
         """
         self._hook_modules.setdefault(name, set()).add(fn.__module__)
-        if self._index is not None:
-            cb_id = len(self._callbacks)
-            self._callbacks.append(fn)
-            if self._index.add_output(fn.__module__, name, cb_id):
-                self._sync_one(name)
-            return fn
         return self._add(self._outputs, name, fn)
 
     def load(self, plugins: tuple[str, ...]) -> None:
@@ -155,19 +125,6 @@ class HookTable:
         plugins -- 由内到外的模块名元组
         """
         self._plugins = plugins
-        if self._index is not None:
-            compiled_ids = self._index.load(plugins)
-            cbs = self._callbacks
-            compiled: dict[str, HookChain] = {
-                name: (
-                    tuple((order, cbs[cid]) for order, cid in ins),
-                    tuple((order, cbs[cid]) for order, cid in outs),
-                )
-                for name, (ins, outs) in compiled_ids.items()
-            }
-            self.dispatch.clear()
-            self.dispatch.update(compiled)
-            return
         in_by_name: dict[str, list[IndexedHook]] = {}
         out_by_name: dict[str, list[IndexedHook]] = {}
         for order in range(len(plugins) - 1, -1, -1):
@@ -196,8 +153,6 @@ class HookTable:
 
     def is_loaded(self, module: str) -> bool:
         """模块名是否已处于当前稀疏派发表的载入列表中"""
-        if self._index is not None:
-            return bool(self._index.is_loaded(module))
         return module in self._plugins
 
     def modules_for(self, name: str) -> frozenset[str]:
@@ -210,18 +165,6 @@ class HookTable:
         if not mods:
             return frozenset()
         return frozenset(m for m in mods if self.is_loaded(m))
-
-    def _sync_one(self, name: str) -> None:
-        pair = self._index.get(name)
-        if pair is None:
-            self.dispatch.pop(name, None)
-            return
-        ins, outs = pair
-        cbs = self._callbacks
-        self.dispatch[name] = (
-            tuple((order, cbs[cid]) for order, cid in ins),
-            tuple((order, cbs[cid]) for order, cid in outs),
-        )
 
     def _add[F: Callable[..., Any]](
         self, table: _ModuleHooks, name: str, fn: F

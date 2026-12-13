@@ -3,7 +3,7 @@
 每步轨迹预言机（tests.step_oracle）的快速单元测试
 ================================================
 覆盖规范化摘要的类型严格性、派生 index 忽略、RNG 摘要、StepOracleRecorder 多步录制与
-Rust/纯 Python 一致性、异常与正常退出时的钩子零残留还原、compare_traces 与 diff_states
+确定性复现、异常与正常退出时的钩子零残留还原、compare_traces 与 diff_states
 首步分歧定位，以及确定性 gzipped JSONL 读写往返。
 """
 
@@ -17,11 +17,10 @@ from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 from immutables import Map
 
-from Script.Kernel import _native, core
+from Script.Kernel import core
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 from tests.step_oracle import (
@@ -307,21 +306,12 @@ class StepOracleRecorderTest(KernelTestCase):
         for name, body in before_exc_bodies.items():
             self.assertIs(core._bodies[name], body)
 
-    def test_rust_and_python_fallback_traces_match_exactly(self) -> None:
-        """启用 Rust 引擎（若已编译）与纯 Python 回退录制出的逐步轨迹完全一致，且未绕过原生本体"""
+    def test_step_oracle_repeat_traces_match_exactly(self) -> None:
+        """同场景重复录制出的逐步轨迹完全一致"""
         run = self._make_toy_runner()
-        if _native.load_native() is not None and core._engine is not None:
-            core._engine.reset_stats()
-            primary_records, _ = run()
-            native_hits = core._engine.stats().get("native_body_hits", 0)
-            self.assertGreater(native_hits, 0)
-            with mock.patch.object(core, "_engine", None):
-                fallback_records, _ = run()
-            self.assertIsNone(compare_traces(primary_records, fallback_records))
-        else:
-            primary_records, _ = run()
-            repeat_records, _ = run()
-            self.assertIsNone(compare_traces(primary_records, repeat_records))
+        primary_records, _ = run()
+        repeat_records, _ = run()
+        self.assertIsNone(compare_traces(primary_records, repeat_records))
 
     def test_compare_traces_detects_first_divergence_kinds(self) -> None:
         """compare_traces 精确检出状态变异、额外抽随机、原因变化、通知变化与步数增减"""
