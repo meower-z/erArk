@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from types import ModuleType
 from typing import Any, Literal, NoReturn, cast, overload
 
+from Script.Kernel import _contract_runtime as _cr
 from Script.Kernel import _world_draft as _wd, _world_reset as _wr
 from Script.Kernel._world_legacy import commit_round as _commit_round
 from Script.Kernel._world_boundary import State, freeze, has_character, stored
@@ -900,12 +901,16 @@ def _activate_plugins(plugins: tuple[str, ...]) -> None:
     _context.scheduler.invalidate()
 
 
+def _require_idle(op: str) -> None:
+    if _context.phase != "idle":
+        raise RuntimeError(f"{op}() inside a step")
+    if _lifecycle.in_transition:
+        raise RuntimeError(f"{op}() inside a lifecycle callback")
+
+
 def load(load_order: Sequence[ModuleType]) -> None:
     """定下插件模块的顺序（内核排第一），在一步或生命周期回调内调用时报错"""
-    if _context.phase != "idle":
-        raise RuntimeError("load() inside a step")
-    if _lifecycle.in_transition:
-        raise RuntimeError("load() inside a lifecycle callback")
+    _require_idle("load")
     plugins = (__name__, *(m.__name__ for m in load_order))
     _seals.validate(plugins)
     _lifecycle.transition(plugins, _activate_plugins)
@@ -913,10 +918,8 @@ def load(load_order: Sequence[ModuleType]) -> None:
 
 def unload() -> None:
     """卸载全部插件并回到仅含内核的状态，在一步或生命周期回调内调用时报错"""
-    if _context.phase != "idle":
-        raise RuntimeError("unload() inside a step")
-    if _lifecycle.in_transition:
-        raise RuntimeError("unload() inside a lifecycle callback")
+    _require_idle("unload")
+    _cr.RUNTIME.unmount_plugins()
     _lifecycle.transition((__name__,), _activate_plugins)
 
 
@@ -927,10 +930,7 @@ def step_failed() -> None:
 
 def step() -> None:
     """走一步（见 _step），在一步或生命周期回调内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
-    if _context.phase != "idle":
-        raise RuntimeError("step() inside a step")
-    if _lifecycle.in_transition:
-        raise RuntimeError("step() inside a lifecycle callback")
+    _require_idle("step")
     _world_rt.flush_if_idle(_context, _ends)
     before, mark = _world_rt.begin_step(_context)
     w = before.world
@@ -941,7 +941,7 @@ def step() -> None:
         _context.sub = 0 if moved else _context.sub + 1
         _world_rt.commit_step(w, mark, _context.state, _context.sub)
     except _PickAborted:
-        pass
+        _cr.RUNTIME.clear_pending()
     except BaseException:
         _wd.discard_active_draft(_world_rt)
         _context.state = _context.boundary = before

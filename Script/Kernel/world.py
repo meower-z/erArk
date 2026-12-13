@@ -41,6 +41,7 @@ from Script.Kernel.state import (
     _frozen_key,
     apply_map_updates,
     frozen,
+    frozen_data,
     is_persistent_map,
     map_delete,
     map_set,
@@ -338,6 +339,15 @@ class World(_WorldBase):
     def index_keys(self) -> tuple[str, ...]:
         """返回运行态派生索引表当前包含的全部键名"""
         return tuple(self._index)
+
+    def parked_plugins(self) -> StateData:
+        """返回当前停放的禁用插件存档命名空间只读映射"""
+        return self._parked_plugins
+
+    def set_parked_plugins(self, parked: Mapping[str, JSON]) -> None:
+        """设置当前停放的禁用插件存档命名空间（深冻结保存）"""
+        self._require_writable()
+        self._parked_plugins = frozen_data(parked)
 
     def delete_index(self, key: str) -> None:
         """删除运行态派生索引表中的指定键，记录撤销日志并标记索引写槽"""

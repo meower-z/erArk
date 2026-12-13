@@ -37,14 +37,15 @@ if TYPE_CHECKING:
 
 def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
     """确保返回与给定 state 及最新 Schema 同步的实时 World 实例"""
-    table_count = len(rt._schema.tables())
+    schema_version = rt._schema.version
     w = rt._world
     if (
         w is not None
         and rt._synced_state is state
-        and rt._schema_table_count == table_count
+        and rt._schema_version == schema_version
     ):
         return w
+    parked_plugins = w._parked_plugins if w is not None else None
     preserve_pending = (
         w is not None and rt._synced_state is state and rt._has_pending_flush()
     )
@@ -66,6 +67,8 @@ def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
         w.mark_detached()
     base = freeze(state)
     fresh = World.from_game_state(base, rt._schema)
+    if parked_plugins is not None:
+        fresh._parked_plugins = parked_plugins
     if sub != 0:
         fresh.set_sub(sub)
         fresh.journal.clear()
@@ -91,7 +94,7 @@ def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
     rt._synced_epoch = fresh.epoch
     rt._synced_feed_len = 0
     rt._reset_derived_tracking(fresh)
-    rt._schema_table_count = table_count
+    rt._schema_version = schema_version
     return fresh
 
 

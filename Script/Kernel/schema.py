@@ -12,9 +12,16 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Literal
 
+from Script.Kernel._schema_layout import (
+    ColumnSlot as ColumnSlot,
+    SchemaLayout as SchemaLayout,
+    Scope as Scope,
+    ScopeLayout as ScopeLayout,
+    TableSlot as TableSlot,
+    build_scope_layout as _build_scope_layout,
+)
 from Script.Kernel.state import EMPTY_DATA, JSON, frozen, frozen_data
 
-type Scope = Literal["character", "global"]
 type Shape = Literal["scalar", "struct", "family", "bag"]
 
 _SCOPES: frozenset[str] = frozenset(("character", "global"))
@@ -194,117 +201,81 @@ class TableSpec:
             raise ValueError(f"family {self.key!r} needs a value ColumnSpec")
 
 
-@dataclass(frozen=True, slots=True)
-class ColumnSlot:
-    """确定性列布局中单个标量列或结构体字段列的槽位"""
-
-    id: int
-    scope: Scope
-    table: str
-    field: str | None
-    spec: ColumnSpec
-    sparse: bool
-    fold: bool
-    derived: bool
-
-
-@dataclass(frozen=True, slots=True)
-class TableSlot:
-    """确定性列布局中单个族表或兜底表的槽位"""
-
-    id: int
-    scope: Scope
-    table: str
-    spec: ColumnSpec
-    sparse: bool
-    fold: bool
-    derived: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ScopeLayout:
-    """单个作用域（character 或 global）的确定性列、族表与兜底表布局"""
-
-    scope: Scope
-    columns: tuple[ColumnSlot, ...]
-    column_index: Mapping[tuple[str, str | None], int]
-    families: tuple[TableSlot, ...]
-    family_index: Mapping[str, int]
-    bags: tuple[TableSlot, ...]
-    bag_index: Mapping[str, int]
-
-
-@dataclass(frozen=True, slots=True)
-class SchemaLayout:
-    """完整模式的双作用域确定性布局"""
-
-    character: ScopeLayout
-    global_: ScopeLayout
-
-    def for_scope(self, scope: Scope) -> ScopeLayout:
-        """按作用域名称返回对应 ScopeLayout"""
-        if scope not in _SCOPES:
-            raise ValueError(f"invalid scope {scope!r}")
-        return self.character if scope == "character" else self.global_
-
-
-def _build_scope_layout(
-    scope: Scope, specs: Iterable[TableSpec]
-) -> ScopeLayout:
-    cols: list[ColumnSlot] = []
-    col_idx: dict[tuple[str, str | None], int] = {}
-    fams: list[TableSlot] = []
-    fam_idx: dict[str, int] = {}
-    bags: list[TableSlot] = []
-    bag_idx: dict[str, int] = {}
-    for s in sorted(specs, key=lambda item: item.key):
-        flags = (s.sparse, s.fold, s.derived)
-        if s.shape == "scalar" and s.column is not None:
-            col_idx[(s.key, None)] = len(cols)
-            cols.append(
-                ColumnSlot(len(cols), scope, s.key, None, s.column, *flags)
-            )
-        elif s.shape == "struct":
-            for fname in sorted(s.fields):
-                col_idx[(s.key, fname)] = len(cols)
-                cols.append(
-                    ColumnSlot(
-                        len(cols), scope, s.key, fname, s.fields[fname], *flags
-                    )
-                )
-        elif s.shape == "family" and s.value is not None:
-            fam_idx[s.key] = len(fams)
-            fams.append(TableSlot(len(fams), scope, s.key, s.value, *flags))
-        elif s.shape == "bag" and s.column is not None:
-            bag_idx[s.key] = len(bags)
-            bags.append(TableSlot(len(bags), scope, s.key, s.column, *flags))
-    return ScopeLayout(
-        scope,
-        tuple(cols),
-        MappingProxyType(col_idx),
-        tuple(fams),
-        MappingProxyType(fam_idx),
-        tuple(bags),
-        MappingProxyType(bag_idx),
-    )
-
-
 class Schema:
-    """状态表模式注册表：拒绝重复键，提供查询、键完备性校验与确定性列布局"""
+    """状态表模式注册表：拒绝重复键，支持按会话动态增删表与单调版本号"""
 
-    __slots__ = ("_tables", "_view")
+    __slots__ = ("_tables", "_view", "_version", "_owners")
 
     def __init__(self) -> None:
         """初始化空模式注册表"""
         self._tables: dict[str, TableSpec] = {}
         self._view: Mapping[str, TableSpec] = MappingProxyType(self._tables)
+        self._version: int = 0
+        self._owners: dict[str, str | None] = {}
 
-    def register(self, spec: TableSpec) -> TableSpec:
+    @property
+    def version(self) -> int:
+        """返回表集合发生增删或替换时单调递增的模式版本号"""
+        return self._version
+
+    def owner_of(self, key: str) -> str | None:
+        """返回表键对应的归属插件标识，常驻表或未声明表返回 None"""
+        return self._owners.get(key)
+
+    def register(
+        self, spec: TableSpec, *, owner: str | None = None
+    ) -> TableSpec:
         """登记一张表规格，键已存在时抛出 RuntimeError"""
         if spec.key in self._tables:
             raise RuntimeError(f"schema key {spec.key!r} is declared twice")
         self._tables[spec.key] = spec
+        self._owners[spec.key] = owner
+        self._version += 1
         return spec
+
+    def unregister(self, key: str) -> bool:
+        """移除指定表键并递增版本号，表键不存在时返回 False"""
+        if key not in self._tables:
+            return False
+        del self._tables[key]
+        self._owners.pop(key, None)
+        self._version += 1
+        return True
+
+    def sync_owner_tables(
+        self, specs_by_owner: Mapping[str, Sequence[TableSpec]]
+    ) -> bool:
+        """原子替换为当前会话活跃插件声明的表规格，发生实质变化时递增版本号并返回 True"""
+        desired: dict[str, tuple[str, TableSpec]] = {}
+        for owner, specs in specs_by_owner.items():
+            for spec in specs:
+                if spec.key in desired:
+                    raise RuntimeError(
+                        f"schema key {spec.key!r} is declared twice"
+                    )
+                if (
+                    spec.key in self._tables
+                    and self._owners.get(spec.key) is None
+                ):
+                    raise RuntimeError(
+                        f"schema key {spec.key!r} collides with a permanent table"
+                    )
+                desired[spec.key] = (owner, spec)
+        current = {
+            key: (owner, self._tables[key])
+            for key, owner in self._owners.items()
+            if owner is not None
+        }
+        if current == desired:
+            return False
+        for key in current:
+            del self._tables[key]
+            del self._owners[key]
+        for key, (owner, spec) in desired.items():
+            self._tables[key] = spec
+            self._owners[key] = owner
+        self._version += 1
+        return True
 
     def declare_scalar(
         self,

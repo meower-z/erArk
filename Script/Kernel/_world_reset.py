@@ -72,7 +72,7 @@ def _install_reset_world(
     world._dirty_index_slots.clear()
     rt._world = world
     rt._read_only_depth = 0
-    rt._schema_table_count = len(rt._schema.tables())
+    rt._schema_version = rt._schema.version
     rt._mark_synced(snap, world)
 
 
@@ -94,7 +94,7 @@ def _commit_reset_world(
 ) -> None:
     rt._read_only_depth = 0
     rt._world = world
-    rt._schema_table_count = len(rt._schema.tables())
+    rt._schema_version = rt._schema.version
     rt._mark_synced(game, world)
 
 

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from Script.Kernel import _world_draft as _wd, _world_legacy
+from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
 from Script.Kernel._world_boundary import Boundary, State, freeze
 from Script.Kernel._world_commit import (
     CommitCause,
@@ -41,7 +42,7 @@ class WorldRuntime:
         "_derived_feed_gen",
         "_derived_roster_synced",
         "_active_world_view",
-        "_schema_table_count",
+        "_schema_version",
         "_read_only_depth",
     )
 
@@ -61,7 +62,7 @@ class WorldRuntime:
         self._derived_feed_gen: int = 0
         self._derived_roster_synced: set[str] = set()
         self._active_world_view: ReadOnlyWorldView | None = None
-        self._schema_table_count: int = -1
+        self._schema_version: int = -1
         self._read_only_depth: int = 0
 
     def active_world_view(self) -> ReadOnlyWorldView | None:
@@ -134,7 +135,7 @@ class WorldRuntime:
             self._synced_state,
             self._synced_epoch,
             self._synced_feed_len,
-            self._schema_table_count,
+            self._schema_version,
             self._read_only_depth,
         )
 
@@ -158,7 +159,7 @@ class WorldRuntime:
             self._synced_state,
             self._synced_epoch,
             self._synced_feed_len,
-            self._schema_table_count,
+            self._schema_version,
             self._read_only_depth,
         ) = handle
 
@@ -180,12 +181,12 @@ class WorldRuntime:
         self._read_only_depth = 0
         if lazy:
             self._clear_empty_state()
-            self._schema_table_count = -1
+            self._schema_version = -1
             return None
         fresh = World.from_game_state(game, self._schema)
         self._world = fresh
         self._mark_synced(game, fresh)
-        self._schema_table_count = len(self._schema.tables())
+        self._schema_version = self._schema.version
         return fresh
 
     def _activate(self, context: Any, w: World) -> None:
@@ -275,6 +276,7 @@ class WorldRuntime:
         clear_pending_flush(w)
         w.bump_epoch()
         self._mark_synced(after, w)
+        _contract_rt.after_step_commit()
 
     def rollback_step(self, w: World, mark: int, before: State) -> None:
         """步异常失败时经 Journal 精确回滚实时 World 并递增 epoch"""
@@ -284,8 +286,10 @@ class WorldRuntime:
             clear_pending_flush(w)
             w.bump_epoch()
             self._mark_synced(before, w)
+            _contract_rt.after_step_rollback(w)
         else:
             self.commit_reset(freeze(before), None)
+            _contract_rt.clear_pending()
 
     def _has_pending_flush(self) -> bool:
         w = self._world
@@ -302,7 +306,10 @@ class WorldRuntime:
     def flush_direct_writes(
         self, context: Any, ends: set[str], cause: CommitCause
     ) -> None:
-        """若结算期存在对 core.world() 的直接写入，增量回流到状态、维护钩子、调度器与触发器"""
+        """若结算期存在对 core.world() 的直接写入或待提交契约变更，增量回流到状态、维护钩子、调度器与触发器"""
+        if _contract_rt.has_pending():
+            w_cur = self.ensure_world(context.state, sub=context.sub)
+            _contract_rt.commit_pending(w_cur, in_step=context.phase != "idle")
         if not self._has_pending_flush():
             return
         w = self._world

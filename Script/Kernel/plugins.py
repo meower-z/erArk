@@ -73,6 +73,12 @@ class BodyTable:
         self._defs[name] = (owner, extra_owner, fn, hook_only)
         self._sync_one(name, owner, extra_owner, fn, hook_only)
 
+    def remove(self, name: str) -> None:
+        """移除指定钩子点本体的登记并同步从活跃表摘除"""
+        self._defs.pop(name, None)
+        self.bodies.pop(name, None)
+        self.hook_only.discard(name)
+
     def load(self, plugins: tuple[str, ...]) -> None:
         """按当前已载入模块集合原地重编活跃本体表与仅循环集合"""
         self._plugins = frozenset(plugins)
@@ -158,6 +164,18 @@ class ActionTable:
                 self._on_ends_change()
         return action_owner
 
+    def remove(self, name: str) -> None:
+        """移除指定行动及其结束函数的登记并同步从活跃表摘除"""
+        had_end = name in self.ends
+        self._action_owners.pop(name, None)
+        self._end_owners.pop(name, None)
+        self.actions.discard(name)
+        self.ends.discard(name)
+        self._bodies.remove(name)
+        self._bodies.remove(f"{name}.end")
+        if had_end and self._on_ends_change is not None:
+            self._on_ends_change()
+
     def load(self, plugins: tuple[str, ...]) -> None:
         """按当前已载入模块集合原地重编活跃行动与结束集合（强制 ends <= actions）"""
         loaded = frozenset(plugins)
@@ -225,6 +243,19 @@ class EventTable:
         self._recompile()
         if self._on_loaded_change is not None:
             self._on_loaded_change()
+
+    def remove(self, name: str) -> None:
+        """移除指定事件规格的登记并在涉及活跃事件时重编"""
+        owner = self._owners.pop(name, None)
+        self._all_specs.pop(name, None)
+        if owner is not None:
+            bucket = self._by_module.get(owner)
+            if bucket is not None and name in bucket:
+                bucket.remove(name)
+        if owner in self._plugins:
+            self._recompile()
+            if self._on_loaded_change is not None:
+                self._on_loaded_change()
 
     def load(self, plugins: tuple[str, ...]) -> None:
         """按由内到外的模块名顺序原地重编活跃事件名表与规格表"""

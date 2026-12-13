@@ -97,6 +97,7 @@ class _WorldBase(WorldReader):
         "_index_written",
         "_dirty_index_slots",
         "_published_index_slots",
+        "_parked_plugins",
     )
 
     def __init__(
@@ -176,6 +177,7 @@ class _WorldBase(WorldReader):
         self._index_written: bool = False
         self._dirty_index_slots: set[Slot] = set()
         self._published_index_slots: set[Slot] | None = None
+        self._parked_plugins: StateData = EMPTY_DATA
 
     @property
     def schema(self) -> Schema:
