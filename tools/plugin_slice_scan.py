@@ -90,7 +90,7 @@ def _scan_csv_rows(
     second_behaviors: set[str],
 ) -> tuple[DataRowRef, ...]:
     _ensure_repo_root()
-    from tools.plugin_manifest_ast import walk_repo_files
+    from tools.plugin_manifest_ast import SKIP_DIRS, walk_repo_files
 
     if not (premise_ids or behavior_effect_ids or second_effect_ids):
         return ()
@@ -98,7 +98,8 @@ def _scan_csv_rows(
     behavior_bytes = [tok.encode("utf-8") for tok in behavior_effect_ids]
     second_bytes = [tok.encode("utf-8") for tok in second_effect_ids]
     rows_out: list[DataRowRef] = []
-    for rel in walk_repo_files(root, "data", ".csv", skip_po=True):
+    data_skip = (SKIP_DIRS - {"target"}) | {"po"}
+    for rel in walk_repo_files(root, "data", ".csv", skip_dirs=data_skip):
         with (root / rel).open("rb") as handle:
             hdr_bytes = handle.readline()
             hdr_low = hdr_bytes.lower()

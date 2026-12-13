@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 import os
 from pathlib import Path, PurePosixPath
@@ -58,12 +58,19 @@ def parse_manifest(
     python_table = (
         table if isinstance(table := raw.get("python"), Mapping) else {}
     )
+    entry = (
+        raw_entry
+        if isinstance(raw_entry := python_table.get("entry"), str) and raw_entry
+        else None
+    )
     package = (
         pkg
         if isinstance(pkg := python_table.get("package"), str) and pkg
-        else None
+        else (entry.split(":", 1)[0] or None if entry is not None else None)
     )
-    optional = isinstance(python_table.get("optional"), Mapping)
+    optional = isinstance(python_table.get("optional"), Mapping) or (
+        entry is not None and isinstance(raw.get("default_enabled"), bool)
+    )
     has_rust = isinstance(raw.get("rust"), Mapping)
     return PluginSpec(
         plugin_id=plugin_id,
@@ -80,21 +87,15 @@ def walk_repo_files(
     root: Path,
     subdir: str,
     suffix: str,
-    skip_po: bool = False,
+    skip_dirs: Collection[str] = SKIP_DIRS,
 ) -> list[str]:
     """按确定性顺序枚举 root/subdir 下指定后缀的 POSIX 相对路径。"""
     base = root / subdir
     if not base.is_dir():
         return []
-    is_data = PurePosixPath(subdir).parts[:1] == ("data",)
-    base_skip = SKIP_DIRS - {"target"} if is_data else SKIP_DIRS
+    excluded = frozenset(skip_dirs)
     found: list[str] = []
     for current, dirs, files in os.walk(base):
-        excluded = (
-            base_skip | {"po"}
-            if skip_po and current == str(base)
-            else base_skip
-        )
         dirs[:] = sorted(
             name
             for name in dirs
