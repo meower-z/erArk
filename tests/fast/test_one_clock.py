@@ -4,7 +4,7 @@
 ===================================
 - 两步时间流逝（clamp_time_elapse + time_elapse）：时钟单步最多推进 5 分钟并夹紧到下一个 0 点，
   time_elapse 在 clock 已更新后将全部在编存活角色从 ticked 连续演化到此刻，
-  以 CommitDelta.cause == "time_elapse" 提交；跨进新一天时先结算到 0 点，
+  以 CommitCause == "time_elapse" 提交；跨进新一天时先结算到 0 点，
   NewDay 在 0 点、任何人选行动之前只跑一次。
 - 连续演化分段不变性：1×30 分钟、6×5 分钟、30×1 分钟产出完全一致的精确数值。
 - ArtsBreak 与 OrphanClass 照常在时钟结算后触发；正常行动收尾（actions.wrap_up）
@@ -230,12 +230,14 @@ class ContinuousEvolutionContractTest(FastTestCase):
         def clamp_chunk(start: int, end: int) -> core.Intercept[int]:
             return core.Intercept(min(end, start + chunk_minutes))
 
-        @spy.on_commit(global_keys=(time_hooks.TICKED,))
+        @spy.on_world_commit(tables=(time_hooks.TICKED,))
         def on_ticked(
-            _b: core.GameState, after: core.GameState, delta: core.CommitDelta
-        ) -> core.GameState:
-            causes.append(delta.cause)
-            return after
+            _w: core.World,
+            _feed: tuple[tuple[int, int, int], ...],
+            _roster: frozenset[str],
+            cause: core.CommitCause,
+        ) -> None:
+            causes.append(cause)
 
         core.load((*backend_load_order.BACKEND_LOAD_ORDER, spy.module))
         characters = Map(

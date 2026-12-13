@@ -49,8 +49,8 @@ class KernelEventPriorityTest(KernelTestCase):
         neg_huge = -(10**30)
 
         def reg(mod: Toy, tag: str, prio: int | None) -> None:
-            def check(g: core.GameState) -> str | None:
-                return tag if core.value(g, None, tag) is True else None
+            def check(v: core.ReadOnlyWorldView) -> str | None:
+                return tag if v.get_table(None, tag) is True else None
 
             def body(_d: str) -> core.Effects:
                 fired.append(tag)
@@ -88,7 +88,9 @@ class KernelEventPriorityTest(KernelTestCase):
 
         def reg_global(mod: Toy, tag: str, prio: int) -> None:
             @mod.event(
-                tag, lambda g: tag if g.data.get(tag) else None, priority=prio
+                tag,
+                lambda v: tag if v.get_table(None, tag) else None,
+                priority=prio,
             )
             def body(_d: str) -> core.Effects:
                 fired.append(tag)
@@ -100,7 +102,7 @@ class KernelEventPriorityTest(KernelTestCase):
 
         @core.event(
             mod_b.name("pb"),
-            lambda g, w: w if core.value(g, w, "pb") else None,
+            lambda v, w: w if v.get_table(w, "pb") else None,
             scope="per-protagonist",
             order_key=int,
             priority=50,
@@ -148,13 +150,13 @@ class KernelEventPriorityTest(KernelTestCase):
         always_flag = [True]
 
         def make_check(tag: str, key: str) -> core.Trigger[str]:
-            def check(g: core.GameState) -> str | None:
+            def check(v: core.ReadOnlyWorldView) -> str | None:
                 evals.append(tag)
-                return tag if g.data.get(key) else None
+                return tag if v.get_table(None, key) else None
 
             return check
 
-        def check_always(_g: core.GameState) -> str | None:
+        def check_always(_v: core.ReadOnlyWorldView) -> str | None:
             evals.append("AlwaysLow")
             return "AlwaysLow" if always_flag[0] else None
 
@@ -230,9 +232,9 @@ class KernelEventPriorityTest(KernelTestCase):
 
         @toy.event(
             "Watcher",
-            lambda g: (
+            lambda v: (
                 evals.append("W"),
-                "W" if g.data.get("w") else None,
+                "W" if v.get_table(None, "w") else None,
             )[1],
             priority=20,
         )
@@ -242,9 +244,9 @@ class KernelEventPriorityTest(KernelTestCase):
 
         @toy.event(
             "Other",
-            lambda g: (
+            lambda v: (
                 evals.append("O"),
-                "O" if g.data.get("o") else None,
+                "O" if v.get_table(None, "o") else None,
             )[1],
             priority=-5,
         )
@@ -273,7 +275,7 @@ class KernelEventPriorityTest(KernelTestCase):
 
         @stuck_toy.event(
             "StuckHigh",
-            lambda g: "stuck" if g.data.get("stuck") else None,
+            lambda v: "stuck" if v.get_table(None, "stuck") else None,
             priority=50,
         )
         def on_stuck(_d: str) -> core.Effects:

@@ -9,58 +9,15 @@
 从不写入不可变 GameState 快照或存档。存在原生扩展时委托给 Rust ActionSchedulerCore。
 """
 
-from collections.abc import Callable
 from dataclasses import replace
 from heapq import heapify, heappop, heappush
 from typing import Any, cast
 
 from Script.Kernel._native import load_native
 from Script.Kernel._world_boundary import Boundary, State, has_character
-from Script.Kernel.state import (
-    Action,
-    ActionStatus,
-    GameState,
-    begin_data_only_scope,
-    end_data_only_scope,
-    map_identity,
-)
+from Script.Kernel.state import Action, ActionStatus
 
 _rust = load_native()
-
-
-def run_rule_tracked(
-    game: GameState,
-    send: Callable[[str, tuple[object, ...]], object],
-    hook_name: str,
-    args: tuple[object, ...],
-    track: bool,
-) -> tuple[object, bool]:
-    """
-    运行单条 Change 规则并以 O(1) 判定调度状态是否保持不变
-    Keyword arguments:
-    game -- 规则执行前的游戏状态
-    send -- 内核钩子派发函数
-    hook_name -- 规则钩子点名
-    args -- 传给规则的参数元组
-    track -- 是否启用纯数据角色表谱系追踪
-    Return arguments:
-    tuple -- (规则返回值, 需要整表重建调度器时为 True)
-    """
-    if not track:
-        return send(hook_name, args), False
-    frame = begin_data_only_scope(game.characters)
-    try:
-        result = send(hook_name, args)
-    finally:
-        end_data_only_scope(frame)
-    preserved = isinstance(result, GameState) and (
-        result is game
-        or (
-            result.clock == game.clock
-            and map_identity(result.characters) in frame
-        )
-    )
-    return result, not preserved
 
 
 def _actions(game: State):

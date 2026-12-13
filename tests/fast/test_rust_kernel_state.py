@@ -11,7 +11,6 @@ import gc
 import math
 import weakref
 from collections.abc import ItemsView, KeysView, Mapping, ValuesView
-from dataclasses import replace
 from enum import IntEnum, StrEnum
 from fractions import Fraction
 from types import ModuleType
@@ -19,10 +18,10 @@ from typing import Any, cast
 
 from immutables import Map
 
-from Script.Kernel import _native, commit_hooks, core, state as kernel_state
+from Script.Kernel import _native, core, state as kernel_state
 from Script.Modules.domains import dirty_codec
 from tests.fast.base import FastTestCase
-from tests.fast.kernel_toys import KernelTestCase, game
+from tests.fast.kernel_toys import KernelTestCase
 
 
 class _KeyEnum(StrEnum):
@@ -320,75 +319,11 @@ class RustPersistentMapTest(FastTestCase):
             batch2.finish()
 
 
-class TransitionSnapshotTest(KernelTestCase):
-    """验证 commit_hooks.transition_snapshot 统一快照提交入口与时钟不变性校验"""
+class RustPersistentViewAndCarrierTest(KernelTestCase):
+    """验证 Rust PersistentMap 视图协议与原生快照载体回归语义"""
 
-    def test_transition_snapshot_routes_and_enforces_invariants(self) -> None:
-        """transition_snapshot 按载入序执行命中维护钩子、汇总写槽并拒绝时钟篡改"""
-        table = commit_hooks.CommitHookTable()
-        seen: list[str] = []
-
-        def sync_first(
-            _before: core.GameState,
-            current: core.GameState,
-            delta: commit_hooks.CommitDelta,
-        ) -> core.GameState:
-            seen.append(f"first:{sorted(delta.global_keys)}")
-            return core.with_index(current, "idx.a", current.data["src"])
-
-        def sync_second(
-            _before: core.GameState,
-            current: core.GameState,
-            _delta: commit_hooks.CommitDelta,
-        ) -> core.GameState:
-            seen.append("second")
-            return core.with_index(current, "idx.b", current.index["idx.a"])
-
-        sync_first.__module__ = "mod_a"
-        sync_second.__module__ = "mod_b"
-        table.add(sync_first, global_keys=("src",))
-        table.add(sync_second, global_keys=("src",))
-        table.load(("mod_a", "mod_b"))
-
-        before = game(5, {"0": 10})
-        after = core.with_value(before, None, "src", 77)
-        slots: set[commit_hooks.Slot] = {("g", "src")}
-        final, needs_rebuild, trig_rebuild = commit_hooks.transition_snapshot(
-            table,
-            before,
-            after,
-            slots,
-            set(),
-            track_sched=True,
-            track_writes=True,
-        )
-        self.assertEqual(seen, ["first:['src']", "second"])
-        self.assertEqual(final.index["idx.a"], 77)
-        self.assertEqual(final.index["idx.b"], 77)
-        self.assertFalse(needs_rebuild)
-        self.assertFalse(trig_rebuild)
-        self.assertIn(("i", "idx.a"), slots)
-        self.assertIn(("i", "idx.b"), slots)
-
-        bad_table = commit_hooks.CommitHookTable()
-
-        def mutate_clock(
-            _before: core.GameState,
-            current: core.GameState,
-            _delta: commit_hooks.CommitDelta,
-        ) -> core.GameState:
-            return replace(current, clock=current.clock + 1)
-
-        mutate_clock.__module__ = "bad_mod"
-        bad_table.add(mutate_clock, global_keys=("src",))
-        bad_table.load(("bad_mod",))
-        with self.assertRaisesRegex(RuntimeError, "changed the clock"):
-            commit_hooks.transition_snapshot(
-                bad_table, before, after, {("g", "src")}, set()
-            )
-
-    def test_mapping_views_lookup_parity_and_scan_fallback(self) -> None:
-        """验证 PersistentMap 视图协议、非枚举 str 子类查找、元组 KeyError、回退扫描与桥接校验"""
+    def test_mapping_views_lookup_parity(self) -> None:
+        """验证 PersistentMap 视图协议、非枚举 str 子类查找、元组 KeyError 与桥接校验"""
         mod = _native.load_native()
         if mod is None:
             self.skipTest("Rust 扩展未构建，跳过原生视图与桥接回归检查")
@@ -447,21 +382,6 @@ class TransitionSnapshotTest(KernelTestCase):
         with self.assertRaises(KeyError) as ctx:
             _ = pm[bad_tuple]
         self.assertEqual(ctx.exception.args, ((1, 2),))
-
-        before = core.with_data(
-            game(5, {"0": 10}),
-            {
-                "txt": "unchanged_string",
-                "flt": 3.25,
-                "frac": Fraction(3, 7),
-                "big": 10**40,
-            },
-        )
-        after = core.with_value(before, None, "changed", 99)
-        delta = commit_hooks.build_delta(
-            before, after, set(), set(), scan_fallback=True
-        )
-        self.assertEqual(delta.global_keys, frozenset({"changed"}))
 
         with self.assertRaises(ValueError):
             mod.RustAction("0", "idle", None, (1 << 63) - 1, 1)

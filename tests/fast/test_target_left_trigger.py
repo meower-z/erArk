@@ -10,7 +10,7 @@ from unittest import mock
 
 from Script.Core import constant
 from Script.Design import game_time
-from Script.Kernel import core, read_track
+from Script.Kernel import core, world_views
 from Script.Modules import load_order
 from Script.Modules.domains import activity, flags, scene_state
 from Script.Modules.gameplay_resolution import actions, time_hooks
@@ -129,7 +129,7 @@ class TargetLeftTriggerTest(FastTestCase):
                     state, events, specs, core._eval_trigger_check
                 )
             )
-            self.assertEqual(tracker._subs.get(read_track.CLOCK, set()), set())
+            self.assertEqual(tracker._subs.get(world_views.CLOCK, set()), set())
             evals.clear()
 
             cur = state
@@ -198,7 +198,7 @@ class TargetLeftTriggerTest(FastTestCase):
                 spec, "1", core.world().snapshot_with_index()
             )
             self.assertIsNone(post_val)
-            self.assertNotIn(read_track.CLOCK, post_reads)
+            self.assertNotIn(world_views.CLOCK, post_reads)
 
     def test_edge_cases_completion_clock_settled_bagging_and_player(
         self,
@@ -228,7 +228,7 @@ class TargetLeftTriggerTest(FastTestCase):
         for who in ("4", "5"):
             val, reads = core._eval_trigger_check(spec, who, settled)
             self.assertIsNone(val)
-            self.assertNotIn(read_track.CLOCK, reads)
+            self.assertNotIn(world_views.CLOCK, reads)
 
     def test_step_time_elapse_skips_target_left_and_natural_end_finishes(
         self,
@@ -266,7 +266,7 @@ class TargetLeftTriggerTest(FastTestCase):
             core.step()
             self.assertEqual(core.world().clock, START_CLOCK + 3)
             self.assertEqual(
-                core._context.triggers._subs.get(read_track.CLOCK, set()),
+                core._context.triggers._subs.get(world_views.CLOCK, set()),
                 {(0, None)},
             )
             self.assertEqual(core._context.triggers._candidates, {(0, None)})
@@ -293,6 +293,6 @@ class TargetLeftTriggerTest(FastTestCase):
             )
             self.assertEqual(evals, ["1"])
             self.assertEqual(
-                core._context.triggers._subs.get(read_track.CLOCK, set()),
+                core._context.triggers._subs.get(world_views.CLOCK, set()),
                 {(0, None)},
             )

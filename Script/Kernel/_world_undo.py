@@ -32,8 +32,8 @@ from Script.Kernel.journal import (
     OBJ_REMOVE_CHAR,
     OBJ_SUB_BIG,
 )
-from Script.Kernel.read_track import Slot
 from Script.Kernel.state import Action, is_persistent_map
+from Script.Kernel.world_views import Slot
 
 if TYPE_CHECKING:
     from Script.Kernel._world_base import _WorldBase

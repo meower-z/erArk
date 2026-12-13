@@ -13,14 +13,12 @@ type StateView = core.GameState | core.ReadOnlyWorldView | core.World
 
 
 def reader(game: StateView | None = None) -> StateView:
-    """解析当前只读视图：优先显式传入对象，其次活跃 World 触发器视图或读追踪视图，否则返回 core.world()"""
+    """解析当前只读视图：优先显式传入对象，其次活跃 World 触发器视图，否则返回 core.world()"""
     if game is not None:
         return game
     if (view := core.world_read_view()) is not None:
         return view
     context = core._context
-    if context.read_view is not None:
-        return core.read_state()
     return core._world_rt.ensure_world(context.state, sub=context.sub)
 
 

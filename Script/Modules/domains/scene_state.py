@@ -3,7 +3,7 @@
 ===================================================
 全局键 scene.closed 存放已关门场景的门锁状态（immutables.Map[str, int]）。
 索引键 scene.by_room 存放在 GameState.index 中（Map[str, Map[str, int]]，不落盘），
-由 @core.on_commit 以 O(log K) 增量维护，读档与 Reset 对齐后确定性重建。
+由 @core.on_world_commit 以 O(log K) 增量维护，读档与 Reset 对齐后确定性重建。
 提供零拷贝无序视图（occupants_view / room_occupants）与惰性缓存的升序元组（occupants / room_occupants_sorted）。
 """
 
@@ -48,8 +48,6 @@ def _resolve_state(game: _store.StateView | None) -> _store.StateView:
         return game
     if (view := core.world_read_view()) is not None:
         return view
-    if core.has_read_view():
-        return core.read_state()
     if core.world().read_only_depth == 0:
         core.sync_world_derived()
     return core.read_only_world()
@@ -165,9 +163,14 @@ def same_room(
 
 def _room_set(path: str, game: _store.StateView | None = None) -> _RoomSet:
     state = _resolve_state(game)
-    by_room = _read_index(state, BY_ROOM)
-    if by_room is not None:
-        return cast(_RoomMap, by_room).get(path, _EMPTY_ROOM_SET)
+    if isinstance(state, core.ReadOnlyWorldView):
+        entry = state.get_index_entry(BY_ROOM, path, _EMPTY_ROOM_SET)
+        if not isinstance(entry, journal.MissingType):
+            return cast(_RoomSet, entry)
+    else:
+        by_room = _read_index(state, BY_ROOM)
+        if by_room is not None:
+            return cast(_RoomMap, by_room).get(path, _EMPTY_ROOM_SET)
     batch = kernel_state.MapBatch()
     for cid in _active_ids(state):
         if room_of(cid, state) == path:

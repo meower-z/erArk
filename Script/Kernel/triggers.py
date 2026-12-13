@@ -13,21 +13,20 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from heapq import heapify, heappop, heappush
-from typing import Any, Literal, overload
+from typing import Any, Literal, cast, overload
 
 from Script.Kernel._native import load_native
 from Script.Kernel._world_boundary import Boundary, State, has_character
-from Script.Kernel.read_track import (
+from Script.Kernel.state import GameState
+from Script.Kernel.world_views import (
     CLOCK,
     GLOBAL_ALL,
     INDEX_ALL,
     ROSTER,
     UNTRACKED,
     Slot,
-    TrackedGameState,
-    unwrap_value,
+    WorldReader,
 )
-from Script.Kernel.state import GameState
 
 _rust = load_native()
 
@@ -36,36 +35,13 @@ type EventScope = Literal["global", "per-protagonist"]
 type CheckId = tuple[int, str | None]
 
 ACTIONS_ALL: Slot = ("aa",)
-""" 任意角色行动变动槽，供声明 read_actions=True 的全局 World 原生触发器订阅 """
-
-
-def eval_check(
-    spec: "EventSpec",
-    who: str | None,
-    game: GameState,
-    send: SendFn,
-    set_read_view: Callable[[TrackedGameState | None], TrackedGameState | None],
-) -> tuple[object, set[Slot]]:
-    """在自动读追踪代理下求值单个事件检查项，返回 (触发数据, 读过的状态槽集合)"""
-    reads: set[Slot] = set()
-    tracked = TrackedGameState(game, reads)
-    prev = set_read_view(tracked)
-    try:
-        args: tuple[object, ...] = (tracked,) if who is None else (tracked, who)
-        data = send(f"{spec.name}.trigger", args)
-    finally:
-        set_read_view(prev)
-    if data is False:
-        raise RuntimeError(f"{spec.name}'s trigger returned False, not None")
-    if data is not None:
-        data = unwrap_value(data)
-    return data, reads
+""" 任意角色行动变动槽，供声明 read_actions=True 的全局事件触发器订阅 """
 
 
 def eval_event(
     name: str,
     spec: "EventSpec | None",
-    game: GameState,
+    game: GameState | WorldReader,
     send: SendFn,
 ) -> object:
     """按事件元数据直接求值整条事件（global 求一次，per-protagonist 按序找首个成立主角）"""
@@ -74,11 +50,16 @@ def eval_event(
         if data is False:
             raise RuntimeError(f"{name}'s trigger returned False, not None")
         return data
+    chars = (
+        cast(Any, game).character_keys()
+        if isinstance(game, WorldReader)
+        else game.characters
+    )
     key_fn = spec.order_key
     ordered = (
-        sorted(game.characters)
+        sorted(chars)
         if key_fn is None
-        else sorted(game.characters, key=lambda who: (key_fn(who), who))
+        else sorted(chars, key=lambda who: (key_fn(who), who))
     )
     for who in ordered:
         data = send(f"{name}.trigger", (game, who))
@@ -91,21 +72,20 @@ def eval_event(
 
 @dataclass(frozen=True, slots=True)
 class EventSpec:
-    """单条内核事件的元数据：事件名、作用域、排序键、优先级与可选 World 原生触发配置"""
+    """单条内核事件的元数据：事件名、作用域、排序键、优先级与触发函数声明"""
 
     name: str
     scope: EventScope
     order_key: Callable[[str], Any] | None = None
     priority: int = 0
-    world_trigger: Callable[..., Any] | None = None
-    legacy_trigger: Callable[..., Any] | None = None
+    trigger: Callable[..., Any] | None = None
     read_tables: tuple[str, ...] = ()
     read_clock: bool = False
     read_actions: bool = False
     read_roster: bool = False
 
     def __post_init__(self) -> None:
-        """校验作用域、平手排序键、精确整数优先级与可选 World 原生触发声明"""
+        """校验作用域、平手排序键、精确整数优先级与触发函数声明"""
         if self.scope not in ("global", "per-protagonist"):
             raise ValueError(f"unknown event scope {self.scope!r}")
         if self.order_key is not None and self.scope != "per-protagonist":
@@ -116,8 +96,8 @@ class EventSpec:
             raise TypeError(
                 f"event priority must be int, got {type(self.priority).__name__}"
             )
-        if self.world_trigger is not None and not callable(self.world_trigger):
-            raise TypeError("world_trigger must be callable or None")
+        if self.trigger is not None and not callable(self.trigger):
+            raise TypeError("trigger must be callable or None")
         if not isinstance(self.read_tables, tuple) or any(
             type(tbl) is not str for tbl in self.read_tables
         ):
@@ -476,7 +456,7 @@ class TriggerTracker:
             else game.characters
         )
         needs_py_slots = any(
-            spec.world_trigger is not None
+            spec.trigger is not None
             and spec.scope == "global"
             and (spec.read_actions or bool(spec.read_tables))
             for spec in resolved

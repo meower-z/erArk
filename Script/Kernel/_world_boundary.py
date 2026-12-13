@@ -15,8 +15,8 @@ from Script.Kernel.state import JSON, Action, GameState, with_action
 
 if TYPE_CHECKING:
     from Script.Kernel._world_store import _ScopeStore
-    from Script.Kernel.read_track import Slot
     from Script.Kernel.world import World
+    from Script.Kernel.world_views import Slot
 
 
 def _fork_store(store: _ScopeStore) -> _ScopeStore:

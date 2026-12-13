@@ -10,7 +10,7 @@ import itertools
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 from immutables import Map
 
@@ -84,50 +84,57 @@ class Toy:
         return lambda fn: core.action(self.name(suffix))(self.own(fn))
 
     def event(
-        self, suffix: str, trigger: core.Trigger[Any], *, priority: int = 0
+        self,
+        suffix: str,
+        trigger: core.Trigger[Any] | core.ProtagonistTrigger[Any],
+        *,
+        scope: core.EventScope = "global",
+        order_key: Callable[[str], Any] | None = None,
+        priority: int = 0,
+        read_tables: tuple[str, ...] = (),
+        read_clock: bool = False,
+        read_actions: bool = False,
+        read_roster: bool = False,
     ) -> Callable[..., Any]:
         """
         这个插件的事件
         Keyword arguments:
         suffix -- 事件名的后半
-        trigger -- 事件的触发函数
+        trigger -- 事件的触发函数（接收 ReadOnlyWorldView）
         priority -- 静态整数优先级，缺省 0
         Return arguments:
         Callable -- 装饰器
         """
+        if scope == "per-protagonist":
+            return lambda fn: core.event(
+                self.name(suffix),
+                cast(core.ProtagonistTrigger[Any], trigger),
+                scope="per-protagonist",
+                order_key=order_key,
+                priority=priority,
+                read_tables=read_tables,
+                read_clock=read_clock,
+                read_actions=read_actions,
+                read_roster=read_roster,
+            )(self.own(fn))
         return lambda fn: core.event(
-            self.name(suffix), trigger, priority=priority
+            self.name(suffix),
+            cast(core.Trigger[Any], trigger),
+            priority=priority,
+            read_tables=read_tables,
+            read_clock=read_clock,
+            read_actions=read_actions,
+            read_roster=read_roster,
         )(self.own(fn))
 
-    def rule(self, suffix: str) -> Callable[..., Any]:
-        """
-        这个插件拥有的键的规则
-        Keyword arguments:
-        suffix -- 键名的后半
-        Return arguments:
-        Callable -- 装饰器
-        """
-        return lambda fn: core.rule(self.name(suffix))(self.own(fn))
-
-    def on_commit(
+    def on_world_commit(
         self,
         *,
-        char_keys: Iterable[str] = (),
-        global_keys: Iterable[str] = (),
+        tables: Iterable[str] = (),
         roster: bool = False,
-    ) -> Callable[[core.CommitMaintainer], core.CommitMaintainer]:
-        """
-        这个插件的提交期派生维护钩子
-        Keyword arguments:
-        char_keys -- 监听的角色数据键集合
-        global_keys -- 监听的全局数据键集合
-        roster -- 是否监听角色增删
-        Return arguments:
-        Callable -- 装饰器
-        """
-        dec = core.on_commit(
-            char_keys=char_keys, global_keys=global_keys, roster=roster
-        )
+    ) -> Callable[[core.WorldCommitListener], core.WorldCommitListener]:
+        """登记这个插件的 World 提交期监听器"""
+        dec = core.on_world_commit(tables=tables, roster=roster)
         return lambda fn: dec(self.own(fn))
 
     def on_load(self, fn: core.LifecycleCallback) -> core.LifecycleCallback:
@@ -193,11 +200,11 @@ def flag(name: str) -> core.Trigger[str]:
     Return arguments:
     Trigger -- 交回角色键或 None
     """
-    return lambda state: min(
+    return lambda view: min(
         (
             who
-            for who in state.characters
-            if core.value(state, who, name) is True
+            for who in view.character_keys()
+            if view.get_table(who, name) is True
         ),
         default=None,
     )

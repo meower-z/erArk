@@ -180,37 +180,29 @@ class SnapshotTest(KernelTestCase):
             look("notice")
 
         port = core.hook_only(toy.name("Heard"))(heard)
-
-        @toy.rule("count")
-        def count(state: core.GameState, change: core.Change) -> core.GameState:
-            look("rule")
-            old = core.value(state, change.who, change.key) or 0
-            assert isinstance(old, int) and isinstance(change.operand, int)
-            return core.with_value(
-                state, change.who, change.key, old + change.operand
-            )
-
         key = toy.name("count")
+
+        def add_count(who: str) -> None:
+            w = core.world()
+            old = w.get_table(who, key)
+            base = old if isinstance(old, int) else 0
+            w.set_table(who, key, base + 1)
 
         @toy.action("Work")
         def work(act: core.Action) -> core.Effects:
             look("start")
-            return (
-                core.Change(act.who, key, "add", 1),
-                core.Notice(port, ("worked",)),
-            )
+            add_count(act.who)
+            return (core.Notice(port, ("worked",)),)
 
-        def ringing(state: core.GameState) -> str | None:
+        def ringing(view: core.ReadOnlyWorldView) -> str | None:
             look("condition")
-            return flag("ring")(state)
+            return flag("ring")(view)
 
         @toy.event("Ring", ringing)
         def ring(who: str) -> core.Effects:
             look("event")
-            return (
-                core.StateChange(who, "ring", True, False),
-                core.Change(who, key, "add", 1),
-            )
+            add_count(who)
+            return (core.StateChange(who, "ring", True, False),)
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
@@ -256,7 +248,6 @@ class SnapshotTest(KernelTestCase):
             {
                 "condition",
                 "event",
-                "rule",
                 "notice",
                 "apply",
                 "pick",
@@ -335,7 +326,6 @@ class ResetTest(KernelTestCase):
             ("event", self.reset_in_event),
             ("start", self.reset_in_start),
             ("elapse", self.reset_in_elapse),
-            ("rule", self.reset_in_rule),
         ]
         for where, build in cases:
             with self.subTest(where):
@@ -424,33 +414,6 @@ class ResetTest(KernelTestCase):
             return (start, end)
 
         return game(0, {"a": 5})
-
-    def reset_in_rule(self, toy: Toy) -> core.GameState:
-        """
-        规则里 reset_state（事件交回这个键的 Change）
-        Keyword arguments:
-        toy -- 玩具插件
-        Return arguments:
-        GameState -- 起始 GameState
-        """
-
-        @toy.rule("k")
-        def k_rule(
-            state: core.GameState, change: core.Change
-        ) -> core.GameState:
-            self.call_reset()
-            return state
-
-        key = toy.name("k")
-
-        @toy.event("Touch", flag("t"))
-        def touch(who: str) -> core.Effects:
-            return (
-                core.StateChange(who, "t", True, False),
-                core.Change(who, key, "set", 1),
-            )
-
-        return game(0, {"a": 5}, {"a": {"t": True}})
 
 
 class ResetHookTest(KernelTestCase):
@@ -626,12 +589,14 @@ class TwoStepTimeElapseTest(KernelTestCase):
                 (core.StateChange("a", "energy", cur, cur + (end - start)),)
             )
 
-        @toy.on_commit(char_keys=("energy",))
+        @toy.on_world_commit(tables=("energy",))
         def spy_commit(
-            _b: core.GameState, after: core.GameState, delta: core.CommitDelta
-        ) -> core.GameState:
-            causes.append(delta.cause)
-            return after
+            _w: core.World,
+            _feed: tuple[tuple[int, int, int], ...],
+            _roster: frozenset[str],
+            cause: core.CommitCause,
+        ) -> None:
+            causes.append(cause)
 
         self.start(game(10, {"a": 20}, {"a": {"energy": 0}}), toy)
         core.step()
@@ -695,28 +660,24 @@ class TwoStepTimeElapseTest(KernelTestCase):
 
         notice_port = core.hook_only(toy.name("ElapseNotice"))(on_notice)
 
-        @toy.rule("meter")
-        def apply_meter(
-            state: core.GameState, change: core.Change
-        ) -> core.GameState:
-            snap("rule")
-            if fail_stage[0] == "rule":
-                raise RuntimeError("rule_boom")
-            old = core.value(state, change.who, change.key)
+        def add_meter(who: str, delta: int) -> None:
+            w = core.world()
+            old = w.get_table(who, meter_key)
             base = old if isinstance(old, int) else 0
-            delta = change.operand if isinstance(change.operand, int) else 0
-            return core.with_value(state, change.who, change.key, base + delta)
+            w.set_table(who, meter_key, base + delta)
 
         @toy.action("Run")
         def run_act(act: core.Action) -> core.Effects:
             snap("action_start")
-            return (core.Change(act.who, meter_key, "add", 1),)
+            add_meter(act.who, 1)
+            return ()
 
         @core.action_end(run_act)
         @toy.own
         def run_end(act: core.Action) -> core.Effects:
             snap("action_end")
-            return (core.Change(act.who, meter_key, "add", 1),)
+            add_meter(act.who, 1)
+            return ()
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
@@ -733,18 +694,22 @@ class TwoStepTimeElapseTest(KernelTestCase):
             snap("elapse_out")
             if fail_stage[0] == "elapse":
                 raise RuntimeError("elapse_boom")
+            add_meter("a", 10)
             return (
                 *effects,
-                core.Change("a", meter_key, "add", 10),
                 core.Notice(notice_port, ("elapsed",)),
             )
 
-        @toy.on_commit(char_keys=(meter_key,))
+        @toy.on_world_commit(tables=(meter_key,))
         def on_meter(
-            _b: core.GameState, after: core.GameState, delta: core.CommitDelta
-        ) -> core.GameState:
-            snap(f"commit:{delta.cause}")
-            return after
+            _w: core.World,
+            _feed: tuple[tuple[int, int, int], ...],
+            _roster: frozenset[str],
+            cause: core.CommitCause,
+        ) -> None:
+            snap(f"commit:{cause}")
+            if fail_stage[0] == "commit":
+                raise RuntimeError("commit_boom")
 
         @toy.input_hook(core.step_failed)
         def on_step_failed() -> tuple[()]:
@@ -770,7 +735,7 @@ class TwoStepTimeElapseTest(KernelTestCase):
 
         for stage, err_text in (
             ("elapse", "elapse_boom"),
-            ("rule", "rule_boom"),
+            ("commit", "commit_boom"),
             ("notice", "notice_boom"),
         ):
             fail_stage[0] = stage
@@ -800,16 +765,14 @@ class TwoStepTimeElapseTest(KernelTestCase):
         self.assertIsNone(core.current_time_window())
 
         self.assertEqual(
-            seen[:10],
+            seen[:8],
             [
                 ("reset", None),
                 ("pick", None),
                 ("action_start", None),
-                ("rule", None),
                 ("commit:action_start", None),
                 ("clamp", None),
                 ("elapse_out", (10, 13)),
-                ("rule", (10, 13)),
                 ("commit:time_elapse", (10, 13)),
                 ("notice:elapsed", (10, 13)),
             ],

@@ -10,15 +10,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import cast
 
-from Script.Kernel._world_commit import WorldCommitTable
-from Script.Kernel.commit_hooks import CommitCause
+from Script.Kernel._world_commit import CommitCause, WorldCommitTable
 from Script.Kernel.journal import (
     MISSING,
     SCOPE_CHARACTER,
     SCOPE_GLOBAL,
     MissingType,
 )
-from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import Schema, SchemaLayout, ScopeLayout
 from Script.Kernel.state import (
     EMPTY_DATA,
@@ -40,6 +38,7 @@ from Script.Kernel.world import World
 from Script.Kernel.world_views import (
     ColdValue,
     ReadOnlyWorldView,
+    Slot,
     WorldReader,
     freeze_cold,
 )

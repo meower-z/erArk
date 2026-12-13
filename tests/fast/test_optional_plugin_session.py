@@ -53,8 +53,10 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         opt_a.output_hook(ping)(lambda val: f"A({val})")
         ev_a = opt_a.event(
             "EvA",
-            lambda g: (
-                "go" if g.data.get("go") and not g.data.get("ack") else None
+            lambda v: (
+                "go"
+                if v.get_table(None, "go") and not v.get_table(None, "ack")
+                else None
             ),
         )(
             lambda _v: (

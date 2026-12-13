@@ -10,15 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import Literal
 
-from Script.Kernel._world_boundary import Boundary, State, freeze
 from Script.Kernel._world_store import _ScopeStore
-from Script.Kernel._world_undo import clear_pending_flush
-from Script.Kernel.commit_hooks import (
-    CommitCause,
-    CommitHookTable,
-    transition_snapshot,
-)
 from Script.Kernel.journal import (
     OBJ_INDEX,
     SCOPE_ACTION,
@@ -26,7 +20,6 @@ from Script.Kernel.journal import (
     SCOPE_GLOBAL,
     SCOPE_ROSTER,
 )
-from Script.Kernel.read_track import CLOCK, ROSTER, UNTRACKED, Slot
 from Script.Kernel.state import (
     GameState,
     StateData,
@@ -36,7 +29,21 @@ from Script.Kernel.state import (
 )
 from Script.Kernel.triggers import ACTIONS_ALL, EventSpec
 from Script.Kernel.world import World
-from Script.Kernel.world_views import column_slot
+from Script.Kernel.world_views import (
+    CLOCK,
+    ROSTER,
+    UNTRACKED,
+    Slot,
+    column_slot,
+)
+
+type CommitCause = Literal[
+    "action_start",
+    "action_end",
+    "event",
+    "time_elapse",
+    "direct",
+]
 
 type WorldCommitListener = Callable[
     [World, tuple[tuple[int, int, int], ...], frozenset[str], CommitCause],
@@ -383,61 +390,6 @@ def collect_feed_slots(
         for key in keys:
             changed_slots.add(column_slot(who, key, None))
     return changed_slots, action_touched
-
-
-def apply_commit_hooks_to_world(
-    commit_hooks: CommitHookTable | None,
-    world: World,
-    before: State,
-    after: State,
-    changed_slots: set[Slot],
-    roster_keys: set[str],
-    action_touched: set[str],
-    extra_tables: set[str],
-    evicted: bool,
-    cause: CommitCause,
-) -> tuple[State, bool, bool, tuple[tuple[int, int, int], ...]]:
-    """运行已载入的 @on_commit 维护钩子，将改动回写至 World 并返回维护器产生的变更流"""
-    if commit_hooks is None or not commit_hooks.has_loaded():
-        return after, evicted, evicted, ()
-    pre_commit = after
-    after, sched_rebuild, trig_rebuild = transition_snapshot(
-        commit_hooks,
-        before,
-        pre_commit,
-        changed_slots,
-        roster_keys,
-        needs_rebuild=evicted,
-        trig_needs_rebuild=evicted,
-        track_sched=True,
-        track_writes=True,
-        cause=cause,
-    )
-    if after is pre_commit:
-        return after, sched_rebuild, trig_rebuild, ()
-    assert isinstance(after, GameState)
-    boundary = isinstance(pre_commit, Boundary)
-    pre_commit = freeze(pre_commit)
-    maintainer_feed: tuple[tuple[int, int, int], ...] = ()
-    if (
-        pre_commit.clock != after.clock
-        or not same_map(pre_commit.characters, after.characters)
-        or not same_map(pre_commit.data, after.data)
-    ):
-        diff_roster, diff_tables = sync_world_by_diff(world, pre_commit, after)
-        roster_keys.update(diff_roster)
-        action_touched.update(diff_roster)
-        extra_tables.update(diff_tables)
-        maintainer_feed = world.journal.drain_feed()
-        clear_pending_flush(world)
-    elif not same_map(pre_commit.index, after.index):
-        _sync_world_index(world, after.index)
-    return (
-        Boundary(world, after) if boundary else after,
-        sched_rebuild,
-        trig_rebuild,
-        maintainer_feed,
-    )
 
 
 def static_slots_for_spec(

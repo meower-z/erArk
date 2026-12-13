@@ -33,14 +33,14 @@ class TriggerReadTrackingTest(KernelTestCase):
         evals: list[tuple[str, str | None]] = []
         fired: list[str] = []
 
-        def check_low(state: core.GameState, who: str) -> str | None:
+        def check_low(view: core.ReadOnlyWorldView, who: str) -> str | None:
             evals.append(("low", who))
-            hp = core.value(state, who, "hp")
+            hp = view.get_table(who, "hp")
             return who if isinstance(hp, int) and hp <= 1 else None
 
-        def check_global(state: core.GameState) -> bool | None:
+        def check_global(view: core.ReadOnlyWorldView) -> bool | None:
             evals.append(("global", None))
-            return True if core.value(state, None, "alarm") else None
+            return True if view.get_table(None, "alarm") else None
 
         @core.event(toy.name("Low"), check_low, scope="per-protagonist")
         @toy.own
@@ -91,15 +91,15 @@ class TriggerReadTrackingTest(KernelTestCase):
         calls: list[str] = []
         fired: list[str] = []
 
-        def branch_check(state: core.GameState, who: str) -> str | None:
+        def branch_check(view: core.ReadOnlyWorldView, who: str) -> str | None:
             calls.append(who)
             if who != "a":
                 return None
-            mode = core.value(state, "a", "mode")
+            mode = view.get_table("a", "mode")
             if mode == 0:
-                return "a" if core.value(state, "a", "x") == 1 else None
-            target = core.value(state, "a", "target")
-            if isinstance(target, str) and core.value(state, target, "y") == 1:
+                return "a" if view.get_table("a", "x") == 1 else None
+            target = view.get_table("a", "target")
+            if isinstance(target, str) and view.get_table(target, "y") == 1:
                 return "a"
             return None
 
@@ -165,13 +165,13 @@ class TriggerReadTrackingTest(KernelTestCase):
         order: list[str] = []
         evals: list[tuple[str, str | None]] = []
 
-        def check_num(state: core.GameState, who: str) -> str | None:
+        def check_num(view: core.ReadOnlyWorldView, who: str) -> str | None:
             evals.append(("num", who))
-            return who if core.value(state, who, "go") else None
+            return who if view.get_table(who, "go") else None
 
-        def check_lex(state: core.GameState, who: str) -> str | None:
+        def check_lex(view: core.ReadOnlyWorldView, who: str) -> str | None:
             evals.append(("lex", who))
-            return who if core.value(state, who, "go2") else None
+            return who if view.get_table(who, "go2") else None
 
         @core.event(
             toy.name("Num"), check_num, scope="per-protagonist", order_key=int
@@ -205,18 +205,22 @@ class TriggerReadTrackingTest(KernelTestCase):
             core.step()
         self.assertEqual(order, ["num:2", "num:10", "lex:10", "lex:2"])
 
-    def test_implicit_read_state_is_tracked_and_state_identity_preserved(
+    def test_implicit_world_read_view_is_tracked_and_state_identity_preserved(
         self,
     ) -> None:
-        """触发函数内通过 core.read_state 隐式读取仍自动追踪，且 core.state() 维持原快照对象"""
+        """触发函数内通过 core.world_read_view() 隐式读取仍自动追踪，且 core.state() 维持原快照对象"""
         toy = Toy()
         key = toy.name("flag")
         seen_state: list[core.GameState] = []
         fired: list[str] = []
 
-        def check_implicit(state: core.GameState, who: str) -> str | None:
+        def check_implicit(
+            _view: core.ReadOnlyWorldView, who: str
+        ) -> str | None:
             seen_state.append(core.state())
-            return who if core.value(core.read_state(), who, key) else None
+            rv = core.world_read_view()
+            assert rv is not None
+            return who if rv.get_table(who, key) else None
 
         @core.event(
             toy.name("Implicit"), check_implicit, scope="per-protagonist"
@@ -271,9 +275,9 @@ class TriggerScalingTest(KernelTestCase):
             key = f"k{idx}"
 
             def make_check(k: str):
-                def check(state: core.GameState, who: str) -> str | None:
+                def check(view: core.ReadOnlyWorldView, who: str) -> str | None:
                     eval_count[0] += 1
-                    val = core.value(state, who, k)
+                    val = view.get_table(who, k)
                     return who if isinstance(val, int) and val >= 3 else None
 
                 return check
@@ -290,20 +294,22 @@ class TriggerScalingTest(KernelTestCase):
                 scope="per-protagonist",
             )(toy.own(make_body(key)))
 
-        def tick_due(g: core.GameState) -> bool | None:
+        def tick_due(view: core.ReadOnlyWorldView) -> bool | None:
             eval_count[0] += 1
-            last = g.data.get("t", 0)
-            assert isinstance(last, int)
-            return True if g.clock - last >= 5 else None
+            raw = view.get_table(None, "t")
+            last = raw if isinstance(raw, int) else 0
+            return True if view.clock - last >= 5 else None
 
         @toy.event("Tick", tick_due)
         def on_tick(_due: bool) -> core.Effects:
-            g = core.state()
-            return (core.StateChange(None, "t", g.data.get("t", 0), g.clock),)
+            w = core.world()
+            return (
+                core.StateChange(None, "t", w.get_table(None, "t"), w.clock),
+            )
 
         @toy.action("Work")
         def work(act: core.Action) -> core.Effects:
-            cur = core.value(core.state(), act.who, "k0")
+            cur = core.world().get_table(act.who, "k0")
             assert isinstance(cur, int)
             return (core.StateChange(act.who, "k0", cur, cur + 1),)
 

@@ -1,22 +1,15 @@
 """
 内核效果与钩子句柄类型
 ======================
-定义内核的不可变效果值类型（StateChange、Change、Interrupt、AddCharacter、RemoveCharacter、Notice）、
+定义内核的不可变效果值类型（StateChange、Interrupt、AddCharacter、RemoveCharacter、Notice）、
 输入钩子拦截包装（Intercept）与只由内核循环调用的钩子点句柄（HookOnly）。
 """
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
 from Script.Kernel._world_boundary import Boundary, State
-
-from Script.Kernel.commit_hooks import (
-    CommitCause,
-    CommitHookTable,
-    transition_snapshot,
-)
-from Script.Kernel.read_track import Slot, TrackedStateBatch, run_rule_all
 from Script.Kernel.state import (
     EMPTY_DATA,
     JSON,
@@ -25,37 +18,25 @@ from Script.Kernel.state import (
     GameState,
     _frozen_key,
     frozen,
-    frozen_game,
     frozen_data,
+    frozen_game,
     is_persistent_map,
 )
+from Script.Kernel.state_batch import StateBatch
+from Script.Kernel.world_views import Slot
 
 
 @dataclass(frozen=True, slots=True)
 class StateChange:
     """
     直接改一项数据的效果：把 who 的 key 从 old 改为 new，who 为 None 时改全局数据
-    old 必须等于当前值，key 不能归某条规则所有
+    old 必须等于当前值
     """
 
     who: str | None
     key: str
     old: JSON
     new: JSON
-
-
-@dataclass(frozen=True, slots=True)
-class Change:
-    """
-    经 key 的所有者规则（rule）应用的效果，who 为 None 时作用于全局数据
-    op、operand 与 reason 由那条规则解释
-    """
-
-    who: str | None
-    key: str
-    op: str
-    operand: JSON
-    reason: JSON = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +88,6 @@ class Notice[*Ts]:
 
 type Effect = (
     StateChange
-    | Change
     | Interrupt
     | AddCharacter
     | RemoveCharacter
@@ -117,15 +97,10 @@ type Effects = tuple[Effect, ...]
 
 
 def is_effect(value: object) -> bool:
-    """判断给定对象是否为内核六种效果类型之一"""
+    """判断给定对象是否为内核五种效果类型之一"""
     return isinstance(
         value,
-        StateChange
-        | Change
-        | Interrupt
-        | AddCharacter
-        | RemoveCharacter
-        | Notice,
+        StateChange | Interrupt | AddCharacter | RemoveCharacter | Notice,
     )
 
 
@@ -150,11 +125,7 @@ def check_game(game: GameState, actions: Collection[str]) -> GameState:
     return frozen_game(game)
 
 
-def _check_change(
-    e: StateChange, owners: Mapping[str, str], current: JSON
-) -> None:
-    if e.key in owners:
-        raise RuntimeError(f"{e.key} changes only by its owner's rule")
+def _check_change(e: StateChange, current: JSON) -> None:
     if current != e.old and (
         not isinstance(e.old, Mapping)
         or is_persistent_map(e.old)
@@ -179,12 +150,11 @@ def _idle(who: str, name: str, clock: int) -> Action:
 
 
 def apply_world_effects(
-    current: State, effects: Effects, owners: Mapping[str, str], idle_name: str
+    current: State, effects: Effects, idle_name: str
 ) -> bool:
     if (
         not isinstance(current, Boundary)
         or current.world.journal.position() != current.position
-        or any(isinstance(e, Change) for e in effects)
     ):
         return False
     with current.world.transaction() as w:
@@ -206,7 +176,7 @@ def apply_world_effects(
                     if w.has_table(e.who, e.key)
                     else None
                 )
-                _check_change(e, owners, value)
+                _check_change(e, value)
                 w.set_table(e.who, _frozen_key(e.key), frozen(e.new))
             elif isinstance(e, Interrupt):
                 act = _interrupted(w.action(e.who), w.clock)
@@ -220,59 +190,27 @@ def apply_world_effects(
 def apply_round(
     game: GameState,
     effects: Effects,
-    owners: Mapping[str, str],
     idle_name: str,
-    send: Callable[[str, tuple[object, ...]], object],
     track: bool = False,
-    commit_hooks: CommitHookTable | None = None,
-    *,
-    cause: CommitCause = "direct",
-) -> tuple[GameState, set[str], bool, set[Slot], set[str], bool]:
-    """将一批效果应用到不可变 GameState 上，执行命中的提交期维护钩子并收集追踪增量"""
+) -> tuple[GameState, set[str], set[Slot], set[str]]:
+    """将一批效果应用到不可变 GameState 上，并按需收集调度与触发器增量槽"""
     if not effects:
-        return game, set(), False, set(), set(), False
-    round_before = game
-    has_maintainers = commit_hooks is not None and commit_hooks.has_loaded()
-    collect_delta = track or has_maintainers
-    batch = TrackedStateBatch(game)
+        return game, set(), set(), set()
+    batch = StateBatch(game)
     touched: set[str] = set()
-    needs_rebuild = False
     changed_slots: set[Slot] = set()
     roster_touched: set[str] = set()
-    trig_needs_rebuild = False
     for e in effects:
         if isinstance(e, StateChange):
-            _check_change(e, owners, batch.value(e.who, e.key))
+            _check_change(e, batch.value(e.who, e.key))
             fixed_key = _frozen_key(e.key)
             batch.set_value(e.who, fixed_key, e.new)
-            if collect_delta:
+            if track:
                 changed_slots.add(
                     ("g", fixed_key)
                     if e.who is None
                     else ("c", e.who, fixed_key)
                 )
-        elif isinstance(e, Change):
-            if e.key not in owners:
-                raise RuntimeError(f"{e.key} has no owner's rule")
-            game = batch.finish()
-            new, rebuilt, written = run_rule_all(
-                game,
-                send,
-                f"apply {e.key}",
-                (game, e),
-                track and not needs_rebuild,
-                collect_delta and not trig_needs_rebuild,
-            )
-            if not isinstance(new, GameState):
-                raise RuntimeError(f"{e.key}'s rule returned {new!r}")
-            needs_rebuild = needs_rebuild or rebuilt
-            if collect_delta and not trig_needs_rebuild:
-                if written is None:
-                    trig_needs_rebuild = True
-                else:
-                    changed_slots.update(written)
-            game = new
-            batch = TrackedStateBatch(game)
         elif isinstance(e, Interrupt):
             act = batch.action_of(e.who)
             if (updated := _interrupted(act, game.clock)) is not None:
@@ -284,31 +222,11 @@ def apply_round(
             act = _idle(e.who, idle_name, game.clock)
             batch.add_character(e.who, act, e.data)
             touched.add(e.who)
-            if collect_delta:
+            if track:
                 roster_touched.add(e.who)
         elif isinstance(e, RemoveCharacter):
             batch.remove_character(e.who)
             touched.add(e.who)
-            if collect_delta:
+            if track:
                 roster_touched.add(e.who)
-    after = batch.finish()
-    after, needs_rebuild, trig_needs_rebuild = transition_snapshot(
-        commit_hooks,
-        round_before,
-        after,
-        changed_slots,
-        roster_touched,
-        needs_rebuild=needs_rebuild,
-        trig_needs_rebuild=trig_needs_rebuild,
-        track_sched=track,
-        track_writes=track,
-        cause=cause,
-    )
-    return (
-        after,
-        touched,
-        needs_rebuild,
-        changed_slots,
-        roster_touched,
-        trig_needs_rebuild,
-    )
+    return batch.finish(), touched, changed_slots, roster_touched

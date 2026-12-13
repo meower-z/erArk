@@ -457,7 +457,7 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
     def test_flush_if_idle_skips_uncommitted_writes_during_active_pick_draft(
         self,
     ) -> None:
-        """idle 阶段活跃选择草稿内读取 core.state/read_state/instant 不把未提交写入回流到 boundary/state"""
+        """idle 阶段活跃选择草稿内读取 core.state/instant 不把未提交写入回流到 boundary/state"""
         toy = Toy()
         reg = schema.Schema()
         k_val = toy.name("v")
@@ -470,7 +470,6 @@ class Dt3KernelPrimitivesTest(KernelTestCase):
         core.world().set_table(None, k_val, 99)
         self.assertEqual(core.world().get_table(None, k_val), 99)
         self.assertEqual(core.state().data[k_val], 1)
-        self.assertEqual(core.read_state().data[k_val], 1)
         self.assertEqual(core.instant(), (10, 0))
         core.world().set_table(None, k_val, 1)
         carried_empty, interrupts_empty = core.end_pick_draft(draft_revert)

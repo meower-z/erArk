@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 from Script.Design import game_time
-from Script.Kernel import core, read_views, schema, state as kernel_state
+from Script.Kernel import core, schema, state as kernel_state, world_views
 from Script.Modules.domains import identity
 from Script.Modules.gameplay_resolution import actions
 from tests.fast.base import FastTestCase
@@ -174,18 +174,17 @@ class SchemaUnitTest(FastTestCase):
         self.world.chara(0, "博士")
         clock = core.clock()
         self.assertEqual(clock, core.world().clock)
-        reads: set[read_views.Slot] = set()
-        tracked = read_views.TrackedGameState(
-            core.world().snapshot_with_index(), reads
-        )
-        prev = core._swap_read_view(tracked)
+        reads: set[world_views.Slot] = set()
+        view = core.world().read_only_view(reads=reads)
+        prev = core._world_rt._active_world_view
+        core._world_rt._active_world_view = view
         try:
             self.assertEqual(core.clock(), clock)
             self.assertEqual(game_time.now(), game_time.at(clock))
         finally:
-            core._swap_read_view(prev)
-        self.assertIn(read_views.CLOCK, reads)
-        self.assertNotIn(read_views.UNTRACKED, reads)
+            core._world_rt._active_world_view = prev
+        self.assertIn(world_views.CLOCK, reads)
+        self.assertNotIn(world_views.UNTRACKED, reads)
 
         bare = core.GameState(clock + 15)
         self.assertEqual(actions.ticked(bare), clock + 15)

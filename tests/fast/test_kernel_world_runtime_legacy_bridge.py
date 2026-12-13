@@ -152,12 +152,12 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
 
             core.event(
                 toy.name("LazyNoticeEv"),
-                lambda g: "hit" if g.data.get(notice_flag) else None,
+                lambda v: "hit" if v.get_table(None, notice_flag) else None,
             )(toy.own(lambda _d: (core.Notice(clear_port, (notice_flag,)),)))
 
             @core.event(
                 toy.name("LazyEmptyEv"),
-                lambda g: "hit" if g.data.get(empty_flag) else None,
+                lambda v: "hit" if v.get_table(None, empty_flag) else None,
             )
             @toy.own
             def _on_empty_ev(_d: str) -> core.Effects:
@@ -258,7 +258,7 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
 
             @core.event(
                 toy.name("BoomEv"),
-                lambda g: "go" if g.data.get(trig_k) else None,
+                lambda v: "go" if v.get_table(None, trig_k) else None,
             )
             @toy.own
             def _on_boom(_d: str) -> core.Effects:
@@ -432,15 +432,17 @@ class KernelWorldRuntimeLegacyBridgeTest(KernelTestCase):
                     w.set_clock(10)
                 return res
 
-            @core.on_commit(char_keys=(k,))
+            @core.on_world_commit(tables=(k,))
             @toy.own
             def _maintain(
-                _b: core.GameState, after: core.GameState, _d: core.CommitDelta
-            ) -> core.GameState:
+                _w: core.World,
+                _feed: tuple[tuple[int, int, int], ...],
+                _roster: frozenset[str],
+                _cause: core.CommitCause,
+            ) -> None:
                 seen_settle.append(core.in_settlement())
                 if mode[0] == "fail":
                     raise RuntimeError("trail_maintainer_boom")
-                return after
 
             @toy.input_hook(core.step_failed)
             def _on_fail() -> tuple[()]:

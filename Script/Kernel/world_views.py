@@ -9,13 +9,26 @@
    同时严格保留标量类型与 -0.0 符号位。
 """
 
+from collections.abc import Mapping
 from typing import Protocol, cast
 
-from Script.Kernel.read_track import CLOCK, ROSTER, UNTRACKED, Slot
+from Script.Kernel.journal import MISSING, MissingType
 from Script.Kernel.schema import SchemaLayout
 from Script.Kernel.state import JSON, Action, GameState, frozen
 
 type ColdValue = JSON
+type Slot = tuple[str, ...]
+
+CLOCK: Slot = ("clock",)
+""" 时钟槽 """
+ROSTER: Slot = ("roster",)
+""" 角色名册遍历或增删槽 """
+GLOBAL_ALL: Slot = ("global_all",)
+""" 全局数据表遍历槽 """
+INDEX_ALL: Slot = ("index_all",)
+""" 派生索引表遍历槽 """
+UNTRACKED: Slot = ("untracked",)
+""" 触发求值发生未追踪读取时的兜底标记槽 """
 
 
 def column_slot(who: str | None, table: str, field: str | None) -> Slot:
@@ -223,6 +236,21 @@ class ReadOnlyWorldView(WorldReader):
         if self._reads is not None:
             self._reads.add(("i", key))
         return world.get_index(key)
+
+    def get_index_entry(
+        self, key: str, subkey: str, default: JSON = None
+    ) -> JSON | MissingType:
+        """读取派生索引映射表的单个子键并记录细粒度索引子槽；整表缺失时返回 MISSING"""
+        world = self._check_fresh()
+        raw = world.get_index(key)
+        if isinstance(raw, Mapping):
+            if self._reads is not None:
+                self._reads.add(("ip", key))
+                self._reads.add(("is", key, subkey))
+            return raw.get(subkey, default)
+        if self._reads is not None:
+            self._reads.add(("i", key))
+        return MISSING
 
     def get_table(self, who: str | None, key: str) -> ColdValue:
         """读取角色或全局整张表的不可变视图（含标量、结构体、族表、兜底表与扩展键）"""

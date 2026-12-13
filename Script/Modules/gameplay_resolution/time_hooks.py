@@ -8,7 +8,7 @@ gameplay_resolution 时钟：两步 TimeElapse 连续演化、0 点 NewDay 与�
   至少每 5 分钟执行一次，且 NewDay、外勤委托与预约时刻准时触发。
 - TimeElapse（evolve_time）：clock 更新后，将每个在编存活角色从 ticked 连续演化到此刻，
   到点该提前结束的干员发 Interrupt，刷新外勤委托，让被吵醒的角色（needs.sleep_noise）
-  同一步醒来（_wake_the_woken），更新 ticked，以 CommitDelta.cause == "time_elapse" 提交；
+  同一步醒来（_wake_the_woken），更新 ticked，以 CommitCause == "time_elapse" 提交；
   未推进时间（clock <= ticked）时不写任何值。数值按分钟精确累加，怎样切段合计都一样。
 - 时停中玩家 0 分钟行动时钟不前进，收尾时经 settle_time_stop_action 按名义时长补结算；
   其余行动已由 time_elapse 结算到此刻，actions.wrap_up 不再重复结算。
@@ -62,11 +62,7 @@ def mark_clock(game: core.GameState) -> core.GameState:
 
 
 def _current_view(game: _store.StateView | None) -> _store.StateView:
-    if game is not None:
-        return game
-    if core.has_read_view():
-        return core.read_state()
-    return _store.reader(None)
+    return _store.reader(game)
 
 
 def ticked(
@@ -209,7 +205,6 @@ def _new_day_due(game: _store.StateView) -> int | None:
 @core.event(
     "gameplay_resolution.time_hooks.NewDay",
     _new_day_due,
-    world_trigger=_new_day_due,
     read_tables=(SETTLED_DAY,),
     read_clock=True,
 )
@@ -297,7 +292,6 @@ def arts_settled(game: _store.StateView) -> bool:
 @core.event(
     "gameplay_resolution.time_hooks.ArtsBreak",
     _arts_break_due,
-    world_trigger=_arts_break_due,
     read_tables=(
         needs.KEY,
         activity.BEHAVIOR,
@@ -349,7 +343,6 @@ def _orphan_class_due(game: _store.StateView) -> bool | None:
 @core.event(
     "gameplay_resolution.time_hooks.OrphanClass",
     _orphan_class_due,
-    world_trigger=_orphan_class_due,
     read_tables=(
         modes.SEX_CLASS,
         identity.KEY,

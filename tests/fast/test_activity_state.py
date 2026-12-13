@@ -19,7 +19,7 @@ from unittest import mock
 
 from Script.Core import constant, game_type
 from Script.Design import game_time
-from Script.Kernel import core, read_track
+from Script.Kernel import core, world_views
 from Script.Modules.domains import _store, activity
 from Script.Modules.save_load import kernel_state, upgrade
 from tests import kernel_data
@@ -214,7 +214,7 @@ class ActivityStateTest(FastTestCase):
 
     def test_behavior_tracks_only_requested_columns(self) -> None:
         activity.set_behavior(NPC, duration=1, move_src=["a"])
-        reads: set[read_track.Slot] = set()
+        reads: set[world_views.Slot] = set()
         view = core.world().read_only_view(reads=reads)
         self.assertEqual(activity.duration(NPC, view), 1)
         self.assertEqual(activity.gift_egg_id(NPC, view), -1)

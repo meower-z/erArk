@@ -41,11 +41,7 @@ def _world_key(
 ) -> tuple[core.World, tuple[int, ...]] | None:
     if isinstance(game, core.World):
         world = game
-    elif (
-        game is None
-        and not core.has_read_view()
-        and core.world_read_view() is None
-    ):
+    elif game is None and core.world_read_view() is None:
         world = core.world()
     else:
         return None

@@ -80,10 +80,9 @@ class WorldBoundaryTest(KernelTestCase):
         toy = Toy()
         seen = []
 
-        @toy.on_commit(global_keys=("count",))
-        def record(before, after, delta):
-            seen.append(before.index.get("lookup"))
-            return after
+        @toy.on_world_commit(tables=("count",))
+        def record(w, _feed, _roster, _cause):
+            seen.append(w.get_index("lookup"))
 
         self.start(game(0, {"1": 0}), toy)
         w = core.world()
@@ -101,7 +100,7 @@ class WorldBoundaryTest(KernelTestCase):
         toy = Toy()
         checked = []
 
-        def check(game, who):
+        def check(view, who):
             checked.append(who)
             return None
 
@@ -114,10 +113,6 @@ class WorldBoundaryTest(KernelTestCase):
         @toy.own
         def record(*args):
             pass
-
-        @toy.on_commit(global_keys=("unused",))
-        def maintenance(before, after, delta):
-            return after
 
         @toy.input_hook(core.pick_next_action)
         def pick(who):
@@ -151,7 +146,7 @@ class WorldBoundaryTest(KernelTestCase):
         def watch(view: core.ReadOnlyWorldView) -> None:
             reads.append(view.get_struct_field("1", "stats", "hits"))
 
-        @core.event(toy.name("watch"), lambda _g: None, world_trigger=watch)
+        @core.event(toy.name("watch"), watch)
         @toy.own
         def observe(_data: object) -> core.Effects:
             return ()
@@ -185,7 +180,7 @@ class WorldBoundaryTest(KernelTestCase):
         def watch(view: core.ReadOnlyWorldView) -> None:
             reads.append(view.get_struct_field("1", needs.KEY, "hit"))
 
-        @core.event(toy.name("watch"), lambda _g: None, world_trigger=watch)
+        @core.event(toy.name("watch"), watch)
         @toy.own
         def observe(_data: object) -> core.Effects:
             return ()
@@ -289,7 +284,6 @@ class WorldBoundaryTest(KernelTestCase):
             w.set_struct_field("1", needs.KEY, "hit", 8)
             before = core.state()
             snapshots.append(before)
-            self.assertIs(before, core.read_state())
             self.assertEqual(before.data["flag"], 1)
             self.assertEqual(before.index["lookup"], "2")
             self.assertEqual(set(before.characters), {"1", "2"})
@@ -365,15 +359,13 @@ class WorldBoundaryTest(KernelTestCase):
             core.world().set_table(None, "counter", 1)
             return (action,)
 
-        @toy.on_commit(global_keys=("counter",))
-        def maintain(before, after, delta):
-            seen.append(before.characters["1"].action.action_id)
-            self.assertNotIn("counter", before.data)
-            self.assertEqual(after.data["counter"], 1)
+        @toy.on_world_commit(tables=("counter",))
+        def maintain(w, _feed, _roster, _cause):
+            seen.append(w.action("1").action_id)
+            self.assertEqual(w.get_table(None, "counter"), 1)
             self.assertEqual(
                 core.state().characters["1"].action.action_id, core.idle.name
             )
-            return after
 
         toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(act, who, 1))

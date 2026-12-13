@@ -16,10 +16,8 @@ from Script.Kernel.state import (
     Characters,
     GameState,
     MapUpdate,
-    _data_only_frames,
     _frozen_key,
     _inherit_verified,
-    _record_data_only_chars,
     apply_map_updates,
     frozen,
     frozen_data,
@@ -151,11 +149,6 @@ class StateBatch:
         """一次性冻结所有瞬态写入并产出新的 GameState，无改动时原样返回起点状态"""
         if not self.dirty:
             return self._base
-        data_only = (
-            self._chars_mut is None
-            and not self._char_actions
-            and bool(self._char_data_muts)
-        )
         touched = set(self._char_data_muts) | set(self._char_actions)
         chars_mut = self._chars_mut
         if touched:
@@ -174,8 +167,6 @@ class StateBatch:
         chars = (
             self._base.characters if chars_mut is None else chars_mut.finish()
         )
-        if data_only and _data_only_frames:
-            _record_data_only_chars(self._base.characters, chars)
         data = (
             self._base.data
             if self._data_mut is None

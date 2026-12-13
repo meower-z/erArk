@@ -54,9 +54,8 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
 
         @core.event(
             toy.name("DefLowHp"),
-            lambda _g, _w: None,
+            _wt,
             scope="per-protagonist",
-            world_trigger=_wt,
             read_tables=(hp_k,),
         )
         @toy.own
@@ -155,9 +154,7 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
                 _ = v.clock
 
         core.world().set_table("a", "idle_direct", 7)
-        self.assertEqual(
-            core.read_state().characters["a"].data["idle_direct"], 7
-        )
+        self.assertEqual(core.state().characters["a"].data["idle_direct"], 7)
 
         lazy_toy = Toy()
         lazy_views: list[core.ReadOnlyWorldView] = []
@@ -191,59 +188,40 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
         with self.assertRaises(core.StaleViewError):
             _ = lazy_views[0].clock
 
-    def test_direct_world_writes_run_on_commit_maintainers_and_index(
+    def test_direct_world_writes_run_on_world_commit_and_index(
         self,
     ) -> None:
-        """验证直接 core.world() 写入与 on_world_commit 写入触发 @on_commit 并更新 index"""
+        """验证直接 core.world() 写入触发 @on_world_commit 并同步更新 index 与快照"""
         toy = Toy()
-        val_k, mirror_k, wc_k = (
-            toy.name("val"),
-            toy.name("mirror"),
-            toy.name("wc_trigger"),
-        )
-        deltas: list[core.CommitDelta] = []
+        val_k, mirror_k = toy.name("val"), toy.name("mirror")
+        roster_seen: list[frozenset[str]] = []
 
-        @core.on_commit(char_keys=(val_k, wc_k), roster=True)
-        @toy.own
-        def _maintain(
-            _before: core.GameState,
-            after: core.GameState,
-            delta: core.CommitDelta,
-        ) -> core.GameState:
-            deltas.append(delta)
-            cur = core.with_index(after, "roster_count", len(after.characters))
-            if val_k in delta.char_keys:
-                for who in delta.char_keys[val_k]:
-                    raw = core.value(cur, who, val_k)
-                    if isinstance(raw, int):
-                        cur = core.with_index(cur, f"idx_{who}", raw * 10)
-                        cur = core.with_value(cur, who, mirror_k, raw + 1)
-            if wc_k in delta.char_keys:
-                cur = core.with_index(cur, "wc_seen", True)
-            return cur
-
-        @core.on_world_commit(tables=(val_k,))
-        @toy.own
+        @toy.on_world_commit(tables=(val_k,), roster=True)
         def _on_wc(
             w: core.World,
             _feed: tuple[tuple[int, int, int], ...],
-            _roster: frozenset[str],
+            roster: frozenset[str],
             _cause: core.CommitCause,
         ) -> None:
-            w.set_table("a", wc_k, 1)
+            w.set_index("roster_count", len(w.character_keys()))
+            if roster:
+                roster_seen.append(roster)
+            raw = w.get_table("a", val_k)
+            if isinstance(raw, int):
+                w.set_index("idx_a", raw * 10)
+                w.set_table("a", mirror_k, raw + 1)
 
         self.start(game(0, {"a": 5}), toy)
         core.world().set_table("a", val_k, 4)
         st = core.state()
         self.assertEqual(core.index_value(st, "idx_a"), 40)
-        self.assertEqual(core.index_value(st, "wc_seen"), True)
         self.assertEqual(st.characters["a"].data[mirror_k], 5)
         self.assertEqual(core.world().get_table("a", mirror_k), 5)
 
         core.world().add_character("b")
         st2 = core.state()
         self.assertEqual(core.index_value(st2, "roster_count"), 2)
-        self.assertIn("b", deltas[-1].roster_touched)
+        self.assertIn("b", roster_seen[-1])
         self.assertEqual(core.world().to_game_state(), st2)
 
     def test_roster_same_epoch_speculate_and_history_eviction(self) -> None:
@@ -316,21 +294,19 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
         self.assertEqual(trig_rebuilds, [True])
         self.assertEqual(st_evict.characters["a"].data["evict_k"], 69)
 
-    def test_lazy_world_inside_legacy_trigger_is_read_only(self) -> None:
-        """验证惰性重置后在传统触发器内首次访问 core.world() 写入必抛 ReadOnlyViolationError"""
+    def test_lazy_world_inside_trigger_is_read_only(self) -> None:
+        """验证惰性重置后在触发器内访问 core.world() 写入必抛 ReadOnlyViolationError"""
         toy = Toy()
         caught: list[str] = []
 
-        def _legacy_trigger(_g: core.GameState) -> None:
+        def _ro_trigger(_v: core.ReadOnlyWorldView) -> None:
             try:
                 core.world().set_table("a", "illegal", 1)
             except core.ReadOnlyViolationError:
                 caught.append("blocked")
             return None
 
-        core.event(toy.name("LazyRoLegacy"), _legacy_trigger)(
-            toy.own(lambda _d: ())
-        )
+        core.event(toy.name("LazyRo"), _ro_trigger)(toy.own(lambda _d: ()))
         self.start(game(0, {"a": 5}), toy)
         core._world_rt.commit_reset(core.state(), None, lazy=True)
         self.assertFalse(core._world_rt.has_world())
@@ -347,7 +323,7 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
         inside_settle: list[tuple[int, int, int]] = []
         trig_evals = [0]
 
-        def _clk_trigger(_g: core.GameState) -> None:
+        def _clk_trigger(_v: core.ReadOnlyWorldView) -> None:
             trig_evals[0] += 1
             _ = core.clock()
             return None
@@ -399,19 +375,16 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
             return (key,)
 
         @core.event(
-            toy.name("NoticeLegacy"),
-            lambda g: "hit" if g.data.get(flag_a) else None,
+            toy.name("NoticeA"),
+            lambda v: "hit" if v.get_table(None, flag_a) else None,
         )
         @toy.own
-        def _on_legacy(_d: str) -> core.Effects:
+        def _on_a(_d: str) -> core.Effects:
             return (core.Notice(port, (flag_a,)),)
 
         @core.event(
             toy.name("NoticeWorld"),
-            lambda _g: None,
-            world_trigger=lambda v: (
-                "hit" if v.get_table(None, flag_b) else None
-            ),
+            lambda v: "hit" if v.get_table(None, flag_b) else None,
             read_tables=(flag_b,),
         )
         @toy.own

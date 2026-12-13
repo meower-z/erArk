@@ -36,7 +36,6 @@ from Script.Kernel.journal import (
     SCOPE_ROSTER,
     Journal,
 )
-from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import (
     ColumnKind,
     Schema,
@@ -51,6 +50,7 @@ from Script.Kernel.state import (
     StateData,
     frozen_action,
 )
+from Script.Kernel.world_views import Slot
 from Script.Kernel.world_views import (
     ReadOnlyViolationError,
     StaleViewError,
@@ -97,7 +97,6 @@ class _WorldBase(WorldReader):
         "_index_written",
         "_dirty_index_slots",
         "_published_index_slots",
-        "_restored_index",
     )
 
     def __init__(
@@ -177,7 +176,6 @@ class _WorldBase(WorldReader):
         self._index_written: bool = False
         self._dirty_index_slots: set[Slot] = set()
         self._published_index_slots: set[Slot] | None = None
-        self._restored_index: StateData | None = None
 
     @property
     def schema(self) -> Schema:

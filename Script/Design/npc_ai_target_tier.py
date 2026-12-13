@@ -39,7 +39,7 @@ class TargetTier:
     def _bind(
         self, character_id: int
     ) -> tuple[FilterCursor[_Target], list[str]]:
-        if core.has_read_view() or core.world_read_view() is not None:
+        if core.world_read_view() is not None:
             return self._index.bind(), []
         world = core.world()
         who = str(character_id)

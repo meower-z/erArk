@@ -1,7 +1,7 @@
 from copy import deepcopy
 from unittest import mock
 
-from Script.Kernel import core, read_track, schema
+from Script.Kernel import core, schema, world_views
 from Script.Modules.domains import _store, abilities, activity, flags, needs
 from tests import chara_abilities
 from tests.fast.base import FastTestCase
@@ -104,7 +104,7 @@ class BoundDomainFieldsTest(FastTestCase):
             self.assertEqual(
                 before, w.table_revisions((needs.KEY, abilities.TALENT))
             )
-            reads: set[read_track.Slot] = set()
+            reads: set[world_views.Slot] = set()
             view = w.read_only_view(reads=reads)
             with mock.patch.object(core, "world_read_view", return_value=view):
                 self.assertEqual(table[2], 4)

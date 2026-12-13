@@ -97,7 +97,6 @@ def _npc_event(
         trigger,
         scope="per-protagonist",
         order_key=int,
-        world_trigger=trigger,
         read_tables=read_tables,
         read_clock=read_clock,
     )
@@ -251,7 +250,6 @@ def _player_spent_when(game: _store.StateView) -> str | None:
 @core.event(
     "gameplay_resolution.events.PlayerSpent",
     _player_spent_when,
-    world_trigger=_player_spent_when,
     read_tables=_PLAYER_SPENT_TABLES,
     read_clock=True,
 )

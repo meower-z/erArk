@@ -1,5 +1,3 @@
-from collections.abc import Mapping
-
 from Script.Core import num
 from Script.Kernel import core
 from Script.Modules.domains import location, needs
@@ -25,16 +23,15 @@ class WorldTriggerFieldsTest(KernelTestCase):
         for i in range(32):
             core.event(
                 toy.name(f"LowHit{i}"),
-                lambda _g, _who: None,
+                check,
                 scope="per-protagonist",
-                world_trigger=check,
                 read_tables=(needs.KEY,),
             )(toy.own(restore))
 
         def whole(view: core.ReadOnlyWorldView) -> None:
             tables.append(view.get_table("1", needs.KEY))
 
-        @core.event(toy.name("Whole"), lambda _g: None, world_trigger=whole)
+        @core.event(toy.name("Whole"), whole)
         @toy.own
         def on_whole(_data: object) -> core.Effects:
             return ()
@@ -75,21 +72,20 @@ class WorldTriggerFieldsTest(KernelTestCase):
                 )
             )
 
-        @core.event(toy.name("Watch"), lambda _g: None, world_trigger=watch)
+        @core.event(toy.name("Watch"), watch)
         @toy.own
         def on_watch(_data: object) -> core.Effects:
             return ()
 
-        @toy.on_commit(char_keys=(needs.KEY,))
+        @toy.on_world_commit(tables=(needs.KEY,))
         def maintain(
-            _before: core.GameState,
-            after: core.GameState,
-            _delta: core.CommitDelta,
-        ) -> core.GameState:
-            data = core.value(after, "1", needs.KEY)
-            if isinstance(data, Mapping) and data.get("hunger") == 2:
-                return core.with_value(after, "1", needs.KEY, {"hit": 4})
-            return after
+            w: core.World,
+            _feed: tuple[tuple[int, int, int], ...],
+            _roster: frozenset[str],
+            _cause: core.CommitCause,
+        ) -> None:
+            if w.get_struct_field("1", needs.KEY, "hunger") == 2:
+                w.set_table("1", needs.KEY, {"hit": 4})
 
         @toy.action("Change")
         def change(_act: core.Action) -> core.Effects:

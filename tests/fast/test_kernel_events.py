@@ -24,8 +24,8 @@ class EventTest(KernelTestCase):
         toy = Toy()
         got: list[Any] = []
 
-        def due(state: core.GameState) -> Any:
-            return core.value(state, None, "due")
+        def due(view: core.ReadOnlyWorldView) -> Any:
+            return view.get_table(None, "due")
 
         @toy.event("Due", due)
         def settle(minute: int) -> core.Effects:
