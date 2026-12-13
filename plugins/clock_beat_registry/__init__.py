@@ -1,5 +1,5 @@
 """
-角色时间流逝节拍登记表（plugins.clock_beat）
+角色时间流逝节拍登记表（plugins.clock_beat_registry）
 ==========================================
 基础设施插件：维护按当前对局会话重建的角色时间流逝节拍处理表，
 统一承接常规时间推进与时停名义结算，不携带任何玩法领域语义。
@@ -66,7 +66,7 @@ def _check_beat_changes(result: object, name: str) -> contract.Changes:
         contract.is_change(c) for c in result
     ):
         raise TypeError(
-            f"clock_beat {name!r} must return tuple[Change, ...], got {result!r}"
+            f"clock_beat_registry {name!r} must return tuple[Change, ...], got {result!r}"
         )
     return cast(contract.Changes, result)
 

@@ -19,7 +19,7 @@ NewDay、ArtsBreak、OrphanClass 为全局事件；先后由条件写明：别�
 
 from typing import Any, cast
 
-from plugins import clock_beat
+from plugins import clock_beat_registry
 from Script.Design import game_time
 from Script.Kernel import contract, core
 from Script.Modules.domains import (
@@ -41,19 +41,19 @@ TICKED = "ticked"
 SETTLED_DAY = "settled_day"
 """ GameState 的全局键：已跑过新一天结算的游戏日（同 actions.SETTLED_DAY） """
 LEGACY_REALTIME_SETTLE_BEAT = "legacy.realtime_settle"
-""" 旧版 realtime_settle 在 clock_beat 登记表中的节拍名称 """
+""" 旧版 realtime_settle 在 clock_beat_registry 登记表中的节拍名称 """
 
 
 def _active_minutes(key: str, character_id: int, since: int, until: int) -> int:
     raw_start = activity.start_datetime.field.get(key)
     start = raw_start if type(raw_start) is int else None
-    return clock_beat.overlap_minutes(
+    return clock_beat_registry.overlap_minutes(
         start, activity.duration(character_id), since, until
     )
 
 
 def _legacy_realtime_settle_beat(
-    _view: contract.BaseView, beat: clock_beat.CharacterBeat
+    _view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
 ) -> contract.Changes:
     from Script.Settle import realtime_settle
 
@@ -67,7 +67,7 @@ def _legacy_realtime_settle_beat(
     return ()
 
 
-clock_beat.register_beat(
+clock_beat_registry.register_beat(
     LEGACY_REALTIME_SETTLE_BEAT,
     _legacy_realtime_settle_beat,
     owner=__name__,
@@ -166,8 +166,8 @@ def settle_time_stop_action() -> None:
         game_time.minutes(activity.start_datetime(0)) == game.clock
         and duration > 0
     ):
-        clock_beat.run_character_beat(
-            clock_beat.CharacterBeat(
+        clock_beat_registry.run_character_beat(
+            clock_beat_registry.CharacterBeat(
                 who="0",
                 since=game.clock,
                 until=game.clock + duration,
@@ -204,8 +204,8 @@ def evolve_time(effects: core.Effects) -> core.Effects:
         character_data = identity.get(character_id)
         if character_data is None or activity.dead(character_data.cid):
             continue
-        clock_beat.run_character_beat(
-            clock_beat.CharacterBeat(
+        clock_beat_registry.run_character_beat(
+            clock_beat_registry.CharacterBeat(
                 who=key,
                 since=since,
                 until=clock,
