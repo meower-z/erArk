@@ -2,7 +2,7 @@
 内核契约插件会话挂载运行时（ContractRuntime）
 =============================================
 管理当前对局会话挂载的契约插件、动态 Schema 同步、待提交变更缓冲、
-提交后 Emit 派发、提交与回滚派生索引刷新、零耗时命令执行以及旧档认领/接管。
+提交后 Emit 派发、提交与回滚派生索引刷新以及零耗时命令执行。
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from Script.Kernel._contract_changes import (
     EMPTY_LEGACY_READS,
     Change,
     Changes,
-    ClaimContext,
     Emit,
     is_change,
     normalize_legacy_reads,
@@ -446,26 +445,6 @@ class ContractRuntime:
         if emits:
             self._deliver(emits)
         return emits
-
-    def run_claim_and_adopt(
-        self, world: World, *, offstage_key: str | None = None
-    ) -> None:
-        """按拓扑序执行挂载插件的旧档键认领迁移（含离场停放表）与幂等 adopt"""
-        claim_ctx = ClaimContext(world, offstage_key=offstage_key)
-        for plugin in self._plugins:
-            for claim_def in plugin._claims:
-                claim_def.migrate(claim_ctx)
-            for adopt_fn in plugin._adopts:
-                view = View(
-                    world,
-                    Boundary(world),
-                    sub=world.sub,
-                    plugin_id=plugin.id,
-                    legacy_reads=self.legacy_reads_of(plugin.id),
-                )
-                changes = _check_changes(adopt_fn(view), f"{plugin.id}.adopt")
-                if changes:
-                    commit_changes(world, changes, self._order)
 
 
 RUNTIME = ContractRuntime(activation=SESSION_ACTIVATION)

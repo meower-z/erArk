@@ -27,6 +27,7 @@ from Script.Design import game_time
 from Script.Kernel import contract, core, schema
 from Script.Modules.domains import _store
 from Script.Modules.gameplay_resolution import derived_registry
+from Script.Modules.plugins.catalog import ManifestCatalog
 from Script.Modules.save_load import index, kernel_values, plugin_saves, upgrade
 
 LEGACY_FILE = "2"
@@ -152,6 +153,7 @@ def _encode_tables(
     actions: Mapping[str, core.Action],
     char_tables: Mapping[str, Mapping[str, core.JSON]],
     global_table: Mapping[str, core.JSON],
+    catalog: ManifestCatalog | None,
 ) -> dict[str, Any]:
     char_plugin_keys = plugin_saves.owned_character_keys()
     global_strip_keys = plugin_saves.owned_global_keys() | {
@@ -185,34 +187,43 @@ def _encode_tables(
         "data": glob_data,
     }
     plugins_payload = plugin_saves.encode_plugins_from_tables(
-        global_table, char_tables
+        global_table, char_tables, catalog=catalog
     )
     if plugins_payload:
         out["plugins"] = plugins_payload
     return out
 
 
-def encode_world(world: core.World) -> dict[str, Any]:
+def encode_world(
+    world: core.World, *, catalog: ManifestCatalog | None = None
+) -> dict[str, Any]:
     """直接从列式 World 编码存档 JSON 对象（不含 head，运行态派生索引不落盘）"""
     char_keys = world.character_keys()
     actions = {who: world.action(who) for who in char_keys}
     char_tables = {who: world.character_data(who) for who in char_keys}
     return _encode_tables(
-        world.clock, actions, char_tables, world.global_data()
+        world.clock, actions, char_tables, world.global_data(), catalog
     )
 
 
-def encode(game: core.World | core.GameState) -> dict[str, Any]:
+def encode(
+    game: core.World | core.GameState, *, catalog: ManifestCatalog | None = None
+) -> dict[str, Any]:
     """把 World 或 GameState 编码为存档用的 JSON 对象（不含 head，派生索引不落盘）"""
     if isinstance(game, core.World):
-        return encode_world(game)
+        return encode_world(game, catalog=catalog)
     char_keys = sorted(game.characters)
     actions = {who: game.characters[who].action for who in char_keys}
     char_tables = {who: game.characters[who].data for who in char_keys}
-    return _encode_tables(game.clock, actions, char_tables, game.data)
+    return _encode_tables(game.clock, actions, char_tables, game.data, catalog)
 
 
-def decode_world(data: dict[str, Any], tagged: bool) -> core.World:
+def decode_world(
+    data: dict[str, Any],
+    tagged: bool,
+    *,
+    catalog: ManifestCatalog | None = None,
+) -> core.World:
     """将存档 JSON 对象直接解码为列式 World，剥离旧档派生残留并就地重建派生索引"""
     derived = derived_registry.derived_keys()
     raw_characters = data["characters"]
@@ -234,7 +245,9 @@ def decode_world(data: dict[str, Any], tagged: bool) -> core.World:
         world.add_character(who, _decode_action(who, c["action"], tagged))
         kernel_values.decode_into_world(world, who, c["data"], tagged)
     kernel_values.decode_into_world(world, None, raw_data, tagged, derived)
-    plugin_saves.decode_plugins(world, data.get("plugins"), tagged)
+    plugin_saves.decode_plugins(
+        world, data.get("plugins"), tagged, catalog=catalog
+    )
     derived_registry.rebuild_world(world)
     contract.refresh_indexes(world, force_rebuild=True)
     world.journal.clear()
@@ -242,9 +255,14 @@ def decode_world(data: dict[str, Any], tagged: bool) -> core.World:
     return world
 
 
-def decode(data: dict[str, Any], tagged: bool) -> core.GameState:
+def decode(
+    data: dict[str, Any],
+    tagged: bool,
+    *,
+    catalog: ManifestCatalog | None = None,
+) -> core.GameState:
     """把存档 JSON 对象经 decode_world 解码并物化为整棵树统一持久化的 GameState"""
-    return decode_world(data, tagged).snapshot_with_index()
+    return decode_world(data, tagged, catalog=catalog).snapshot_with_index()
 
 
 def _encode_current_world() -> dict[str, Any]:

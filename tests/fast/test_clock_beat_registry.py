@@ -476,7 +476,7 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
             self.assertEqual(seen[-1], contract.active_owners())
             self.assertEqual(seen[-1].count("clock_beat_registry_dup_mod"), 1)
             self.assertNotIn("Script.Kernel.core", seen[-1])
-            probe = contract.Plugin("activation_probe", schema_version=1)
+            probe = contract.Plugin("activation_probe")
             contract.mount_plugins((probe,))
             self.assertEqual(seen[-1], contract.active_owners())
             self.assertNotIn("Script.Kernel.core", seen[-1])
@@ -491,7 +491,7 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
     ) -> None:
         from Script.Kernel.world_views import UNTRACKED, Slot
 
-        probe = contract.Plugin("view_flush_probe", schema_version=1)
+        probe = contract.Plugin("view_flush_probe")
         counter = probe.global_field("count", contract.ValueKind.INT, 0)
         contract.mount_plugins((probe,))
         self.addCleanup(contract.unmount_plugins)

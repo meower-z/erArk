@@ -1,7 +1,7 @@
 """
 零导入副作用的声明式契约插件对象（Plugin）
 ==========================================
-在插件模块导入时仅向自身实例登记字段、映射、行动、命令、事件、索引与迁移声明，
+在插件模块导入时仅向自身实例登记字段、映射、行动、命令、事件与索引声明，
 不触碰任何全局内核表，消除 fn.__module__ 隐式绑定陷阱。
 """
 
@@ -12,9 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from Script.Kernel._contract_changes import (
-    AdoptFn,
     Changes,
-    ClaimFn,
     Emit,
     InterruptChange,
     NumericBound,
@@ -74,15 +72,6 @@ class EventDef:
 
 
 @dataclass(frozen=True, slots=True)
-class ClaimDef:
-    """插件声明的旧档键认领迁移定义"""
-
-    owner: str
-    legacy_key: str
-    migrate: ClaimFn
-
-
-@dataclass(frozen=True, slots=True)
 class EmitSubDef:
     """插件声明的提交后 Emit 主题订阅定义"""
 
@@ -130,25 +119,20 @@ def _map_value_column(
 class Plugin:
     """零导入全局副作用的声明式插件对象：所有字段、行动、事件与索引均仅保存在实例内"""
 
-    def __init__(self, plugin_id: str, *, schema_version: int = 1) -> None:
+    def __init__(self, plugin_id: str) -> None:
         if (
             type(plugin_id) is not str
             or not plugin_id
             or plugin_id != plugin_id.strip()
         ):
             raise ValueError(f"invalid plugin_id {plugin_id!r}")
-        if type(schema_version) is not int or schema_version < 1:
-            raise ValueError("schema_version must be an exact int >= 1")
         self.id = plugin_id
-        self.schema_version = schema_version
         self._fields: dict[str, AnyField] = {}
         self._maps: dict[str, AnyMap] = {}
         self._actions: dict[str, ActionDef] = {}
         self._commands: dict[str, CommandDef] = {}
         self._events: dict[str, EventDef] = {}
         self._indexes: dict[str, IndexDef] = {}
-        self._claims: list[ClaimDef] = []
-        self._adopts: list[AdoptFn] = []
         self._emit_subs: list[EmitSubDef] = []
         self._time_elapse: list[Callable[[View, int, int], Changes]] = []
 
@@ -341,17 +325,6 @@ class Plugin:
         defn = IndexDef(self.id, full, tuple(sources), build, update)
         self._indexes[full] = defn
         return defn
-
-    def claim(self, legacy_key: str, migrate: ClaimFn) -> ClaimDef:
-        """声明旧档键认领迁移回调"""
-        defn = ClaimDef(self.id, legacy_key, migrate)
-        self._claims.append(defn)
-        return defn
-
-    def adopt(self, fn: AdoptFn) -> AdoptFn:
-        """声明幂等读档接管与归一化回调"""
-        self._adopts.append(fn)
-        return fn
 
     def on_emit(
         self, topic: str, handler: Callable[[Emit], None]

@@ -23,6 +23,17 @@ from Script.Modules.plugins.registry import (
 )
 from Script.Modules.plugins.store import STORE, PluginStore
 
+type _Mount = tuple[tuple[contract.Plugin, ...], ManifestCatalog]
+_mounted_catalog: _Mount | None = None
+
+
+def mounted_catalog() -> ManifestCatalog:
+    if _mounted_catalog is not None:
+        plugins, catalog = _mounted_catalog
+        if plugins == contract.active_plugins():
+            return catalog
+    return MANIFESTS
+
 
 class PluginSession:
     """协调登记表、持久化选择与内核空闲态 core.load 的会话生命周期控制器"""
@@ -176,6 +187,7 @@ class PluginSession:
         importer: Callable[[str], ModuleType] = importlib.import_module,
     ) -> tuple[str, ...]:
         """组装并经 core.load 挂载当前启用的可选插件，成功后标记对局已激活"""
+        global _mounted_catalog
         effective = self._store.load() if selection is None else selection
         modules, active_ids = self.assemble(
             base_order,
@@ -216,6 +228,7 @@ class PluginSession:
                 self._reconcile_contracts(prev_contract, prev_legacy_reads)
                 self._sync_from_kernel(base_order)
                 raise
+        _mounted_catalog = contract_plugins, self._catalog
         self._session_active = True
         self._active_optional_ids = active_ids
         return active_ids
@@ -233,6 +246,7 @@ class PluginSession:
 
     def leave_session(self, base_order: Sequence[ModuleType]) -> None:
         """在空闲态切回基础模块集合以卸载离开的可选插件，并同步会话标记"""
+        global _mounted_catalog
         prev_contract = contract.active_plugins()
         prev_legacy_reads = {
             plugin.id: contract.legacy_reads_of(plugin.id)
@@ -242,6 +256,7 @@ class PluginSession:
             core.load(base_order)
             if prev_contract:
                 contract.unmount_plugins()
+            _mounted_catalog = None
         except BaseException:
             self._reconcile_contracts(prev_contract, prev_legacy_reads)
             raise

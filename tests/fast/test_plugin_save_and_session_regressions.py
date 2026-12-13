@@ -87,7 +87,7 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
         """无 entry/optional 的顶层 default_enabled 报错；无 default_enabled 的 entry 常驻挂载"""
         p_always = contract.Plugin("always_entry")
         fld = p_always.global_field("tick", contract.ValueKind.INT, 1)
-        mod = _toy_module("always_entry_mod")
+        mod = ModuleType("tests.fast.always_entry_mod")
         mod.__dict__["PLUGIN"] = p_always
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -108,7 +108,7 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
                 good_dir / "always_entry",
                 (
                     'id = "always_entry"\nkind = "infra"\nversion = "0.1.0"\n'
-                    'display_name = "常驻契约"\n'
+                    'display_name = "常驻契约"\nschema_version = 2\n'
                     f'[python]\nentry = "{mod.__name__}:PLUGIN"\n'
                 ),
             )
@@ -118,10 +118,22 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
             session = PluginSession(
                 reg, PluginStore(root / "plugins.json"), catalog=cat
             )
-            active_opt = session.enter_session((), PluginSelection())
+            active_opt = session.enter_session(
+                (), PluginSelection(), importer=lambda name: mod
+            )
             self.assertEqual(active_opt, ())
             self.assertIs(contract.active_plugin("always_entry"), p_always)
             self.assertIn(fld.key, schema.default_schema().tables())
+            world = core.World(schema.default_schema(), clock=0)
+            world.set_table(None, fld.key, 42)
+            doc = kernel_state.encode_world(world)
+            block = doc["plugins"][p_always.id]
+            self.assertEqual(block["version"], 2)
+            loaded = kernel_state.decode_world(doc, tagged=True)
+            self.assertEqual(loaded.get_table(None, fld.key), 42)
+            block["version"] = 3
+            with self.assertRaisesRegex(index.SaveRefused, p_always.id):
+                kernel_state.decode_world(doc, tagged=True)
             session.leave_session(())
             self.assertEqual(contract.active_plugins(), ())
 

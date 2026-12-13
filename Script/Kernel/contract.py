@@ -2,7 +2,7 @@
 玩法与内核的唯一后端无关契约入口（Script.Kernel.contract）
 ========================================================
 玩法插件仅需导入本模块（及标准库与已声明依赖的公开导出）即可声明状态、
-只读边界视图、不可变变更、行动、零耗时管理命令、事件、派生索引、键控随机数与迁移。
+只读边界视图、不可变变更、行动、零耗时管理命令、事件、派生索引与键控随机数。
 底层存储（World、Journal、列槽位、原生实现）完全隐藏于本模块之后。
 """
 
@@ -11,7 +11,6 @@ from __future__ import annotations
 from Script.Kernel._contract_changes import (
     Change as Change,
     Changes as Changes,
-    ClaimContext as ClaimContext,
     ConflictingWrites as ConflictingWrites,
     ContractError as ContractError,
     Emit as Emit,
@@ -51,7 +50,6 @@ from Script.Kernel._contract_fields import (
 )
 from Script.Kernel._contract_plugin import (
     ActionDef as ActionDef,
-    ClaimDef as ClaimDef,
     CommandDef as CommandDef,
     EmitSubDef as EmitSubDef,
     EventDef as EventDef,
@@ -95,7 +93,6 @@ run_command = _RUNTIME.run_command
 set_strict_watch = _RUNTIME.set_strict_watch
 refresh_indexes = _RUNTIME.refresh_indexes
 verify_index_parity = _RUNTIME.verify_index_parity
-run_claim_and_adopt = _RUNTIME.run_claim_and_adopt
 
 __all__ = (
     "ACTIONS",
@@ -106,8 +103,6 @@ __all__ = (
     "Changes",
     "CharacterField",
     "CharacterMap",
-    "ClaimContext",
-    "ClaimDef",
     "CommandDef",
     "ConflictingWrites",
     "ContractError",
@@ -153,7 +148,6 @@ __all__ = (
     "mount_plugins",
     "on_activate",
     "refresh_indexes",
-    "run_claim_and_adopt",
     "run_command",
     "set_stale_read_check",
     "set_strict_watch",

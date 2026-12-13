@@ -16,7 +16,7 @@ from Script.Core import num, old_chara_to_new
 from Script.Design import character_handle
 from Script.Kernel import contract, core, schema
 from Script.Modules.domains import _store, modes, needs, roster
-from Script.Modules.save_load import adopt_legacy
+from Script.Modules.save_load import adopt_legacy, plugin_migrations
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 from plugins import hunger as hunger_plugin
 from plugins.game_state_invariant_check.engine import (
@@ -55,7 +55,7 @@ class HungerSeverPrepTest(FastTestCase):
     def _make_demo_plugin(
         self,
     ) -> tuple[contract.Plugin, contract.CharacterField, contract.CharacterMap]:
-        plugin = contract.Plugin("demo_sever_prep", schema_version=1)
+        plugin = contract.Plugin("demo_sever_prep")
         score = plugin.character_field("score", contract.ValueKind.INT, 0)
         tags = plugin.character_map("tags", contract.ValueKind.INT)
         return plugin, score, tags
@@ -256,9 +256,7 @@ class HungerSeverPrepTest(FastTestCase):
             self.assertEqual(
                 cast(dict[str, Any], needs.of(2))["hunger"], num.from_int(33)
             )
-            contract.run_claim_and_adopt(
-                core.world(), offstage_key=_store.OFFSTAGE
-            )
+            plugin_migrations.run_claim_and_adopt(core.world())
             self.assertNotIn("hunger", needs.of(1))
             self.assertNotIn("hunger", needs.of(2))
             self.assertEqual(
@@ -283,6 +281,7 @@ class HungerSeverPrepTest(FastTestCase):
                 adopt_legacy.adopt_v0(
                     {"character_data": {1: npc}, "rhodes_island": island_off}
                 )
+                plugin_migrations.run_claim_and_adopt(core.world())
                 self.assertEqual(
                     cast(dict[str, Any], needs.of(1))["hunger"],
                     num.from_int(45),

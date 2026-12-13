@@ -84,6 +84,18 @@ class LoadResetRepairsTest(FastTestCase):
         with kernel_data.scratch():
             return run()
 
+    def test_load_migrates_hunger_after_repairs(self) -> None:
+        def repair() -> None:
+            core.world().set_table(
+                "1", needs.KEY, {"hunger": 520_000, "tired": 31_000}
+            )
+
+        with mock.patch.object(reset, "_repairs", [repair]):
+            loaded = self.run_load_reset()
+        self.assertEqual(hunger.get(1, loaded), 520_000)
+        self.assertEqual(needs.of(1, loaded)["tired"], 31_000)
+        self.assertNotIn("hunger", needs.of(1, loaded))
+
     def test_needs_bounds_and_angry_repair_via_load_reset(self) -> None:
         """NUM-27 与 SUPP-05：读档复位钳制越界需求与负愤怒，保留合法分数，幂等且 debug 豁免"""
         kernel_data.put(
