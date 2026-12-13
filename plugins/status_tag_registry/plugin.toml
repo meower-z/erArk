@@ -1,0 +1,8 @@
+id = "status_tag_registry"
+kind = "infra"
+version = "0.1.0"
+display_name = "状态标识"
+description = "提供按会话重建的角色状态标识登记表，供旧版状态栏与玩法插件共同贡献角色头部标识"
+
+[python]
+package = "plugins.status_tag_registry"

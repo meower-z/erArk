@@ -9,7 +9,12 @@ from types import FunctionType
 from typing import Callable, ParamSpec, Protocol, TypeVar
 from Script.Core import constant, constant_effect, game_type
 from Script.Core import get_text, num, rich_text, text_handle
-from Script.Design import attr_calculation, attr_text, game_time
+from Script.Design import (
+    attr_calculation,
+    attr_text,
+    behavior_effect_registry,
+    game_time,
+)
 from Script.Design import event, handle_premise, second_behavior, talk
 from Script.Config import game_config, normal_config
 from Script.System.First_Record_System import first_record_handle
@@ -702,38 +707,16 @@ def handle_event_data(
                 )
             # 其他结算判定
             else:
-                constant.settle_behavior_effect_data[int(effect)](
+                effect_key: int | str = (
+                    int(effect) if effect.isdigit() else effect
+                )
+                constant.settle_behavior_effect_data[effect_key](
                     character_id, add_time, change_data, now_time
                 )
     return change_data
 
 
-def add_settle_behavior_effect(
-    behavior_effect_id: int,
-) -> Callable[
-    [Callable[SettleParams, SettleReturn]], Callable[SettleParams, SettleReturn]
-]:
-    """
-    添加行为结算处理
-    Keyword arguments:
-    behavior_id -- 行为id
-    """
-
-    def decorator(
-        func: Callable[SettleParams, SettleReturn],
-    ) -> Callable[SettleParams, SettleReturn]:
-        @wraps(func)
-        def return_wrapper(
-            *args: SettleParams.args, **kwargs: SettleParams.kwargs
-        ) -> SettleReturn:
-            return func(*args, **kwargs)
-
-        constant.settle_behavior_effect_data[behavior_effect_id] = (
-            return_wrapper
-        )
-        return return_wrapper
-
-    return decorator
+add_settle_behavior_effect = behavior_effect_registry.add_settle_behavior_effect
 
 
 def add_settle_second_behavior_effect(

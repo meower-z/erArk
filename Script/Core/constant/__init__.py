@@ -249,7 +249,7 @@ map_data: dict[str, game_type.Map] = {}
 """ 只读地图静态表，启动时由 map_config 加载，地图路径:地图对象 """
 cmd_map: dict[int | str, Callable[[], object]] = {}
 """ cmd存储 """
-settle_behavior_effect_data: dict[int, Callable[..., object]] = {}
+settle_behavior_effect_data: dict[int | str, Callable[..., object]] = {}
 """ 角色行为结算处理器 处理器id:处理器 """
 settle_second_behavior_effect_data: dict[int, Callable[..., object]] = {}
 """ 角色二段行为结算处理器 处理器id:处理器 """

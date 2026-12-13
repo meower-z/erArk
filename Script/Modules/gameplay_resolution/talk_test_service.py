@@ -11,7 +11,7 @@ import os
 from types import FunctionType
 
 from Script.Config import game_config
-from Script.Core import constant, get_text
+from Script.Core import get_text
 from Script.Design import handle_premise
 from Script.Modules.domains import activity, identity, roster
 
@@ -234,7 +234,10 @@ def _premise_met(premise: str, chara_id: int) -> float:
         return handle_premise.handle_comprehensive_value_premise(
             chara_id, premise.split("_")[1:]
         )
-    return constant.handle_premise_data[premise](chara_id)
+    handler = handle_premise.resolve_premise(premise)
+    if handler is None:
+        raise KeyError(premise)
+    return handler(chara_id)
 
 
 def test_single_talk(target_chara_id: int, talk_id: int) -> tuple[str, bool]:

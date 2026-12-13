@@ -76,7 +76,7 @@ class CommonTalkSnapshot:
             val = handle_premise.handle_comprehensive_value_premise(
                 0, name.split("_")[1:]
             )
-        elif (handler := constant.handle_premise_data.get(name)) is not None:
+        elif (handler := handle_premise.resolve_premise(name)) is not None:
             val = handler(0)
         else:
             val = 0
