@@ -22,7 +22,6 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
         reg.declare_scalar(k_val, "global", schema.Int(0))
         self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
         should_boom = [True]
-        step_failed_seen: list[tuple[bool, int]] = []
 
         def _keep_world_step(
             w: core.World, feed: object, roster: object, cause: object
@@ -41,18 +40,10 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
                 raise ValueError("pick boom")
             return core.Intercept(core.new_action(core.idle, who, 5))
 
-        @toy.input_hook(core.step_failed)
-        def _on_failed() -> tuple[()]:
-            step_failed_seen.append(
-                (core.in_pick_draft(), core.world().read_only_depth)
-            )
-            return ()
-
         base = core.with_value(game(10, {"1": 10}), None, k_val, 5)
         self.start(base, toy)
         with self.assertRaisesRegex(ValueError, "pick boom"):
             core.step()
-        self.assertEqual(step_failed_seen, [(False, 0)])
         self.assertFalse(core.in_pick_draft())
         self.assertEqual(core.world().read_only_depth, 0)
         self.assertEqual(core._world_rt._read_only_depth, 0)
@@ -104,14 +95,13 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
     def test_pick_exception_with_active_pick_draft_unmasks_and_clears(
         self,
     ) -> None:
-        """#1663: 选行动期活跃草稿抛异常不掩盖原异常、StepFailed 见已清草稿且只读锁归零"""
+        """#1663: 选行动期活跃草稿抛异常不掩盖原异常、草稿清空且只读锁归零"""
         toy = Toy()
         reg = schema.Schema()
         k_val = toy.name("legacy_val")
         reg.declare_scalar(k_val, "global", schema.Int(0))
         self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
         should_boom = [True]
-        failed_in_draft: list[bool] = []
 
         @toy.input_hook(core.pick_next_action)
         def _pick(
@@ -123,16 +113,10 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
                 raise ValueError("legacy pick boom")
             return core.Intercept(core.new_action(core.idle, who, 4))
 
-        @toy.input_hook(core.step_failed)
-        def _on_failed() -> tuple[()]:
-            failed_in_draft.append(core.in_pick_draft())
-            return ()
-
         base = core.with_value(game(10, {"1": 10}), None, k_val, 5)
         self.start(base, toy)
         with self.assertRaisesRegex(ValueError, "legacy pick boom"):
             core.step()
-        self.assertEqual(failed_in_draft, [False])
         self.assertFalse(core.in_pick_draft())
         self.assertEqual(core._world_rt._read_only_depth, 0)
         self.assertEqual(core.world().read_only_depth, 0)
@@ -144,43 +128,6 @@ class KernelPickDraftAndResetFixesTest(KernelTestCase):
         core.step()
         self.assertEqual(core.world().get_table(None, k_val), 14)
         self.assertEqual(core.world().action("1").duration, 4)
-
-    def test_step_rollback_discards_draft_started_in_settle(
-        self,
-    ) -> None:
-        """#1663: 即使草稿在非只读阶段开启后步内抛异常，步回滚仍在分离前清草稿"""
-        toy = Toy()
-        reg = schema.Schema()
-        k_val = toy.name("settle_val")
-        reg.declare_scalar(k_val, "global", schema.Int(0))
-        self.enterContext(mock.patch.object(core._world_rt, "_schema", reg))
-        failed_in_draft: list[bool] = []
-
-        work = toy.action("Work")(lambda act: ())
-
-        @toy.input_hook(core.pick_next_action)
-        def _pick(who: str) -> core.Intercept[core.Action]:
-            return core.Intercept(core.new_action(work, who, 5))
-
-        @toy.input_hook(core.start_action)
-        def _boom_start(act: core.Action) -> tuple[core.Action]:
-            core.begin_pick_draft()
-            core.world().set_table(None, k_val, 55)
-            raise ValueError("start boom")
-
-        @toy.input_hook(core.step_failed)
-        def _on_failed() -> tuple[()]:
-            failed_in_draft.append(core.in_pick_draft())
-            return ()
-
-        self.start(core.with_value(game(10, {"1": 10}), None, k_val, 2), toy)
-        with self.assertRaisesRegex(ValueError, "start boom"):
-            core.step()
-        self.assertEqual(failed_in_draft, [False])
-        self.assertFalse(core.in_pick_draft())
-        self.assertEqual(core._world_rt._read_only_depth, 0)
-        self.assertEqual(core.world().read_only_depth, 0)
-        self.assertEqual(core.world().get_table(None, k_val), 2)
 
     def test_reset_world_preserves_output_hook_direct_world_writes(
         self,

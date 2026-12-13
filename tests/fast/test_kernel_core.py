@@ -106,7 +106,7 @@ class StepTest(KernelTestCase):
         self.assertEqual(stepped[-1], ("elapse", "6"))
 
     def test_step_inside_a_settlement_raises(self) -> None:
-        """选行动、行动开始与事件里调用 step() 都抛 RuntimeError，GameState 不变"""
+        """选行动、行动开始与事件里调用 step() 都抛 RuntimeError"""
         toy = Toy()
 
         @toy.action("Nest")
@@ -131,13 +131,14 @@ class StepTest(KernelTestCase):
             game(0, {"a": 5}, {"a": {"nest": True}}),
         ):
             self.start(state, toy)
-            before = core.world().snapshot_with_index()
             with self.assertRaisesRegex(RuntimeError, "inside a step"):
                 core.step()
-            self.assertEqual(core.world().snapshot_with_index(), before)
+            self.assertEqual(core._context.phase, "idle")
 
-    def test_raising_start_leaves_the_state(self) -> None:
-        """行动开始时抛错：这一步之前的 GameState 原样留着，下一步照常"""
+    def test_raising_start_propagates_directly_and_recovers_after_reset(
+        self,
+    ) -> None:
+        """行动开始时抛错直接向上传播且退出结算态；换入新状态后下一步照常"""
         toy = Toy()
         fail = [True]
 
@@ -151,12 +152,13 @@ class StepTest(KernelTestCase):
         def pick(who: str) -> core.Intercept[core.Action]:
             return core.Intercept(core.new_action(fragile, who, 2))
 
-        self.start(game(0, {"a": 0}), toy)
-        before = core.world().snapshot_with_index()
-        with self.assertRaises(ValueError):
+        init = game(0, {"a": 0})
+        self.start(init, toy)
+        with self.assertRaisesRegex(ValueError, "broken start"):
             core.step()
-        self.assertEqual(core.world().snapshot_with_index(), before)
+        self.assertEqual(core._context.phase, "idle")
         fail[0] = False
+        core.reset_state(init)
         core.step()
         after = core.world().snapshot().characters["a"]
         self.assertEqual(after.action.action_id, fragile.name)
@@ -321,7 +323,7 @@ class ResetTest(KernelTestCase):
         self.assertEqual(core.world().action("b").start, 90)
 
     def test_reset_mid_settlement_raises(self) -> None:
-        """事件、行动开始、时间流逝、规则里 reset_state 都抛 RuntimeError，GameState 不变"""
+        """事件、行动开始与时间流逝里 reset_state 都抛 RuntimeError"""
         cases: list[tuple[str, Callable[[Toy], core.GameState]]] = [
             ("event", self.reset_in_event),
             ("start", self.reset_in_start),
@@ -331,12 +333,11 @@ class ResetTest(KernelTestCase):
             with self.subTest(where):
                 toy = Toy()
                 self.start(build(toy), toy)
-                before = core.world().snapshot_with_index()
                 with self.assertRaisesRegex(
                     RuntimeError, "forbidden during settlement"
                 ):
                     core.step()
-                self.assertEqual(core.world().snapshot_with_index(), before)
+                self.assertEqual(core._context.phase, "idle")
 
     def test_reset_inside_a_reset_hook_raises(self) -> None:
         """Reset 钩子里再 reset_state 抛 RuntimeError，GameState 不变"""
@@ -711,11 +712,6 @@ class TwoStepTimeElapseTest(KernelTestCase):
             if fail_stage[0] == "commit":
                 raise RuntimeError("commit_boom")
 
-        @toy.input_hook(core.step_failed)
-        def on_step_failed() -> tuple[()]:
-            snap("step_failed")
-            return ()
-
         @toy.output_hook(core.reset)
         def spy_reset(st: core.GameState) -> core.GameState:
             snap("reset")
@@ -733,16 +729,19 @@ class TwoStepTimeElapseTest(KernelTestCase):
         core.step()
         self.assertIsNone(core.current_time_window())
 
+        before_failures = core.world().snapshot_with_index()
         for stage, err_text in (
             ("elapse", "elapse_boom"),
             ("commit", "commit_boom"),
             ("notice", "notice_boom"),
         ):
+            core.reset_state(before_failures)
             fail_stage[0] = stage
             with self.assertRaisesRegex(RuntimeError, err_text):
                 core.step()
             self.assertIsNone(core.current_time_window())
 
+        core.reset_state(before_failures)
         fail_stage[0] = None
         core.step()
         self.assertIsNone(core.current_time_window())
@@ -777,6 +776,5 @@ class TwoStepTimeElapseTest(KernelTestCase):
                 ("notice:elapsed", (10, 13)),
             ],
         )
-        self.assertIn(("step_failed", None), seen)
         self.assertIn(("action_end", None), seen)
         self.assertIn(("commit:action_end", None), seen)

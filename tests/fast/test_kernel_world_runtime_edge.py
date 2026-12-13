@@ -122,21 +122,17 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
                 ro_hits.append("clamp")
             return (start, end)
 
-        self.start(game(0, {"a": 0}, {"a": {"dk": 1}}), toy)
+        init = game(0, {"a": 0}, {"a": {"dk": 1}})
+        self.start(init, toy)
         _ = core.read_only_world()
-        before = core.state()
         with self.assertRaisesRegex(RuntimeError, "boom_default"):
             core.step()
         self.assertIn("pick", ro_hits)
-        self.assertEqual(core.state(), before)
-        self.assertEqual(core.world().to_game_state(), before)
-        self.assertFalse(core.world().has_character("temp_c"))
-        for v in views:
-            with self.assertRaises(core.StaleViewError):
-                _ = v.clock
+        self.assertEqual(core._context.phase, "idle")
         views.clear()
 
         should_fail[0] = False
+        core.reset_state(init)
         core.step()
         self.assertEqual(core.state().characters["a"].data["dk"], 88)
         self.assertTrue(core.world().has_character("temp_c"))
@@ -172,15 +168,13 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
         lazy_toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(lazy_mut, who, 1))
         )
-        self.start(game(0, {"a": 0}, {"a": {"lk": 1}}), lazy_toy)
-        s0 = core.state()
+        s0 = game(0, {"a": 0}, {"a": {"lk": 1}})
+        self.start(s0, lazy_toy)
         with self.assertRaisesRegex(RuntimeError, "lazy_boom"):
             core.step()
-        self.assertEqual(core.state(), s0)
-        self.assertEqual(core.world().get_table("a", "lk"), 1)
-        with self.assertRaises(core.StaleViewError):
-            _ = lazy_views[0].clock
+        self.assertEqual(core._context.phase, "idle")
         lazy_fail[0] = False
+        core.reset_state(s0)
         core._world_rt.commit_reset(core.state(), None, lazy=True)
         lazy_views.clear()
         core.step()

@@ -374,11 +374,6 @@ class CurrentActionContextTest(KernelTestCase):
             snap("elapse")
             return (start, end)
 
-        @toy.input_hook(core.step_failed)
-        def on_fail() -> tuple[()]:
-            snap("step_failed")
-            return ()
-
         self.assertIsNone(core.current_action())
         self.start(game(0, {"A": 0}, {"A": {"ping": True}}), toy)
         self.assertIsNone(core.current_action())
@@ -408,7 +403,6 @@ class CurrentActionContextTest(KernelTestCase):
                 ("elapse", None, None),
                 ("end_in", work.name, fin),
                 ("end_body", work.name, fin),
-                ("step_failed", None, None),
                 ("end_in", work.name, fin),
                 ("end_body", work.name, fin),
                 ("end_out", work.name, fin),

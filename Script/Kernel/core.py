@@ -2,7 +2,7 @@
 事件内核
 ========
 GameState 不可变，含时钟（分钟）、角色表与全局数据。数据值是 JSON 值，也可以是 Fraction。每个角色同时只有一个行动。
-step() 每次结算一件事，次序见 _step。一步抛出异常时，step() 恢复这一步之前的状态，再调用钩子点 kernel.StepFailed。
+step() 每次结算一件事，次序见 _step；步内抛出异常直接向上传播，不做步内回滚。
 插件模块按 load() 的顺序给钩子点挂输入钩子与输出钩子。效果（Effects）由 kernel.ApplyEffects 应用到状态上。
 """
 
@@ -155,6 +155,12 @@ _hook_only: set[str] = _body_table.hook_only
 def _invalidate_runtime() -> None:
     _context.scheduler.invalidate()
     _context.triggers.invalidate()
+    if _context.phase == "idle":
+        _world_rt.flush_if_idle(_context, _ends)
+        if _world_rt._world is not None:
+            snap = freeze(_context.state)
+            _context.state = _context.boundary = snap
+            _world_rt.commit_reset(snap, None, lazy=True)
 
 
 _action_table = ActionTable(
@@ -817,12 +823,13 @@ def _fire_event() -> bool:
     return True
 
 
-def _step() -> None:
+def _step() -> int:
     """
     每步按序结算一项：1) 成立的事件；2) 最早需收尾的角色（跑 end_action 并标记 end_settled）；
     3) 最早可行动的角色（选并开始新行动）；4) TimeElapse 到最早未收尾行动的 end_time。
     平手按角色键字典序，连续事件/收尾超过 CYCLE_LIMIT 抛 EventCycle。
     """
+    before_clock = _context.state.clock
     _context.phase = "settle"
     if _fire_event() or _end_one():
         _context.unsettled += 1
@@ -830,7 +837,7 @@ def _step() -> None:
             raise EventCycle(
                 f"两次行动开始或时间流逝之间结算了超过 {CYCLE_LIMIT} 步事件或收尾"
             )
-        return
+        return before_clock
     _context.unsettled = 0
     game = _context.state
     ready_who = _context.scheduler.peek_ready_pick(game, _ends)
@@ -848,7 +855,7 @@ def _step() -> None:
             _finish_no_end(ready_who)
         finally:
             _context.current_action = None
-        return
+        return before_clock
     next_end = _context.scheduler.next_end(game, _ends)
     clamped_end = _world_rt.call_read_only(
         game, _context.sub, _resolve, clamp_time_elapse, game.clock, next_end
@@ -867,6 +874,7 @@ def _step() -> None:
         _apply_effects(elapsed, "time_elapse")
     finally:
         _context.current_time_window = None
+    return clamped_end
 
 
 def _finish_no_end(who: str) -> None:
@@ -928,38 +936,26 @@ def unload() -> None:
     _lifecycle.transition((__name__,), _activate_plugins)
 
 
-@hook_only("kernel.StepFailed")
-def step_failed() -> None:
-    """钩子点 kernel.StepFailed，本体什么也不做。一步抛出异常、状态恢复之后，step() 调用它"""
-
-
 def step() -> None:
-    """走一步（见 _step），在一步或生命周期回调内调用时报错。一步抛出异常时恢复这一步之前的状态，调用 kernel.StepFailed，再抛出"""
+    """走一步（见 _step），在一步或生命周期回调内调用时报错；步内异常直接向上抛出"""
     _require_idle("step")
     _world_rt.flush_if_idle(_context, _ends)
-    before, mark = _world_rt.begin_step(_context)
-    before_sub = _context.sub
+    before = _world_rt.begin_step(_context)
     w = before.world
     committed = False
     try:
-        _step()
+        step_clock = _step()
         _world_rt.flush_direct_writes(_context, _ends, "direct")
-        moved = _context.state.clock != before.clock
-        _context.sub = 0 if moved else before_sub + 1
-        _world_rt.commit_step(w, mark, _context.state, _context.sub)
+        _context.sub = (
+            0 if _context.state.clock != step_clock else _context.sub + 1
+        )
+        _world_rt.commit_step(w, _context.state, _context.sub)
         committed = True
     except _PickAborted:
-        _cr.RUNTIME.clear_pending()
-    except BaseException:
-        _wd.discard_active_draft(_world_rt)
-        _context.state = _context.boundary = before
-        _context.sub = before_sub
-        _world_rt.rollback_step(w, mark, before, before_sub)
-        _context.scheduler.invalidate()
-        _context.triggers.invalidate()
-        _loop_calls(step_failed)
-        raise
+        pass
     finally:
+        if not committed:
+            _cr.RUNTIME.clear_pending()
         _context.phase = "idle"
         _context.boundary = _context.state
     if committed:

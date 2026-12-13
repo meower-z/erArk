@@ -104,6 +104,7 @@ class SessionRegistryIsolationTest(KernelTestCase):
         self.assertEqual(runs, [])
 
         core.load((owner.module, watcher.module))
+        core.reset_state(game(0, {"a": 0}))
         self.assertEqual(point("3"), "cut:3")
         core.step()
         self.assertEqual(runs, ["hp:3", "hn:ping"])

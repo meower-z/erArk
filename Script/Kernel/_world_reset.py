@@ -73,7 +73,6 @@ def _install_reset_world(
     world._dirty_index_slots.clear()
     rt._world = world
     rt._read_only_depth = 0
-    rt._schema_version = rt._schema.version
     rt._mark_synced(snap, world)
 
 
@@ -95,7 +94,6 @@ def _commit_reset_world(
 ) -> None:
     rt._read_only_depth = 0
     rt._world = world
-    rt._schema_version = rt._schema.version
     rt._mark_synced(game, world)
 
 
@@ -134,14 +132,9 @@ def run_reset_world(
     if not isinstance(incoming, World):
         raise RuntimeError(f"{incoming!r} is not a World with an int clock")
     incoming._require_writable()
+    if incoming._schema is not rt._schema:
+        raise ValueError("incoming World schema does not match runtime schema")
     check_world_actions(incoming, host.actions)
-    if (
-        incoming._schema is not rt._schema
-        or incoming._schema_version != rt._schema.version
-    ):
-        incoming = World.from_game_state(
-            incoming.snapshot_with_index(), rt._schema
-        )
     frozen_why: Data = frozen_data(why)
     in_pick, context.phase = context.phase == "pick", "settle"
     before = context.state, context.boundary

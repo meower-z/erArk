@@ -68,8 +68,8 @@ class SameMinuteOrderTest(KernelTestCase):
                 ("pick", "B", (10, 1)),
                 ("start", "B", (10, 1)),
                 ("elapse", "", (11, 0)),
-                ("pick", "A", (11, 0)),
-                ("start", "A", (11, 0)),
+                ("pick", "A", (11, 1)),
+                ("start", "A", (11, 1)),
             ],
         )
         a_at_b_pick = self.seen["B sees A"]
@@ -92,7 +92,7 @@ class SameMinuteOrderTest(KernelTestCase):
 
 
 class AdvanceClockSubStepTest(KernelTestCase):
-    """验证 advance_clock 在时钟推进、零分钟流逝与失败回滚时的子步一致性"""
+    """验证 advance_clock 在时钟推进、同刻后续步与零分钟流逝时的子步一致性"""
 
     def tearDown(self) -> None:
         contract.unmount_plugins()
@@ -151,8 +151,8 @@ class AdvanceClockSubStepTest(KernelTestCase):
         self.assertEqual(clamp_seen, [((10, 2), 2)])
         self.assertEqual(index_seen, [(11, 0)])
         self.assertEqual(elapse_seen, [((11, 0), 0, 0, 11, 0)])
-        self.assertEqual(core.instant(), (11, 0))
-        self.assertEqual(core.world().sub, 0)
+        self.assertEqual(core.instant(), (11, 1))
+        self.assertEqual(core.world().sub, 1)
 
     def test_time_elapse_keyed_rng_isolated_from_prior_minute_substeps(
         self,
@@ -255,40 +255,140 @@ class AdvanceClockSubStepTest(KernelTestCase):
         self.assertEqual(core.instant(), (10, 3))
         self.assertEqual(core.world().sub, 3)
 
-    def test_failed_time_elapse_rolls_back_clock_and_sub(self) -> None:
-        """advance_clock 之后 time_elapse 抛错时，回滚完整恢复时钟与子步计数"""
+    def test_time_elapse_and_following_step_have_distinct_instant_and_rng(
+        self,
+    ) -> None:
+        """#1794: 时钟推进后的 time_elapse 与紧接着同刻下一步拥有不同 (clock, sub) 与 RNG 序列"""
         toy = Toy()
-        should_fail = [True]
-        failed_seen: list[tuple[tuple[int, int], int]] = []
-        elapse_seen: list[tuple[tuple[int, int], int]] = []
+        seen: list[tuple[str, tuple[int, int], int, int]] = []
+        plugin = contract.Plugin("sub_distinct_probe")
+
+        @plugin.on_time_elapse
+        def on_elapse(
+            view: contract.View, start: int, end: int
+        ) -> contract.Changes:
+            roll = view.rng("shared_tag", "A").randint(0, 1_000_000)
+            seen.append(("elapse", core.instant(), view.sub, roll))
+            return ()
+
+        def start_work(
+            view: contract.View, act: core.Action
+        ) -> contract.Changes:
+            roll = view.rng("shared_tag", act.who).randint(0, 1_000_000)
+            seen.append(("start", core.instant(), view.sub, roll))
+            return ()
+
+        plugin.action("work", start=start_work)
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who: str) -> core.Intercept[core.Action]:
+            return core.Intercept(
+                core.Action(
+                    who, "sub_distinct_probe.work", None, core.clock(), 1
+                )
+            )
+
+        seed_state = core.with_value(
+            game(10, {"A": 10}), None, contract.SAVE_SEED_KEY, 4242
+        )
+        self.start(seed_state, toy)
+        contract.mount_plugins((plugin,))
+
+        core.step()
+        self.assertEqual(core.instant(), (10, 1))
+        seen.clear()
+
+        core.step()
+        core.step()
+        self.assertEqual(
+            [item[:3] for item in seen],
+            [
+                ("elapse", (11, 0), 0),
+                ("start", (11, 1), 1),
+            ],
+        )
+        self.assertNotEqual(seen[0][3], seen[1][3])
+
+    def test_failed_time_elapse_crashes_directly_without_rollback(self) -> None:
+        """time_elapse 抛错时直接向上传播且不回滚时钟与子步"""
+        toy = Toy()
 
         @toy.input_hook(core.time_elapse)
-        def flaky_elapse(start: int, end: int) -> tuple[int, int]:
-            elapse_seen.append((core.instant(), core.world().sub))
-            if should_fail[0]:
-                raise RuntimeError("elapse_boom")
-            return (start, end)
-
-        @toy.input_hook(core.step_failed)
-        def on_fail() -> tuple[()]:
-            failed_seen.append((core.instant(), core.world().sub))
-            return ()
+        def boom_elapse(start: int, end: int) -> tuple[int, int]:
+            raise RuntimeError("elapse_boom")
 
         self.start(game(10, {"A": 10, "B": 10}), toy)
         core.step()
         core.step()
         self.assertEqual(core.instant(), (10, 2))
-        self.assertEqual(core.world().sub, 2)
 
         with self.assertRaisesRegex(RuntimeError, "elapse_boom"):
             core.step()
-        self.assertEqual(elapse_seen, [((11, 0), 0)])
-        self.assertEqual(failed_seen, [((10, 2), 2)])
-        self.assertEqual(core.instant(), (10, 2))
-        self.assertEqual(core.world().sub, 2)
-
-        should_fail[0] = False
-        core.step()
-        self.assertEqual(elapse_seen, [((11, 0), 0), ((11, 0), 0)])
+        self.assertEqual(core._context.phase, "idle")
         self.assertEqual(core.instant(), (11, 0))
-        self.assertEqual(core.world().sub, 0)
+
+    def test_mount_plugins_after_world_rebuilds_layout_on_next_access(
+        self,
+    ) -> None:
+        """已有 World 后挂载插件会脱离旧布局，后续访问自动重建匹配新 Schema 的 World"""
+        toy = Toy()
+        self.start(game(10, {"A": 10}), toy)
+        before_world = core.world()
+
+        plugin = contract.Plugin("late_mount_map")
+        bag = plugin.character_map("bag", contract.ValueKind.INT)
+        plugin.command("put", lambda view, args: (bag.put("A", "k", 7),))
+        contract.mount_plugins((plugin,))
+
+        self.assertIsNot(core.world(), before_world)
+        contract.run_command("late_mount_map.put")
+        self.assertEqual(
+            dict(contract.view("late_mount_map").map(bag, "A")), {"k": 7}
+        )
+
+    def test_failed_step_clears_pending_contract_changes_and_emits(
+        self,
+    ) -> None:
+        """步内抛错后清空未提交的契约变更与 Emit，后续空闲读取不会误提交或派发"""
+        toy = Toy()
+        emitted: list[contract.Emit] = []
+        plugin = contract.Plugin("fail_pending_probe")
+        val = plugin.global_field("val", contract.ValueKind.INT, 0)
+        plugin.on_emit("boom_topic", emitted.append)
+
+        def start_fail(
+            view: contract.View, act: core.Action
+        ) -> contract.Changes:
+            return (val.set(99), contract.emit("boom_topic", 1))
+
+        plugin.action("fail_act", start=start_fail)
+
+        @toy.input_hook(core.pick_next_action)
+        def pick(who: str) -> core.Intercept[core.Action]:
+            return core.Intercept(
+                core.Action(
+                    who, "fail_pending_probe.fail_act", None, core.clock(), 1
+                )
+            )
+
+        @toy.output_hook(core.start_action)
+        def crash_after_start(effects: core.Effects) -> core.Effects:
+            raise RuntimeError("after_start_boom")
+
+        self.start(game(10, {"A": 10}), toy)
+        contract.mount_plugins((plugin,))
+        with self.assertRaisesRegex(RuntimeError, "after_start_boom"):
+            core.step()
+
+        self.assertEqual(core.state().data.get(val.key), None)
+        self.assertEqual(emitted, [])
+
+    def test_reset_world_rejects_mismatched_schema(self) -> None:
+        """core.reset_world 拒绝与运行时 Schema 实例不匹配的 World"""
+        from Script.Kernel.schema import Schema
+
+        toy = Toy()
+        self.start(game(10, {"A": 10}), toy)
+        foreign = core.World(Schema(), clock=10)
+        with self.assertRaises(ValueError):
+            core.reset_world(foreign)

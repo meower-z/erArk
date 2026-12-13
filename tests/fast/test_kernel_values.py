@@ -2,7 +2,7 @@
 """
 内核能存的值与失败的一步
 ========================
-- 一步抛错时，kernel.StepFailed 的钩子在状态恢复之后运行一次，错误照样抛出。
+- 一步抛错时直接向上传播，不做步内状态回滚。
 - with_value 存 Fraction（含分母为 1 的），读回仍是同值的 Fraction。集合与时间仍报 TypeError。
 - 改一项时，同一角色别的项原样沿用。
 - old 是 Fraction 的 StateChange 只在 old 等于当前值时应用。
@@ -18,12 +18,11 @@ from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
 class FailedStepTest(KernelTestCase):
-    """一步抛错时的 kernel.StepFailed"""
+    """一步抛错时直接向上传播"""
 
-    def test_failed_step_calls_step_failed_after_restoring(self) -> None:
-        """开始函数抛错：StepFailed 的钩子在状态恢复之后运行一次，错误照样抛出"""
+    def test_failed_step_crashes_directly_without_rollback(self) -> None:
+        """开始函数抛错时直接向上抛出，不提供 step_failed / rollback_step 兜底"""
         toy = Toy()
-        seen: list[core.GameState] = []
 
         @toy.action("Fragile")
         def fragile(act: core.Action) -> core.Effects:
@@ -33,17 +32,12 @@ class FailedStepTest(KernelTestCase):
         def pick(who: str) -> core.Intercept[core.Action]:
             return core.Intercept(core.new_action(fragile, who, 2))
 
-        @toy.input_hook(core.step_failed)
-        def failed() -> tuple[()]:
-            seen.append(core.world().snapshot_with_index())
-            return ()
-
         self.start(game(0, {"a": 0}), toy)
-        before = core.world().snapshot_with_index()
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "broken start"):
             core.step()
-        self.assertEqual(seen, [before])
-        self.assertEqual(core.world().snapshot_with_index(), before)
+        self.assertFalse(hasattr(core, "step_failed"))
+        self.assertFalse(hasattr(core._world_rt, "rollback_step"))
+        self.assertEqual(core._context.phase, "idle")
 
 
 class ValueTest(KernelTestCase):

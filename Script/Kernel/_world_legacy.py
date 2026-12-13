@@ -22,7 +22,6 @@ from Script.Kernel._world_commit import (
     apply_slots_to_world,
     collect_feed_slots,
     static_slots_for_spec,
-    sync_world_by_diff,
 )
 from Script.Kernel._world_preview import sync_preview_fast
 from Script.Kernel._world_undo import clear_pending_flush
@@ -37,31 +36,15 @@ if TYPE_CHECKING:
 
 
 def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
-    """确保返回与给定 state 及最新 Schema 同步的实时 World 实例"""
-    schema_version = rt._schema.version
+    """确保返回与给定 state 同步的实时 World 实例"""
     w = rt._world
     if (
         w is not None
+        and not w._detached
         and rt._synced_state is state
-        and rt._schema_version == schema_version
+        and w._schema is rt._schema
     ):
         return w
-    preserve_pending = (
-        w is not None and rt._synced_state is state and rt._has_pending_flush()
-    )
-    pending_state = (
-        w.to_game_state() if preserve_pending and w is not None else None
-    )
-    pending_sub = w.sub if preserve_pending and w is not None else sub
-    pending_index = w._index if preserve_pending and w is not None else None
-    pending_index_written = (
-        w._index_written if preserve_pending and w is not None else False
-    )
-    pending_index_slots = (
-        set(w._dirty_index_slots)
-        if preserve_pending and w is not None
-        else set()
-    )
     if w is not None:
         w.bump_epoch()
         w.mark_detached()
@@ -71,15 +54,6 @@ def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
         fresh.set_sub(sub)
         fresh.journal.clear()
         fresh._clear_dirty()
-    if pending_state is not None:
-        sync_world_by_diff(fresh, base, pending_state)
-        if pending_index is not None:
-            fresh._index = pending_index
-            fresh._index_written = pending_index_written
-        if pending_index_slots:
-            fresh._dirty_index_slots.update(pending_index_slots)
-        if pending_sub != sub:
-            fresh.set_sub(pending_sub)
     if isinstance(state, Boundary):
         state.world = fresh
         state.snapshot = base
@@ -92,7 +66,6 @@ def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
     rt._synced_epoch = fresh.epoch
     rt._synced_feed_len = 0
     rt._reset_derived_tracking(fresh)
-    rt._schema_version = schema_version
     return fresh
 
 

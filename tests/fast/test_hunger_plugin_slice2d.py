@@ -590,7 +590,8 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         self,
     ) -> None:
         """同一步内提交契约饥饿变更后再经遗留接口读取会抛 StaleReadError；set 与 add 冲突原子回滚"""
-        base = self._prepare_elapse_world((1,), save_seed=7)
+        self._prepare_elapse_world((1,), save_seed=7)
+        snap = core.world().snapshot_with_index()
         before_hunger = hunger.get(1)
 
         def _stale_reader_beat(
@@ -624,10 +625,10 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             self.assertRaises(contract.StaleReadError),
         ):
             core.step()
-        self.assertEqual(core.world().clock, base)
         self.assertEqual(hunger.get(1), before_hunger)
 
         clock_beat_registry.unregister_beat("test.slice2d.stale_reader")
+        core.reset_state(snap)
         clock_beat_registry.register_beat(
             "test.slice2d.conflict",
             _conflicting_beat,
@@ -641,7 +642,6 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             self.assertRaises(contract.ConflictingWrites),
         ):
             core.step()
-        self.assertEqual(core.world().clock, base)
         self.assertEqual(hunger.get(1), before_hunger)
 
     def test_semen_absorb_and_post_beat_work_when_hunger_disabled(self) -> None:

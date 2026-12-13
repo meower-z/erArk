@@ -1,8 +1,8 @@
 """
-单步失败后 World 回滚打断与 current_action 的测试
-===============================================
+单步提交打断与失败清理 current_action 的测试
+===========================================
 本测试在极简内核环境中加载玩具动作插件。正常步骤发出的 core.interrupt 会在该步生效。
-单步抛出异常时，Journal 回滚会撤销该打断且 current_action 归零。后续正常步骤不会套用该打断。
+单步抛出异常时直接向上传播且 current_action 归零。
 """
 
 from immutables import Map
@@ -57,20 +57,10 @@ class ForgetOnFailureTest(KernelTestCase):
             core.world().action("1").status, core.ActionStatus.INTERRUPTED
         )
 
-    def test_failed_step_drops_its_interrupt(self) -> None:
-        """
-        失败步骤发出打断并抛出 ValueError 后，断言角色 "1" 行动仍为 IN_PROGRESS 且 current_action 为 None。
-        随后运行不打断的正常步骤，断言不会套用任何打断。
-        """
+    def test_failed_step_clears_current_action_and_propagates(self) -> None:
+        """失败步骤抛出 ValueError 时直接向上传播且 current_action 归零。"""
         self.broken = self.interrupting = True
         with self.assertRaises(ValueError):
             core.step()
-        self.assertEqual(
-            core.world().action("1").status, core.ActionStatus.IN_PROGRESS
-        )
         self.assertIsNone(core.current_action())
-        self.broken = self.interrupting = False
-        core.step()
-        self.assertEqual(
-            core.world().action("1").status, core.ActionStatus.IN_PROGRESS
-        )
+        self.assertEqual(core._context.phase, "idle")

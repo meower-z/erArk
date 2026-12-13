@@ -96,6 +96,7 @@ class DynamicSchemaAndManifestContractTest(FastTestCase):
         n2 = len(schema.default_schema().tables())
         self.assertEqual(n1, n2)
         self.assertGreater(v2, v1)
+        core.reset_state(_idle_game())
         w2 = core.world()
         self.assertIsNot(w1, w2)
         self.assertNotIn((fa.key, None), w2.layout.character.column_index)

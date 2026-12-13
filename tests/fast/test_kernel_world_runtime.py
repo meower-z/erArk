@@ -232,8 +232,8 @@ class KernelWorldRuntimeTest(KernelTestCase):
             with self.assertRaises(core.StaleViewError):
                 _ = v.character_keys()
 
-    def test_step_rollback_restores_direct_world_writes(self) -> None:
-        """验证步异常回滚通过 Journal 位级复原直接 core.world() 写入并令捕获视图失效"""
+    def test_step_direct_world_writes_commit_and_crash_directly(self) -> None:
+        """验证步内异常直接向上抛出不做回滚，reset 后正常步完整提交直接 core.world() 写入"""
         toy = Toy()
         captured: list[core.ReadOnlyWorldView] = []
         should_fail = [True]
@@ -252,23 +252,22 @@ class KernelWorldRuntimeTest(KernelTestCase):
         toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(mutate, who, 1))
         )
-        self.start(game(0, {"a": 0}, {"a": {"direct_k": 1}}), toy)
-        before = core.state()
+        init = game(0, {"a": 0}, {"a": {"direct_k": 1}})
+        self.start(init, toy)
         with self.assertRaisesRegex(RuntimeError, "boom"):
             core.step()
-        self.assertEqual(core.state(), before)
-        self.assertEqual(core.world().to_game_state(), before)
-        self.assertFalse(core.world().has_character("ghost"))
-        self.assertEqual(core.world().get_table("a", "direct_k"), 1)
-        with self.assertRaises(core.StaleViewError):
-            _ = captured[0].clock
+        self.assertEqual(core._context.phase, "idle")
 
         should_fail[0] = False
+        core.reset_state(init)
+        captured.clear()
         core.step()
         self.assertEqual(core.world().to_game_state(), core.state())
         self.assertTrue(core.world().has_character("ghost"))
         self.assertEqual(core.state().characters["a"].data["direct_k"], 777)
         self.assertEqual(core.state().data["direct_g"], "changed")
+        with self.assertRaises(core.StaleViewError):
+            _ = captured[0].clock
 
     def test_reset_state_inside_pick_aborts_and_replaces_world(self) -> None:
         """验证 pick 内调用 reset_state 不触发只读报错，替换新 World 并使旧视图过期"""
