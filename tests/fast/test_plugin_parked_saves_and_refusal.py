@@ -176,6 +176,29 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         assert isinstance(row2_after, Mapping)
         self.assertEqual(row2_after[lvl.key], 60)
 
+        saved_on = kernel_state.encode_world(w)
+        self.assertEqual(
+            saved_on["plugins"]["mig_demo"]["data"]["offstage"]["2"][lvl.key],
+            60,
+        )
+        self.assertNotIn(lvl.key, saved_on["data"]["roster.offstage"]["2"])
+
+        contract.unmount_plugins()
+        w_off = kernel_state.decode_world(saved_on, tagged=True)
+        saved_off = kernel_state.encode_world(w_off)
+        self.assertEqual(
+            saved_off["plugins"]["mig_demo"]["data"]["offstage"]["2"][lvl.key],
+            60,
+        )
+
+        contract.mount_plugins((p,))
+        w_re = kernel_state.decode_world(saved_off, tagged=True)
+        off_re = w_re.get_table(None, "roster.offstage")
+        assert isinstance(off_re, Mapping)
+        row2_re = off_re["2"]
+        assert isinstance(row2_re, Mapping)
+        self.assertEqual(row2_re[lvl.key], 60)
+
     def test_load_refuses_unfinished_disabled_plugin_action_and_normalizes_finished(
         self,
     ) -> None:
@@ -290,7 +313,9 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
                     core.GameState(12, core.EMPTY_CHARACTERS, core.EMPTY_DATA)
                 )
                 before_world = core.world()
-                with self.assertRaisesRegex(index.SaveRefused, "disabled_act"):
+                with self.assertRaisesRegex(
+                    index.SaveRefused, "禁用玩法.*disabled_act"
+                ):
                     kernel_state.load("refuse_slot")
                 self.assertIs(core.world(), before_world)
                 self.assertEqual(core.clock(), 12)

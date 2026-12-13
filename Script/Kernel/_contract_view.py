@@ -28,6 +28,7 @@ from Script.Kernel._contract_fields import (
 )
 from Script.Kernel._contract_rng import SAVE_SEED_KEY, KeyedRng
 from Script.Kernel._world_boundary import Boundary, State, freeze, stored
+from Script.Kernel.journal import MISSING
 from Script.Kernel.state import EMPTY_DATA, JSON, Action
 from Script.Kernel.world import World
 from Script.Kernel.world_views import CLOCK, ROSTER, Slot, column_slot
@@ -144,8 +145,14 @@ def _read_boundary_field(
             slot_id = field.slot(store.layout)
             if slot_id is not None:
                 return old.cell(store, row, slot_id, field.default)
-            raw = old.stored(store, row, field.key)
-            return field.default if raw is None else raw
+            extra_key = (store.tags.obj_extra, row, field.key)
+            if extra_key in old.objects:
+                raw = old.objects[extra_key]
+                return field.default if raw is MISSING else raw
+            extras = store.extras[row]
+            if extras is not None and field.key in extras:
+                return extras[field.key]
+            return field.default
         if not old.roster[who]:
             raise KeyError(who)
     snap = freeze(boundary)

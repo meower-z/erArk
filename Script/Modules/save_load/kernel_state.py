@@ -24,6 +24,7 @@ from typing import Any
 from Script.Config import normal_config
 from Script.Design import game_time
 from Script.Kernel import contract, core, schema
+from Script.Modules.domains import _store
 from Script.Modules.gameplay_resolution import derived_registry
 from Script.Modules.save_load import index, kernel_values, plugin_saves, upgrade
 
@@ -166,6 +167,13 @@ def _encode_tables(
     glob_data = kernel_values.encode_data(global_table)
     for key in global_strip_keys:
         glob_data.pop(key, None)
+    if char_plugin_keys and isinstance(
+        off_dict := glob_data.get(_store.OFFSTAGE), dict
+    ):
+        for entry in off_dict.values():
+            if isinstance(entry, dict):
+                for key in char_plugin_keys:
+                    entry.pop(key, None)
     out: dict[str, Any] = {
         "version": upgrade.CURRENT,
         "clock": clock,

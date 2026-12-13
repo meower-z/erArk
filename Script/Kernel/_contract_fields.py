@@ -260,7 +260,6 @@ class _FieldBase:
         "column",
         "min_value",
         "max_value",
-        "_bound",
     )
 
     def __init__(
@@ -292,7 +291,6 @@ class _FieldBase:
         self.column = column
         self.min_value = min_value
         self.max_value = max_value
-        self._bound: tuple[ScopeLayout | None, int | None] = (None, None)
 
     @property
     def default(self) -> JSON:
@@ -300,12 +298,8 @@ class _FieldBase:
         return self.column.default
 
     def slot(self, layout: ScopeLayout) -> int | None:
-        """按 ScopeLayout 身份缓存并返回标量列槽位号"""
-        bound, slot_id = self._bound
-        if bound is not layout:
-            slot_id = layout.column_index.get((self.key, None))
-            self._bound = (layout, slot_id)
-        return slot_id
+        """查询该字段在给定 ScopeLayout 中的标量列槽位号"""
+        return layout.column_index.get((self.key, None))
 
     def to_table_spec(self) -> TableSpec:
         """生成对应的内核 Schema 标量表规格"""
@@ -384,7 +378,7 @@ class GlobalField(_FieldBase):
 
 
 class _MapBase:
-    __slots__ = ("owner", "key", "scope", "value_column", "_bound")
+    __slots__ = ("owner", "key", "scope", "value_column")
 
     def __init__(
         self,
@@ -397,15 +391,6 @@ class _MapBase:
         self.key = key
         self.scope = scope
         self.value_column = value_column
-        self._bound: tuple[ScopeLayout | None, int | None] = (None, None)
-
-    def slot(self, layout: ScopeLayout) -> int | None:
-        """按 ScopeLayout 身份缓存并返回族表槽位号"""
-        bound, slot_id = self._bound
-        if bound is not layout:
-            slot_id = layout.family_index.get(self.key)
-            self._bound = (layout, slot_id)
-        return slot_id
 
     def to_table_spec(self) -> TableSpec:
         """生成对应的内核 Schema 族表规格"""

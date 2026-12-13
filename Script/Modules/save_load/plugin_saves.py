@@ -13,6 +13,8 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from Script.Kernel import contract, core
+from Script.Kernel.state import map_set
+from Script.Modules.domains import _store
 from Script.Modules.plugins.catalog import MANIFESTS, ManifestCatalog
 from Script.Modules.save_load import index, kernel_values
 
@@ -83,6 +85,7 @@ def encode_plugins_from_tables(
     out: dict[str, Any] = {}
     active = contract.active_plugins()
     active_ids: set[str] = set()
+    raw_offstage = global_table.get(_store.OFFSTAGE)
     if active:
         char_keys = tuple(char_tables)
         for plugin in active:
@@ -92,6 +95,7 @@ def encode_plugins_from_tables(
                 if key in global_table:
                     g_out[key] = kernel_values.encode_value(global_table[key])
             c_out: dict[str, dict[str, object]] = {}
+            off_out: dict[str, dict[str, object]] = {}
             p_char_keys = plugin.character_keys()
             if p_char_keys:
                 for who in char_keys:
@@ -102,9 +106,24 @@ def encode_plugins_from_tables(
                             row[key] = kernel_values.encode_value(tbl[key])
                     if row:
                         c_out[kernel_values.str_key(who)] = row
+                if isinstance(raw_offstage, Mapping):
+                    for raw_who, entry in raw_offstage.items():
+                        if not isinstance(entry, Mapping):
+                            continue
+                        off_row: dict[str, object] = {}
+                        for key in p_char_keys:
+                            if key in entry:
+                                off_row[key] = kernel_values.encode_value(
+                                    entry[key]
+                                )
+                        if off_row:
+                            off_out[kernel_values.str_key(raw_who)] = off_row
+            data_block: dict[str, Any] = {"global": g_out, "characters": c_out}
+            if off_out:
+                data_block["offstage"] = off_out
             out[plugin.id] = {
                 "version": plugin.schema_version,
-                "data": {"global": g_out, "characters": c_out},
+                "data": data_block,
             }
     raw_parked = global_table.get(PARKED_PLUGINS_KEY)
     if isinstance(raw_parked, Mapping):
@@ -191,6 +210,35 @@ def decode_plugins(
             if not world.has_character(who):
                 continue
             kernel_values.decode_into_world(world, who, char_fields, tagged)
+        off_raw = payload.get("offstage")
+        if off_raw is not None:
+            if not isinstance(off_raw, dict):
+                raise TypeError(
+                    f"plugin {pid!r} offstage data must be a JSON object"
+                )
+            cur_off = (
+                world.get_table(None, _store.OFFSTAGE)
+                if world.has_table(None, _store.OFFSTAGE)
+                else None
+            )
+            updated_off = cur_off if isinstance(cur_off, Mapping) else None
+            off_changed = False
+            for raw_who, off_fields in off_raw.items():
+                who = kernel_values.str_key(raw_who)
+                _check_owned_keys(pid, "offstage", off_fields, allowed_char)
+                if updated_off is None or who not in updated_off:
+                    continue
+                entry = updated_off[who]
+                if not isinstance(entry, Mapping):
+                    continue
+                for raw_key, raw_val in off_fields.items():
+                    key = kernel_values.str_key(raw_key)
+                    val = kernel_values.decode_value(raw_val, tagged)
+                    entry = map_set(entry, key, val)
+                updated_off = map_set(updated_off, who, entry)
+                off_changed = True
+            if off_changed and updated_off is not None:
+                world.set_table(None, _store.OFFSTAGE, updated_off)
     if parked:
         world.set_table(None, PARKED_PLUGINS_KEY, parked)
 
@@ -211,10 +259,11 @@ def validate_world_for_load(
     world: core.World,
     *,
     save_id: str = "",
-    catalog: ManifestCatalog = MANIFESTS,
+    catalog: ManifestCatalog | None = None,
     active_actions: Collection[str] | None = None,
 ) -> None:
     """读档前校验未完成行动与强活跃引用：所需插件被禁用时抛 PluginSaveRefused 并点名插件"""
+    active_catalog = MANIFESTS if catalog is None else catalog
     actions = (
         core.active_actions() if active_actions is None else active_actions
     )
@@ -223,7 +272,9 @@ def validate_world_for_load(
         act = world.action(who)
         if act.action_id in actions:
             continue
-        label, known_manifest = _format_plugin_ref(act.action_id, catalog)
+        label, known_manifest = _format_plugin_ref(
+            act.action_id, active_catalog
+        )
         if not act.end_settled:
             raise PluginSaveRefused(
                 f"{slot_prefix}包含未完成行动 {act.action_id}（角色 {who}），需要启用插件：{label}"
@@ -247,4 +298,4 @@ def validate_world_for_load(
             f"{slot_prefix}包含未注册行动 {act.action_id}（角色 {who}），可能缺少所需插件：{label}"
         )
     for validator in tuple(_load_validators):
-        validator(world, catalog)
+        validator(world, active_catalog)

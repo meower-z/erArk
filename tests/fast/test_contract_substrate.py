@@ -14,7 +14,7 @@ import sys
 from types import ModuleType
 from typing import Any, cast
 
-from Script.Kernel import contract, core, schema, world_access
+from Script.Kernel import _world_boundary, contract, core, schema, world_access
 from Script.Kernel.state import Action, ActionStatus, Character, GameState
 from plugins.sampling import SamplingRng
 from tests.fast.base import FastTestCase
@@ -345,22 +345,43 @@ class ContractSubstrateTest(FastTestCase):
         self.assertEqual(core.world().get_table(None, gold.key), 7)
 
     def test_keyed_rng_isolation_and_sampling_parity(self) -> None:
-        """键控 RNG 按元键确定性隔离、与 SamplingRng 逐位一致且不受其他插件影响"""
+        """键控 RNG 按元键确定性隔离、命中固定黄金序列并与 SamplingRng 逐位一致"""
         r1 = contract.KeyedRng.derived(99, 120, 1, "hunger", "jitter", "1")
         r2 = contract.KeyedRng.derived(99, 120, 1, "hunger", "jitter", "1")
         r_other = contract.KeyedRng.derived(
             99, 120, 1, "canteen", "jitter", "1"
         )
+        self.assertEqual(r1.seed, 8965983935590368235)
         self.assertEqual(r1.seed, r2.seed)
-        self.assertEqual(r1.randint(80, 120), r2.randint(80, 120))
-        self.assertEqual(r1.next_u64(), r2.next_u64())
+        self.assertEqual(r1.next_u64(), 12543906902400854067)
+        self.assertEqual(r2.next_u64(), 12543906902400854067)
         fresh_a = contract.KeyedRng(r1.seed)
         fresh_ref = SamplingRng(r1.seed)
-        for _ in range(5):
-            self.assertEqual(
-                fresh_a.randint(80, 120), fresh_ref.randint(80, 120)
-            )
+        seq_a = [fresh_a.randint(80, 120) for _ in range(5)]
+        seq_ref = [fresh_ref.randint(80, 120) for _ in range(5)]
+        self.assertEqual(seq_a, [86, 83, 85, 81, 94])
+        self.assertEqual(seq_a, seq_ref)
         self.assertNotEqual(r1.seed, r_other.seed)
+
+    def test_boundary_field_preserves_explicit_none_against_default(
+        self,
+    ) -> None:
+        """非默认 None 值在未冻结 Boundary 与冻结快照两条路径均返回 None 而非默认值"""
+        p = contract.Plugin("none_demo")
+        extra_time = p.global_field("t", contract.ValueKind.TIME, 42)
+        absent_time = p.global_field("absent_t", contract.ValueKind.TIME, 42)
+        core.load(())
+        core.reset_state(_fresh_game())
+        w = core.world()
+        w.set_table(None, extra_time.key, None)
+        b_live = _world_boundary.Boundary(w)
+        v_live = contract.View(w, b_live, sub=0, plugin_id="none_demo")
+        self.assertIsNone(v_live.get(extra_time))
+        self.assertEqual(v_live.get(absent_time), 42)
+        b_frozen = _world_boundary.Boundary(w, w.to_game_state())
+        v_frozen = contract.View(w, b_frozen, sub=0, plugin_id="none_demo")
+        self.assertIsNone(v_frozen.get(extra_time))
+        self.assertEqual(v_frozen.get(absent_time), 42)
 
     def test_strict_watch_runtime_and_stale_read_detector(self) -> None:
         """测试期严格 watch 拦截未声明读取，过期读检测器捕获对未提交插件字段的遗留读"""

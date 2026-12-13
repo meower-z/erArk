@@ -59,6 +59,7 @@ from Script.Kernel._contract_plugin import (
 from Script.Kernel._contract_rng import (
     SAVE_SEED_KEY as SAVE_SEED_KEY,
     KeyedRng as KeyedRng,
+    Xoshiro256StarStar as Xoshiro256StarStar,
 )
 from Script.Kernel._contract_runtime import (
     RUNTIME as _RUNTIME,
@@ -128,6 +129,7 @@ __all__ = (
     "View",
     "WatchSet",
     "WatchTarget",
+    "Xoshiro256StarStar",
     "active_plugin",
     "active_plugins",
     "commit_changes",

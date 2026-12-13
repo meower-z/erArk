@@ -10,7 +10,7 @@ from bisect import bisect_right
 from collections.abc import Iterable
 import math
 
-from Script.Kernel._contract_rng import Xoshiro256StarStar
+from Script.Kernel.contract import Xoshiro256StarStar
 
 
 def _validate_real_f64(value: object, name: str) -> float:

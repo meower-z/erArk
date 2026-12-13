@@ -10,9 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 import hashlib
 import struct
-from typing import Any, Self
-
-from Script.Kernel import _native
+from typing import Self
 
 SAVE_SEED_KEY = "kernel.save_seed"
 
@@ -182,11 +180,7 @@ class KeyedRng:
 
     def __init__(self, seed: int) -> None:
         self._seed = seed & _MASK64
-        rust = _native.load_native()
-        if rust is not None and hasattr(rust, "RustSamplingRng"):
-            self._impl: Any = rust.RustSamplingRng(self._seed)
-        else:
-            self._impl = Xoshiro256StarStar(self._seed)
+        self._impl: Xoshiro256StarStar = Xoshiro256StarStar(self._seed)
 
     @classmethod
     def derived(
