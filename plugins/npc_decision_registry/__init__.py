@@ -36,10 +36,8 @@ has_builder = _REGISTRY.has_builder
 active_builders = _REGISTRY.active_builders
 builder_ids = _REGISTRY.builder_ids
 evaluate_rule = _REGISTRY.evaluate_rule
-eval_rule_live = _REGISTRY.eval_rule_live
 collect_tier_candidates = _REGISTRY.collect_tier_candidates
 collect_decision = _REGISTRY.collect_decision
-build_decision = _REGISTRY.build_decision
 
 __all__ = (
     "CandidateEvaluator",
@@ -52,11 +50,9 @@ __all__ = (
     "active_builders",
     "active_rules",
     "active_tiers",
-    "build_decision",
     "builder_ids",
     "collect_decision",
     "collect_tier_candidates",
-    "eval_rule_live",
     "evaluate_rule",
     "get_builder",
     "get_rule",

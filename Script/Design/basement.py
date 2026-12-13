@@ -11,7 +11,7 @@ from Script.Design import (
     handle_premise,
     map_handle,
 )
-from Script.Kernel import core
+from Script.Kernel import contract
 from Script.Modules.domains import maintenance, physical_exam, production
 from Script.Modules.domains import chara_life, inventory
 from Script.Modules.domains import economy, facility, official, power, warehouse
@@ -205,11 +205,12 @@ PHASE_BASE = _basement_new_day.PHASE_BASE
 _basement_new_day.register_legacy_hooks(__name__)
 
 
-def update_base_resouce_newday() -> None:
+def update_base_resouce_newday(handle: contract.WriteHandle) -> None:
     """按跨日结算登记表依次执行当日基地资源刷新。"""
-    clock = core.clock()
+    clock = handle.clock
     new_day_registry.run_phase(
         PHASE_BASE,
+        handle,
         new_day_registry.NewDayContext(
             day=game_time.day(clock),
             weekday=game_time.clock_day_of_week(clock),

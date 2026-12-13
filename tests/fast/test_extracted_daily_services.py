@@ -15,6 +15,7 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import get_text
 from Script.Design import basement
+from Script.Kernel import contract, core
 from Script.Modules.domains import action_info, economy, facility
 from Script.Modules.domains import physical_exam, tallies, warehouse
 from Script.Modules.domains import chara_life
@@ -337,7 +338,9 @@ class NewDayTradeNoticeTest(FastTestCase):
                 visitor_service, "settle_visitor_arrivals_and_departures"
             ),
         ):
-            basement.update_base_resouce_newday()
+            basement.update_base_resouce_newday(
+                contract.WriteHandle(core.world())
+            )
         settled.assert_called_once_with()
         header = get_text._("○贸易部结算：\n")
         return [

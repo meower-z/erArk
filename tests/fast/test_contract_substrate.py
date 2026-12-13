@@ -1,12 +1,3 @@
-"""
-玩法与内核契约底座快速单元测试
-==============================
-覆盖零导入副作用 Plugin、封闭 ValueKind、SyntheticView/TriggerView、
-外层遗留钩子下的 pre-write Boundary View、有序折叠与冲突回滚、
-严格提交后 Emit、事件 watch 拦截、派生索引提交/撤销同步、零耗时命令、
-键控确定性 RNG 与测试期过期读检测。
-"""
-
 from __future__ import annotations
 
 import itertools
@@ -14,7 +5,7 @@ import sys
 from types import ModuleType
 from typing import Any, cast
 
-from Script.Kernel import _world_boundary, contract, core, schema, world_access
+from Script.Kernel import contract, core, schema
 from Script.Kernel.state import Action, ActionStatus, Character, GameState
 from plugins.sampling import SamplingRng
 from tests.fast.base import FastTestCase
@@ -54,11 +45,8 @@ def _fresh_game(clock: int = 10, chars: tuple[str, ...] = ("1",)) -> GameState:
 
 
 class ContractSubstrateTest(FastTestCase):
-    """验证 Script.Kernel.contract 的声明、边界视图、提交折叠、事件、索引与 RNG 契约"""
-
     def tearDown(self) -> None:
         contract.set_strict_watch(False)
-        contract.set_stale_read_check(False)
         contract.mount_plugins(())
         super().tearDown()
 
@@ -77,13 +65,13 @@ class ContractSubstrateTest(FastTestCase):
         )
         p.global_field("flag", contract.ValueKind.BOOL, False)
         p.character_map("tags", contract.ValueKind.INT)
-        p.action("eat", start=lambda view, act: (level.set(act.who, 0),))
-        p.command("reset", lambda view, args: (level.set(args, 0),))
+        p.action("eat", start=lambda view, act: view.set(level, 0, act.who))
+        p.command("reset", lambda view, args: view.set(level, 0, args))
         p.event(
             "starve",
             watch=(level,),
             trigger=lambda tv: None,
-            handler=lambda view, data: (),
+            handler=lambda view, data: None,
         )
         p.index("hot", sources=(level,), build=lambda view: {})
         self.assertEqual(schema.default_schema().version, before_ver)
@@ -99,9 +87,9 @@ class ContractSubstrateTest(FastTestCase):
             "meter", contract.ValueKind.INT, 10, min_value=0, max_value=100
         )
         with self.assertRaises(ValueError):
-            meter.set("1", 101)
+            contract.WriteHandle(core.World()).set(meter, 101, "1")
         with self.assertRaises(ValueError):
-            meter.set("1", -1)
+            contract.WriteHandle(core.World()).set(meter, -1, "1")
         with self.assertRaises(ValueError):
             p.character_field(
                 "bad_range",
@@ -148,8 +136,7 @@ class ContractSubstrateTest(FastTestCase):
         with self.assertRaises(contract.UndeclaredWatchError):
             tv.lookup(idx, "top")
 
-    def test_pre_write_boundary_view_ignores_outer_legacy_writes(self) -> None:
-        """外层遗留 input_hook 修改活 World 字段、行动与索引后，契约 View 仍读步前边界值"""
+    def test_live_handle_observes_earlier_hooks(self) -> None:
         p = contract.Plugin("boundary_demo")
         val = p.character_field("val", contract.ValueKind.INT, 10)
         idx = p.index(
@@ -158,14 +145,14 @@ class ContractSubstrateTest(FastTestCase):
             build=lambda v: {w: v.get(val, w) for w in v.characters()},
         )
         observed: dict[str, Any] = {}
-        held_views: list[contract.View] = []
+        held_views: list[contract.WriteHandle] = []
 
-        def start_act(view: contract.View, act: Action) -> contract.Changes:
+        def start_act(view: contract.WriteHandle, act: Action) -> None:
             observed["val"] = view.get(val, act.who)
             observed["act_id"] = view.action(act.who).action_id
             observed["idx"] = view.lookup(idx, act.who)
             held_views.append(view)
-            return (val.set(act.who, 99),)
+            view.set(val, 99, act.who)
 
         p.action("probe", start=start_act)
         toy = _toy_module("outer_mutate")
@@ -193,9 +180,9 @@ class ContractSubstrateTest(FastTestCase):
         contract.refresh_indexes(core.world(), force_rebuild=True)
 
         core.step()
-        self.assertEqual(observed["val"], 15)
-        self.assertEqual(observed["act_id"], core.idle.name)
-        self.assertEqual(observed["idx"], 15)
+        self.assertEqual(observed["val"], 777)
+        self.assertEqual(observed["act_id"], "boundary_demo.probe")
+        self.assertEqual(observed["idx"], 777)
         self.assertEqual(core.world().get_table("1", val.key), 99)
         self.assertEqual(
             core.world().get_index(idx.key), core.frozen_data({"1": 99})
@@ -203,8 +190,7 @@ class ContractSubstrateTest(FastTestCase):
         with self.assertRaises(contract.StaleViewError):
             _ = held_views[0].clock
 
-    def test_ordered_fold_per_op_clamping_and_conflict_rollback(self) -> None:
-        """add 按拓扑序逐次夹紧，冲突 set 或同子键 map 写入抛 ConflictingWrites 并原子回滚"""
+    def test_immediate_writes_clamp_per_call(self) -> None:
         p1 = contract.Plugin("alpha")
         p2 = contract.Plugin("beta")
         meter = p1.character_field(
@@ -216,64 +202,58 @@ class ContractSubstrateTest(FastTestCase):
         core.reset_state(_fresh_game(clock=0, chars=("1",)))
         w = core.world()
 
-        changes = (
-            contract.FieldAdd("beta", meter, "1", -3),
-            contract.FieldAdd("alpha", meter, "1", 8),
-        )
-        contract.commit_changes(w, changes, {"alpha": 0, "beta": 1})
-        self.assertEqual(w.get_table("1", meter.key), 7)
+        handle = contract.WriteHandle(w, plugin_id=p2.id)
+        reader = handle.read_for_plugin(p1.id)
+        for name in ("set", "add", "put", "delete", "interrupt"):
+            self.assertFalse(hasattr(reader, name))
+        handle.add(meter, 8, "1")
+        self.assertEqual(reader.get(meter, "1"), 10)
+        handle.add(meter, -3, "1")
+        self.assertEqual(handle.get(meter, "1"), 7)
+        handle.set(note, 42, "1")
+        handle.set(note, 7, "1")
+        self.assertEqual(reader.get(note, "1"), 7)
+        handle.put(mp, "k", 1, "1")
+        handle.put(mp, "k", 2, "1")
+        self.assertEqual(reader.map(mp, "1")["k"], 2)
+        handle.delete(mp, "k", "1")
+        self.assertNotIn("k", reader.map(mp, "1"))
+        with self.assertRaises(TypeError):
+            handle.set(note, 0)
+        with self.assertRaises(ValueError):
+            handle.set(meter, 11, "1")
+        self.assertEqual(reader.get(note, "1"), 7)
 
-        with self.assertRaises(contract.ConflictingWrites):
-            contract.commit_changes(
-                w,
-                (note.set("1", 42), meter.set("1", 1), meter.set("1", 2)),
-                {"alpha": 0},
-            )
-        self.assertEqual(w.get_table("1", note.key), 0)
-        self.assertEqual(w.get_table("1", meter.key), 7)
+    def test_time_hooks_see_writes_and_triggers_are_read_only(self) -> None:
+        first = contract.Plugin("first")
+        second = contract.Plugin("second")
+        flag = first.global_field("flag", contract.ValueKind.INT, 0)
+        seen: list[core.JSON] = []
 
-        with self.assertRaises(contract.ConflictingWrites):
-            contract.commit_changes(
-                w,
-                (mp.put("1", "k", 1), mp.delete("1", "k")),
-                {"alpha": 0},
-            )
+        def trigger(view: contract.TriggerView) -> bool | None:
+            self.assertFalse(hasattr(view, "set"))
+            return True if view.get(flag) == 2 else None
 
-    def test_emit_delivered_strictly_post_commit_not_on_rollback(self) -> None:
-        """Emit 仅在步事务提交后派发，步内 EventStillTrue 回滚时零泄露"""
-        p = contract.Plugin("emit_demo")
-        flag = p.global_field("flag", contract.ValueKind.INT, 0)
-        delivered: list[Any] = []
-        p.on_emit("ping", lambda ev: delivered.append(ev.payload))
-        p.event(
-            "stuck",
-            watch=(flag,),
-            priority=10,
-            trigger=lambda tv: "boom" if tv.get(flag) == 1 else None,
-            handler=lambda view, data: (p.emit("ping", "should_not_send"),),
-        )
-        p.event(
+        first.on_time_elapse(lambda handle, start, end: handle.set(flag, 1))
+
+        def observe(handle: contract.WriteHandle, start: int, end: int) -> None:
+            seen.append(handle.get(flag))
+            handle.add(flag, 1)
+
+        second.on_time_elapse(observe)
+        first.event(
             "clean",
             watch=(flag,),
-            priority=5,
-            trigger=lambda tv: "ok" if tv.get(flag) == 2 else None,
-            handler=lambda view, data: (
-                flag.set(3),
-                p.emit("ping", "committed"),
-            ),
+            trigger=trigger,
+            handler=lambda handle, data: handle.set(flag, 3),
         )
         core.load(())
-        contract.mount_plugins((p,))
+        contract.mount_plugins((first, second))
         core.reset_state(_fresh_game())
-        core.world().set_table(None, flag.key, 1)
-        with self.assertRaises(core.EventStillTrue):
-            core.step()
-        self.assertEqual(delivered, [])
-
-        core.reset_state(_fresh_game())
-        core.world().set_table(None, flag.key, 2)
         core.step()
-        self.assertEqual(delivered, ["committed"])
+        core.step()
+        self.assertEqual(seen, [1])
+        core.step()
         self.assertEqual(core.world().get_table(None, flag.key), 3)
 
     def test_derived_index_parity_on_commit_and_undo(self) -> None:
@@ -297,7 +277,7 @@ class ContractSubstrateTest(FastTestCase):
         idx = p.index(
             "total", sources=(lvl,), build=build_sum, update=update_sum
         )
-        p.command("bump", lambda view, args: (lvl.add(args[0], args[1]),))
+        p.command("bump", lambda view, args: view.add(lvl, args[1], args[0]))
         core.load(())
         contract.mount_plugins((p,))
         core.reset_state(_fresh_game(chars=("1", "2")))
@@ -308,7 +288,7 @@ class ContractSubstrateTest(FastTestCase):
         contract.verify_index_parity(core.world())
 
         with core.world().speculate() as sw:
-            contract.commit_changes(sw, (lvl.add("2", 6),), {"idx_demo": 0})
+            contract.WriteHandle(sw).add(lvl, 6, "2")
             contract.refresh_indexes(sw, frozenset({("c", "2", lvl.key)}))
             self.assertEqual(sw.get_index(idx.key), 10)
         self.assertEqual(core.world().get_index(idx.key), 4)
@@ -318,11 +298,10 @@ class ContractSubstrateTest(FastTestCase):
         """零耗时管理命令在静止边界生效且不改行动槽，结算期内调用报错"""
         p = contract.Plugin("cmd_demo")
         gold = p.global_field("gold", contract.ValueKind.INT, 10)
-        p.command("spend", lambda view, amt: (gold.add(-amt),))
+        p.command("spend", lambda view, amt: view.add(gold, -amt))
 
-        def bad_start(view: contract.View, act: Action) -> contract.Changes:
+        def bad_start(view: contract.WriteHandle, act: Action) -> None:
             contract.run_command("cmd_demo.spend", 1)
-            return ()
 
         p.action("bad_call", start=bad_start)
         toy = _toy_module("cmd_settle")
@@ -364,10 +343,7 @@ class ContractSubstrateTest(FastTestCase):
         self.assertEqual(seq_a, seq_ref)
         self.assertNotEqual(r1.seed, r_other.seed)
 
-    def test_boundary_field_preserves_explicit_none_against_default(
-        self,
-    ) -> None:
-        """非默认 None 值在未冻结 Boundary 与冻结快照两条路径均返回 None 而非默认值"""
+    def test_field_preserves_explicit_none_against_default(self) -> None:
         p = contract.Plugin("none_demo")
         extra_time = p.global_field("t", contract.ValueKind.TIME, 42)
         absent_time = p.global_field("absent_t", contract.ValueKind.TIME, 42)
@@ -375,17 +351,11 @@ class ContractSubstrateTest(FastTestCase):
         core.reset_state(_fresh_game())
         w = core.world()
         w.set_table(None, extra_time.key, None)
-        b_live = _world_boundary.Boundary(w)
-        v_live = contract.View(w, b_live, sub=0, plugin_id="none_demo")
-        self.assertIsNone(v_live.get(extra_time))
-        self.assertEqual(v_live.get(absent_time), 42)
-        b_frozen = _world_boundary.Boundary(w, w.to_game_state())
-        v_frozen = contract.View(w, b_frozen, sub=0, plugin_id="none_demo")
-        self.assertIsNone(v_frozen.get(extra_time))
-        self.assertEqual(v_frozen.get(absent_time), 42)
+        reader = contract.ReadView(w)
+        self.assertIsNone(reader.get(extra_time))
+        self.assertEqual(reader.get(absent_time), 42)
 
-    def test_strict_watch_runtime_and_stale_read_detector(self) -> None:
-        """测试期严格 watch 拦截未声明读取，过期读检测器捕获对未提交插件字段的遗留读"""
+    def test_strict_watch_runtime(self) -> None:
         p = contract.Plugin("guard_demo")
         a = p.global_field("a", contract.ValueKind.INT, 0)
         b = p.global_field("b", contract.ValueKind.INT, 0)
@@ -393,7 +363,7 @@ class ContractSubstrateTest(FastTestCase):
             "sneaky",
             watch=(a,),
             trigger=lambda tv: tv.get(b),
-            handler=lambda view, data: (),
+            handler=lambda view, data: None,
         )
         core.load(())
         contract.mount_plugins((p,))
@@ -401,15 +371,3 @@ class ContractSubstrateTest(FastTestCase):
         core.reset_state(_fresh_game())
         with self.assertRaises(contract.UndeclaredWatchError):
             core.step()
-
-        contract.set_strict_watch(False)
-        contract.mount_plugins(())
-        p2 = contract.Plugin("stale_demo")
-        x = p2.character_field("x", contract.ValueKind.INT, 1)
-        contract.mount_plugins((p2,))
-        core.reset_state(_fresh_game(chars=("1",)))
-        with contract.stale_read_guard(True):
-            contract.submit((x.set("1", 9),))
-            with self.assertRaises(contract.StaleReadError):
-                world_access.stored_value(core.world(), "1", x.key)
-            contract.mount_plugins(())

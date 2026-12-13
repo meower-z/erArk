@@ -12,7 +12,7 @@ from plugins import character_lifecycle_registry
 from Script.Config import game_config
 from Script.Core import constant, num
 from Script.Design import attr_calculation
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.domains import (
     activity,
     dirty,
@@ -45,6 +45,7 @@ def clear_assistant(character_id: int) -> None:
 
 
 def _legacy_off_line(
+    _handle: contract.WriteHandle,
     context: character_lifecycle_registry.CharacterLifecycleContext,
 ) -> None:
     character_id = int(context.who)
@@ -57,12 +58,11 @@ def _legacy_off_line(
         if game_config.config_character_state[state_id].type == 0:
             status.set(character_id, state_id, num.from_int(0))
     flags.set(character_id, is_follow=0)
-    if roster.has(character_id):
-        roster.remove(character_id)
     activity.set_position(character_id, ["0", "0"])
 
 
 def _legacy_on_line(
+    _handle: contract.WriteHandle,
     context: character_lifecycle_registry.CharacterLifecycleContext,
 ) -> None:
     character_id = int(context.who)
@@ -93,20 +93,18 @@ def _legacy_on_line(
     )
     activity.set_state(character_id, constant.CharacterStatus.STATUS_ARDER)
     core.interrupt(str(character_id))
-    if not roster.has(character_id):
-        roster.add(character_id)
 
 
 character_lifecycle_registry.register_hook(
     "legacy.roster.off_line",
-    character_lifecycle_registry.wrap_step(_legacy_off_line),
+    _legacy_off_line,
     phase=PHASE_OFF_LINE,
     owner=__name__,
     order=10,
 )
 character_lifecycle_registry.register_hook(
     "legacy.roster.on_line",
-    character_lifecycle_registry.wrap_step(_legacy_on_line),
+    _legacy_on_line,
     phase=PHASE_ON_LINE,
     owner=__name__,
     order=10,
@@ -125,10 +123,12 @@ def chara_off_line(character_id: int) -> None:
     """
     character_lifecycle_registry.run_phase(
         PHASE_OFF_LINE,
+        contract.WriteHandle(core.world()),
         character_lifecycle_registry.CharacterLifecycleContext(
             who=str(character_id)
         ),
     )
+    roster.discard(character_id)
 
 
 def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
@@ -142,8 +142,11 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     Return arguments:
     无
     """
+    if not roster.has(character_id):
+        roster.add(character_id)
     character_lifecycle_registry.run_phase(
         PHASE_ON_LINE,
+        contract.WriteHandle(core.world()),
         character_lifecycle_registry.CharacterLifecycleContext(
             who=str(character_id),
             payload=now_time,

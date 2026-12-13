@@ -130,11 +130,14 @@ class HealthCheckTestCase(SlowTestCase):
         list -- 记录列表，按选择的顺序追加
         """
         from Script.Design import handle_npc_ai
+        from Script.Kernel import contract
 
         picks = []
         choose_decision = handle_npc_ai.choose_decision
 
-        def recorder(character_id: int) -> int | str | None:
+        def recorder(
+            character_id: int, view: contract.ReadView
+        ) -> int | str | None:
             """
             记录型包装：照常选出决策，记下该角色选出的决策标识
             Keyword arguments:
@@ -142,7 +145,7 @@ class HealthCheckTestCase(SlowTestCase):
             Return arguments:
             int | str | None -- 选出的决策标识
             """
-            decision_id = choose_decision(character_id)
+            decision_id = choose_decision(character_id, view)
             if character_id == cid and decision_id is not None:
                 picks.append((activity.behavior(cid).start_time, decision_id))
             return decision_id

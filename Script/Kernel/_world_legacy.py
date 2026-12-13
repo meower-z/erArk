@@ -42,7 +42,7 @@ def ensure_world(rt: WorldRuntime, state: State, *, sub: int = 0) -> World:
         w is not None
         and not w._detached
         and rt._synced_state is state
-        and w._schema is rt._schema
+        and w.layout is rt._schema.column_layout()
     ):
         return w
     if w is not None:

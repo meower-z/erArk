@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from Script.Kernel._contract_fields import IndexDef
-from Script.Kernel._contract_view import View, WatchSet, compile_watch
+from Script.Kernel._contract_view import ReadView, WatchSet, compile_watch
 from Script.Kernel._world_boundary import Boundary
 from Script.Kernel._world_draft_replay import same_json
 from Script.Kernel.state import frozen
@@ -101,7 +101,7 @@ def refresh_index_list(
         ):
             continue
         allowed = None if legacy_reads is None else legacy_reads.get(idx.owner)
-        view = View(
+        view = ReadView(
             world,
             Boundary(world),
             sub=world.sub,
@@ -134,7 +134,7 @@ def verify_index_list(
     """校验每个派生索引当前值与 build(view) 规范全量结果一致"""
     for idx, _ in indexes:
         allowed = None if legacy_reads is None else legacy_reads.get(idx.owner)
-        view = View(
+        view = ReadView(
             world,
             Boundary(world),
             sub=world.sub,

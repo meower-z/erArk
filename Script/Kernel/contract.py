@@ -1,38 +1,11 @@
-"""
-玩法与内核的唯一后端无关契约入口（Script.Kernel.contract）
-========================================================
-玩法插件仅需导入本模块（及标准库与已声明依赖的公开导出）即可声明状态、
-只读边界视图、不可变变更、行动、零耗时管理命令、事件、派生索引与键控随机数。
-底层存储（World、Journal、列槽位、原生实现）完全隐藏于本模块之后。
-"""
-
 from __future__ import annotations
 
-from Script.Kernel._contract_changes import (
-    Change as Change,
-    Changes as Changes,
-    ConflictingWrites as ConflictingWrites,
+from Script.Kernel._contract_errors import (
     ContractError as ContractError,
-    Emit as Emit,
-    FieldAdd as FieldAdd,
-    FieldSet as FieldSet,
-    InterruptChange as InterruptChange,
-    MapDelete as MapDelete,
-    MapPut as MapPut,
     ReadOnlyViolationError as ReadOnlyViolationError,
-    StaleReadError as StaleReadError,
     StaleViewError as StaleViewError,
     UndeclaredLegacyReadError as UndeclaredLegacyReadError,
     UndeclaredWatchError as UndeclaredWatchError,
-    emit as emit,
-    interrupt as interrupt,
-    is_change as is_change,
-)
-from Script.Kernel._contract_commit import (
-    commit_changes as commit_changes,
-    set_stale_read_check as set_stale_read_check,
-    stale_read_enabled as stale_read_enabled,
-    stale_read_guard as stale_read_guard,
 )
 from Script.Kernel._contract_fields import (
     NUM_SCALE as NUM_SCALE,
@@ -51,7 +24,6 @@ from Script.Kernel._contract_fields import (
 from Script.Kernel._contract_plugin import (
     ActionDef as ActionDef,
     CommandDef as CommandDef,
-    EmitSubDef as EmitSubDef,
     EventDef as EventDef,
     Plugin as Plugin,
 )
@@ -70,18 +42,17 @@ from Script.Kernel._contract_synthetic import (
 )
 from Script.Kernel._contract_view import (
     BaseView as BaseView,
+    ReadView as ReadView,
     TriggerView as TriggerView,
-    View as View,
     WatchSet as WatchSet,
     compile_watch as compile_watch,
 )
+from Script.Kernel._contract_write import WriteHandle as WriteHandle
 
 mount_plugins = _RUNTIME.mount_plugins
 active_plugins = _RUNTIME.active_plugins
 active_plugin = _RUNTIME.plugin
 legacy_reads_of = _RUNTIME.legacy_reads_of
-view = _RUNTIME.view
-submit = _RUNTIME.submit
 run_command = _RUNTIME.run_command
 set_strict_watch = _RUNTIME.set_strict_watch
 refresh_indexes = _RUNTIME.refresh_indexes
@@ -92,31 +63,22 @@ __all__ = (
     "ActionDef",
     "BaseView",
     "CLOCK",
-    "Change",
-    "Changes",
     "CharacterField",
     "CharacterMap",
     "CommandDef",
-    "ConflictingWrites",
     "ContractError",
     "ContractRuntime",
-    "Emit",
-    "EmitSubDef",
     "EventDef",
     "EventScope",
-    "FieldAdd",
-    "FieldSet",
     "GlobalField",
     "GlobalMap",
     "IndexDef",
-    "InterruptChange",
     "KeyedRng",
     "NUM_SCALE",
     "Plugin",
     "ROSTER",
     "ReadOnlyViolationError",
     "SAVE_SEED_KEY",
-    "StaleReadError",
     "StaleViewError",
     "SyntheticTriggerView",
     "SyntheticView",
@@ -124,26 +86,18 @@ __all__ = (
     "UndeclaredLegacyReadError",
     "UndeclaredWatchError",
     "ValueKind",
-    "View",
+    "ReadView",
+    "WriteHandle",
     "WatchSet",
     "WatchTarget",
     "Xoshiro256StarStar",
     "active_plugin",
     "active_plugins",
-    "commit_changes",
     "compile_watch",
-    "emit",
-    "interrupt",
-    "is_change",
     "legacy_reads_of",
     "mount_plugins",
     "refresh_indexes",
     "run_command",
-    "set_stale_read_check",
     "set_strict_watch",
-    "stale_read_enabled",
-    "stale_read_guard",
-    "submit",
     "verify_index_parity",
-    "view",
 )

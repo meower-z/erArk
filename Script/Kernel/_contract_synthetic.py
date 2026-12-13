@@ -1,16 +1,9 @@
-"""
-零内核启动纯合成契约视图（SyntheticView / SyntheticTriggerView）
-==============================================================
-供插件快速单测在无需启动内核或构造 World 的前提下直接测试处理器返回的 Changes、
-键控随机数以及触发器 watch 声明边界。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from Script.Kernel._contract_changes import (
+from Script.Kernel._contract_errors import (
     UndeclaredWatchError,
     normalize_legacy_reads,
     validate_legacy_read,

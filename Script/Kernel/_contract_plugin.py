@@ -9,16 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Concatenate
 
-from Script.Kernel._contract_changes import (
-    Changes,
-    Emit,
-    InterruptChange,
-    NumericBound,
-    emit as make_emit,
-    interrupt as make_interrupt,
-)
+from Script.Kernel._contract_errors import NumericBound
 from Script.Kernel._contract_fields import (
     AnyField,
     AnyMap,
@@ -32,7 +25,13 @@ from Script.Kernel._contract_fields import (
     WatchTarget,
     build_column_spec,
 )
-from Script.Kernel._contract_view import View, WatchSet, compile_watch
+from Script.Kernel._contract_view import (
+    BaseView,
+    TriggerView,
+    WatchSet,
+    compile_watch,
+)
+from Script.Kernel._contract_write import WriteHandle
 from Script.Kernel.schema import TableSpec
 from Script.Kernel.state import JSON, Action
 from Script.Kernel.world_views import Slot
@@ -44,8 +43,8 @@ class ActionDef:
 
     owner: str
     name: str
-    start: Callable[[View, Action], Changes]
-    end: Callable[[View, Action], Changes] | None = None
+    start: Callable[[WriteHandle, Action], None]
+    end: Callable[[WriteHandle, Action], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +53,10 @@ class CommandDef:
 
     owner: str
     name: str
-    handler: Callable[[View, Any], Changes]
+    handler: Callable[[WriteHandle, Any], None]
+
+
+type Trigger = Callable[Concatenate[TriggerView, ...], Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,18 +68,9 @@ class EventDef:
     priority: int
     scope: EventScope
     watch: WatchSet
-    trigger: Callable[..., Any]
-    handler: Callable[[View, Any], Changes]
+    trigger: Trigger
+    handler: Callable[[WriteHandle, Any], None]
     order_key: Callable[[str], Any] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class EmitSubDef:
-    """插件声明的提交后 Emit 主题订阅定义"""
-
-    owner: str
-    topic: str
-    handler: Callable[[Emit], None]
 
 
 def _scoped_name(plugin_id: str, name: str) -> str:
@@ -133,8 +126,7 @@ class Plugin:
         self._commands: dict[str, CommandDef] = {}
         self._events: dict[str, EventDef] = {}
         self._indexes: dict[str, IndexDef] = {}
-        self._emit_subs: list[EmitSubDef] = []
-        self._time_elapse: list[Callable[[View, int, int], Changes]] = []
+        self._time_elapse: list[Callable[[WriteHandle, int, int], None]] = []
 
     def _claim_key(self, key: str) -> str:
         if key in self._fields or key in self._maps:
@@ -237,20 +229,12 @@ class Plugin:
         self._maps[key] = mp
         return mp
 
-    def interrupt(self, who: str) -> InterruptChange:
-        """构造归属本插件的行动打断变更"""
-        return make_interrupt(who, owner=self.id)
-
-    def emit(self, topic: str, payload: JSON = None) -> Emit:
-        """构造归属本插件的提交后派发事件"""
-        return make_emit(topic, payload, owner=self.id)
-
     def action(
         self,
         name: str,
         *,
-        start: Callable[[View, Action], Changes],
-        end: Callable[[View, Action], Changes] | None = None,
+        start: Callable[[WriteHandle, Action], None],
+        end: Callable[[WriteHandle, Action], None] | None = None,
     ) -> ActionDef:
         """在插件实例上声明由本插件独占的行动"""
         full = _scoped_name(self.id, name)
@@ -261,7 +245,7 @@ class Plugin:
         return defn
 
     def command(
-        self, name: str, handler: Callable[[View, Any], Changes]
+        self, name: str, handler: Callable[[WriteHandle, Any], None]
     ) -> CommandDef:
         """在插件实例上声明零耗时管理命令"""
         full = _scoped_name(self.id, name)
@@ -278,8 +262,8 @@ class Plugin:
         name: str,
         *,
         watch: Iterable[WatchTarget],
-        trigger: Callable[..., Any],
-        handler: Callable[[View, Any], Changes],
+        trigger: Trigger,
+        handler: Callable[[WriteHandle, Any], None],
         priority: int = 0,
         scope: EventScope = "global",
         order_key: Callable[[str], Any] | None = None,
@@ -315,8 +299,8 @@ class Plugin:
         name: str,
         *,
         sources: Iterable[WatchTarget],
-        build: Callable[[Any], JSON],
-        update: Callable[[Any, JSON, frozenset[Slot]], JSON] | None = None,
+        build: Callable[[BaseView], JSON],
+        update: Callable[[BaseView, JSON, frozenset[Slot]], JSON] | None = None,
     ) -> IndexDef:
         """在插件实例上声明派生索引"""
         full = _scoped_name(self.id, name)
@@ -326,17 +310,9 @@ class Plugin:
         self._indexes[full] = defn
         return defn
 
-    def on_emit(
-        self, topic: str, handler: Callable[[Emit], None]
-    ) -> EmitSubDef:
-        """声明提交后 Emit 主题监听器"""
-        defn = EmitSubDef(self.id, topic, handler)
-        self._emit_subs.append(defn)
-        return defn
-
     def on_time_elapse(
-        self, fn: Callable[[View, int, int], Changes]
-    ) -> Callable[[View, int, int], Changes]:
+        self, fn: Callable[[WriteHandle, int, int], None]
+    ) -> Callable[[WriteHandle, int, int], None]:
         """声明时间流逝演化处理器"""
         self._time_elapse.append(fn)
         return fn

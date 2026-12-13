@@ -1,11 +1,3 @@
-"""
-plugins.new_day_registry 跨日结算钩子登记表与日结流程接入测试
-============================================================
-验证 NewDayContext 与 NewDayRegistry 的参数校验、双阶段排序与会话活跃归属重建、
-纯 SyntheticView 收集、infra 导入边界、批提交异常原子性、会话启停回滚隔离，
-以及与 basement、past_day_settle 和午夜 time_hooks.new_day 的真实联动。
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -90,16 +82,13 @@ _NOOP_BASE_PATCHES = (
 
 
 def _noop(
-    _view: contract.BaseView, _ctx: new_day_registry.NewDayContext
-) -> contract.Changes:
-    return ()
+    _handle: contract.WriteHandle, _ctx: new_day_registry.NewDayContext
+) -> None:
+    pass
 
 
 class NewDayRegistryUnitTest(FastTestCase):
-    """纯单元校验：无需内核启动的边界校验、阶段排序与 SyntheticView 收集"""
-
-    def test_validates_context_registration_and_handler_returns(self) -> None:
-        """非法日期上下文、阶段、名称、归属、排序位及非法返回值在边界立即报错。"""
+    def test_validates_context_and_registration(self) -> None:
         for bad_day, bad_wd in (
             (-1, 0),
             (cast(int, True), 0),
@@ -137,31 +126,20 @@ class NewDayRegistryUnitTest(FastTestCase):
         self.assertFalse(hasattr(new_day_registry, "PHASE_BASE"))
         self.assertFalse(hasattr(new_day_registry, "PHASES"))
 
-        bad_ret = cast(new_day_registry.NewDayHandler, lambda _v, _c: [])
-        base = basement.PHASE_BASE
-        reg.register("a.wrong", bad_ret, phase=base, owner="a")
-        view = contract.SyntheticView(clock=1440, characters={"0": {}})
+        handle = contract.WriteHandle(core.world())
         ctx = new_day_registry.NewDayContext(day=1, weekday=5)
-        self.assertEqual(reg.active_hooks("custom"), ())
-        self.assertEqual(reg.collect_phase("custom", view, ctx), ())
+        bad_ctx = cast(new_day_registry.NewDayContext, (1, 5))
+        self.assertEqual(reg.active_hooks("unused"), ())
+        reg.run_phase("unused", handle, ctx)
         with self.assertRaises(ValueError):
-            reg.collect_phase("", view, ctx)
+            reg.run_phase("", handle, ctx)
         with self.assertRaises(TypeError):
-            reg.collect_phase(
-                base, view, cast(new_day_registry.NewDayContext, (1, 5))
-            )
-        with self.assertRaises(TypeError):
-            reg.collect_phase(base, view, ctx)
+            reg.run_phase("unused", handle, bad_ctx)
 
     def test_orders_deterministically_by_order_registration_and_phase(
         self,
     ) -> None:
-        """按开放阶段隔离、跨归属冲突拒绝、排序位与登记顺序确定排列并收集变更。"""
         reg = new_day_registry.NewDayRegistry()
-        pa = contract.Plugin("alpha")
-        fa = pa.global_field("alpha.stock", contract.ValueKind.INT, 0)
-        pb = contract.Plugin("beta")
-        fb = pb.global_field("beta.day", contract.ValueKind.INT, 0)
         base, day = basement.PHASE_BASE, new_day_registry.PHASE_DAY
 
         calls: list[str] = []
@@ -175,21 +153,21 @@ class NewDayRegistryUnitTest(FastTestCase):
         reg.register("l.last", _noop, phase=base, owner="l", order=30)
         reg.register(
             "b.tie",
-            lambda _v, _c: (fb.add(1),),
+            lambda _h, _c: calls.append("tie"),
             phase=base,
             owner="beta",
             order=20,
         )
         reg.register(
             "a.base",
-            lambda _v, c: (fa.set(c.day * 10 + c.weekday),),
+            lambda _h, c: calls.append(f"base {c.day} {c.weekday}"),
             phase=base,
             owner="alpha",
             order=20,
         )
         reg.register(
             "b.day",
-            lambda _v, c: (fb.set(c.day),),
+            lambda _h, c: calls.append(f"day {c.day}"),
             phase=day,
             owner="beta",
             order=15,
@@ -206,14 +184,13 @@ class NewDayRegistryUnitTest(FastTestCase):
             ("l.first", "b.tie", "a.base", "l.last", "c.custom", "b.day"),
         )
 
-        view = contract.SyntheticView(clock=2880, characters={"0": {}})
+        handle = contract.WriteHandle(core.world())
         ctx = new_day_registry.NewDayContext(day=2, weekday=6)
-        self.assertEqual(
-            reg.collect_phase(base, view, ctx), (fb.add(1), fa.set(26))
-        )
-        self.assertEqual(calls, ["wrapped"])
-        self.assertEqual(reg.collect_phase(day, view, ctx), (fb.set(2),))
-        self.assertEqual(reg.collect_phase("custom", view, ctx), ())
+        reg.run_phase(base, handle, ctx)
+        self.assertEqual(calls, ["wrapped", "tie", "base 2 6"])
+        reg.run_phase(day, handle, ctx)
+        reg.run_phase("custom", handle, ctx)
+        self.assertEqual(calls, ["wrapped", "tie", "base 2 6", "day 2"])
 
         reg.register("a.base", _noop, phase=day, owner="alpha", order=5)
         self.assertEqual(reg.hook_names(day), ("a.base", "b.day"))
@@ -223,6 +200,37 @@ class NewDayRegistryUnitTest(FastTestCase):
         self.assertIn("b.tie", reg.hook_names(base))
         reg.unregister("b.tie", owner="beta")
         self.assertNotIn("b.tie", reg.hook_names(base))
+
+    def test_nested_phase_reads_live_writes_and_stops_on_failure(self) -> None:
+        plugin = contract.Plugin("day_probe")
+        count = plugin.global_field("count", contract.ValueKind.INT, 0)
+        before = core.state()
+        contract.mount_plugins((plugin,))
+        self.addCleanup(contract.mount_plugins, ())
+        core.reset_state(before)
+        reg = new_day_registry.NewDayRegistry()
+        handle = contract.WriteHandle(core.world())
+        ctx = new_day_registry.NewDayContext(day=4, weekday=3)
+
+        def settle(
+            h: contract.WriteHandle, c: new_day_registry.NewDayContext
+        ) -> None:
+            h.set(count, c.day)
+            reg.run_phase("base", h, c)
+            self.assertEqual(h.get(count), 7)
+            raise RuntimeError("phase aborted")
+
+        reg.register("settle", settle, owner=plugin.id)
+        reg.register(
+            "increment",
+            lambda h, c: h.add(count, c.weekday),
+            phase="base",
+            owner=plugin.id,
+        )
+        reg.register("after", lambda h, c: h.set(count, 0), owner=plugin.id)
+        with self.assertRaises(RuntimeError):
+            reg.run_phase(new_day_registry.PHASE_DAY, handle, ctx)
+        self.assertEqual(handle.get(count), 7)
 
     def test_new_day_registry_stays_within_infra_boundary(self) -> None:
         """new_day_registry 仅绑定 Script.Kernel.contract 与标准库。"""
@@ -236,8 +244,6 @@ class NewDayRegistryUnitTest(FastTestCase):
 
 
 class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
-    """集成校验：会话重建、异常原子性、旧版双阶段接入与午夜跨日联动"""
-
     def tearDown(self) -> None:
         for name in (
             "test.new_day.day_hook",
@@ -320,18 +326,19 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
         order_log: list[str] = []
 
         def _base_hook(
-            _v: contract.BaseView, ctx: new_day_registry.NewDayContext
-        ) -> contract.Changes:
+            handle: contract.WriteHandle, ctx: new_day_registry.NewDayContext
+        ) -> None:
             trace.append(("canteen.base", ctx.day, ctx.weekday))
             order_log.append("canteen.base")
-            return (restocked.set(ctx.day),)
+            handle.set(restocked, ctx.day)
 
         def _day_hook(
-            _v: contract.BaseView, ctx: new_day_registry.NewDayContext
-        ) -> contract.Changes:
+            handle: contract.WriteHandle, ctx: new_day_registry.NewDayContext
+        ) -> None:
             trace.append(("canteen.day", ctx.day, ctx.weekday))
             order_log.append("canteen.day")
-            return (day_wd.set(ctx.weekday),)
+            self.assertEqual(handle.get(restocked), ctx.day)
+            handle.set(day_wd, ctx.weekday)
 
         new_day_registry.register_hook(
             "test.new_day.base_hook",
@@ -350,7 +357,6 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
 
         self.world.chara(0, "博士")
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
-        contract.mount_plugins((plugin,))
 
         midnight = game_time.minutes(datetime.datetime(2019, 3, 2, 0, 0))
         day_no = game_time.day(midnight)
@@ -367,12 +373,14 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
             if core.world().has_character("0")
             else core.EMPTY_DATA
         )
+        globals_before = core.world().global_data()
+        contract.mount_plugins((plugin,))
         core.reset_state(
             core.with_data(
                 core.GameState(
                     midnight,
                     Map({"0": core.Character(wait_act, p_data)}),
-                    core.world().global_data(),
+                    globals_before,
                 ),
                 {
                     time_hooks.TICKED: midnight,
@@ -412,7 +420,9 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
             )
 
         with kernel_data.scratch():
-            basement.update_base_resouce_newday()
+            basement.update_base_resouce_newday(
+                contract.WriteHandle(core.world())
+            )
             self.assertEqual(trace, [("canteen.base", day_no, wd)])
             self.assertEqual(
                 order_log,
@@ -423,7 +433,9 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
                     "prisoners",
                 ],
             )
-            self.assertEqual(contract.view(plugin.id).get(restocked), day_no)
+            self.assertEqual(
+                contract.ReadView(core.world()).get(restocked), day_no
+            )
 
         trace.clear()
         order_log.clear()

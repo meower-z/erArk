@@ -222,10 +222,10 @@ class DiningHallStateTest(FastTestCase):
         )
         kitchen.stock("1", _food("旧食物", 1))
         ctx = new_day_registry.NewDayContext(day=1, weekday=0)
-        view = contract.SyntheticView(clock=1440, characters={"0": {}})
+        handle = contract.WriteHandle(core.world())
         random.seed(seed)
         for entry in hook_entries:
-            entry.handler(view, ctx)
+            entry.handler(handle, ctx)
         self.assertEqual(random.getstate(), rng.getstate())
         self.assertEqual(
             sorted(

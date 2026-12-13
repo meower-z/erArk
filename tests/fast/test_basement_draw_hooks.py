@@ -10,6 +10,7 @@ from unittest import mock
 from Script.Config import normal_config
 from Script.Core import get_text
 from Script.Design import basement
+from Script.Kernel import contract, core
 from Script.Modules.domains import fridge, power_supply, tallies, warehouse
 from Script.Modules.domains import facility, official
 from Script.Modules.gameplay_resolution import agriculture_service
@@ -101,10 +102,10 @@ class BasementPacketTest(FastTestCase):
             mock.patch.object(trade_service, "daily_supply_demand_fluctuation")
         )
         trade.return_value = []
-        basement.update_base_resouce_newday()
+        basement.update_base_resouce_newday(contract.WriteHandle(core.world()))
         self.assert_packets([])
         trade.return_value = ["  · 甲", "  · 乙"]
-        basement.update_base_resouce_newday()
+        basement.update_base_resouce_newday(contract.WriteHandle(core.world()))
         self.assert_packets(
             [
                 summary(

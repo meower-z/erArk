@@ -285,11 +285,8 @@ class NumNoFloatTest(SlowTestCase):
                 ("effect ", constant.settle_behavior_effect_data, False),
                 ("second ", constant.settle_second_behavior_effect_data, True),
             )
-            for effect_id, effect in sorted(
-                table.items(), key=lambda kv: str(kv[0])
-            )
-            if (wrapped := getattr(effect, "__wrapped__", None)) is not None
-            and wrapped.__module__ in EFFECT_MODULES
+            for effect_id, effect in sorted(table.items())
+            if effect.__wrapped__.__module__ in EFFECT_MODULES
         ]
         self.assertGreater(len(effects), 100)
         found: dict[tuple[str, int, str], str] = {}

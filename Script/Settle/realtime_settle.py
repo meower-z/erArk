@@ -6,7 +6,7 @@ import datetime
 import functools
 from types import FunctionType
 from typing import TYPE_CHECKING
-from plugins import action_effect_registry as _effects, clock_beat_registry
+from plugins import clock_beat_registry
 from Script.Kernel import contract
 from Script.Core import game_path_config, constant, get_text, num
 from Script.Design import (
@@ -348,29 +348,16 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
 
 
 def settle_post_beat(
-    view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
-) -> contract.Changes:
-    """在主节拍之后结算干员精液消化吸收并按活跃饥饿效果收集变更"""
+    handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
+) -> None:
     cid = int(beat.who)
     if not cid or beat.active_minutes <= 0:
-        return ()
-    changes: contract.Changes = ()
-    for part in (8, 15):
-        amount = _absorb_semen(cid, beat.active_minutes, part)
-        if amount > 0 and _effects.has_effect("hunger.feed"):
-            ctx = _effects.ActionEffectContext(beat.who, payload=int(amount))
-            changes += _effects.collect_effect("hunger.feed", view, ctx)
-    return changes
+        return
+    amount = sum(_absorb_semen(cid, beat.active_minutes, p) for p in (8, 15))
+    if amount and contract.active_plugin("hunger") is not None:
+        from plugins import hunger
 
-
-def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:
-    """结算单个身体部位的精液消化吸收，并在饥饿效果激活时提交减饥饿变更"""
-    amount = _absorb_semen(character_id, true_add_time, body_part)
-    if amount > 0 and _effects.has_effect("hunger.feed"):
-        ctx = _effects.ActionEffectContext(
-            str(character_id), payload=int(amount)
-        )
-        _effects.run_effect("hunger.feed", ctx)
+        hunger.feed(handle.for_plugin(hunger.PLUGIN.id), beat.who, amount)
 
 
 def _absorb_semen(

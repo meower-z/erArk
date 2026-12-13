@@ -16,8 +16,9 @@ from Script.Core import num
 from Script.Design import character_behavior, clothing, handle_npc_ai
 from Script.Settle import realtime_settle
 from Script.System.Pregnancy_System import pregnancy_constant
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from Script.Kernel import core
+from Script.Kernel.contract import ReadView
 from Script.Modules.domains import (
     achievement,
     action_info,
@@ -33,7 +34,6 @@ from tests.chara_activity import aim, behave, doing, stand, status
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Any
 
 open_all_classroom()
 clear_schedules()
@@ -105,7 +105,7 @@ def dispatch(cid: int, now_time: datetime.datetime | None = None) -> int:
     hit: list[int] = []
     choose_decision = handle_npc_ai.choose_decision
 
-    def record_hit(character_id: int) -> int | str | None:
+    def record_hit(character_id: int, view: ReadView) -> int | str | None:
         """
         记下选出的状态机id，再照常交回
         Keyword arguments:
@@ -113,7 +113,7 @@ def dispatch(cid: int, now_time: datetime.datetime | None = None) -> int:
         Return arguments:
         int | str | None -- 决策标识
         """
-        sid = choose_decision(character_id)
+        sid = choose_decision(character_id, view)
         if character_id == cid and isinstance(sid, int):
             hit.append(sid)
         return sid
@@ -2598,7 +2598,7 @@ def h1_gain_spy(
 
 
 def h1_wrap_sm(
-    func: "Callable[[int], int | str | None]",
+    func: "Callable[[int, ReadView], int | str | None]",
 ) -> "Callable[..., int | str | None]":
     """
     给 handle_npc_ai.choose_decision 套上派发记录
@@ -2608,7 +2608,7 @@ def h1_wrap_sm(
     function -- 包装后的函数
     """
 
-    def wrapper(cid: int) -> int | str | None:
+    def wrapper(cid: int, view: ReadView) -> int | str | None:
         """
         照常选出决策，再记下此刻（行为开始的时刻）与所在场景
         Keyword arguments:
@@ -2616,7 +2616,7 @@ def h1_wrap_sm(
         Return arguments:
         int | str | None -- 决策标识
         """
-        sid = func(cid)
+        sid = func(cid, view)
         if not isinstance(sid, int):
             return sid
         now_scene_str = scene_str(activity.position(cid))
@@ -3488,7 +3488,7 @@ _ghost_pl_point = (
 """ 玩家原来的体力 / 气力（上限与当前值），本段跑完还原 """
 
 
-def ghost_probe_spy(character_id: int) -> int | str | None:
+def ghost_probe_spy(character_id: int, view: ReadView) -> int | str | None:
     """
     handle_npc_ai.choose_decision 的记录包装：第一次有 NPC 选行动时记下课堂模式与实操课的状态，再照常选
     Keyword arguments:
@@ -3503,7 +3503,7 @@ def ghost_probe_spy(character_id: int) -> int | str | None:
                 sex_class_handle.get_running_class() is not None,
             )
         )
-    return _orig_choose(character_id)
+    return _orig_choose(character_id, view)
 
 
 def setup_ghost() -> dict:

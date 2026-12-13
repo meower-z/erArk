@@ -123,24 +123,18 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             kernel_data.scratch(st_at_end),
             mock.patch("random.randint", return_value=jitter_factor),
         ):
-            realtime_settle.character_aotu_change_value(
-                cid, game_time.at(end), game_time.at(start)
-            )
             active_min = realtime_settle.get_true_add_time(
                 cid, game_time.at(end), game_time.at(start)
             )
             beat = clock_beat_registry.CharacterBeat(
                 str(cid), start, end, active_min, False
             )
-            view = contract.view(hunger_plugin.PLUGIN.id)
-            changes = (
-                *hunger_plugin.growth_beat(view, beat),
-                *realtime_settle.settle_post_beat(view, beat),
+            handle = contract.WriteHandle(core.world(), st_at_end)
+            realtime_settle.character_aotu_change_value(
+                cid, game_time.at(end), game_time.at(start)
             )
-            if changes:
-                contract.commit_changes(
-                    core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
-                )
+            hunger_plugin.growth_beat(handle.for_plugin("hunger"), beat)
+            realtime_settle.settle_post_beat(handle, beat)
             return {**needs.of(cid), "hunger": hunger.get(cid)}
 
     def test_evolve_time_matches_realtime_settle_across_scenarios(

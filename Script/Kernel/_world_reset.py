@@ -11,7 +11,6 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
 from Script.Kernel._world_commit import sync_world_by_diff
 from Script.Kernel._world_draft import (
     discard_draft,
@@ -132,7 +131,7 @@ def run_reset_world(
     if not isinstance(incoming, World):
         raise RuntimeError(f"{incoming!r} is not a World with an int clock")
     incoming._require_writable()
-    if incoming._schema is not rt._schema:
+    if incoming.layout is not rt._schema.column_layout():
         raise ValueError("incoming World schema does not match runtime schema")
     check_world_actions(incoming, host.actions)
     frozen_why: Data = frozen_data(why)
@@ -215,7 +214,6 @@ def run_reset_world(
         old_w.bump_epoch()
         old_w.mark_detached()
     _commit_reset_world(rt, final_world, final_game)
-    _contract_rt.clear_pending()
     discard_draft(before_draft)
     context.current_action = None
     context.current_time_window = None

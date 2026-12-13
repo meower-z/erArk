@@ -13,7 +13,7 @@ from plugins import status_tag_registry
 from Script.Config import game_config, normal_config
 from Script.Core import constant, get_text
 from Script.Design import attr_calculation, game_time, handle_premise
-from Script.Kernel import contract
+from Script.Kernel import contract, core
 from Script.Modules.domains import abilities, action_info, activity
 from Script.Modules.domains import flags, h_state
 from Script.Modules.domains import hypnosis, identity, needs
@@ -349,7 +349,7 @@ _LEGACY_DISPLAY_GROUPS: dict[str, str] = {
 def _legacy_contributor(
     rule: Callable[[int], StatusTag],
 ) -> status_tag_registry.StatusTagHandler:
-    def _run(_view: contract.BaseView, who: str) -> StatusTag:
+    def _run(_view: contract.ReadView, who: str) -> StatusTag:
         return rule(int(who))
 
     return _run
@@ -391,7 +391,8 @@ def status_tags(character_id: int) -> list[StatusTag]:
     Return arguments:
     list[StatusTag] -- 按展示顺序排列的状态标识列表
     """
-    tags = status_tag_registry.status_tags(
+    tags = status_tag_registry.collect_tags(
+        contract.ReadView(core.world()),
         str(character_id),
         hidden_groups=_hidden_display_groups(character_id),
     )

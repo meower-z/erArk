@@ -1,17 +1,9 @@
-"""
-内核契约运行时与字段校验回归测试
-================================
-覆盖空闲 submit 回流、VEC 元素与 NaN 校验、提交后 Emit 阶段与异常处理、
-命令边界/事务/epoch 递增、原子挂载与核心冲突保护、回滚免重建索引，
-以及派生索引链式与时钟/行动/遗留直接写入刷新。
-"""
-
 from __future__ import annotations
 
 import itertools
 import sys
 from types import ModuleType
-from typing import Any, cast
+from typing import Any
 
 from Script.Kernel import contract, core, world_access
 from Script.Kernel._contract_fields import clamp_numeric
@@ -57,11 +49,10 @@ class ContractRuntimeRegressionsTest(FastTestCase):
 
     def tearDown(self) -> None:
         contract.set_strict_watch(False)
-        contract.set_stale_read_check(False)
         contract.mount_plugins(())
         super().tearDown()
 
-    def test_draft_starts_after_pending_writes_and_replays_net_changes(
+    def test_draft_replays_only_net_writes(
         self,
     ) -> None:
         plugin = contract.Plugin("draft")
@@ -74,73 +65,48 @@ class ContractRuntimeRegressionsTest(FastTestCase):
         core.load(())
         contract.mount_plugins((plugin,))
         core.reset_state(_idle_game())
-        contract.submit((total.add(2), items.put("1", "old", 3)))
-        draft = core.begin_pick_draft()
-        try:
-            contract.submit((total.add(1), value.set("1", 6)))
-            contract.submit((value.set("1", 7), items.put("1", "new", 4)))
-            contract.submit(
-                (items.delete("1", "old"), items.put("1", "new", 5))
-            )
-            with contract.stale_read_guard():
+        world = core.world()
+        handle = contract.WriteHandle(world)
+        handle.add(total, 2)
+        handle.put(items, "old", 3, "1")
+        epoch = world.epoch
+        with world.read_only_guard():
+            draft = core.begin_pick_draft()
+            try:
+                handle.add(total, 1)
+                handle.set(value, 6, "1")
+                handle.set(value, 7, "1")
+                handle.put(items, "new", 4, "1")
+                handle.delete(items, "old", "1")
+                handle.put(items, "new", 5, "1")
+                self.assertEqual(world.epoch, epoch)
                 self.assertEqual(
-                    world_access.stored_value(core.world(), "1", value.key), 7
+                    world_access.stored_value(world, "1", value.key), 7
                 )
-            self.assertEqual(contract.view().get(total), 3)
-            self.assertEqual(contract.view().lookup(index), 3)
-            self.assertEqual(dict(contract.view().map(items, "1")), {"new": 5})
-            with self.assertRaises(contract.ConflictingWrites):
-                contract.submit((value.set("1", 8), value.set("1", 9)))
-        finally:
-            carried, interrupts = core.end_pick_draft(draft)
-        self.assertEqual(contract.view().lookup(index), 2)
-        self.assertEqual(contract.view().get(value, "1"), 0)
-        self.assertEqual(contract.view().get(total), 2)
-        self.assertEqual(dict(contract.view().map(items, "1")), {"old": 3})
+                self.assertEqual(handle.get(total), 3)
+                self.assertEqual(handle.lookup(index), 3)
+                world.set_table(None, total.key, 4)
+                self.assertEqual(handle.lookup(index.key), 4)
+                self.assertEqual(dict(handle.map(items, "1")), {"new": 5})
+            finally:
+                carried, interrupts = core.end_pick_draft(draft)
+        reader = contract.ReadView(world)
+        self.assertEqual(reader.get(value, "1"), 0)
+        self.assertEqual(reader.get(total), 2)
+        self.assertEqual(dict(reader.map(items, "1")), {"old": 3})
         with self.assertRaises(RuntimeError):
             core.replay_pick_draft((*carried, {"op": "bad"}))
-        self.assertEqual(contract.view().get(total), 2)
+        self.assertEqual(world.get_table(None, total.key), 2)
         core.replay_pick_draft(carried, interrupts)
-        self.assertEqual(contract.view().get(total), 3)
-        self.assertEqual(contract.view().get(value, "1"), 7)
-        self.assertEqual(dict(contract.view().map(items, "1")), {"new": 5})
-        self.assertEqual(contract.view().lookup(index), 3)
+        self.assertEqual(world.get_table(None, total.key), 4)
+        self.assertEqual(world.get_table("1", value.key), 7)
+        self.assertEqual(
+            dict(contract.ReadView(world).map(items, "1")), {"new": 5}
+        )
+        core.state()
+        self.assertEqual(world.get_index(index.key), 4)
         with self.assertRaises(RuntimeError):
             core.replay_pick_draft(carried, interrupts)
-
-    def test_replay_rejects_bad_emits_without_leaking_earlier_writes(
-        self,
-    ) -> None:
-        plugin = contract.Plugin("draft")
-        total = plugin.global_field("total", contract.ValueKind.INT, 0)
-        seen: list[contract.Emit] = []
-        plugin.on_emit("event", seen.append)
-        core.load(())
-        contract.mount_plugins((plugin,))
-        core.reset_state(_idle_game())
-        event = plugin.emit("event", {"who": "1"})
-        draft = core.begin_pick_draft()
-        contract.submit((total.set(1), event))
-        effects, _ = core.end_pick_draft(draft)
-        good = effects[-1]
-        assert isinstance(good, dict)
-        for bad in (
-            None,
-            {"op": "contract", "change": ("set", "draft", total.key, None, 2)},
-            {"op": "emit", "topic": "event", "owner": plugin.id},
-            {**good, "owner": 1},
-            {**good, "topic": ""},
-            {**good, "payload": cast(Any, object())},
-        ):
-            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
-                core.replay_pick_draft((*effects, bad))
-            self.assertEqual(contract.view().get(total), 0)
-            self.assertEqual(seen, [])
-        core.replay_pick_draft((good,))
-        with self.assertRaises(RuntimeError):
-            core.replay_pick_draft((good, {"op": "bad"}))
-        core.state()
-        self.assertEqual(seen, [event])
 
     def test_abandoned_draft_drops_contract_interrupt(self) -> None:
         core.load(())
@@ -150,17 +116,14 @@ class ContractRuntimeRegressionsTest(FastTestCase):
 
         def pick() -> None:
             core.begin_pick_draft()
-            contract.submit((contract.interrupt("1"),))
+            contract.WriteHandle(w).interrupt("1")
 
-        core._world_rt.call_read_only(core.state(), 0, pick)
+        core._world_rt.call_read_only(core._context.state, 0, pick)
         self.assertIs(
             core.state().characters["1"].action.status, ActionStatus.IN_PROGRESS
         )
         draft = core.begin_pick_draft()
-        contract.submit((contract.interrupt("1"),))
-        self.assertIs(
-            contract.view().action("1").status, ActionStatus.INTERRUPTED
-        )
+        contract.WriteHandle(w).interrupt("1")
         carried, interrupts = core.end_pick_draft(draft)
         self.assertIs(
             core.state().characters["1"].action.status, ActionStatus.IN_PROGRESS
@@ -170,37 +133,16 @@ class ContractRuntimeRegressionsTest(FastTestCase):
             core.state().characters["1"].action.status, ActionStatus.INTERRUPTED
         )
 
-    def test_idle_submit_flushes_on_read_and_before_next_step(self) -> None:
-        """空闲态 submit 在读状态或下一步前即回流并派发 Emit，不随下一步失败回滚"""
-        p = contract.Plugin("idle_sub")
-        x = p.global_field("x", contract.ValueKind.INT, 0)
-        seen_emits: list[tuple[Any, Any]] = []
-        p.on_emit(
-            "idle_ev",
-            lambda ev: seen_emits.append(
-                (ev.payload, core.state().data.get(x.key))
-            ),
-        )
-        p.event(
-            "fail_step",
-            watch=(x,),
-            trigger=lambda tv: "go" if tv.get(x) == 5 else None,
-            handler=lambda view, data: (),
-        )
-        core.load(())
-        contract.mount_plugins((p,))
-        core.reset_state(_idle_game())
-
-        contract.submit((x.set(5), p.emit("idle_ev", "ok")))
-        self.assertEqual(core.state().data.get(x.key), 5)
-        self.assertEqual(seen_emits, [("ok", 5)])
-
-        core.world().set_table(None, x.key, 0)
-        _ = core.state()
-        contract.submit((x.set(5),))
-        with self.assertRaises(core.EventStillTrue):
-            core.step()
-        self.assertEqual(core.state().data.get(x.key), 5)
+    def test_separate_worlds_and_transaction_scope(self) -> None:
+        plugin = contract.Plugin("separate")
+        x = plugin.global_field("x", contract.ValueKind.INT, 0)
+        one = core.World()
+        two = core.World()
+        with one.speculate():
+            contract.WriteHandle(one).set(x, 8)
+            self.assertEqual(contract.ReadView(one).get(x), 8)
+            self.assertEqual(contract.ReadView(two).get(x), 0)
+        self.assertEqual(contract.ReadView(one).get(x), 0)
 
     def test_vec_element_validation_and_nan_rejection(self) -> None:
         """VEC 校验元素类型并禁止嵌套映射；NUM 拒绝 NaN 与 Inf"""
@@ -222,12 +164,13 @@ class ContractRuntimeRegressionsTest(FastTestCase):
             max_value=1.0,
         )
 
+        handle = contract.WriteHandle(core.World())
         with self.assertRaises(TypeError):
-            vec_i.set("1", ({"bad": 1},))
+            handle.set(vec_i, ({"bad": 1},), "1")
         with self.assertRaises(TypeError):
-            vec_i.set("1", ("not_int",))
+            handle.set(vec_i, ("not_int",), "1")
         with self.assertRaises(TypeError):
-            vec_map.put("k", ({"bad": 1},))
+            handle.put(vec_map, "k", ({"bad": 1},))
         with self.assertRaises(TypeError):
             p.global_field(
                 "bad_vec_def",
@@ -236,9 +179,9 @@ class ContractRuntimeRegressionsTest(FastTestCase):
                 item_kind=contract.ValueKind.VEC,
             )
         with self.assertRaises(ValueError):
-            num_f.set(float("nan"))
+            handle.set(num_f, float("nan"))
         with self.assertRaises(ValueError):
-            num_f.add(float("nan"))
+            handle.add(num_f, float("nan"))
         with self.assertRaises(ValueError):
             clamp_numeric(float("nan"), 0.0, 1.0)
         with self.assertRaises(ValueError):
@@ -250,54 +193,10 @@ class ContractRuntimeRegressionsTest(FastTestCase):
                 max_value=1.0,
             )
 
-    def test_post_commit_emit_runs_idle_and_exception_keeps_state_consistent(
-        self,
-    ) -> None:
-        """步后 Emit 在 idle 阶段且最新边界运行；订阅者抛错不触发崩溃回滚且状态保持已提交"""
-        p = contract.Plugin("emit_phase")
-        x = p.global_field("x", contract.ValueKind.INT, 0)
-        p.command("bump", lambda view, amt: (x.add(amt),))
-        observed: dict[str, Any] = {}
-        should_raise = False
-
-        def on_done(ev: contract.Emit) -> None:
-            observed["in_settlement"] = core.in_settlement()
-            observed["state_x"] = core.state().data.get(x.key)
-            if should_raise:
-                raise RuntimeError("subscriber boom")
-            contract.run_command("emit_phase.bump", 10)
-
-        p.on_emit("done", on_done)
-        p.event(
-            "fire",
-            watch=(x,),
-            trigger=lambda tv: "go" if tv.get(x) in (1, 2) else None,
-            handler=lambda view, data: (
-                x.set(100 if view.get(x) == 1 else 200),
-                p.emit("done", data),
-            ),
-        )
-        core.load(())
-        contract.mount_plugins((p,))
-        core.reset_state(_idle_game())
-        core.world().set_table(None, x.key, 1)
-        core.step()
-        self.assertFalse(observed["in_settlement"])
-        self.assertEqual(observed["state_x"], 100)
-        self.assertEqual(core.world().get_table(None, x.key), 110)
-
-        should_raise = True
-        core.world().set_table(None, x.key, 2)
-        with self.assertRaisesRegex(RuntimeError, "subscriber boom"):
-            core.step()
-        self.assertEqual(core.world().get_table(None, x.key), 200)
-        self.assertEqual(core.state().data.get(x.key), 200)
-
-    def test_run_command_guards_atomicity_and_epoch_bump(self) -> None:
-        """run_command 禁止 pick 与草稿期调用、索引失败时整体回滚、空变更亦使视图失效"""
+    def test_command_guards_and_index_failure_propagation(self) -> None:
         p = contract.Plugin("cmd_guard")
         x = p.global_field("x", contract.ValueKind.INT, 0)
-        captured: list[contract.View] = []
+        captured: list[contract.WriteHandle] = []
         fail_idx = False
 
         def build_idx(view: contract.BaseView) -> int:
@@ -309,14 +208,11 @@ class ContractRuntimeRegressionsTest(FastTestCase):
 
         p.index("x_idx", sources=(x,), build=build_idx)
 
-        def noop_cmd(view: contract.View, args: Any) -> contract.Changes:
+        def noop_cmd(view: contract.WriteHandle, args: Any) -> None:
             captured.append(view)
-            return ()
 
         p.command("noop", noop_cmd)
-        p.command("set_x", lambda view, amt: (x.set(amt), p.emit("t", amt)))
-        emits: list[Any] = []
-        p.on_emit("t", lambda ev: emits.append(ev.payload))
+        p.command("set_x", lambda view, amt: view.set(x, amt))
 
         toy = _toy_module("pick_cmd_call")
 
@@ -341,7 +237,6 @@ class ContractRuntimeRegressionsTest(FastTestCase):
                 contract.run_command("cmd_guard.set_x", 5)
         finally:
             core.end_pick_draft(draft)
-        self.assertEqual(emits, [])
 
         with self.assertRaises(RuntimeError):
             core.step()
@@ -349,15 +244,14 @@ class ContractRuntimeRegressionsTest(FastTestCase):
         fail_idx = True
         with self.assertRaisesRegex(RuntimeError, "index boom"):
             contract.run_command("cmd_guard.set_x", 7)
-        self.assertEqual(core.world().get_table(None, x.key), 0)
-        self.assertEqual(emits, [])
+        self.assertEqual(core.world().get_table(None, x.key), 7)
 
     def test_mount_plugins_atomic_and_blocks_core_collisions(self) -> None:
         """挂载冲突不破坏已挂载插件也不删核心行动，生命周期转换期禁止挂载"""
         p_ok = contract.Plugin("ok_mount")
         p_ok.global_field("v", contract.ValueKind.INT, 1)
         p_bad = contract.Plugin("kernel")
-        p_bad.action("Idle", start=lambda view, act: ())
+        p_bad.action("Idle", start=lambda view, act: None)
 
         core.load(())
         contract.mount_plugins((p_ok,))
@@ -403,7 +297,7 @@ class ContractRuntimeRegressionsTest(FastTestCase):
             "stuck",
             watch=(x,),
             trigger=lambda tv: "hit" if tv.get(x) == 1 else None,
-            handler=lambda view, data: (),
+            handler=lambda view, data: None,
         )
         core.load(())
         contract.mount_plugins((p,))
@@ -451,7 +345,7 @@ class ContractRuntimeRegressionsTest(FastTestCase):
                 else 0
             ),
         )
-        p.command("set_base", lambda v, n: (base_f.set(n),))
+        p.command("set_base", lambda v, n: v.set(base_f, n))
 
         core.load(())
         contract.mount_plugins((p,))

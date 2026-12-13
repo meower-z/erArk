@@ -1,10 +1,3 @@
-"""
-plugins.npc_decision_registry 决策登记表与 NPC AI 接入快速测试
-==============================================================
-验证 NpcDecisionRegistry 参数校验、重复拒绝、确定性分层排序、SyntheticView 纯求值、
-infra 导入边界与 handle_npc_ai/choose 集成消费。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -16,7 +9,7 @@ from plugins import npc_decision_registry as decision_plugin
 from plugins.npc_decision_registry import _models, _registry
 from Script.Core import constant
 from Script.Design import handle_npc_ai
-from Script.Kernel import contract
+from Script.Kernel import contract, core
 from Script.Modules.domains import flags, modes
 from Script.Modules.npc_action_choice import choose
 from tests import kernel_data
@@ -24,8 +17,6 @@ from tests.fast.base import FastTestCase
 
 
 class NpcDecisionRegistryUnitTest(FastTestCase):
-    """纯单元校验：入参边界、冲突拒绝、排序、SyntheticView 求值与 infra 导入边界"""
-
     def test_validation_and_plan_invariants(self) -> None:
         """非法参数与非法返回值均按预期抛 ValueError 或 TypeError。"""
         with self.assertRaises(ValueError):
@@ -84,7 +75,7 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
             cast(decision_plugin.DecisionBuilder, lambda _v, _w: "not_plan"),
             owner="a",
         )
-        view = contract.SyntheticView(clock=10, characters={"1": {}})
+        view = contract.ReadView(core.World(clock=10))
         bad_rule = reg.get_rule("a.bad_eval")
         prem_rule = reg.get_rule("a.needs_prem")
         assert bad_rule is not None and prem_rule is not None
@@ -98,8 +89,7 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
         with self.assertRaises(KeyError):
             reg.collect_decision("a.missing", view, "1")
 
-    def test_ordering_duplicate_rejection_and_synthetic_eval(self) -> None:
-        """规则按 (order, seq) 确定排序，构建器拒绝重名并支持 SyntheticView 纯求值。"""
+    def test_ordering_duplicate_rejection_and_evaluation(self) -> None:
         reg = decision_plugin.NpcDecisionRegistry()
         plugin = contract.Plugin("alpha")
         meter = plugin.character_field(
@@ -145,9 +135,13 @@ class NpcDecisionRegistryUnitTest(FastTestCase):
         assert alpha_rule is not None
         self.assertEqual(alpha_rule.premises, ("p.a",))
 
-        view = contract.SyntheticView(
-            clock=20, characters={"1": {meter: 80}, "2": {meter: 10}}
-        )
+        world = core.World(clock=20)
+        world.add_character("1")
+        world.add_character("2")
+        handle = contract.WriteHandle(world)
+        handle.set(meter, 80, "1")
+        handle.set(meter, 10, "2")
+        view = contract.ReadView(world)
         hits_1 = reg.collect_tier_candidates(
             11, view, "1", premise_eval=lambda _n: 2.0
         )
@@ -216,7 +210,7 @@ class NpcDecisionIntegrationTest(FastTestCase):
         urge = plugin.character_field(
             "test_dec_plug.urge", contract.ValueKind.INT, default=0
         )
-        plugin.action("custom_act", start=lambda _v, _a: ())
+        plugin.action("custom_act", start=lambda _handle, _a: None)
 
         decision_plugin.register_rule(
             self.RULE_ID,
@@ -242,9 +236,12 @@ class NpcDecisionIntegrationTest(FastTestCase):
         self.assertTrue(decision_plugin.has_rule(self.RULE_ID))
         self.assertTrue(decision_plugin.has_builder(self.BUILDER_ID))
 
-        with kernel_data.scratch():
-            contract.submit((urge.set("1", 75),))
-            self.assertEqual(handle_npc_ai.choose_decision(1), self.BUILDER_ID)
+        with kernel_data.scratch() as world:
+            view = contract.ReadView(world)
+            contract.WriteHandle(world).set(urge, 75, "1")
+            self.assertEqual(
+                handle_npc_ai.choose_decision(1, view), self.BUILDER_ID
+            )
             picked = choose.choose(1)
             self.assertEqual(picked.action_id, "test_dec_plug.custom_act")
             self.assertEqual(picked.duration, 12)
@@ -254,9 +251,9 @@ class NpcDecisionIntegrationTest(FastTestCase):
             orig_choose = handle_npc_ai.choose_decision
 
             def wrapped_choose(
-                character_id: int,
+                character_id: int, view: contract.ReadView
             ) -> decision_plugin.DecisionId | None:
-                res = orig_choose(character_id)
+                res = orig_choose(character_id, view)
                 seen.append(res)
                 return res
 
@@ -289,7 +286,10 @@ class NpcDecisionIntegrationTest(FastTestCase):
         decision_plugin.unregister_builder(self.BUILDER_ID)
         self.assertFalse(decision_plugin.has_rule(self.RULE_ID))
         self.assertFalse(decision_plugin.has_builder(self.BUILDER_ID))
-        self.assertNotEqual(handle_npc_ai.choose_decision(1), self.BUILDER_ID)
+        self.assertNotEqual(
+            handle_npc_ai.choose_decision(1, contract.ReadView(core.world())),
+            self.BUILDER_ID,
+        )
 
     def test_choose_state_machine_keeps_legacy_tiers_under_plugin_rule(
         self,
@@ -315,11 +315,13 @@ class NpcDecisionIntegrationTest(FastTestCase):
             order=-10,
         )
         contract.mount_plugins((plugin,))
-        self.assertEqual(handle_npc_ai.choose_decision(1), self.BUILDER_ID)
+        self.assertEqual(
+            handle_npc_ai.choose_decision(1, contract.ReadView(core.world())),
+            self.BUILDER_ID,
+        )
         self.assertEqual(handle_npc_ai.choose_state_machine(1), expected_sm)
 
-    def test_premise_only_rule_evaluates_without_contract_view(self) -> None:
-        """纯前提规则经 handle_npc_ai 求值时复享 premise 路径且不额外申请 contract.view。"""
+    def test_premise_only_rule_skips_plugin_view(self) -> None:
         self.world.chara(0, "博士")
         self.world.chara(1, "阿米娅")
 
@@ -333,14 +335,17 @@ class NpcDecisionIntegrationTest(FastTestCase):
             order=-10,
         )
         contract.mount_plugins((plugin,))
+        view = contract.ReadView(core.world())
         with mock.patch.object(
-            contract, "view", side_effect=AssertionError("unexpected view")
+            contract.ReadView,
+            "read_for_plugin",
+            side_effect=AssertionError("unexpected view"),
         ):
             rule = decision_plugin.get_rule(self.RULE_ID)
             assert rule is not None
             self.assertEqual(
-                decision_plugin.eval_rule_live(
-                    rule, "1", premise_eval=lambda _name: 150.0
+                decision_plugin.evaluate_rule(
+                    rule, view, "1", premise_eval=lambda _name: 150.0
                 ),
                 150.0,
             )

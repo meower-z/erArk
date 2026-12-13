@@ -26,7 +26,7 @@ class StatusTag:
     tooltip: str = ""
 
 
-type StatusTagHandler = Callable[[contract.BaseView, str], StatusTag | None]
+type StatusTagHandler = Callable[[contract.ReadView, str], StatusTag | None]
 """ 单个角色状态标识贡献函数签名：(view, who) -> StatusTag | None """
 
 
@@ -170,7 +170,7 @@ class StatusTagRegistry:
 
     def collect_tags(
         self,
-        view: contract.BaseView,
+        view: contract.ReadView,
         who: str,
         *,
         hidden_groups: Collection[str] | None = None,
@@ -179,32 +179,14 @@ class StatusTagRegistry:
         checked_who = _check_who(who)
         hidden = _check_hidden_groups(hidden_groups)
         collected: list[StatusTag] = []
+        views: dict[str, contract.ReadView] = {}
         for entry in self._active:
             if hidden and entry.display_group in hidden:
                 continue
+            if entry.owner not in views:
+                views[entry.owner] = view.read_for_plugin(entry.owner)
             tag = _check_status_tag(
-                entry.handler(view, checked_who), entry.name
-            )
-            if tag is not None:
-                collected.append(tag)
-        return collected
-
-    def status_tags(
-        self,
-        who: str,
-        *,
-        hidden_groups: Collection[str] | None = None,
-    ) -> list[StatusTag]:
-        """按展示顺序为单个角色依次求值全部可见状态标识"""
-        checked_who = _check_who(who)
-        hidden = _check_hidden_groups(hidden_groups)
-        collected: list[StatusTag] = []
-        for entry in self._active:
-            if hidden and entry.display_group in hidden:
-                continue
-            view = contract.view(entry.owner)
-            tag = _check_status_tag(
-                entry.handler(view, checked_who), entry.name
+                entry.handler(views[entry.owner], checked_who), entry.name
             )
             if tag is not None:
                 collected.append(tag)
@@ -218,7 +200,6 @@ unregister_tag = _REGISTRY.unregister
 active_tags = _REGISTRY.active_tags
 tag_names = _REGISTRY.tag_names
 collect_tags = _REGISTRY.collect_tags
-status_tags = _REGISTRY.status_tags
 
 __all__ = (
     "StatusTag",
@@ -228,7 +209,6 @@ __all__ = (
     "active_tags",
     "collect_tags",
     "register_tag",
-    "status_tags",
     "tag_names",
     "unregister_tag",
 )

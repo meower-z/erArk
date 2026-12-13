@@ -1,11 +1,3 @@
-"""
-内核玩法契约强类型字段、映射表与索引描述符
-==========================================
-定义封闭六种 ValueKind（严禁 BAG）、边界校验与夹紧、
-按 ScopeLayout 缓存槽位的 CharacterField / GlobalField / CharacterMap / GlobalMap
-与 IndexDef / WatchTarget。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
@@ -15,13 +7,7 @@ from fractions import Fraction
 import math
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from Script.Kernel._contract_changes import (
-    FieldAdd,
-    FieldSet,
-    MapDelete,
-    MapPut,
-    NumericBound,
-)
+from Script.Kernel._contract_errors import NumericBound
 from Script.Kernel._world_encoding import NUM_SCALE as NUM_SCALE
 from Script.Kernel.schema import (
     Bool,
@@ -30,7 +16,6 @@ from Script.Kernel.schema import (
     Enum,
     Int,
     Num,
-    ScopeLayout,
     TableSpec,
     Time,
     Vec,
@@ -241,13 +226,13 @@ def clamp_numeric(
     return value
 
 
-def _validate_add_delta(column: ColumnSpec, delta: NumericBound) -> None:
+def validate_add_delta(column: ColumnSpec, delta: NumericBound) -> None:
     if column.kind not in _ADDABLE_KINDS:
         raise TypeError(f"add() is not supported on {column.kind.name} columns")
     _check_num_value(column, delta, "delta")
 
 
-def _require_non_empty_str(value: str, label: str) -> None:
+def require_non_empty_str(value: str, label: str) -> None:
     if type(value) is not str or not value:
         raise TypeError(f"{label} must be non-empty str, got {value!r}")
 
@@ -297,10 +282,6 @@ class _FieldBase:
         """返回字段声明的冻结默认值"""
         return self.column.default
 
-    def slot(self, layout: ScopeLayout) -> int | None:
-        """查询该字段在给定 ScopeLayout 中的标量列槽位号"""
-        return layout.column_index.get((self.key, None))
-
     def to_table_spec(self) -> TableSpec:
         """生成对应的内核 Schema 标量表规格"""
         return TableSpec(
@@ -328,23 +309,6 @@ class CharacterField(_FieldBase):
     ) -> None:
         super().__init__(owner, key, "character", column, min_value, max_value)
 
-    def set(self, who: str, value: JSON) -> FieldSet:
-        """构造设置角色字段值的不可变变更"""
-        _require_non_empty_str(who, "who")
-        checked = validate_column_value(
-            self.column,
-            value,
-            min_value=self.min_value,
-            max_value=self.max_value,
-        )
-        return FieldSet(self.owner, self, who, checked)
-
-    def add(self, who: str, delta: NumericBound) -> FieldAdd:
-        """构造累加角色数值字段并按操作夹紧边界的不可变变更"""
-        _require_non_empty_str(who, "who")
-        _validate_add_delta(self.column, delta)
-        return FieldAdd(self.owner, self, who, delta)
-
 
 class GlobalField(_FieldBase):
     """归属单个插件的全局作用域强类型标量字段描述符"""
@@ -360,21 +324,6 @@ class GlobalField(_FieldBase):
         max_value: NumericBound | None = None,
     ) -> None:
         super().__init__(owner, key, "global", column, min_value, max_value)
-
-    def set(self, value: JSON) -> FieldSet:
-        """构造设置全局字段值的不可变变更"""
-        checked = validate_column_value(
-            self.column,
-            value,
-            min_value=self.min_value,
-            max_value=self.max_value,
-        )
-        return FieldSet(self.owner, self, None, checked)
-
-    def add(self, delta: NumericBound) -> FieldAdd:
-        """构造累加全局数值字段并按操作夹紧边界的不可变变更"""
-        _validate_add_delta(self.column, delta)
-        return FieldAdd(self.owner, self, None, delta)
 
 
 class _MapBase:
@@ -412,19 +361,6 @@ class CharacterMap(_MapBase):
     def __init__(self, owner: str, key: str, value_column: ColumnSpec) -> None:
         super().__init__(owner, key, "character", value_column)
 
-    def put(self, who: str, subkey: str, value: JSON) -> MapPut:
-        """构造写入角色映射表子键的不可变变更"""
-        _require_non_empty_str(who, "who")
-        _require_non_empty_str(subkey, "subkey")
-        checked = validate_column_value(self.value_column, value)
-        return MapPut(self.owner, self, who, subkey, checked)
-
-    def delete(self, who: str, subkey: str) -> MapDelete:
-        """构造删除角色映射表子键的不可变变更"""
-        _require_non_empty_str(who, "who")
-        _require_non_empty_str(subkey, "subkey")
-        return MapDelete(self.owner, self, who, subkey)
-
 
 class GlobalMap(_MapBase):
     """归属单个插件的全局作用域强类型映射表描述符"""
@@ -433,17 +369,6 @@ class GlobalMap(_MapBase):
 
     def __init__(self, owner: str, key: str, value_column: ColumnSpec) -> None:
         super().__init__(owner, key, "global", value_column)
-
-    def put(self, subkey: str, value: JSON) -> MapPut:
-        """构造写入全局映射表子键的不可变变更"""
-        _require_non_empty_str(subkey, "subkey")
-        checked = validate_column_value(self.value_column, value)
-        return MapPut(self.owner, self, None, subkey, checked)
-
-    def delete(self, subkey: str) -> MapDelete:
-        """构造删除全局映射表子键的不可变变更"""
-        _require_non_empty_str(subkey, "subkey")
-        return MapDelete(self.owner, self, None, subkey)
 
 
 @dataclass(frozen=True, slots=True)

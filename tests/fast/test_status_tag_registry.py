@@ -1,10 +1,3 @@
-"""
-plugins.status_tag_registry 角色状态标识登记表与 status_tag_service 接入测试
-========================================================================
-验证 StatusTagRegistry 的参数校验、排序位与会话活跃归属重建、SyntheticView 纯函数收集、
-infra 导入边界，以及与 status_tag_service、core.load 和 contract.mount_plugins 的联动。
-"""
-
 from __future__ import annotations
 
 import types
@@ -20,8 +13,6 @@ from tests.fast.base import FastTestCase
 
 
 class StatusTagRegistryUnitTest(FastTestCase):
-    """纯单元校验：无需内核启动的登记、排序、过滤与 SyntheticView 收集"""
-
     def test_validates_inputs_and_return_types(self) -> None:
         """非法名称、归属、排序位、角色键与非法返回值在边界立即报错。"""
         reg = status_tag_registry.StatusTagRegistry()
@@ -61,7 +52,7 @@ class StatusTagRegistryUnitTest(FastTestCase):
             status_tag_registry.StatusTagHandler, lambda _v, _w: "not-a-tag"
         )
         reg.register("alpha.wrong", bad_handler, owner="alpha")
-        view = contract.SyntheticView(clock=10, characters={"0": {}})
+        view = contract.ReadView(core.World(clock=10))
         with self.assertRaises(ValueError):
             reg.collect_tags(view, "")
         with self.assertRaises(TypeError):
@@ -71,19 +62,12 @@ class StatusTagRegistryUnitTest(FastTestCase):
                 reg.collect_tags(
                     view, "0", hidden_groups=cast(tuple[str, ...], bad_groups)
                 )
-            with self.assertRaises(TypeError):
-                reg.status_tags(
-                    "0", hidden_groups=cast(tuple[str, ...], bad_groups)
-                )
         with self.assertRaises(ValueError):
             reg.collect_tags(view, "0", hidden_groups=("",))
-        with self.assertRaises(ValueError):
-            reg.status_tags("0", hidden_groups=("",))
 
-    def test_orders_by_order_then_registration_and_collects_synthetic(
+    def test_orders_by_order_then_registration_and_reads_live_fields(
         self,
     ) -> None:
-        """按 order 与登记顺序排列，纯 SyntheticView 收集并跳过 None。"""
         reg = status_tag_registry.StatusTagRegistry()
         plugin_a = contract.Plugin("alpha")
         level_a = plugin_a.character_field(
@@ -124,19 +108,19 @@ class StatusTagRegistryUnitTest(FastTestCase):
             ("legacy.first", "beta.same_order", "alpha.mid", "legacy.third"),
         )
 
-        view_low = contract.SyntheticView(
-            clock=10, characters={"1": {"alpha.level": 2}}
-        )
+        world = core.World(clock=10)
+        world.add_character("1")
+        handle = contract.WriteHandle(world)
+        view = contract.ReadView(world)
+        handle.set(level_a, 2, "1")
         self.assertEqual(
-            [t.text for t in reg.collect_tags(view_low, "1")],
+            [t.text for t in reg.collect_tags(view, "1")],
             [" <旧1>", " <乙>", " <旧3>"],
         )
 
-        view_high = contract.SyntheticView(
-            clock=10, characters={"1": {"alpha.level": 8}}
-        )
+        handle.set(level_a, 8, "1")
         self.assertEqual(
-            [t.text for t in reg.collect_tags(view_high, "1")],
+            [t.text for t in reg.collect_tags(view, "1")],
             [" <旧1>", " <乙>", " <高>", " <旧3>"],
         )
 
@@ -148,6 +132,29 @@ class StatusTagRegistryUnitTest(FastTestCase):
         reg.unregister("alpha.mid")
         self.assertEqual(reg.tag_names(), ("legacy.first", "legacy.third"))
 
+    def test_handlers_get_their_own_read_only_random_stream(self) -> None:
+        reg = status_tag_registry.StatusTagRegistry()
+        world = core.World(clock=10)
+        draws: list[int] = []
+
+        def record(view: contract.ReadView, who: str) -> None:
+            self.assertFalse(hasattr(view, "set"))
+            draws.append(view.rng("roll", who).next_u64())
+
+        owners = ("alpha", "beta", "alpha")
+        for i, owner in enumerate(owners):
+            reg.register(str(i), record, owner=owner)
+        reg.collect_tags(contract.ReadView(world, plugin_id="caller"), "1")
+        self.assertEqual(
+            draws,
+            [
+                contract.ReadView(world, plugin_id=owner)
+                .rng("roll", "1")
+                .next_u64()
+                for owner in owners
+            ],
+        )
+
     def test_collect_tags_filters_hidden_display_groups_without_calling_handler(
         self,
     ) -> None:
@@ -156,19 +163,19 @@ class StatusTagRegistryUnitTest(FastTestCase):
         called: list[str] = []
 
         def _vital(
-            _v: contract.BaseView, _w: str
+            _v: contract.ReadView, _w: str
         ) -> status_tag_registry.StatusTag:
             called.append("vital")
             return status_tag_registry.StatusTag(" <生>", "beige", "vital")
 
         def _other(
-            _v: contract.BaseView, _w: str
+            _v: contract.ReadView, _w: str
         ) -> status_tag_registry.StatusTag:
             called.append("other")
             return status_tag_registry.StatusTag(" <他>", "coral", "other")
 
         def _plain(
-            _v: contract.BaseView, _w: str
+            _v: contract.ReadView, _w: str
         ) -> status_tag_registry.StatusTag:
             called.append("plain")
             return status_tag_registry.StatusTag(" <无>", "standard", "")
@@ -189,7 +196,7 @@ class StatusTagRegistryUnitTest(FastTestCase):
         )
         reg.register("alpha.plain", _plain, owner="alpha", order=30)
 
-        view = contract.SyntheticView(clock=10, characters={"0": {}})
+        view = contract.ReadView(core.World(clock=10))
         self.assertEqual(
             [t.text for t in reg.collect_tags(view, "0")],
             [" <生>", " <他>", " <无>"],
@@ -283,8 +290,8 @@ class StatusTagSessionIntegrationTest(FastTestCase):
             names.index("test_tag_plugin.marker") + 1,
         )
 
-        with kernel_data.scratch():
-            contract.submit((flag.set("1", True),))
+        with kernel_data.scratch() as world:
+            contract.WriteHandle(world).set(flag, True, "1")
             tags = status_tag_service.status_tags(1)
             self.assertEqual(len(tags), 19)
             self.assertEqual(
@@ -301,14 +308,13 @@ class StatusTagSessionIntegrationTest(FastTestCase):
     def test_status_tags_filters_display_groups_and_localizes_safely(
         self,
     ) -> None:
-        """registry.status_tags 与 status_tag_service 一致遵循分组过滤，且仅本地化非空文本与提示。"""
         self.world.chara(0, "博士")
         self.world.chara(1, "甲")
         plugin = contract.Plugin("test_tag_plugin")
         vital_calls: list[str] = []
 
         def _vital_tag(
-            _view: contract.BaseView, who: str
+            _view: contract.ReadView, who: str
         ) -> status_tag_registry.StatusTag:
             vital_calls.append(who)
             return status_tag_registry.StatusTag(" <测生>", "beige", "生理提示")
@@ -330,9 +336,11 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         )
         contract.mount_plugins((plugin,))
 
-        with kernel_data.scratch():
-            reg_hidden = status_tag_registry.status_tags(
-                "0", hidden_groups=(status_tag_service.DISPLAY_GROUP_VITALS,)
+        with kernel_data.scratch() as world:
+            reg_hidden = status_tag_registry.collect_tags(
+                contract.ReadView(world),
+                "0",
+                hidden_groups=(status_tag_service.DISPLAY_GROUP_VITALS,),
             )
             self.assertNotIn(" <测生>", [t.text for t in reg_hidden])
             self.assertIn(" <测标>", [t.text for t in reg_hidden])

@@ -1,11 +1,3 @@
-"""
-plugins.action_effect_registry 行动结算效果登记表与 settle_behavior 接入测试
-==========================================================================
-验证 ActionEffectContext 与 EffectId 边界约束、ActionEffectRegistry 会话重建与覆盖还原、
-SyntheticView 纯函数收集、infra 导入边界，以及 constant.settle_behavior_effect_data 与
-handle_behavior_data / handle_event_data 的真实联动。
-"""
-
 from __future__ import annotations
 
 import types
@@ -28,10 +20,7 @@ from tests.fast.base import FastTestCase
 
 
 class ActionEffectRegistryUnitTest(FastTestCase):
-    """纯单元校验：边界校验、会话覆盖与还原、SyntheticView 收集与 infra 边界"""
-
     def test_context_and_registration_validation(self) -> None:
-        """非法角色键、负时长、空目标、布尔效果 id 或非法返回值立即报错。"""
         with self.assertRaises(ValueError):
             action_effect_registry.ActionEffectContext("")
         with self.assertRaises(ValueError):
@@ -45,9 +34,9 @@ class ActionEffectRegistryUnitTest(FastTestCase):
 
         reg = action_effect_registry.ActionEffectRegistry()
         with self.assertRaises(ValueError):
-            reg.register("", lambda _v, _c: (), owner="alpha")
+            reg.register("", lambda _v, _c: None, owner="alpha")
         with self.assertRaises(ValueError):
-            reg.register(cast(int, True), lambda _v, _c: (), owner="alpha")
+            reg.register(cast(int, True), lambda _v, _c: None, owner="alpha")
         with self.assertRaises(TypeError):
             reg.register(
                 "alpha.bad",
@@ -55,21 +44,15 @@ class ActionEffectRegistryUnitTest(FastTestCase):
                 owner="alpha",
             )
         with self.assertRaises(ValueError):
-            reg.register("alpha.bad", lambda _v, _c: (), owner="")
+            reg.register("alpha.bad", lambda _v, _c: None, owner="")
 
-        bad_handler = cast(
-            action_effect_registry.EffectHandler, lambda _v, _c: []
-        )
-        reg.register("alpha.wrong", bad_handler, owner="alpha")
-        view = contract.SyntheticView(clock=10, characters={"0": {}})
         ctx = action_effect_registry.ActionEffectContext("0", add_time=5)
-        with self.assertRaises(TypeError):
-            reg.collect_effect("alpha.wrong", view, ctx)
         with self.assertRaises(KeyError):
-            reg.collect_effect("missing.effect", view, ctx)
+            reg.run_effect(
+                "missing.effect", contract.WriteHandle(core.world()), ctx
+            )
 
-    def test_register_override_unregister_and_synthetic_collect(self) -> None:
-        """独立登记表支持登记、覆盖、增量回调、注销与 SyntheticView 纯函数收集。"""
+    def test_register_override_unregister_and_dispatch(self) -> None:
         reg = action_effect_registry.ActionEffectRegistry()
         full_changes = 0
         puts: list[action_effect_registry.EffectId] = []
@@ -91,15 +74,15 @@ class ActionEffectRegistryUnitTest(FastTestCase):
             "alpha.score", contract.ValueKind.INT, default=0
         )
 
-        reg.register(34, lambda _v, _c: (), owner="legacy")
+        reg.register(34, lambda _v, _c: None, owner="legacy")
         reg.register(
             34,
-            lambda _v, ctx: (score.set(ctx.who, 99),),
+            lambda h, ctx: h.set(score, 99, ctx.who),
             owner="alpha",
         )
         reg.register(
             "alpha.boost",
-            lambda _v, ctx: (score.add(ctx.who, ctx.add_time),),
+            lambda h, ctx: h.add(score, ctx.add_time, ctx.who),
             owner="alpha",
         )
         self.assertEqual(full_changes, 0)
@@ -111,23 +94,45 @@ class ActionEffectRegistryUnitTest(FastTestCase):
         assert entry_active is not None
         self.assertEqual(entry_active.owner, "alpha")
 
-        view = contract.SyntheticView(clock=10, characters={"1": {}})
+        self.world.chara(0)
+        self.world.chara(1)
+        before = core.state()
+        contract.mount_plugins((plugin,))
+        self.addCleanup(contract.mount_plugins, ())
+        core.reset_state(before)
+        handle = contract.WriteHandle(core.world())
         ctx = action_effect_registry.ActionEffectContext(
             "1", add_time=15, target="0"
         )
-        self.assertEqual(
-            reg.collect_effect(34, view, ctx), (score.set("1", 99),)
-        )
-        self.assertEqual(
-            reg.collect_effect("alpha.boost", view, ctx),
-            (score.add("1", 15),),
-        )
+        reg.run_effect(34, handle, ctx)
+        self.assertEqual(handle.get(score, "1"), 99)
+        reg.run_effect("alpha.boost", handle, ctx)
+        self.assertEqual(handle.get(score, "1"), 114)
 
         reg.unregister(34, owner="legacy")
         self.assertTrue(reg.has(34))
         reg.unregister(34, owner="alpha")
         self.assertFalse(reg.has(34))
         self.assertEqual(full_changes, 1)
+
+    def test_nested_effect_uses_its_own_random_stream(self) -> None:
+        reg = action_effect_registry.ActionEffectRegistry()
+        draws: list[int] = []
+        reg.register(
+            "inner",
+            lambda h, c: draws.append(h.rng("roll", c.who).next_u64()),
+            owner="inner",
+        )
+        reg.register(
+            "outer",
+            lambda h, c: reg.run_effect("inner", h, c),
+            owner="outer",
+        )
+        ctx = action_effect_registry.ActionEffectContext("0")
+        handle = contract.WriteHandle(core.world(), plugin_id="caller", sub=7)
+        reg.run_effect("outer", handle, ctx)
+        expected = contract.ReadView(core.world(), plugin_id="inner", sub=7)
+        self.assertEqual(draws, [expected.rng("roll", "0").next_u64()])
 
     def test_action_effect_registry_stays_within_infra_boundary(self) -> None:
         """action_effect_registry 仅绑定 Script.Kernel.contract 与标准库。"""
@@ -182,24 +187,24 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
         )
 
         def _plugin_effect(
-            _view: contract.BaseView,
+            handle: contract.WriteHandle,
             ctx: action_effect_registry.ActionEffectContext,
-        ) -> contract.Changes:
+        ) -> None:
             target = ctx.target or ctx.who
-            return (
-                meter.add(ctx.who, ctx.add_time),
-                meter.add(target, 1),
-            )
+            handle.add(meter, ctx.add_time, ctx.who)
+            handle.add(meter, 1, target)
 
         action_effect_registry.register_effect(
             self.TEST_SCOPED_ID, _plugin_effect, owner="test_effect_plugin"
         )
         action_effect_registry.register_effect(
             self.TEST_EVENT_ID,
-            lambda _v, ctx: (meter.add(ctx.who, 7),),
+            lambda h, ctx: h.add(meter, 7, ctx.who),
             owner="test_effect_plugin",
         )
+        before = core.state()
         contract.mount_plugins((plugin,))
+        core.reset_state(before)
         self.assertIn(self.TEST_SCOPED_ID, constant.settle_behavior_effect_data)
         self.assertIn(self.TEST_EVENT_ID, constant.settle_behavior_effect_data)
 
@@ -223,7 +228,7 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
                         1, "probe_eff", now, 10, change_data
                     )
             self.assertEqual(called_legacy, [(1, 10)])
-            view_after = contract.view("test_effect_plugin")
+            view_after = contract.ReadView(core.world())
             self.assertEqual(view_after.get(meter, "1"), 10)
             self.assertEqual(view_after.get(meter, "2"), 1)
 
@@ -232,9 +237,7 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
                 settle_behavior.handle_event_data(
                     "probe_ev", 1, 5, change_data, now
                 )
-            self.assertEqual(
-                contract.view("test_effect_plugin").get(meter, "1"), 17
-            )
+            self.assertEqual(view_after.get(meter, "1"), 17)
 
         action_effect_registry.unregister_effect(self.TEST_SCOPED_ID)
         action_effect_registry.unregister_effect(self.TEST_EVENT_ID)
@@ -263,11 +266,10 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
             legacy_hits.append(character_id)
 
         def _replacement(
-            _view: contract.BaseView,
+            _handle: contract.WriteHandle,
             ctx: action_effect_registry.ActionEffectContext,
-        ) -> contract.Changes:
+        ) -> None:
             replaced_hits.append(ctx.who)
-            return ()
 
         action_effect_registry.register_effect(
             self.TEST_LEGACY_ID,

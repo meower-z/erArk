@@ -324,7 +324,7 @@ with growth.editing(207) as _g_old:
 clear_schedules()
 _orig_base_newday = basement.update_base_resouce_newday
 # 基建日结在夹具里读不到 2 号体检设置，会报 KeyError（README 夹具陷阱）。它排在角色刷新段之后，这里换成空函数
-basement.update_base_resouce_newday = lambda: None
+basement.update_base_resouce_newday = lambda _handle: None
 _new_day_error = ""
 try:
     kernel_data.written(past_day_settle.update_new_day)

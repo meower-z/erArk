@@ -192,9 +192,9 @@ class ContractLegacyReadsTest(FastTestCase):
 
         p = contract.Plugin("legacy_boundary_demo")
         observed: dict[str, Any] = {}
-        held: list[contract.View] = []
+        held: list[contract.WriteHandle] = []
 
-        def start_probe(view: contract.View, act: Action) -> contract.Changes:
+        def start_probe(view: contract.WriteHandle, act: Action) -> None:
             observed["scalar"] = view.read_legacy(k_scalar, "1")
             observed["none_scalar"] = view.read_legacy(k_none, default=99)
             observed["struct"] = view.read_legacy(k_struct, "1")
@@ -214,7 +214,6 @@ class ContractLegacyReadsTest(FastTestCase):
             except KeyError:
                 observed["added_char"] = "missing"
             held.append(view)
-            return ()
 
         p.action("probe", start=start_probe)
         toy = _toy_module("legacy_outer_mutate")
@@ -272,7 +271,7 @@ class ContractLegacyReadsTest(FastTestCase):
         w.set_table("1", k_extra_none, None)
 
         b_frozen = _world_boundary.Boundary(w, w.to_game_state())
-        v_frozen = contract.View(
+        v_frozen = contract.ReadView(
             w, b_frozen, sub=0, plugin_id=p.id, legacy_reads=all_keys
         )
         self.assertIsNone(v_frozen.read_legacy(k_none, default=99))
@@ -306,8 +305,8 @@ class ContractLegacyReadsTest(FastTestCase):
 
         p1.command(
             "copy",
-            lambda view, _args: (
-                out.set(cast(int, view.read_legacy("legacy.a", default=0))),
+            lambda view, _args: view.set(
+                out, view.read_legacy("legacy.a", default=0)
             ),
         )
         idx = p1.index(
@@ -317,9 +316,8 @@ class ContractLegacyReadsTest(FastTestCase):
         )
 
         p1.on_time_elapse(
-            lambda view, _s, _e: (
-                elapse_seen.append(view.read_legacy("legacy.a", default=0))
-                or ()
+            lambda view, _s, _e: elapse_seen.append(
+                view.read_legacy("legacy.a", default=0)
             )
         )
         p1.event(
@@ -331,17 +329,15 @@ class ContractLegacyReadsTest(FastTestCase):
                 and tv.get(out) != 50
                 else None
             ),
-            handler=lambda view, _d: (
-                out.set(
-                    cast(int, view.read_legacy("legacy.a", default=0)) * 10
-                ),
+            handler=lambda view, _d: view.set(
+                out, cast(int, view.read_legacy("legacy.a", default=0)) * 10
             ),
         )
         p2.event(
             "bad_watch",
             watch=("legacy.a",),
             trigger=lambda tv: tv.read_legacy("legacy.a", default=0),
-            handler=lambda view, _d: (),
+            handler=lambda view, _d: None,
         )
 
         core.load(())
@@ -366,11 +362,12 @@ class ContractLegacyReadsTest(FastTestCase):
         w.set_table(None, "legacy.a", 3)
         w.set_table(None, "legacy.b", 9)
 
-        self.assertEqual(contract.view("reader_a").read_legacy("legacy.a"), 3)
+        reader = contract.ReadView(w).read_for_plugin("reader_a")
+        self.assertEqual(reader.read_legacy("legacy.a"), 3)
         with self.assertRaises(contract.UndeclaredLegacyReadError):
-            contract.view("reader_a").read_legacy("legacy.b")
+            reader.read_legacy("legacy.b")
         with self.assertRaises(contract.UndeclaredLegacyReadError):
-            contract.view("").read_legacy("legacy.a")
+            contract.ReadView(w).read_legacy("legacy.a")
 
         contract.run_command("reader_a.copy")
         self.assertEqual(w.get_table(None, out.key), 3)
@@ -394,7 +391,7 @@ class ContractLegacyReadsTest(FastTestCase):
             "miss_watch",
             watch=(contract.CLOCK,),
             trigger=lambda tv: tv.read_legacy("legacy.a", default=0),
-            handler=lambda view, _d: (),
+            handler=lambda view, _d: None,
         )
         contract.mount_plugins(
             (p_unwatched,), legacy_reads={"unwatched_leg": ("legacy.a",)}
@@ -409,7 +406,8 @@ class ContractLegacyReadsTest(FastTestCase):
         self.assertEqual(contract.legacy_reads_of("reader_b"), frozenset())
         core.reset_state(_fresh_game())
         with self.assertRaises(contract.UndeclaredLegacyReadError):
-            contract.view("reader_b").read_legacy("legacy.a")
+            view = contract.ReadView(core.world()).read_for_plugin("reader_b")
+            view.read_legacy("legacy.a")
         with self.assertRaises(contract.UndeclaredLegacyReadError):
             core.step()
 
@@ -485,16 +483,14 @@ class ContractLegacyReadsTest(FastTestCase):
         core.reset_state(_fresh_game(chars=("1",)))
         core.world().set_table(None, "legacy.shared", 42)
         core.world().set_table("1", "legacy.chara", 99)
-        self.assertEqual(
-            contract.view("sess_leg_a").read_legacy("legacy.shared"), 42
-        )
-        self.assertEqual(
-            contract.view("sess_leg_a").read_legacy("legacy.chara", "1"), 99
-        )
+        reader = contract.ReadView(core.world())
+        first = reader.read_for_plugin("sess_leg_a")
+        self.assertEqual(first.read_legacy("legacy.shared"), 42)
+        self.assertEqual(first.read_legacy("legacy.chara", "1"), 99)
         with self.assertRaises(contract.UndeclaredLegacyReadError):
-            contract.view("sess_leg_a").read_legacy("legacy.secret")
+            first.read_legacy("legacy.secret")
         with self.assertRaises(contract.UndeclaredLegacyReadError):
-            contract.view("sess_leg_b").read_legacy("legacy.shared")
+            reader.read_for_plugin("sess_leg_b").read_legacy("legacy.shared")
 
         sel_fail = PluginSelection(
             enabled={
