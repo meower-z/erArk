@@ -19,8 +19,9 @@ NewDay、ArtsBreak、OrphanClass 为全局事件；先后由条件写明：别�
 
 from typing import Any, cast
 
+from plugins import clock_beat
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.domains import (
     _store,
     activity,
@@ -39,6 +40,38 @@ TICKED = "ticked"
 """ GameState 的全局键：上一次连续时间演化结算到的时钟（同 actions.TICKED） """
 SETTLED_DAY = "settled_day"
 """ GameState 的全局键：已跑过新一天结算的游戏日（同 actions.SETTLED_DAY） """
+LEGACY_REALTIME_SETTLE_BEAT = "legacy.realtime_settle"
+""" 旧版 realtime_settle 在 clock_beat 登记表中的节拍名称 """
+
+
+def _active_minutes(key: str, character_id: int, since: int, until: int) -> int:
+    raw_start = activity.start_datetime.field.get(key)
+    start = raw_start if type(raw_start) is int else None
+    return clock_beat.overlap_minutes(
+        start, activity.duration(character_id), since, until
+    )
+
+
+def _legacy_realtime_settle_beat(
+    _view: contract.BaseView, beat: clock_beat.CharacterBeat
+) -> contract.Changes:
+    from Script.Settle import realtime_settle
+
+    character_id = int(beat.who)
+    since_dt = game_time.at(beat.since)
+    until_dt = game_time.at(beat.until)
+    realtime_settle.character_aotu_change_value(
+        character_id, until_dt, since_dt
+    )
+    realtime_settle.change_character_persistent_state(character_id)
+    return ()
+
+
+clock_beat.register_beat(
+    LEGACY_REALTIME_SETTLE_BEAT,
+    _legacy_realtime_settle_beat,
+    owner=__name__,
+)
 
 
 @core.output_hook(core.reset)
@@ -133,12 +166,15 @@ def settle_time_stop_action() -> None:
         game_time.minutes(activity.start_datetime(0)) == game.clock
         and duration > 0
     ):
-        from Script.Settle import realtime_settle
-
-        since_dt = game_time.at(game.clock)
-        until_dt = game_time.at(game.clock + duration)
-        realtime_settle.character_aotu_change_value(0, until_dt, since_dt)
-        realtime_settle.change_character_persistent_state(0)
+        clock_beat.run_character_beat(
+            clock_beat.CharacterBeat(
+                who="0",
+                since=game.clock,
+                until=game.clock + duration,
+                active_minutes=duration,
+                time_stop=True,
+            )
+        )
         _wake_the_woken()
 
 
@@ -160,21 +196,23 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     if clock <= since:
         return effects
     from Script.Design import handle_npc_ai
-    from Script.Settle import realtime_settle
     from Script.System.Field_Commission_System import field_commission_function
 
-    now_dt = game_time.at(clock)
-    since_dt = game_time.at(since)
     stops: list[core.Effect] = []
     for key in sorted(world.character_keys(), key=int):
         character_id = int(key)
         character_data = identity.get(character_id)
         if character_data is None or activity.dead(character_data.cid):
             continue
-        realtime_settle.character_aotu_change_value(
-            character_id, now_dt, since_dt
+        clock_beat.run_character_beat(
+            clock_beat.CharacterBeat(
+                who=key,
+                since=since,
+                until=clock,
+                active_minutes=_active_minutes(key, character_id, since, clock),
+                time_stop=False,
+            )
         )
-        realtime_settle.change_character_persistent_state(character_id)
         if character_id:
             act = world.action(key)
             if (
