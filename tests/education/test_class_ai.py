@@ -103,26 +103,26 @@ def dispatch(cid: int, now_time: datetime.datetime | None = None) -> int:
     set_time(now_time if now_time is not None else period_time(0))
     kernel_data.put(action_info.set, cid, "wake_time", game_time.now())
     hit: list[int] = []
-    choose_state_machine = handle_npc_ai.choose_state_machine
+    choose_decision = handle_npc_ai.choose_decision
 
-    def record_hit(character_id: int) -> int | None:
+    def record_hit(character_id: int) -> int | str | None:
         """
         记下选出的状态机id，再照常交回
         Keyword arguments:
         character_id -- 角色id
         Return arguments:
-        int | None -- 状态机id
+        int | str | None -- 决策标识
         """
-        sid = choose_state_machine(character_id)
-        if character_id == cid and sid is not None:
+        sid = choose_decision(character_id)
+        if character_id == cid and isinstance(sid, int):
             hit.append(sid)
         return sid
 
-    handle_npc_ai.choose_state_machine = record_hit
+    handle_npc_ai.choose_decision = record_hit
     try:
         quiet_turn(cid)
     finally:
-        handle_npc_ai.choose_state_machine = choose_state_machine
+        handle_npc_ai.choose_decision = choose_decision
     return hit[0] if hit else 0
 
 
@@ -2598,26 +2598,26 @@ def h1_gain_spy(
 
 
 def h1_wrap_sm(
-    func: "Callable[[int], int | None]",
-) -> "Callable[..., int | None]":
+    func: "Callable[[int], int | str | None]",
+) -> "Callable[..., int | str | None]":
     """
-    给 handle_npc_ai.choose_state_machine 套上派发记录
+    给 handle_npc_ai.choose_decision 套上派发记录
     Keyword arguments:
     func -- 原函数
     Return arguments:
     function -- 包装后的函数
     """
 
-    def wrapper(cid: int) -> int | None:
+    def wrapper(cid: int) -> int | str | None:
         """
-        照常选出状态机，再记下此刻（行为开始的时刻）与所在场景
+        照常选出决策，再记下此刻（行为开始的时刻）与所在场景
         Keyword arguments:
         cid -- 角色id
         Return arguments:
-        int | None -- 状态机id
+        int | str | None -- 决策标识
         """
         sid = func(cid)
-        if sid is None:
+        if not isinstance(sid, int):
             return sid
         now_scene_str = scene_str(activity.position(cid))
         scene_name = (
@@ -2705,8 +2705,8 @@ def run_h1(minute_list: tuple, npc_order: list) -> list:
     Return arguments:
     list -- 每一轮的 (玩家阶段轮数, NPC 阶段遍数, 没收敛的角色列表, 这一轮结束时学生的行为开始时刻)
     """
-    choose_state_machine = handle_npc_ai.choose_state_machine
-    handle_npc_ai.choose_state_machine = h1_wrap_sm(choose_state_machine)
+    choose_decision = handle_npc_ai.choose_decision
+    handle_npc_ai.choose_decision = h1_wrap_sm(choose_decision)
     growth_handle.settle_student_class_gain = h1_gain_spy
     result = []
     try:
@@ -2715,7 +2715,7 @@ def run_h1(minute_list: tuple, npc_order: list) -> list:
             start = activity.behavior(student.cid).start_time
             result.append((pl_round, npc_pass, stuck, start))
     finally:
-        handle_npc_ai.choose_state_machine = choose_state_machine
+        handle_npc_ai.choose_decision = choose_decision
         growth_handle.settle_student_class_gain = _orig_gain
     return result
 
@@ -3477,7 +3477,7 @@ GHOST_START = period_time(0) + datetime.timedelta(minutes=5)
 """ 9:05：第 1 节（9:00~9:45）刚开始，幽灵课堂与她的常规课都落在这一节 """
 GHOST_PROBE: list[tuple[bool, bool]] = []
 """ NPC 阶段第一次处理 NPC 时（玩家阶段刚走完）的现场：(课堂模式是否开着, 是否还有 running 的实操课) """
-_orig_choose = handle_npc_ai.choose_state_machine
+_orig_choose = handle_npc_ai.choose_decision
 _ghost_pl_needs = kernel_data.needs_of(pl.cid)
 _ghost_pl_point = (
     _ghost_pl_needs["hit_max"],
@@ -3488,13 +3488,13 @@ _ghost_pl_point = (
 """ 玩家原来的体力 / 气力（上限与当前值），本段跑完还原 """
 
 
-def ghost_probe_spy(character_id: int) -> int | None:
+def ghost_probe_spy(character_id: int) -> int | str | None:
     """
-    handle_npc_ai.choose_state_machine 的记录包装：第一次有 NPC 选行动时记下课堂模式与实操课的状态，再照常选
+    handle_npc_ai.choose_decision 的记录包装：第一次有 NPC 选行动时记下课堂模式与实操课的状态，再照常选
     Keyword arguments:
     character_id -- 角色id
     Return arguments:
-    int | None -- 状态机id
+    int | str | None -- 决策标识
     """
     if character_id and not GHOST_PROBE:
         GHOST_PROBE.append(
@@ -3587,11 +3587,11 @@ check(
     and sex_class_handle.judge_can_join_sex_class(201),
 )
 _ghost_attend, _ghost_sex = g32.attend_class_count, g32.sex_class_count
-handle_npc_ai.choose_state_machine = ghost_probe_spy
+handle_npc_ai.choose_decision = ghost_probe_spy
 try:
     rounds = run_h1((60,), [201])
 finally:
-    handle_npc_ai.choose_state_machine = _orig_choose
+    handle_npc_ai.choose_decision = _orig_choose
 _ghost_sm = [
     (one[1], one[2].strftime("%H:%M"), one[3])
     for one in H1_SM_LOG

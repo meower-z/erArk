@@ -5,7 +5,7 @@ npc_action_choice 的私有干员目标存储（Character.data["npc_ai.goal"]）
 每个干员至多持有一个待开始的私有目标，行动开始时由 npc_hook.consume_goal 消费清空。
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import cast
 
 from Script.Core import constant
@@ -224,8 +224,6 @@ def action_for(
 
 
 def _goal_action_id(raw_kind: str, raw_intent: object) -> str:
-    if "." in raw_kind:
-        return raw_kind
     behavior_id = (
         raw_intent.get("behavior_id")
         if isinstance(raw_intent, Mapping)
@@ -236,17 +234,28 @@ def _goal_action_id(raw_kind: str, raw_intent: object) -> str:
     return intent.KIND_PREFIX + raw_kind
 
 
+def _iter_goal_entries(world: core.World) -> Iterator[tuple[str, object]]:
+    for who in world.character_keys():
+        if world.has_table(who, KEY):
+            yield who, world.get_table(who, KEY)
+    if world.has_table(None, domain_store.OFFSTAGE):
+        offstage = world.get_table(None, domain_store.OFFSTAGE)
+        if isinstance(offstage, Mapping):
+            for raw_who, entry in sorted(
+                offstage.items(), key=lambda item: str(item[0])
+            ):
+                if isinstance(entry, Mapping) and KEY in entry:
+                    yield str(raw_who), entry[KEY]
+
+
 @plugin_saves.register_load_validator
 def validate_goals_for_load(
     world: core.World, catalog: ManifestCatalog
 ) -> None:
-    """读档前校验干员私有目标（npc_ai.goal）：目标行动所属插件被禁用时抛 PluginSaveRefused。"""
+    """读档前校验在编与离场干员私有目标（npc_ai.goal）：目标行动所属插件被禁用时抛 PluginSaveRefused。"""
     active = core.active_actions()
     backend_loaded = (intent.KIND_PREFIX + intent.GENERIC_KIND) in active
-    for who in world.character_keys():
-        if not world.has_table(who, KEY):
-            continue
-        raw = world.get_table(who, KEY)
+    for who, raw in _iter_goal_entries(world):
         if not isinstance(raw, Mapping):
             continue
         raw_kind = raw.get("kind")
@@ -256,17 +265,10 @@ def validate_goals_for_load(
         if action_id in active:
             continue
         manifest = catalog.owner_for_action(action_id)
-        if manifest is None and action_id != raw_kind:
-            manifest = catalog.owner_for_action(raw_kind)
         if manifest is not None:
             label = f"{manifest.display_name} ({manifest.id})"
             raise plugin_saves.PluginSaveRefused(
                 f"存档包含待执行干员目标 {action_id}（角色 {who}），需要启用插件：{label}"
-            )
-        if not action_id.startswith(intent.KIND_PREFIX):
-            prefix = action_id.split(".", 1)[0]
-            raise plugin_saves.PluginSaveRefused(
-                f"存档包含未注册干员目标 {action_id}（角色 {who}），可能缺少所需插件：{prefix}"
             )
         if backend_loaded:
             raise plugin_saves.PluginSaveRefused(

@@ -352,16 +352,9 @@ def _eval_tier_with_plugins(
     return random.choice(ordered)[1]
 
 
-def choose_decision(
-    character_id: int,
+def _choose_decision(
+    character_id: int, *, include_plugins: bool
 ) -> npc_decision_registry.DecisionId | None:
-    """
-    查询角色可用目标活动与已激活插件候选规则，选出状态机或插件决策标识
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int | str | None -- 决策标识；角色在H中、是木头人或没有可做的行动时为 None
-    """
     if hypnosis.of(character_id)[
         "blockhead"
     ] and handle_premise.handle_normal_6(character_id):
@@ -394,11 +387,15 @@ def choose_decision(
             searched_tiers,
             null_target_set,
         )
-        plugin_rules = _plugin_rules_for_tier(tier, searched_tiers)
+        plugin_rules = (
+            _plugin_rules_for_tier(tier, searched_tiers)
+            if include_plugins
+            else ()
+        )
+        if tier is not None:
+            searched_tiers.add(tier)
         if not plugin_rules:
             if not candidates:
-                if tier is not None:
-                    searched_tiers.add(tier)
                 return None
             picked, __, hit, premise_data = search_target(
                 character_id,
@@ -409,8 +406,6 @@ def choose_decision(
                 get_first_only=get_first_only,
             )
             snapshot.premise_data = premise_data
-            if tier is not None:
-                searched_tiers.add(tier)
             if not hit:
                 return None
             return game_config.config_target[picked].state_machine_id
@@ -424,8 +419,6 @@ def choose_decision(
             get_first_only=get_first_only,
         )
         snapshot.premise_data = premise_data
-        if tier is not None:
-            searched_tiers.add(tier)
         return picked_decision
 
     def _try_auto(move_flag: bool, work_flag: bool) -> int | None:
@@ -510,6 +503,19 @@ def choose_decision(
     return decision
 
 
+def choose_decision(
+    character_id: int,
+) -> npc_decision_registry.DecisionId | None:
+    """
+    查询角色可用目标活动与已激活插件候选规则，选出状态机或插件决策标识
+    Keyword arguments:
+    character_id -- 角色id
+    Return arguments:
+    int | str | None -- 决策标识；角色在H中、是木头人或没有可做的行动时为 None
+    """
+    return _choose_decision(character_id, include_plugins=True)
+
+
 def choose_state_machine(character_id: int) -> int | None:
     """
     查询角色可用目标活动，选出状态机
@@ -518,7 +524,7 @@ def choose_state_machine(character_id: int) -> int | None:
     Return arguments:
     int | None -- 状态机id；角色在H中、是木头人或没有可做的行动时为 None
     """
-    picked = choose_decision(character_id)
+    picked = _choose_decision(character_id, include_plugins=False)
     return picked if type(picked) is int else None
 
 

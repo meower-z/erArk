@@ -108,7 +108,7 @@ class DiscoveryPlansReactionsTest(FastTestCase):
                 character_behavior, "judge_character_status", settle
             ),
             mock.patch.object(
-                handle_npc_ai, "choose_state_machine", return_value=None
+                handle_npc_ai, "choose_decision", return_value=None
             ),
             mock.patch.object(hidden_sex_discovered, "resolve", resolve),
             mock.patch.object(modal_hooks, "_ask", choose_end_h),

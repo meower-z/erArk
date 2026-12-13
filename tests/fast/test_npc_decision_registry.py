@@ -17,6 +17,7 @@ from plugins.npc_decision_registry import _models, _registry
 from Script.Core import constant
 from Script.Design import handle_npc_ai
 from Script.Kernel import contract
+from Script.Modules.domains import flags, modes
 from Script.Modules.npc_action_choice import choose
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -293,8 +294,33 @@ class NpcDecisionIntegrationTest(FastTestCase):
             self.assertEqual(picked.duration, 12)
             self.assertEqual(picked.action_data, {"urge": 75})
 
+            seen: list[decision_plugin.DecisionId | None] = []
+            orig_choose = handle_npc_ai.choose_decision
+
+            def wrapped_choose(
+                character_id: int,
+            ) -> decision_plugin.DecisionId | None:
+                res = orig_choose(character_id)
+                seen.append(res)
+                return res
+
+            with mock.patch.object(
+                handle_npc_ai, "choose_decision", wrapped_choose
+            ):
+                wrapped_pick = choose.choose(1)
+            self.assertEqual(seen, [self.BUILDER_ID])
+            self.assertEqual(wrapped_pick.action_id, "test_dec_plug.custom_act")
+
             with mock.patch.object(
                 handle_npc_ai, "choose_state_machine", return_value=None
+            ):
+                unpatched_pick = choose.choose(1)
+            self.assertEqual(
+                unpatched_pick.action_id, "test_dec_plug.custom_act"
+            )
+
+            with mock.patch.object(
+                handle_npc_ai, "choose_decision", return_value=None
             ):
                 fallback = choose.choose(1)
             data = fallback.action_data
@@ -307,6 +333,33 @@ class NpcDecisionIntegrationTest(FastTestCase):
         self.assertFalse(decision_plugin.has_rule(self.RULE_ID))
         self.assertFalse(decision_plugin.has_builder(self.BUILDER_ID))
         self.assertNotEqual(handle_npc_ai.choose_decision(1), self.BUILDER_ID)
+
+    def test_choose_state_machine_keeps_legacy_tiers_under_plugin_rule(
+        self,
+    ) -> None:
+        """高层插件字符串规则命中时，choose_state_machine 仍按旧版状态机分层返回整型 id。"""
+        self.world.chara(0, "博士")
+        self.world.chara(1, "阿米娅")
+        self.world.scene(["中枢", "休息室"])
+        self.world.move(1, ["中枢", "休息室"])
+        kernel_data.set_world(modes.set_group_sex, True)
+        kernel_data.put(flags.set, 1, go_to_join_group_sex=True)
+
+        expected_sm = handle_npc_ai.choose_state_machine(1)
+        self.assertIsInstance(expected_sm, int)
+
+        plugin = contract.Plugin("test_dec_plug")
+        decision_plugin.register_rule(
+            self.RULE_ID,
+            tier=0,
+            decision_id=self.BUILDER_ID,
+            evaluator=lambda _v, _w: 200.0,
+            owner="test_dec_plug",
+            order=-10,
+        )
+        contract.mount_plugins((plugin,))
+        self.assertEqual(handle_npc_ai.choose_decision(1), self.BUILDER_ID)
+        self.assertEqual(handle_npc_ai.choose_state_machine(1), expected_sm)
 
     def test_premise_only_rule_evaluates_without_contract_view(self) -> None:
         """纯前提规则经 handle_npc_ai 求值时复享 premise 路径且不额外申请 contract.view。"""

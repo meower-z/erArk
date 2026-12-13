@@ -2,7 +2,7 @@
 npc_action_choice 的选择：干员选下一个行动
 ==========================================
 choose 依次检查私有干员目标（goals）、强制跟随（is_follow == 2），
-再由 handle_npc_ai.choose_state_machine 按目标与前提选出状态机。
+再由 handle_npc_ai.choose_decision 按目标、前提与插件规则选出决策。
 选择只读不写；行动开始时由 gameplay_resolution 与 npc_hook 写入并消费私有目标。
 """
 
@@ -22,8 +22,6 @@ MACHINES = state_machines
 
 TICK_MINUTES = 5
 """ Tick 的间隔分钟数 """
-
-_DEFAULT_CHOOSE_STATE_MACHINE = handle_npc_ai.choose_state_machine
 
 
 def _forced_follow_action(character_id: int) -> core.Action | None:
@@ -98,11 +96,7 @@ def choose(character_id: int) -> core.Action:
     follow_action = _forced_follow_action(character_id)
     if follow_action is not None:
         return follow_action
-    decision_id: npc_decision_registry.DecisionId | None
-    if handle_npc_ai.choose_state_machine is _DEFAULT_CHOOSE_STATE_MACHINE:
-        decision_id = handle_npc_ai.choose_decision(character_id)
-    else:
-        decision_id = handle_npc_ai.choose_state_machine(character_id)
+    decision_id = handle_npc_ai.choose_decision(character_id)
     if decision_id is None:
         return blank(character_id)
     return _action_for_decision(decision_id, character_id)

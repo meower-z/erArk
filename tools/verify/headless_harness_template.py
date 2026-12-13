@@ -198,7 +198,7 @@ def probe(module, func_name):
 
 ENABLE_PROBE = True
 if ENABLE_PROBE and WATCH:
-    probe(handle_npc_ai, "choose_state_machine")  # 干员选下一个行动的状态机
+    probe(handle_npc_ai, "choose_decision")
     probe(handle_npc_ai, "judge_interrupt_character_behavior")
     probe(
         handle_npc_ai, "judge_student_leave_truncate"

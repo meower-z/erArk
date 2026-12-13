@@ -290,7 +290,7 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
         self.world.move(AMIYA, TARGET_SCENE)
         kernel_data.put(flags.set, AMIYA, is_follow=2)
         with mock.patch.object(
-            handle_npc_ai, "choose_state_machine", return_value=None
+            handle_npc_ai, "choose_decision", return_value=None
         ):
             moving = choose.choose(AMIYA)
         move_data = moving.action_data
@@ -301,7 +301,7 @@ class NpcConstraintsAndReactionsTest(FastTestCase):
         )
         self.world.move(AMIYA, activity.position(0))
         with mock.patch.object(
-            handle_npc_ai, "choose_state_machine", return_value=None
+            handle_npc_ai, "choose_decision", return_value=None
         ):
             following = choose.choose(AMIYA)
         follow_data = following.action_data
