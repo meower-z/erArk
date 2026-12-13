@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 import re
 
-from Script.Kernel import schema
+from Script.Kernel import contract, schema
 from Script.Modules.gameplay_resolution import actions
 from tests.fast.base import FastTestCase
 from tests.world import ROOT
@@ -93,6 +93,7 @@ class VmLayerPurityTest(FastTestCase):
     def _domain_keys(self) -> set[str]:
         keys = set(schema.default_schema().tables())
         keys.update((actions.TICKED, actions.SETTLED_DAY, actions.OPEN))
+        keys.discard(contract.SAVE_SEED_KEY)
         return keys
 
     def _assert_literals_pure(

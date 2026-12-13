@@ -18,6 +18,7 @@ import contextlib
 import datetime
 import json
 import os
+import random
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -36,6 +37,9 @@ FRAC = kernel_values.FRAC
 """ 存档里 Fraction 的标签 """
 JSON_SINCE = 28
 """ 以 save.json 写出的最低存档版本 """
+schema.declare_scalar(
+    contract.SAVE_SEED_KEY, "global", schema.Int(0), sparse=True
+)
 type Settled = Callable[[core.GameState], core.GameState]
 """ 存档前整理 GameState 的函数类型别名 """
 type WorldSettled = Callable[[core.World], None]
@@ -380,6 +384,12 @@ def _empty_world(clock: int) -> core.World:
     return core.World(schema.default_schema(), clock=clock)
 
 
+def _ensure_save_seed(world: core.World) -> None:
+    """为缺少 kernel.save_seed 的新局或新周目写入 63 位确定性可序列化存档随机种子"""
+    if not world.has_table(None, contract.SAVE_SEED_KEY):
+        world.set_table(None, contract.SAVE_SEED_KEY, random.getrandbits(63))
+
+
 def reset_clock(clock: int) -> None:
     """内核换成只有时钟、没有角色的空 World（启动时、新游戏建角色前）"""
     core.reset_world(_empty_world(clock), {"cause": "boot"})
@@ -427,14 +437,19 @@ def new_game(clock: int, effects: core.World | core.Effects = ()) -> None:
             effects,
         )
         world = core.World.from_game_state(applied, schema.default_schema())
-        world.journal.clear()
-        world.clear_dirty()
     else:
         world = _empty_world(clock)
+    _ensure_save_seed(world)
+    world.journal.clear()
+    world.clear_dirty()
     core.reset_world(world, {"cause": "new_game"})
 
 
 def new_round(choices: Mapping[str, core.JSON]) -> None:
     """开始新周目：内核换成开局时刻空 World，Reset 步骤按继承选择建新周目并投影角色"""
+    world = _empty_world(first_clock())
+    _ensure_save_seed(world)
+    world.journal.clear()
+    world.clear_dirty()
     why: Mapping[str, core.JSON] = {"cause": "new_round", "inherit": choices}
-    _reset(_empty_world(first_clock()), why)
+    _reset(world, why)
