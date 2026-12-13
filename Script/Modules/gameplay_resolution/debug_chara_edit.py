@@ -12,16 +12,10 @@ from typing import Any, cast
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
 from Script.Modules.domains import abilities, action_info, activity, chara_life
-from Script.Modules.domains import (
-    dirty,
-    flags,
-    h_meters,
-    h_state,
-    hunger,
-    hypnosis,
-)
+from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
 from Script.Modules.domains import needs, pregnancy, relations, status
 from Script.Modules.gameplay_resolution.debug_chara_view import FLAG_ROWS
+from Script.Modules.gameplay_resolution.debug_world_service import set_hunger
 
 _BASE_FIELDS = (
     (0, needs.set, "hit"),
@@ -70,7 +64,7 @@ def _base(cid: int, index: Any, value: int) -> bool:
             )
             cast(Any, setter)(cid, **{field: stored})
     if index == 13:
-        hunger.set(cid, num.from_int(value))
+        set_hunger(cid, value)
     elif index == 17:
         relations.set_favor(cid, 0, value)
     elif index == 18:

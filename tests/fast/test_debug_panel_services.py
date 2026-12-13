@@ -13,6 +13,7 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
+from Script.Kernel import contract, core, schema
 from Script.Modules.domains import abilities, action_info, chara_life, dirty
 from Script.Modules.domains import entertainment, flags, h_meters, h_state
 from Script.Modules.domains import _store, hypnosis, needs, pregnancy, recruit
@@ -246,6 +247,34 @@ class WorldEditTest(DebugCase):
         """验证索引解析函数区分单整数与逗号分隔整数列表。"""
         self.assertEqual(world.parse_index("1,2"), [1, 2])
         self.assertEqual(world.parse_index("4"), 4)
+
+
+class DisabledHungerTest(FastTestCase):
+    def test_hidden_rows_ignore_edits_and_keep_player_commands(self) -> None:
+        from Script.UI.Panel.debug_panel import Debug_Panel
+
+        self.addCleanup(self.world.reset)
+        contract.mount_plugins(
+            tuple(p for p in contract.active_plugins() if p.id != "hunger")
+        )
+        core.reset_world(
+            core.World(schema.default_schema(), clock=core.world().clock)
+        )
+        self.world.chara(0)
+        self.world.chara(NPC)
+        draft = core.begin_pick_draft()
+        try:
+            self.assertEqual(world.player_info(7), "")
+            self.assertNotIn("饥饿值", "".join(world.player_lines()))
+            self.assertNotIn("饥饿值", "".join(view_svc.SCREENS[0][1](NPC)))
+            commands: list[str] = []
+            Debug_Panel(100)._tab_items(commands)
+            self.assertEqual(commands, [f"\n{i}" for i in range(18) if i != 7])
+            self.assertEqual(world.edit_player(7, 40), "")
+            self.assertTrue(edit_svc.edit(0, NPC, 13, 30))
+        finally:
+            changes = core.end_pick_draft(draft)
+        self.assertEqual(changes, ((), ()))
 
 
 class CharaEditTest(DebugCase):

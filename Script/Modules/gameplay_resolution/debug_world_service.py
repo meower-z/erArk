@@ -14,10 +14,10 @@ from typing import Any, Literal, cast
 from Script.Config import game_config
 from Script.Core import get_text, num
 from Script.Design import clothing, game_time, map_handle
-from Script.Kernel import core
-from Script.Modules.domains import abilities, activity, chara_life
+from Script.Kernel import contract, core
+from Script.Modules.domains import _store, abilities, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, h_meters
-from Script.Modules.domains import hunger, identity, needs, npc_template
+from Script.Modules.domains import identity, needs, npc_template
 from Script.Modules.domains import recruit, roster, status, warehouse
 from Script.Modules.gameplay_resolution import actions
 
@@ -54,9 +54,7 @@ _PLAYER_STATS: tuple[Callable[[], str], ...] = (
         "[006]:尿意值 1m=1点，4h=240点(max)："
         f"{num.shown(needs.of(0)['urine'])}"
     ),
-    lambda: (
-        "[007]:饥饿值 1m=1点，4h=240点(max)：" f"{num.shown(hunger.get(0))}"
-    ),
+    lambda: hunger_line(0, 7),
 )
 """ 玩家常用基础数值的展示行构造回调元组。 """
 _PLAYER_ACTIONS = (
@@ -217,6 +215,18 @@ def edit_global(
     return True
 
 
+def hunger_line(cid: int, index: int) -> str:
+    if contract.active_plugin("hunger") is None:
+        return ""
+    level = cast(num.Num, _store.get(str(cid), "hunger.level"))
+    return f"[{index:03}]:饥饿值 1m=1点，4h=240点(max)：{num.shown(level)}"
+
+
+def set_hunger(cid: int, value: int) -> None:
+    if contract.active_plugin("hunger") is not None:
+        _store.put(str(cid), "hunger.level", num.from_int(value))
+
+
 def player_lines() -> list[str]:
     """
     构造常用更改页十八条展示文本。
@@ -294,7 +304,7 @@ def edit_player(key: int, value: int) -> str:
             )
             cast(Any, setter)(0, **{field: stored})
     if key == 7:
-        hunger.set(0, num.from_int(value))
+        set_hunger(0, value)
     elif key == 8:
         for talent_id in _ARTS_TALENTS:
             abilities.talent(0)[talent_id] = 1

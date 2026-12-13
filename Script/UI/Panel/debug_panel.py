@@ -301,6 +301,8 @@ class Debug_Panel:
             return items
         items += [info_draw, line_feed]
         for i, text in enumerate(lines):
+            if not text:
+                continue
             button_draw = draw.LeftButton(
                 text, f"\n{i}", self.width, cmd_func=self.change_value, args=i
             )
