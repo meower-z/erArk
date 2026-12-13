@@ -205,20 +205,89 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         core.unload()
         super().tearDown()
 
-    def test_pick_only_applies_lifecycle_changes_on_replay(self) -> None:
+    def _replay_pick(self, chosen: player_pick.Chosen) -> None:
+        data = cast(Any, frozen_action(chosen.action).action_data)
+        with kernel_data.writing():
+            core.replay_pick_draft(data["effects"], data["interrupts"])
+
+    def _mount_arrival_hook(
+        self,
+    ) -> tuple[contract.CharacterField, list[core.JSON]]:
+        plugin = contract.Plugin("arrival_probe")
+        meter = plugin.character_field("meter", contract.ValueKind.INT, 80)
+        arrivals: list[core.JSON] = []
+        plugin.on_emit("arrival", lambda event: arrivals.append(event.payload))
+        cl_reg.register_hook(
+            "test.lifecycle.on_hook",
+            lambda _v, ctx: (
+                meter.set(ctx.who, 0),
+                plugin.emit("arrival", ctx.who),
+            ),
+            phase=svc.PHASE_ON_LINE,
+            owner=plugin.id,
+        )
+        self.world.chara(0, "0")
+        self.world.chara(1, "1")
+        with kernel_data.writing():
+            svc.chara_off_line(1)
+        contract.mount_plugins((plugin,))
+        return meter, arrivals
+
+    def test_pick_parks_arrival_change_when_operator_leaves_again(self) -> None:
+        meter, arrivals = self._mount_arrival_hook()
+        with (
+            self.assertRaises(player_pick.Chosen) as chosen,
+            player_pick.picking(),
+            player_pick.drafting("panel MANAGE_BASEMENT"),
+        ):
+            svc.chara_on_line(1, game_time.now())
+            svc.chara_off_line(1)
+
+        self.assertEqual(arrivals, [])
+        self._replay_pick(chosen.exception)
+        self.assertFalse(roster.has(1))
+        self.assertEqual(arrivals, ["1"])
+        with kernel_data.writing():
+            roster.add(1)
+        self.assertEqual(contract.view().get(meter, "1"), 0)
+
+    def test_pick_replays_two_arrivals_of_one_operator(self) -> None:
+        meter, arrivals = self._mount_arrival_hook()
+        with (
+            self.assertRaises(player_pick.Chosen) as chosen,
+            player_pick.picking(),
+            player_pick.drafting("panel MANAGE_BASEMENT"),
+        ):
+            svc.chara_on_line(1, game_time.now())
+            svc.chara_off_line(1)
+            svc.chara_on_line(1, game_time.now())
+
+        self.assertFalse(roster.has(1))
+        self.assertEqual(arrivals, [])
+        self._replay_pick(chosen.exception)
+        self.assertTrue(roster.has(1))
+        self.assertEqual(arrivals, ["1", "1"])
+        self.assertEqual(contract.view().get(meter, "1"), 0)
+
+    def test_pick_cancels_or_replays_departures_in_order(self) -> None:
         plugin = contract.Plugin("draft_probe")
         count = plugin.global_field("departures", contract.ValueKind.INT, 0)
+        last = plugin.global_field("last", contract.ValueKind.INT, 0)
         delivered: list[contract.Emit] = []
         plugin.on_emit("departure", delivered.append)
-        event = plugin.emit("departure", {"who": "1"})
         cl_reg.register_hook(
             "test.lifecycle.off_hook",
-            lambda _v, _c: (count.add(1), event),
+            lambda _v, ctx: (
+                count.add(1),
+                last.set(int(ctx.who)),
+                plugin.emit("departure", {"who": ctx.who}),
+            ),
             phase=svc.PHASE_OFF_LINE,
             owner=plugin.id,
         )
         self.world.chara(0, "0")
         self.world.chara(1, "1")
+        self.world.chara(2, "2")
         contract.mount_plugins((plugin,))
         with (
             self.assertRaises(player_pick.Back),
@@ -226,9 +295,12 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             player_pick.drafting("cancel"),
         ):
             svc.chara_off_line(1)
+            self.assertEqual(contract.view().get(count), 1)
+            self.assertEqual(delivered, [])
             player_pick.back()
         self.assertTrue(roster.has(1))
         self.assertEqual(contract.view().get(count), 0)
+        self.assertEqual(contract.view().get(last), 0)
         self.assertEqual(delivered, [])
 
         with (
@@ -237,15 +309,22 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             player_pick.drafting("accept"),
         ):
             svc.chara_off_line(1)
+            svc.chara_off_line(2)
+            self.assertEqual(contract.view().get(last), 2)
+            self.assertEqual(delivered, [])
         self.assertTrue(roster.has(1))
+        self.assertTrue(roster.has(2))
         self.assertEqual(contract.view().get(count), 0)
         self.assertEqual(delivered, [])
-        act = frozen_action(chosen.exception.action)
-        with kernel_data.writing():
-            core.replay_pick_draft(cast(Any, act.action_data)["effects"])
+        self._replay_pick(chosen.exception)
         self.assertFalse(roster.has(1))
-        self.assertEqual(contract.view().get(count), 1)
-        self.assertEqual(delivered, [event])
+        self.assertFalse(roster.has(2))
+        self.assertEqual(contract.view().get(count), 2)
+        self.assertEqual(contract.view().get(last), 2)
+        self.assertEqual(
+            delivered,
+            [plugin.emit("departure", {"who": who}) for who in ("1", "2")],
+        )
 
     def test_legacy_hooks_and_session_lifecycle(self) -> None:
         """旧版上下线钩子常驻保序；插件钩子随会话加载、回滚与启停准确生效。"""

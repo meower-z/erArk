@@ -12,8 +12,7 @@ from fractions import Fraction
 from typing import cast
 
 from Script.Kernel import _world_undo
-from Script.Kernel._contract_changes import Change, decode_change
-from Script.Kernel._contract_runtime import RUNTIME as _contract_rt
+from Script.Kernel._contract_changes import Emit, emit
 from Script.Kernel._world_store import _ScopeStore
 from Script.Kernel.journal import (
     LANE_CHAR_CELL,
@@ -330,26 +329,28 @@ def emit_action_diff(
         )
 
 
-def replay_pick_draft(
+def replay(
     world: World,
     carried: Sequence[JSON],
     interrupts: Sequence[str],
     idle_name: str,
     interrupt_fn: Callable[[str], None],
-) -> None:
+) -> list[Emit]:
     """按基线校验将选择草稿增量与打断原子重放到目标 World，失败时回滚至重放前"""
     world._require_writable()
-    changes: list[Change] = []
+    emits: list[Emit] = []
     dirty_snap = _world_undo.snapshot_dirty(world)
     mark_id = world._journal.mark()
     try:
-        for item in carried:
-            entry = cast(Mapping[str, JSON], item)
+        for entry in carried:
+            if not isinstance(entry, Mapping):
+                raise RuntimeError(f"invalid pick draft entry {entry!r}")
             op = entry.get("op")
-            if op == "contract":
-                changes.append(
-                    decode_change(entry["change"], _contract_rt.plugin)
-                )
+            if op == "emit":
+                owner, topic = entry.get("owner"), entry.get("topic")
+                if type(owner) is not str or type(topic) is not str:
+                    raise RuntimeError(f"invalid pick draft emit {entry!r}")
+                emits.append(emit(topic, entry["payload"], owner=owner))
             elif op == "add_character":
                 who = str(entry["who"])
                 if world.has_character(who):
@@ -435,9 +436,10 @@ def replay_pick_draft(
                 raise RuntimeError(f"unsupported pick draft entry {entry!r}")
         for who in interrupts:
             interrupt_fn(str(who))
-        if changes:
-            _contract_rt.submit(changes)
-    except BaseException:
+    except BaseException as exc:
         rollback_mark(world, mark_id, dirty_snap)
+        if isinstance(exc, (KeyError, TypeError, ValueError)):
+            raise RuntimeError("invalid pick draft entry") from exc
         raise
     world._journal.commit_mark(mark_id)
+    return emits

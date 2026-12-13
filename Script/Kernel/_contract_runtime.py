@@ -42,6 +42,7 @@ from Script.Kernel._contract_session import (
 )
 from Script.Kernel._contract_view import TriggerView, View, WatchSet
 from Script.Kernel._world_boundary import Boundary
+from Script.Kernel._world_draft import active_draft, in_pick_draft
 from Script.Kernel.schema import default_schema
 from Script.Kernel.state import Action
 from Script.Kernel.world import World
@@ -113,26 +114,26 @@ class ContractRuntime:
         checked = _check_changes(tuple(changes), "submit")
         if not checked:
             return
+        if (draft := active_draft()) is not None:
+            draft.emits.extend(self._commit_live(draft.world, checked))
+            return
         self._pending_changes.extend(checked)
         mark_pending_changes(checked)
 
+    def _commit_live(self, world: World, changes: Changes) -> tuple[Emit, ...]:
+        with world.transaction():
+            emits, changed = commit_changes(world, changes, self._order)
+            self.refresh_indexes(world, None if in_pick_draft() else changed)
+        return emits
+
+    def queue_emits(self, emits: list[Emit]) -> None:
+        draft = active_draft()
+        target = self._pending_emits if draft is None else draft.emits
+        target.extend(emits)
+
     def has_pending(self) -> bool:
         """当前步是否存在尚未提交的契约变更"""
-        return bool(self._pending_changes)
-
-    def pending_count(self) -> int:
-        return len(self._pending_changes)
-
-    def take_pending(self, start: int = 0) -> Changes:
-        pending = self._pending_changes
-        if start >= len(pending):
-            return ()
-        batch = tuple(pending[start:] if start else pending)
-        del pending[start:]
-        clear_pending_targets()
-        if pending:
-            mark_pending_changes(pending)
-        return batch
+        return bool(self._pending_changes or self._pending_emits)
 
     def has_indexes(self) -> bool:
         """当前会话是否存在已挂载的契约派生索引"""
@@ -150,7 +151,7 @@ class ContractRuntime:
         w = core._world_rt.ensure_world(ctx.state, sub=ctx.sub)
         return View(
             w,
-            ctx.boundary,
+            Boundary(w) if in_pick_draft() else ctx.boundary,
             sub=ctx.sub,
             plugin_id=plugin_id,
             legacy_reads=self.legacy_reads_of(plugin_id),
@@ -371,9 +372,11 @@ class ContractRuntime:
 
     def commit_pending(self, world: World) -> tuple[bool, frozenset[Slot]]:
         """原子提交待提交变更并将产生的 Emit 暂存至提交后统一派发"""
-        batch = self.take_pending()
-        if not batch:
+        if not self._pending_changes:
             return False, frozenset()
+        batch = tuple(self._pending_changes)
+        self._pending_changes.clear()
+        clear_pending_targets()
         _, changed = commit_changes(
             world, batch, self._order, emit_sink=self._pending_emits
         )
@@ -438,9 +441,7 @@ class ContractRuntime:
             legacy_reads=self.legacy_reads_of(defn.owner),
         )
         changes = _check_changes(defn.handler(view, args), name)
-        with w.transaction():
-            emits, changed = commit_changes(w, changes, self._order)
-            self.refresh_indexes(w, changed)
+        emits = self._commit_live(w, changes)
         core._world_rt.flush_if_idle(core._context, core._ends)
         if emits:
             self._deliver(emits)
