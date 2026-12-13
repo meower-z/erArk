@@ -58,17 +58,12 @@ version = "0.1.0"
 dependencies = [
  "condition_filter",
  "erark_core",
- "erark_vm",
  "graph",
  "num-bigint",
  "pyo3",
  "sampling",
  "seasonal_calendar",
 ]
-
-[[package]]
-name = "erark_vm"
-version = "0.1.0"
 
 [[package]]
 name = "graph"

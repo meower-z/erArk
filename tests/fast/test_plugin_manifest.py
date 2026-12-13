@@ -343,7 +343,6 @@ class PluginManifestTest(FastTestCase):
                 "graph",
                 "sampling",
                 "game_state_invariant_check",
-                "rulec",
             },
         )
         by_id = {m.id: m for m in discovered}
@@ -360,15 +359,6 @@ class PluginManifestTest(FastTestCase):
                 PythonComponent(package=f"plugins.{plugin_id}", optional=None),
             )
         self.assertEqual(by_id["sampling"].dependencies, ())
-        for pid, expected_deps in (("rulec", ()),):
-            m = by_id[pid]
-            self.assertEqual(m.dependencies, expected_deps)
-            self.assertIsNone(m.rust)
-            self.assertEqual(
-                m.python,
-                PythonComponent(package=f"plugins.{pid}", optional=None),
-            )
-            self.assertIsNone(m.optional)
         invariant_manifest = by_id["game_state_invariant_check"]
         self.assertEqual(invariant_manifest.dependencies, ())
         self.assertIsNone(invariant_manifest.rust)
