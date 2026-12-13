@@ -55,7 +55,7 @@ class HungerSeverPrepTest(FastTestCase):
     def _make_demo_plugin(
         self,
     ) -> tuple[contract.Plugin, contract.CharacterField, contract.CharacterMap]:
-        plugin = contract.Plugin("demo_sever_prep", schema_version=1)
+        plugin = contract.Plugin("demo_sever_prep")
         score = plugin.character_field("score", contract.ValueKind.INT, 0)
         tags = plugin.character_map("tags", contract.ValueKind.INT)
         return plugin, score, tags

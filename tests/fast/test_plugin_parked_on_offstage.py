@@ -45,9 +45,9 @@ class PluginParkedOnOffstageTest(FastTestCase):
         self,
     ) -> None:
         """禁用期间在编角色离场、离场角色上场后存读档并重开插件，双方数据无损复原"""
-        p1 = contract.Plugin("park_swap_a", schema_version=1)
+        p1 = contract.Plugin("park_swap_a")
         lvl = p1.character_field("lvl", contract.ValueKind.INT, 0)
-        p2 = contract.Plugin("park_swap_b", schema_version=1)
+        p2 = contract.Plugin("park_swap_b")
         mood = p2.character_field("mood", contract.ValueKind.INT, 0)
 
         core.load(())
@@ -120,7 +120,7 @@ class PluginParkedOnOffstageTest(FastTestCase):
         self,
     ) -> None:
         """仅有插件数据的在编角色带身份离场后复原到 offstage；无身份已删角色不复活"""
-        p = contract.Plugin("park_id_only", schema_version=1)
+        p = contract.Plugin("park_id_only")
         lvl = p.character_field("lvl", contract.ValueKind.INT, 0)
 
         core.load(())
@@ -156,7 +156,7 @@ class PluginParkedOnOffstageTest(FastTestCase):
 
     def test_duplicate_key_in_characters_and_offstage_rejected(self) -> None:
         """同插件 characters 与 offstage 对同一角色重复声明同名键时拒绝解码"""
-        p = contract.Plugin("park_dup_key", schema_version=1)
+        p = contract.Plugin("park_dup_key")
         lvl = p.character_field("lvl", contract.ValueKind.INT, 0)
         core.load(())
         contract.mount_plugins((p,))

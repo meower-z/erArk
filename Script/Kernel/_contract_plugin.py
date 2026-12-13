@@ -130,17 +130,14 @@ def _map_value_column(
 class Plugin:
     """零导入全局副作用的声明式插件对象：所有字段、行动、事件与索引均仅保存在实例内"""
 
-    def __init__(self, plugin_id: str, *, schema_version: int = 1) -> None:
+    def __init__(self, plugin_id: str) -> None:
         if (
             type(plugin_id) is not str
             or not plugin_id
             or plugin_id != plugin_id.strip()
         ):
             raise ValueError(f"invalid plugin_id {plugin_id!r}")
-        if type(schema_version) is not int or schema_version < 1:
-            raise ValueError("schema_version must be an exact int >= 1")
         self.id = plugin_id
-        self.schema_version = schema_version
         self._fields: dict[str, AnyField] = {}
         self._maps: dict[str, AnyMap] = {}
         self._actions: dict[str, ActionDef] = {}

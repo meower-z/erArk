@@ -77,6 +77,11 @@ def owned_state_keys() -> frozenset[str]:
     return owned_global_keys() | owned_character_keys()
 
 
+def _schema_version(plugin_id: str) -> int:
+    manifest = MANIFESTS.get(plugin_id)
+    return manifest.schema_version if manifest is not None else 1
+
+
 def encode_plugins_from_tables(
     global_table: Mapping[str, core.JSON],
     char_tables: Mapping[str, Mapping[str, core.JSON]],
@@ -122,7 +127,7 @@ def encode_plugins_from_tables(
             if off_out:
                 data_block["offstage"] = off_out
             out[plugin.id] = {
-                "version": plugin.schema_version,
+                "version": _schema_version(plugin.id),
                 "data": data_block,
             }
     raw_parked = global_table.get(PARKED_PLUGINS_KEY)
@@ -281,9 +286,10 @@ def decode_plugins(
         if plugin is None:
             parked[pid] = kernel_values.decode_value(block, tagged)
             continue
-        if version > plugin.schema_version:
+        current = _schema_version(pid)
+        if version > current:
             raise PluginSaveRefused(
-                f"需要更高版本的插件 {pid}（存档版本 {version} > 当前版本 {plugin.schema_version}）"
+                f"需要更高版本的插件 {pid}（存档版本 {version} > 当前版本 {current}）"
             )
         payload = block["data"]
         if not isinstance(payload, dict):

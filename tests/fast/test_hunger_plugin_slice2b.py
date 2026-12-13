@@ -206,8 +206,8 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
         prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
         self.addCleanup(self._restore_session, prev, prev_reads)
 
-        alpha = contract.Plugin("alpha_noise", schema_version=1)
-        zeta = contract.Plugin("zeta_noise", schema_version=1)
+        alpha = contract.Plugin("alpha_noise")
+        zeta = contract.Plugin("zeta_noise")
 
         def _noisy_global_and_keyed_beat(
             view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
@@ -274,7 +274,7 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
         prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
         self.addCleanup(self._restore_session, prev, prev_reads)
 
-        global_ev = contract.Plugin("slice2b_global_ev", schema_version=1)
+        global_ev = contract.Plugin("slice2b_global_ev")
         global_fired = global_ev.global_field(
             "fired", contract.ValueKind.BOOL, False
         )
@@ -293,7 +293,7 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
             handler=_fire_global,
         )
 
-        per_npc = contract.Plugin("slice2b_per_npc_ev", schema_version=1)
+        per_npc = contract.Plugin("slice2b_per_npc_ev")
         npc_done = per_npc.character_field(
             "done", contract.ValueKind.BOOL, False
         )

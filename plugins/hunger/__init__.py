@@ -34,7 +34,7 @@ GROWTH_BEAT_NAME: str = "hunger.growth"
 FEED_EFFECT_ID: str = "hunger.feed"
 """ 经 action_effect_registry 登记的减饥饿效果标识 """
 
-PLUGIN = contract.Plugin("hunger", schema_version=1)
+PLUGIN = contract.Plugin("hunger")
 """ 饥饿插件契约声明对象 """
 
 LEVEL: contract.CharacterField = PLUGIN.character_field(

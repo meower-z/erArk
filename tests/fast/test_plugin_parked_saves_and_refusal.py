@@ -47,7 +47,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
 
     def test_on_off_save_on_parked_namespace_roundtrip(self) -> None:
         """插件数据在 ON->OFF->保存->ON 往返中原样停放并无损复原，不重复落入遗留 data"""
-        p = contract.Plugin("park_demo", schema_version=1)
+        p = contract.Plugin("park_demo")
         lvl = p.character_field("lvl", contract.ValueKind.INT, 0)
         flag = p.global_field("flag", contract.ValueKind.BOOL, False)
 
@@ -95,7 +95,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
 
     def test_incompatible_plugin_schema_version_refuses_load(self) -> None:
         """存档中插件结构版本高于当前挂载版本时以 SaveRefused 拒载并点名插件"""
-        p = contract.Plugin("ver_demo", schema_version=1)
+        p = contract.Plugin("ver_demo")
         p.global_field("x", contract.ValueKind.INT, 0)
         core.load(())
         contract.mount_plugins((p,))
@@ -109,6 +109,14 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         }
         with self.assertRaisesRegex(index.SaveRefused, "ver_demo"):
             kernel_state.decode_world(doc, tagged=True)
+        manifest = PluginManifest(
+            p.id, "0.1.0", p.id, Path("/tmp/ver_demo"), schema_version=2
+        )
+        catalog = ManifestCatalog((manifest,))
+        with mock.patch.object(plugin_saves, "MANIFESTS", catalog):
+            world = kernel_state.decode_world(doc, tagged=True)
+            saved = plugin_saves.encode_plugins(world)
+            self.assertEqual(saved[p.id]["version"], 2)
 
     def test_claim_and_adopt_cover_active_and_offstage_idempotently(
         self,
