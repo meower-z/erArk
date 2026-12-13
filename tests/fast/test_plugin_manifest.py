@@ -382,6 +382,7 @@ class PluginManifestTest(FastTestCase):
                 "action_effect_registry",
                 "clock_beat_registry",
                 "condition_filter",
+                "premise_registry",
                 "seasonal_calendar",
                 "status_tag_registry",
                 "graph",
@@ -394,6 +395,7 @@ class PluginManifestTest(FastTestCase):
         for pure_infra_id in (
             "action_effect_registry",
             "clock_beat_registry",
+            "premise_registry",
             "status_tag_registry",
         ):
             pure_manifest = by_id[pure_infra_id]

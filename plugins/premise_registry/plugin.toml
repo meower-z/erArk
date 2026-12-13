@@ -1,0 +1,8 @@
+id = "premise_registry"
+kind = "infra"
+version = "0.1.0"
+display_name = "前提登记"
+description = "提供按会话重建的前提判定登记表，供旧版前提系统与玩法插件统一登记与求值前提"
+
+[python]
+package = "plugins.premise_registry"
