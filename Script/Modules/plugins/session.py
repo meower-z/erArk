@@ -151,14 +151,35 @@ class PluginSession:
         contract_plugins, legacy_reads = self._resolve_contract_plugins(
             active_all, importer
         )
+        prev_selection = self._active_selection
         self._active_selection = effective
-        core.load(modules)
-        if contract_plugins or contract.active_plugins():
-            contract.mount_plugins(contract_plugins, legacy_reads=legacy_reads)
+        try:
+            core.load(modules)
+            if contract_plugins or contract.active_plugins():
+                contract.mount_plugins(
+                    contract_plugins, legacy_reads=legacy_reads
+                )
+        except BaseException:
+            self._active_selection = prev_selection
+            raise
         _mounted_catalog = contract_plugins, self._catalog
         self._session_active = True
         self._active_optional_ids = active_ids
         return active_ids
+
+    def enter_base_session(
+        self,
+        base_order: Sequence[ModuleType],
+        *,
+        outer_order: Sequence[ModuleType] = (),
+    ) -> tuple[str, ...]:
+        """关闭全部可选插件，仅挂载基础模块与常驻插件"""
+        disabled = PluginSelection(
+            enabled={spec.plugin_id: False for spec in self._registry.specs()}
+        )
+        return self.enter_session(
+            base_order, selection=disabled, outer_order=outer_order
+        )
 
     def ensure_session_loaded(
         self,

@@ -270,3 +270,97 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
             },
         )
         self.assertNotIn(never_off, sys.modules)
+
+    def test_enter_session_restores_active_selection_on_load_failure(
+        self,
+    ) -> None:
+        """enter_session 在 core.load 抛错后恢复原有 active_selection，不残留失败选择"""
+        base, broken = Toy(), Toy()
+
+        def boom() -> None:
+            raise RuntimeError("broken on_load")
+
+        broken.on_load(boom)
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        store = PluginStore(tmpdir / "plugins.json")
+        reg = PluginRegistry()
+        reg.register(_spec("broken", broken.module.__name__))
+        session = PluginSession(registry=reg, store=store)
+        initial = PluginSelection(enabled={"broken": False})
+        session.enter_session((base.module,), selection=initial)
+        self.assertEqual(session.active_selection, initial)
+
+        failed = PluginSelection(enabled={"broken": True})
+        with self.assertRaisesRegex(RuntimeError, "broken on_load"):
+            session.enter_session((base.module,), selection=failed)
+        self.assertEqual(session.active_selection, initial)
+        self.assertEqual(session.active_plugin_ids, ())
+
+    def test_start_flow_falls_back_to_base_on_optional_plugin_startup_error(
+        self,
+    ) -> None:
+        """可选插件启动报错时 start_frame 回退基础模式、提示错误并正常进入标题面板"""
+        base, outer, broken = Toy(), Toy(), Toy()
+
+        def boom() -> None:
+            raise RuntimeError("plugin init failed")
+
+        broken.on_load(boom)
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        store = PluginStore(tmpdir / "plugins.json")
+        store.save(PluginSelection(enabled={"broken": True}))
+        reg = PluginRegistry()
+        reg.register(_spec("broken", broken.module.__name__))
+        session = PluginSession(registry=reg, store=store)
+        shown: list[str] = []
+
+        class FakeWaitDraw:
+            def __init__(self) -> None:
+                self.text = ""
+                self.width = 0
+
+            def draw(self) -> None:
+                shown.append(self.text)
+
+        title_visits = [0]
+
+        def fake_title() -> None:
+            title_visits[0] += 1
+            self.assertTrue(session.is_active)
+            self.assertEqual(session.active_plugin_ids, ())
+            self.assertEqual(
+                core.loaded_plugins(),
+                (base.module.__name__, outer.module.__name__),
+            )
+            raise SessionCancelled("reached title")
+
+        self.enterContext(
+            mock.patch.object(
+                load_order, "LOAD_ORDER", (base.module, outer.module)
+            )
+        )
+        self.enterContext(
+            mock.patch.object(
+                load_order, "OUTER_BACKEND_ORDER", (outer.module,)
+            )
+        )
+        self.enterContext(mock.patch.object(plugins, "SESSION", session))
+        self.enterContext(
+            mock.patch.object(view, "now_panel_id", constant.Panel.TITLE)
+        )
+        self.enterContext(
+            mock.patch.dict(
+                constant.panel_data, {constant.Panel.TITLE: fake_title}
+            )
+        )
+        self.enterContext(mock.patch.object(io_init, "begin_panel_frame"))
+        self.enterContext(
+            mock.patch.object(start_flow.draw, "WaitDraw", FakeWaitDraw)
+        )
+
+        with self.assertRaises(SessionCancelled):
+            start_flow.start_frame()
+
+        self.assertEqual(title_visits[0], 1)
+        self.assertEqual(len(shown), 1)
+        self.assertIn("plugin init failed", shown[0])

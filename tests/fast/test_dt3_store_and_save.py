@@ -345,6 +345,13 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
             world.set_index("p.keep", 42)
 
         toy = Toy()
+        self.enterContext(
+            mock.patch.dict(
+                derived_registry._derived,
+                derived_registry._derived.copy(),
+                clear=True,
+            )
+        )
         core.load((toy.module,))
         derived_registry.register_derived("p.keep", toy.own(_rebuild))
         derived_registry.rebuild_world(w)
