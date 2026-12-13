@@ -145,10 +145,10 @@ class PluginSliceScanRegressionsTest(FastTestCase):
             },
         )
 
-    def test_walk_repo_files_keeps_data_target_and_skips_plugin_target(
+    def test_walk_repo_files_respects_caller_skip_dirs(
         self,
     ) -> None:
-        """验证 walk_repo_files 扫描 data/target/ 但仍跳过 plugins/*/target/。"""
+        """验证 walk_repo_files 默认跳过 target（不对 data/ 特判），且支持调用方传入 skip_dirs。"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_tree(
@@ -161,12 +161,15 @@ class PluginSliceScanRegressionsTest(FastTestCase):
                     "plugins/demo/target/build.py": "x = 2\n",
                 },
             )
+            default_data = manifest_ast.walk_repo_files(root, "data", ".csv")
+            custom_skip = (manifest_ast.SKIP_DIRS - {"target"}) | {"po"}
             data_csvs = manifest_ast.walk_repo_files(
-                root, "data", ".csv", skip_po=True
+                root, "data", ".csv", skip_dirs=custom_skip
             )
             plugin_pys = manifest_ast.walk_repo_files(
                 root, "plugins/demo", ".py"
             )
+        self.assertEqual(default_data, ["data/po/zh_CN/skip.csv"])
         self.assertEqual(
             data_csvs,
             [

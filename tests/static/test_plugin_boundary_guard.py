@@ -3,7 +3,7 @@
 =============================
 复用 tools.plugin_manifest_ast 与 tests.static.sources，校验两项硬不变量：
 1. gameplay/infra 插件仅可导入标准库、自身、声明依赖、Script.Kernel.contract 及（仅 Rust infra）Script.Kernel._native；tool 插件不可导入未声明的 plugins.*；
-2. Script/ 零导入任何带 [python.optional] 的可选插件。
+2. Script/ 零导入任何可选插件（[python.optional] 或顶层 default_enabled + [python].entry）。
 清单种类与依赖 DAG 规则由 Script/Modules/plugins/manifest.py 单源校验。
 """
 
@@ -117,7 +117,7 @@ def sever_gate_violations(
     tree_loader: Callable[[str], ast.Module] | None = None,
     root: Path = ROOT,
 ) -> list[str]:
-    """检查 Script/ 是否导入任意带 [python.optional] 的可选插件。"""
+    """检查 Script/ 是否导入任意可选插件（[python.optional] 或 default_enabled + entry）。"""
     read_bytes, default_tree = _default_loaders(root)
     active = (
         discover_plugins(root, read_bytes=read_bytes)
@@ -241,7 +241,7 @@ class PluginBoundaryGuardTest(StaticTestCase):
         )
 
     def test_parse_manifest_reads_optional_and_rust_flags(self) -> None:
-        """验证 parse_manifest 能准确识别 optional、has_rust、kind 与 dependencies。"""
+        """验证 parse_manifest 能准确识别 optional、entry 派生包名、has_rust、kind 与 dependencies。"""
         raw = (
             b'id = "hunger"\n'
             b'kind = "gameplay"\n'
@@ -255,6 +255,101 @@ class PluginBoundaryGuardTest(StaticTestCase):
         self.assertEqual(spec.dependencies, ("graph",))
         self.assertTrue(spec.optional)
         self.assertFalse(spec.has_rust)
+
+        entry_on = parse_manifest(
+            b'id = "canteen"\n'
+            b'kind = "gameplay"\n'
+            b"default_enabled = true\n"
+            b'[python]\nentry = "plugins.canteen:PLUGIN"\n',
+            "plugins/canteen/plugin.toml",
+        )
+        self.assertEqual(entry_on.package, "plugins.canteen")
+        self.assertTrue(entry_on.optional)
+
+        entry_off = parse_manifest(
+            b'id = "canteen_off"\n'
+            b'kind = "gameplay"\n'
+            b"default_enabled = false\n"
+            b'[python]\npackage = "plugins.canteen_off"\n'
+            b'entry = "plugins.canteen_off.plugin:PLUGIN"\n',
+            "plugins/canteen_off/plugin.toml",
+        )
+        self.assertEqual(entry_off.package, "plugins.canteen_off")
+        self.assertTrue(entry_off.optional)
+
+        always_on = parse_manifest(
+            b'id = "always_entry"\n'
+            b'kind = "gameplay"\n'
+            b'[python]\nentry = "plugins.always_entry:PLUGIN"\n',
+            "plugins/always_entry/plugin.toml",
+        )
+        self.assertEqual(always_on.package, "plugins.always_entry")
+        self.assertFalse(always_on.optional)
+
+        no_entry = parse_manifest(
+            b'id = "no_entry"\n'
+            b'kind = "gameplay"\n'
+            b"default_enabled = true\n"
+            b'[python]\npackage = "plugins.no_entry"\n',
+            "plugins/no_entry/plugin.toml",
+        )
+        self.assertFalse(no_entry.optional)
+
+        non_bool_default = parse_manifest(
+            {
+                "id": "bad_flag",
+                "kind": "gameplay",
+                "default_enabled": 1,
+                "python": {"entry": "plugins.bad_flag:PLUGIN"},
+            },
+            "plugins/bad_flag/plugin.toml",
+        )
+        self.assertFalse(non_bool_default.optional)
+
+    def test_sever_gate_catches_top_level_default_enabled_entry_plugin(
+        self,
+    ) -> None:
+        """验证顶层 default_enabled + [python].entry 声明的可选插件（含省略 package）触发 Sever 守卫。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, text in {
+                "plugins/toggle_entry/plugin.toml": (
+                    'id = "toggle_entry"\nkind = "gameplay"\n'
+                    "default_enabled = true\n"
+                    '[python]\nentry = "plugins.toggle_entry:PLUGIN"\n'
+                ),
+                "plugins/toggle_entry/mod.py": (
+                    "from plugins.toggle_entry import helper\n"
+                    "from Script.Modules.domains import needs\n"
+                ),
+                "plugins/always_entry/plugin.toml": (
+                    'id = "always_entry"\nkind = "gameplay"\n'
+                    '[python]\nentry = "plugins.always_entry:PLUGIN"\n'
+                ),
+                "Script/caller.py": (
+                    "from plugins.toggle_entry import mod\n"
+                    "from plugins.always_entry import mod as always_mod\n"
+                ),
+            }.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            import_hits = plugin_import_violations(root=root)
+            sever_hits = sever_gate_violations(root=root)
+        self.assertEqual(
+            import_hits,
+            [
+                "plugins/toggle_entry/mod.py:2: "
+                "toggle_entry (gameplay) -> Script.Modules.domains.needs"
+            ],
+        )
+        self.assertEqual(
+            sever_hits,
+            [
+                "Script/caller.py:1: "
+                "plugins.toggle_entry.mod (blocks toggle_entry)"
+            ],
+        )
 
     def test_parse_manifest_rejects_missing_kind_and_non_str_deps(
         self,
