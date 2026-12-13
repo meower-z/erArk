@@ -7,7 +7,7 @@ Slice 3 Sever 准备期解耦快速测试
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 import contextlib
 from typing import Any, cast
 
@@ -18,6 +18,7 @@ from Script.Kernel import contract, core, schema
 from Script.Modules.domains import _store, modes, needs, roster
 from Script.Modules.save_load import adopt_legacy
 from Script.Modules.save_load.legacy_pickle import LegacyObject
+from plugins import hunger as hunger_plugin
 from plugins.game_state_invariant_check.engine import (
     IncrementalContractEngine,
     check_state,
@@ -32,7 +33,7 @@ class HungerSeverPrepTest(FastTestCase):
     @contextlib.contextmanager
     def _mounted_plugins(
         self, plugins: tuple[contract.Plugin, ...]
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         prev = contract.active_plugins()
         self.world.reset()
         try:
@@ -72,16 +73,15 @@ class HungerSeverPrepTest(FastTestCase):
         return tem
 
     @contextlib.contextmanager
-    def _with_template(self, cid: int, name: str) -> Iterator[None]:
+    def _with_template(self, cid: int, name: str) -> Generator[None]:
         saved = character_config.character_tem_list.get(cid)
-        had = cid in character_config.character_tem_list
         character_config.character_tem_list[cid] = self._stub_template(
             cid, name
         )
         try:
             yield
         finally:
-            if had:
+            if saved is not None:
                 character_config.character_tem_list[cid] = saved
             else:
                 character_config.character_tem_list.pop(cid, None)
@@ -113,10 +113,16 @@ class HungerSeverPrepTest(FastTestCase):
         ):
             self.world.chara(0, "博士")
             self.world.chara(1, "旧干员")
-            with kernel_data.scratch():
-                _store.put("1", "hunger.level", num.from_int(85))
-                _store.put("1", score.key, 42)
-                _store.put("1", tags.key, {"meal": 3})
+            with kernel_data.scratch() as w:
+                contract.commit_changes(
+                    w,
+                    (
+                        hunger_plugin.LEVEL.set("1", num.from_int(85)),
+                        score.set("1", 42),
+                        tags.put("1", "meal", 3),
+                    ),
+                    {"hunger": 0, demo.id: 1},
+                )
                 _store.put("2", score.key, 99)
                 count = self._run_replace(1, 2)
                 self.assertEqual(count, 1)
@@ -144,6 +150,61 @@ class HungerSeverPrepTest(FastTestCase):
                 self.assertIsNone(_store.stored_value("2", "hunger.level"))
                 self.assertIsNone(_store.stored_value("2", score.key))
 
+    def test_replace_onstage_target_writes_and_deletes_via_world(self) -> None:
+        """目标角色已在编时，角色替换经 World 直写与清理全部活跃插件角色键"""
+        demo, score, tags = self._make_demo_plugin()
+        active_with_demo = (*contract.active_plugins(), demo)
+        with (
+            self._mounted_plugins(active_with_demo),
+            self._with_template(2, "新干员"),
+        ):
+            self.world.chara(0, "博士")
+            self.world.chara(1, "旧干员")
+            self.world.chara(2, "残留干员")
+            with kernel_data.scratch() as w:
+                contract.commit_changes(
+                    w,
+                    (
+                        hunger_plugin.LEVEL.set("1", num.from_int(85)),
+                        score.set("1", 42),
+                        tags.put("1", "meal", 3),
+                        score.set("2", 99),
+                    ),
+                    {"hunger": 0, demo.id: 1},
+                )
+                count = self._run_replace(1, 2)
+                self.assertEqual(count, 1)
+                self.assertTrue(roster.has(2))
+                self.assertEqual(
+                    _store.stored_value("2", "hunger.level"), num.from_int(85)
+                )
+                self.assertEqual(_store.stored_value("2", score.key), 42)
+                self.assertEqual(
+                    _store.stored_value("2", tags.key),
+                    core.frozen_data({"meal": 3}),
+                )
+
+        with (
+            self._mounted_plugins(active_with_demo),
+            self._with_template(2, "新干员"),
+        ):
+            self.world.chara(0, "博士")
+            self.world.chara(1, "旧干员")
+            self.world.chara(2, "残留干员")
+            with kernel_data.scratch() as w:
+                contract.commit_changes(
+                    w,
+                    (
+                        hunger_plugin.LEVEL.set("2", num.from_int(15)),
+                        score.set("2", 77),
+                    ),
+                    {"hunger": 0, demo.id: 1},
+                )
+                count = self._run_replace(1, 2)
+                self.assertEqual(count, 1)
+                self.assertIsNone(_store.stored_value("2", "hunger.level"))
+                self.assertIsNone(_store.stored_value("2", score.key))
+
     def test_replace_works_with_hunger_off(self) -> None:
         """hunger 插件卸载后角色替换不报错，并继续复制其余活跃插件的角色键"""
         demo, score, tags = self._make_demo_plugin()
@@ -157,9 +218,12 @@ class HungerSeverPrepTest(FastTestCase):
             self.assertIsNone(contract.active_plugin("hunger"))
             self.world.chara(0, "博士")
             self.world.chara(1, "旧干员")
-            with kernel_data.scratch():
-                _store.put("1", score.key, 17)
-                _store.put("1", tags.key, {"a": 1})
+            with kernel_data.scratch() as w:
+                contract.commit_changes(
+                    w,
+                    (score.set("1", 17), tags.put("1", "a", 1)),
+                    {demo.id: 0},
+                )
                 count = self._run_replace(1, 2)
                 self.assertEqual(count, 1)
                 self.assertEqual(_store.stored_value("2", score.key), 17)
@@ -230,7 +294,7 @@ class HungerSeverPrepTest(FastTestCase):
         self.world.chara(0, "博士")
         self.world.chara(1, "干员")
         engine = IncrementalContractEngine()
-        with kernel_data.scratch():
+        with kernel_data.scratch() as w:
             snap_default = core.world().snapshot_with_index()
             self.assertEqual(
                 check_state(snap_default, check_ids=("NUM-27",)).failures, ()
@@ -246,7 +310,11 @@ class HungerSeverPrepTest(FastTestCase):
                 [],
             )
 
-            _store.put("1", "hunger.level", num.from_int(240))
+            contract.commit_changes(
+                w,
+                (hunger_plugin.LEVEL.set("1", num.from_int(240)),),
+                {"hunger": 0},
+            )
             snap_max = core.world().snapshot_with_index()
             self.assertEqual(
                 [
@@ -259,7 +327,7 @@ class HungerSeverPrepTest(FastTestCase):
                 [],
             )
 
-            _store.put("1", "hunger.level", num.from_int(241))
+            w.set_table("1", "hunger.level", num.from_int(241))
             snap_over = core.world().snapshot_with_index()
             num27_over = [
                 f
@@ -272,7 +340,7 @@ class HungerSeverPrepTest(FastTestCase):
             self.assertIn("hunger.level", num27_over[0].message)
             self.assertEqual(num27_over[0].involved_character_ids, [1])
 
-            _store.put("1", "hunger.level", -1)
+            w.set_table("1", "hunger.level", -1)
             snap_neg = core.world().snapshot_with_index()
             rep_neg = check_state(snap_neg, check_ids=("NUM-27",))
             self.assertEqual(len(rep_neg.errors), 1)
