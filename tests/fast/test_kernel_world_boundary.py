@@ -240,12 +240,12 @@ class WorldBoundaryTest(KernelTestCase):
             if not w.has_table("1", needs.KEY):
                 w.set_struct_field("1", needs.KEY, "hit", 4)
                 return ()
-            w.set_struct_field("1", needs.KEY, "hunger", 7)
+            w.set_struct_field("1", needs.KEY, "tired", 7)
             old = core.value(core.state(), "1", needs.KEY)
             self.assertEqual(old, core.frozen_data({"hit": 4}))
             self.assertEqual(
                 w.get_table("1", needs.KEY),
-                core.frozen_data({"hit": 4, "hunger": 7}),
+                core.frozen_data({"hit": 4, "tired": 7}),
             )
             return ()
 
@@ -256,7 +256,7 @@ class WorldBoundaryTest(KernelTestCase):
         core.step()
         core.step()
         self.assertEqual(
-            core.world().get_struct_field("1", needs.KEY, "hunger"), 7
+            core.world().get_struct_field("1", needs.KEY, "tired"), 7
         )
 
     def test_first_read_after_write_sees_pre_action_and_reused_row(

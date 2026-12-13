@@ -62,7 +62,7 @@ class WorldRoundtripTest(SlowTestCase):
         with w_after.speculate():
             w_after.clock = after_game.clock + 123
             w_after.set_struct_field(
-                keep_who, "body.needs", "hunger", Fraction(1, 18_226_196_000)
+                keep_who, "body.needs", "tired", Fraction(1, 18_226_196_000)
             )
             w_after.set_struct_field(
                 keep_who, "chara.flags", flag_field, flag_val

@@ -19,7 +19,14 @@ from unittest import mock
 
 from Script.Core import num, save_handle
 from Script.Kernel import core
-from Script.Modules.domains import _store, country, dirty, needs, playthrough
+from Script.Modules.domains import (
+    _store,
+    country,
+    dirty,
+    hunger,
+    needs,
+    playthrough,
+)
 from Script.Modules.save_load import index, upgrade
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase
@@ -130,7 +137,7 @@ class V30OffstageMigrationMergeTest(FastTestCase):
             core.value(state, None, _store.OFFSTAGE),
         )
         self.assertIn("1", offstage)
-        self.assertEqual(offstage["1"][needs.KEY]["hunger"], num.from_int(55))
+        self.assertEqual(offstage["1"][hunger.KEY], num.from_int(55))
         self.assertEqual(offstage["1"][dirty.KEY]["mouth"], 7)
         self.assertNotIn("open", offstage["1"])
 

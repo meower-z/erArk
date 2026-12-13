@@ -22,6 +22,7 @@ from Script.Modules.domains import (
     activity,
     dirty,
     flags,
+    hunger,
     identity,
     modes,
     needs,
@@ -109,7 +110,6 @@ def build_bulk_game(
     needs_default = kernel_state.frozen_data(
         {
             "tired": num.from_int(10),
-            "hunger": num.from_int(100),
             "urine": num.Num(0),
             "milk": num.Num(0),
             "hit": num.from_int(500),
@@ -141,6 +141,7 @@ def build_bulk_game(
             status.KEY: status_map,
             wardrobe.KEY: cloth_default,
             needs.KEY: needs_default,
+            hunger.KEY: num.from_int(100),
             activity.BEHAVIOR: beh_default,
             activity.POSITION: pos_default,
             activity.TARGET: 0,

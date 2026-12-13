@@ -278,6 +278,79 @@ def _emit_action(
     write(b";")
 
 
+_HUNGER_KEY = "hunger.level"
+_NEEDS_KEY = "body.needs"
+_OFFSTAGE_KEY = "roster.offstage"
+_HUNGER_DEFAULT = 2_400_000
+_LEGACY_NEEDS_DEFAULT: Mapping[str, int] = {
+    "tired": 0,
+    "hunger": _HUNGER_DEFAULT,
+    "urine": 0,
+    "milk": 0,
+    "hit": 0,
+    "hit_max": 0,
+    "mana": 0,
+    "mana_max": 0,
+    "sanity": 0,
+    "sanity_max": 0,
+    "angry": 0,
+    "sleep": 0,
+    "desire": 0,
+    "drunk": 0,
+}
+
+
+def _project_char_mapping(
+    data: Mapping[Any, Any],
+) -> Mapping[Any, Any]:
+    """将迁移后的 hunger.level 投影回旧键 body.needs["hunger"]，保证键迁移期间轨迹位级一致"""
+    has_level = _HUNGER_KEY in data
+    raw_needs = data.get(_NEEDS_KEY)
+    needs_missing_hunger = (
+        isinstance(raw_needs, Mapping) and "hunger" not in raw_needs
+    )
+    if not has_level and not needs_missing_hunger:
+        return data
+    level_val = data[_HUNGER_KEY] if has_level else _HUNGER_DEFAULT
+    out = dict(data)
+    if has_level:
+        del out[_HUNGER_KEY]
+    if needs_missing_hunger:
+        assert isinstance(raw_needs, Mapping)
+        projected_needs = dict(raw_needs)
+        projected_needs["hunger"] = level_val
+        out[_NEEDS_KEY] = projected_needs
+    elif _NEEDS_KEY not in out and has_level and level_val != _HUNGER_DEFAULT:
+        projected_needs = dict(_LEGACY_NEEDS_DEFAULT)
+        projected_needs["hunger"] = level_val
+        out[_NEEDS_KEY] = projected_needs
+    return out
+
+
+def _project_global_mapping(
+    data: Mapping[Any, Any],
+) -> Mapping[Any, Any]:
+    """对全局数据中的 roster.offstage 离场角色条目应用与在编角色一致的键名投影"""
+    raw_offstage = data.get(_OFFSTAGE_KEY)
+    if not isinstance(raw_offstage, Mapping):
+        return data
+    changed = False
+    projected_off: dict[Any, Any] = {}
+    for who, entry in raw_offstage.items():
+        if isinstance(entry, Mapping):
+            mapped = _project_char_mapping(entry)
+            if mapped is not entry:
+                changed = True
+            projected_off[who] = mapped
+        else:
+            projected_off[who] = entry
+    if not changed:
+        return data
+    out = dict(data)
+    out[_OFFSTAGE_KEY] = projected_off
+    return out
+
+
 def _character_digest(
     who: str, char: core.Character, cache: DigestCache | None
 ) -> bytes:
@@ -292,7 +365,7 @@ def _character_digest(
     write(b"CH:")
     emit_canonical(write, who, cache)
     _emit_action(write, char.action, cache)
-    emit_canonical(write, char.data, cache)
+    emit_canonical(write, _project_char_mapping(char.data), cache)
     write(b";")
     raw_digest = sub.digest()
     if cache is not None:
@@ -313,7 +386,7 @@ def canonical_digest(
     for who in char_keys:
         write(_character_digest(who, state.characters[who], cache))
     write(b";D:")
-    emit_canonical(write, state.data, cache)
+    emit_canonical(write, _project_global_mapping(state.data), cache)
     write(b";")
     return digest.hexdigest()
 

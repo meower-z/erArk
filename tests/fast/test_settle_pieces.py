@@ -14,7 +14,13 @@ from unittest import mock
 
 from Script.Core import constant, num
 from Script.Design import game_time
-from Script.Modules.domains import dirty, h_meters, needs, player_ability
+from Script.Modules.domains import (
+    dirty,
+    h_meters,
+    hunger,
+    needs,
+    player_ability,
+)
 from Script.Settle import realtime_settle
 from tests.fast.base import FastTestCase
 from tests import kernel_data
@@ -165,7 +171,7 @@ class SettlePiecesTest(FastTestCase):
         def prepare() -> identity.Identity:
             chara = self.npc(constant.Behavior.WAIT)
             kernel_data.set_needs(chara.cid, drunk=num.from_int(40))
-            needs.set(chara.cid, hunger=num.from_int(120))
+            hunger.set(chara.cid, num.from_int(120))
             return chara
 
         self.assert_exact(
@@ -181,7 +187,7 @@ class SettlePiecesTest(FastTestCase):
         self.enterContext(kernel_data.scratch())
         with dirty.editing(1) as d:
             d.body_semen[8][1] = num.from_int(250)
-        needs.set(1, hunger=num.from_int(100))
+        hunger.set(1, num.from_int(100))
         with mock.patch("random.randint", return_value=100):
             self.settle(1, [0, 5])
         self.assertEqual(
@@ -190,14 +196,14 @@ class SettlePiecesTest(FastTestCase):
         self.assertEqual(
             dirty.get(1, "absorbed_total_semen"), num.exact(Fraction(5, 2))
         )
-        self.assertEqual(needs.of(1)["hunger"], num.exact(Fraction(405, 4)))
+        self.assertEqual(hunger.get(1), num.exact(Fraction(405, 4)))
 
     def test_hunger_rate_on_grid(self) -> None:
         """体力剩一半、气力全满，5 分钟：饥饿加 5 * 3/4 * (2 - 50/100) = 45/8"""
         chara = self.npc(constant.Behavior.WAIT)
         kernel_data.set_needs(chara.cid, hit=num.from_int(50))
         self.enterContext(kernel_data.scratch())
-        needs.set(1, hunger=num.Num(0))
+        hunger.set(1, num.Num(0))
         with mock.patch("random.randint", return_value=100):
             self.settle(1, [0, 5])
-        self.assertEqual(needs.of(1)["hunger"], num.exact(Fraction(45, 8)))
+        self.assertEqual(hunger.get(1), num.exact(Fraction(45, 8)))

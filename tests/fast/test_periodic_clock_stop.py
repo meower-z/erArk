@@ -22,6 +22,7 @@ from Script.Modules.domains import (
     chara_life,
     commission,
     flags,
+    hunger,
     identity,
 )
 from Script.Modules.gameplay_resolution import time_hooks
@@ -113,10 +114,10 @@ class PeriodicClockStopTest(FastTestCase):
             sanity=num.from_int(100),
             sanity_max=100,
             tired=num.Num(0),
-            hunger=num.Num(0),
             urine=num.Num(0),
             drunk=num.Num(0),
         )
+        kernel_data.put(hunger.set, 0, num.Num(0))
         return base
 
     def test_quiet_stretch_resting_full_recovery_triggers_early_end(
@@ -196,10 +197,10 @@ class PeriodicClockStopTest(FastTestCase):
             mana=num.from_int(1000),
             mana_max=1000,
             tired=num.Num(0),
-            hunger=num.Num(0),
             urine=num.Num(0),
             drunk=num.Num(0),
         )
+        kernel_data.put(hunger.set, self.npc, num.Num(0))
 
         def remaining_at_least_30(cid: int) -> int:
             beh = activity.behavior(cid)

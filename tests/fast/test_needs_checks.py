@@ -92,15 +92,15 @@ class NeedsChecksTest(FastTestCase):
         self.assertEqual(needs.of(1)["angry"], 0)
 
     def test_repair_pulls_tired_back(self) -> None:
-        """NUM-27 对应的领域读档修补把越界的疲劳拉回 160，饥饿不动"""
+        """NUM-27 对应的领域读档修补把越界的疲劳拉回 160，醉酒不动"""
         needs.set(
             1,
             tired=num.exact(Fraction(321, 2)),
-            hunger=num.exact(Fraction(7, 3)),
+            drunk=num.exact(Fraction(7, 3)),
         )
         needs.repair_need_bounds()
         stats = needs.of(1)
         self.assertEqual(
-            (stats["tired"], stats["hunger"]),
+            (stats["tired"], stats["drunk"]),
             (num.from_int(160), num.exact(Fraction(7, 3))),
         )

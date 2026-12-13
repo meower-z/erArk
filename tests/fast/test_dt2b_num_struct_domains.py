@@ -45,7 +45,6 @@ class DT2BNumStructDomainsTest(FastTestCase):
             needs.set(
                 1,
                 tired=num.from_int(40),
-                hunger=num.from_int(120),
                 hit=num.from_int(500),
                 hit_max=1000,
                 mana=num.from_int(300),

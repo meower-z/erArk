@@ -111,10 +111,10 @@ def clear_need(cid: int) -> None:
     """
     kernel_data.set_needs(
         cid,
-        hunger=num.from_int(0),
         urine=num.from_int(0),
         tired=num.from_int(0),
     )
+    kernel_data.put(kernel_data.domain("hunger").set, cid, num.from_int(0))
     kernel_data.set_needs(cid, sleep=num.from_int(0))
     kernel_data.put(
         flags.set,

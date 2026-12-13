@@ -38,6 +38,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
 
     def test_v36_frozen_and_legacy_encode_omits_plugins_key(self) -> None:
         """无活跃契约插件且无停放数据时编码不含 plugins 键且版本维持 36"""
+        contract.unmount_plugins()
         self.assertEqual(upgrade.CURRENT, 36)
         w = core.World(schema.default_schema(), clock=42)
         encoded = kernel_state.encode_world(w)

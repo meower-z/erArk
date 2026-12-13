@@ -31,7 +31,7 @@ SLOT = "v1"
 """ 测试写的存档id """
 SEED = 20261120
 """ 接着玩之前重设的随机种子 """
-STATS = ("tired", "hunger", "urine", "milk")
+STATS = ("tired", "urine", "milk")
 """ 生理需求的各项 """
 
 
@@ -122,10 +122,14 @@ class SaveV1Test(SlowTestCase):
         tuple -- 各项
         """
         kernel = game("Script.Kernel.core")
+        hunger = game("Script.Modules.domains.hunger")
         needs = game("Script.Modules.domains.needs")
         stats = repr(
             [
-                (cid, [needs.of(cid)[k] for k in STATS])
+                (
+                    cid,
+                    [needs.of(cid)[k] for k in STATS] + [hunger.get(cid)],
+                )
                 for cid in sorted(identity.table())
             ]
         )

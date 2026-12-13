@@ -277,10 +277,10 @@ def make_character(
     kernel_data.set_needs(
         cid,
         tired=num.from_int(0),
-        hunger=num.from_int(0),
         urine=num.from_int(0),
         milk=num.from_int(0),
     )
+    kernel_data.put(kernel_data.domain("hunger").set, cid, num.from_int(0))
     kernel_data.set_needs(
         cid,
         hit=num.from_int(100),

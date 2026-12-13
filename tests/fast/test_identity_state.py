@@ -240,7 +240,7 @@ class ReconcileTest(FastTestCase):
         self.world.chara(0, "博士")
         for cid, name in ((51, "癸"), (52, "子")):
             kernel_data.put(identity.put, record(cid, name))
-            kernel_data.put(needs.set, cid, hunger=num.from_int(5))
+            kernel_data.put(needs.set, cid, tired=num.from_int(5))
         kernel_data.put(identity.discard, 51)
         reconciled = kernel_data.reconcile(core.world())
         offstage = core.value(reconciled, None, _store.OFFSTAGE)

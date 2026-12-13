@@ -18,6 +18,7 @@ from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     chara_life,
     flags,
+    hunger,
     modes,
     needs,
     power,
@@ -89,18 +90,18 @@ class LoadResetRepairsTest(FastTestCase):
             needs.set,
             1,
             tired=num.exact(Fraction(321, 2)),
-            hunger=num.from_int(-5),
             sleep=cast(Any, True),
             drunk=num.exact(Fraction(7, 3)),
             angry=-4,
         )
+        kernel_data.put(hunger.set, 1, num.from_int(-5))
         self.assertTrue(self.failures("NUM-27"))
         self.assertTrue(self.failures("SUPP-05"))
 
         repaired = self.run_load_reset()
         stats = needs.of(1, repaired)
         self.assertEqual(stats["tired"], num.from_int(160))
-        self.assertEqual(stats["hunger"], 0)
+        self.assertEqual(hunger.get(1, repaired), 0)
         self.assertEqual(stats["sleep"], 0)
         self.assertEqual(stats["drunk"], num.exact(Fraction(7, 3)))
         self.assertEqual(stats["angry"], 0)

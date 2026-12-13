@@ -26,6 +26,7 @@ from Script.Modules.domains import (
     chara_life,
     flags,
     h_state,
+    hunger,
     hypnosis,
     modes,
     needs,
@@ -188,12 +189,12 @@ class NpcAiGateFilterTest(FastTestCase):
                 mana=num.from_int(100),
                 mana_max=100,
                 tired=num.from_int(10),
-                hunger=num.from_int(50),
                 urine=num.from_int(20),
                 milk=num.from_int(0),
                 desire=10,
                 drunk=num.from_int(0),
             )
+            hunger.set(cid, num.from_int(50))
         aim(1, 0)
 
     def _set_time(self, dt: datetime.datetime) -> None:
@@ -296,14 +297,15 @@ class NpcAiGateFilterTest(FastTestCase):
         self._assert_all_tiers_and_winner_match(1, "urine_220")
         needs.set(1, urine=num.from_int(360))
         self._assert_all_tiers_and_winner_match(1, "urine_360")
-        needs.set(1, urine=num.from_int(0), hunger=num.from_int(192))
+        needs.set(1, urine=num.from_int(0))
+        hunger.set(1, num.from_int(192))
         self._set_time(game_time.now().replace(hour=12, minute=0))
         self._assert_all_tiers_and_winner_match(1, "hunger_192_boundary")
-        needs.set(1, hunger=num.from_int(230))
+        hunger.set(1, num.from_int(230))
         self._assert_all_tiers_and_winner_match(1, "hunger_230")
+        hunger.set(1, num.from_int(50))
         needs.set(
             1,
-            hunger=num.from_int(50),
             mana=num.from_int(0),
             desire=120,
         )

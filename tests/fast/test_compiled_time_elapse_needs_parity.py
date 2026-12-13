@@ -26,6 +26,7 @@ from Script.Modules.domains import (
     activity,
     dirty,
     flags,
+    hunger,
     identity,
     modes,
     needs,
@@ -100,11 +101,11 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 sanity=num.from_int(100),
                 sanity_max=100,
                 tired=num.from_int(10),
-                hunger=num.from_int(20),
                 urine=num.from_int(5),
                 milk=num.Num(0),
                 drunk=num.Num(0),
             )
+            kernel_data.put(hunger.set, cid, num.from_int(20))
 
     def _run_py_reference(
         self,
@@ -124,7 +125,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             realtime_settle.character_aotu_change_value(
                 cid, game_time.at(end), game_time.at(start)
             )
-            return dict(needs.of(cid))
+            return {**needs.of(cid), "hunger": hunger.get(cid)}
 
     def test_evolve_time_matches_realtime_settle_across_scenarios(
         self,
@@ -151,9 +152,9 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             3,
             tired=num.from_int(160),
             urine=num.from_int(300),
-            hunger=num.from_int(240),
             milk=num.from_int(200),
         )
+        kernel_data.put(hunger.set, 3, num.from_int(240))
         kernel_data.put(activity.set_dead, 4, True)
         behave(5, constant.Behavior.WAIT, start_time=start_dt, duration=0)
         behave(6, constant.Behavior.REST, start_time=start_dt, duration=20)
@@ -188,7 +189,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
 
         for cid in (1, 2, 3):
             expected = self._run_py_reference(snapshot, cid, base, end)
-            actual = dict(needs.of(cid, after))
+            actual = {**needs.of(cid, after), "hunger": hunger.get(cid, after)}
             self.assertEqual(actual, expected, f"mismatch for npc {cid}")
 
         for cid in (4, 5, 9):
@@ -196,6 +197,11 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
                 needs.of(cid, after),
                 needs.of(cid, snapshot),
                 f"expected untouched needs for npc {cid}",
+            )
+            self.assertEqual(
+                hunger.get(cid, after),
+                hunger.get(cid, snapshot),
+                f"expected untouched hunger for npc {cid}",
             )
 
         self.assertGreater(needs.of(6, after)["hit"], num.from_int(800))
@@ -220,7 +226,10 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             core.step()
         after = core.world().snapshot_with_index()
         expected = self._run_py_reference(snapshot, 1, base, end)
-        self.assertEqual(dict(needs.of(1, after)), expected)
+        self.assertEqual(
+            {**needs.of(1, after), "hunger": hunger.get(1, after)}, expected
+        )
+        self.assertGreater(hunger.get(1, after), hunger.get(1, snapshot))
         self.assertEqual(
             needs.of(1, after)["tired"], needs.of(1, snapshot)["tired"]
         )
