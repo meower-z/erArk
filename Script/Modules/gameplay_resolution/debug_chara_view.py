@@ -13,7 +13,14 @@ from Script.Config import game_config
 from Script.Core import num
 from Script.Design import handle_premise
 from Script.Modules.domains import abilities, action_info, activity, chara_life
-from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
+from Script.Modules.domains import (
+    dirty,
+    flags,
+    h_meters,
+    h_state,
+    hunger,
+    hypnosis,
+)
 from Script.Modules.domains import identity, needs, physical_exam, pregnancy
 from Script.Modules.domains import relations, status
 
@@ -142,8 +149,7 @@ def _base(cid: int) -> list[str]:
         f"{num.shown(needs.of(cid)['tired'])}",
         "[012]:尿意值 1m=1点，4h=240点(max)："
         f"{num.shown(needs.of(cid)['urine'])}",
-        "[013]:饥饿值 1m=1点，4h=240点(max)："
-        f"{num.shown(needs.of(cid)['hunger'])}",
+        "[013]:饥饿值 1m=1点，4h=240点(max)：" f"{num.shown(hunger.get(cid))}",
         "[014]:熟睡值 1m=10点，10min=100点(max)："
         f"{num.shown(needs.of(cid)['sleep'])}",
         f"[015]:愤怒槽：{needs.of(cid)['angry']}",

@@ -12,7 +12,14 @@ from typing import Any, cast
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
 from Script.Modules.domains import abilities, action_info, activity, chara_life
-from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
+from Script.Modules.domains import (
+    dirty,
+    flags,
+    h_meters,
+    h_state,
+    hunger,
+    hypnosis,
+)
 from Script.Modules.domains import needs, pregnancy, relations, status
 from Script.Modules.gameplay_resolution.debug_chara_view import FLAG_ROWS
 
@@ -25,7 +32,6 @@ _BASE_FIELDS = (
     (5, needs.set, "sanity_max"),
     (11, needs.set, "tired"),
     (12, needs.set, "urine"),
-    (13, needs.set, "hunger"),
     (14, needs.set, "sleep"),
     (15, needs.set, "angry"),
     (16, h_meters.set, "eja"),
@@ -43,7 +49,6 @@ _SCALED_BASE_FIELDS = frozenset(
         "sanity",
         "tired",
         "urine",
-        "hunger",
         "sleep",
         "milk",
         "drunk",
@@ -64,7 +69,9 @@ def _base(cid: int, index: Any, value: int) -> bool:
                 num.from_int(value) if field in _SCALED_BASE_FIELDS else value
             )
             cast(Any, setter)(cid, **{field: stored})
-    if index == 17:
+    if index == 13:
+        hunger.set(cid, num.from_int(value))
+    elif index == 17:
         relations.set_favor(cid, 0, value)
     elif index == 18:
         relations.trust.set(cid, value)

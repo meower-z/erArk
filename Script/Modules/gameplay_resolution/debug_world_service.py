@@ -17,8 +17,8 @@ from Script.Design import clothing, game_time, map_handle
 from Script.Kernel import core
 from Script.Modules.domains import abilities, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, h_meters
-from Script.Modules.domains import identity, needs, npc_template, recruit
-from Script.Modules.domains import roster, status, warehouse
+from Script.Modules.domains import hunger, identity, needs, npc_template
+from Script.Modules.domains import recruit, roster, status, warehouse
 from Script.Modules.gameplay_resolution import actions
 
 _: FunctionType = get_text._
@@ -55,8 +55,7 @@ _PLAYER_STATS: tuple[Callable[[], str], ...] = (
         f"{num.shown(needs.of(0)['urine'])}"
     ),
     lambda: (
-        "[007]:饥饿值 1m=1点，4h=240点(max)："
-        f"{num.shown(needs.of(0)['hunger'])}"
+        "[007]:饥饿值 1m=1点，4h=240点(max)：" f"{num.shown(hunger.get(0))}"
     ),
 )
 """ 玩家常用基础数值的展示行构造回调元组。 """
@@ -81,12 +80,9 @@ _STAT_FIELDS = (
     (4, h_meters.set, "eja"),
     (5, needs.set, "tired"),
     (6, needs.set, "urine"),
-    (7, needs.set, "hunger"),
 )
 """ 玩家基础数值项键到领域写入函数及字段名的映射表。 """
-_SCALED_STAT_FIELDS = frozenset(
-    {"hit", "mana", "eja", "tired", "urine", "hunger"}
-)
+_SCALED_STAT_FIELDS = frozenset({"hit", "mana", "eja", "tired", "urine"})
 """ 常用更改页中采用四位定点数存储的连续字段名集合。 """
 _RESOURCES = MappingProxyType({3: 1, 4: 2, 5: 4})
 """ 全局变量资源项键（3、4、5）到仓库物品编号的映射。 """
@@ -297,7 +293,9 @@ def edit_player(key: int, value: int) -> str:
                 num.from_int(value) if field in _SCALED_STAT_FIELDS else value
             )
             cast(Any, setter)(0, **{field: stored})
-    if key == 8:
+    if key == 7:
+        hunger.set(0, num.from_int(value))
+    elif key == 8:
         for talent_id in _ARTS_TALENTS:
             abilities.talent(0)[talent_id] = 1
             needs.set(0, sanity=num.from_int(9999), sanity_max=9999)

@@ -42,7 +42,7 @@ from Script.Modules.domains import (
     dirty,
 )
 from Script.Modules.domains import facility, first_record, flags, fridge, growth
-from Script.Modules.domains import h_meters, h_state, history, hypnosis
+from Script.Modules.domains import h_meters, h_state, history, hunger, hypnosis
 from Script.Modules.domains import inventory, maintenance, medical, modes, needs
 from Script.Modules.domains import official, physical_exam, player_ability
 from Script.Modules.domains import player_collection, pregnancy, prison, recruit
@@ -11451,7 +11451,7 @@ def handle_hunger_point_zero(
     """
     if not add_time:
         return
-    needs.set(character_id, hunger=num.Num(0))
+    hunger.set(character_id, num.Num(0))
 
 
 @settle_behavior.add_settle_behavior_effect(
@@ -11473,7 +11473,7 @@ def handle_target_hunger_point_zero(
     """
     if not add_time:
         return
-    needs.set(activity.target(character_id), hunger=num.Num(0))
+    hunger.set(activity.target(character_id), num.Num(0))
 
 
 @settle_behavior.add_settle_behavior_effect(

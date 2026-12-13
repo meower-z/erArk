@@ -12,7 +12,14 @@ from Script.Config import game_config
 from Script.Core import constant, num
 from Script.Design import attr_calculation
 from Script.Kernel import core
-from Script.Modules.domains import activity, dirty, flags, h_state, needs
+from Script.Modules.domains import (
+    activity,
+    dirty,
+    flags,
+    h_state,
+    hunger,
+    needs,
+)
 from Script.Modules.domains import relations, roster, status
 
 
@@ -76,7 +83,8 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
         character_id, mana=num.from_int(needs.of(character_id)["mana_max"])
     )
     zero = num.from_int(0)
-    needs.set(character_id, hunger=zero, tired=zero, urine=zero, sleep=zero)
+    needs.set(character_id, tired=zero, urine=zero, sleep=zero)
+    hunger.set(character_id, zero)
     old_imprisonment = flags.get(character_id, "imprisonment")
     old_in_diplomatic_visit = flags.get(character_id, "in_diplomatic_visit")
     flags.reset(character_id)
