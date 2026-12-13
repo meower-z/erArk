@@ -16,6 +16,7 @@ from typing import Any, cast
 from plugins import character_lifecycle_registry as cl_reg
 from Script.Design import game_time
 from Script.Kernel import contract, core
+from Script.Kernel.state import frozen_action
 from Script.Modules.domains import roster
 from Script.Modules.gameplay_resolution import roster_lifecycle_service as svc
 from Script.Modules.gameplay_resolution import time_hooks
@@ -27,6 +28,7 @@ from Script.Modules.plugins import (
     PluginSession,
     PythonComponent,
 )
+from Script.Modules.tk_ui import player_pick
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
@@ -202,6 +204,48 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         contract.unmount_plugins()
         core.unload()
         super().tearDown()
+
+    def test_pick_only_applies_lifecycle_changes_on_replay(self) -> None:
+        plugin = contract.Plugin("draft_probe")
+        count = plugin.global_field("departures", contract.ValueKind.INT, 0)
+        delivered: list[contract.Emit] = []
+        plugin.on_emit("departure", delivered.append)
+        event = plugin.emit("departure", {"who": "1"})
+        cl_reg.register_hook(
+            "test.lifecycle.off_hook",
+            lambda _v, _c: (count.add(1), event),
+            phase=svc.PHASE_OFF_LINE,
+            owner=plugin.id,
+        )
+        self.world.chara(0, "0")
+        self.world.chara(1, "1")
+        contract.mount_plugins((plugin,))
+        with (
+            self.assertRaises(player_pick.Back),
+            player_pick.picking(),
+            player_pick.drafting("cancel"),
+        ):
+            svc.chara_off_line(1)
+            player_pick.back()
+        self.assertTrue(roster.has(1))
+        self.assertEqual(contract.view().get(count), 0)
+        self.assertEqual(delivered, [])
+
+        with (
+            self.assertRaises(player_pick.Chosen) as chosen,
+            player_pick.picking(),
+            player_pick.drafting("accept"),
+        ):
+            svc.chara_off_line(1)
+        self.assertTrue(roster.has(1))
+        self.assertEqual(contract.view().get(count), 0)
+        self.assertEqual(delivered, [])
+        act = frozen_action(chosen.exception.action)
+        with kernel_data.writing():
+            core.replay_pick_draft(cast(Any, act.action_data)["effects"])
+        self.assertFalse(roster.has(1))
+        self.assertEqual(contract.view().get(count), 1)
+        self.assertEqual(delivered, [event])
 
     def test_legacy_hooks_and_session_lifecycle(self) -> None:
         """旧版上下线钩子常驻保序；插件钩子随会话加载、回滚与启停准确生效。"""

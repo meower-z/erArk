@@ -13,7 +13,7 @@ import sys
 from types import ModuleType
 from typing import Any
 
-from Script.Kernel import contract, core
+from Script.Kernel import contract, core, world_access
 from Script.Kernel._contract_fields import clamp_numeric
 from Script.Kernel.state import Action, ActionStatus, Character, GameState
 from tests.fast.base import FastTestCase
@@ -60,6 +60,39 @@ class ContractRuntimeRegressionsTest(FastTestCase):
         contract.set_stale_read_check(False)
         contract.unmount_plugins()
         super().tearDown()
+
+    def test_draft_preserves_earlier_changes_and_replays_one_batch(
+        self,
+    ) -> None:
+        plugin = contract.Plugin("draft")
+        total = plugin.global_field("total", contract.ValueKind.INT, 0)
+        value = plugin.character_field("value", contract.ValueKind.INT, 0)
+        items = plugin.character_map("items", contract.ValueKind.INT, 0)
+        core.load(())
+        contract.mount_plugins((plugin,))
+        core.reset_state(_idle_game())
+        contract.submit((total.add(2), items.put("1", "old", 3)))
+        draft = core.begin_pick_draft()
+        contract.submit((total.add(1), value.set("1", 7)))
+        contract.submit((items.delete("1", "old"), items.put("1", "new", 5)))
+        carried, interrupts = core.end_pick_draft(draft)
+        with contract.stale_read_guard():
+            with self.assertRaises(contract.StaleReadError):
+                world_access.stored_value(core.world(), None, total.key)
+            world_access.stored_value(core.world(), "1", value.key)
+        self.assertEqual(contract.view().get(total), 2)
+        self.assertEqual(dict(contract.view().map(items, "1")), {"old": 3})
+        with self.assertRaises(RuntimeError):
+            core.replay_pick_draft((*carried, {"op": "bad"}))
+        self.assertEqual(contract.view().get(total), 2)
+        core.replay_pick_draft(carried, interrupts)
+        self.assertEqual(contract.view().get(total), 3)
+        self.assertEqual(contract.view().get(value, "1"), 7)
+        self.assertEqual(dict(contract.view().map(items, "1")), {"new": 5})
+        core.replay_pick_draft(carried, interrupts)
+        contract.submit((value.set("1", 8),))
+        with self.assertRaises(contract.ConflictingWrites):
+            core.state()
 
     def test_idle_submit_flushes_on_read_and_before_next_step(self) -> None:
         """空闲态 submit 在读状态或下一步前即回流并派发 Emit，不随下一步失败回滚"""
