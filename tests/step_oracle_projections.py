@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,9 +22,15 @@ class StructFieldProjection:
     fallback_struct: Mapping[str, int]
 
 
+@dataclass(frozen=True, slots=True)
+class PluginProjection:
+    characters: tuple[StructFieldProjection, ...] = ()
+    legacy_globals: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None
+
+
 OFFSTAGE_KEY = "roster.offstage"
 
-CHARACTER_PROJECTIONS: tuple[StructFieldProjection, ...] = (
+_HUNGER_FIELDS = (
     StructFieldProjection(
         source_key="hunger.level",
         struct_key="body.needs",
@@ -47,6 +53,16 @@ CHARACTER_PROJECTIONS: tuple[StructFieldProjection, ...] = (
             "drunk": 0,
         },
     ),
+)
+
+PLUGIN_PROJECTIONS = {
+    "hunger": PluginProjection(characters=_HUNGER_FIELDS),
+}
+
+CHARACTER_PROJECTIONS = tuple(
+    rule
+    for projection in PLUGIN_PROJECTIONS.values()
+    for rule in projection.characters
 )
 
 
