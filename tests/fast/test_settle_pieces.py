@@ -197,14 +197,15 @@ class SettlePiecesTest(FastTestCase):
             beat = clock_beat_registry.CharacterBeat(
                 str(who), start_min + since, start_min + now, active_min, False
             )
-            changes = hunger_plugin.growth_beat(
-                contract.view(hunger_plugin.PLUGIN.id), beat
+            view = contract.view(hunger_plugin.PLUGIN.id)
+            changes = (
+                *hunger_plugin.growth_beat(view, beat),
+                *realtime_settle.settle_post_beat(view, beat),
             )
             if changes:
                 contract.commit_changes(
                     core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
                 )
-            realtime_settle.settle_semen_absorb(who, active_min)
 
     def test_absorb_and_hunger_on_grid(self) -> None:
         """体内 250 ml、饥饿 100、体力气力全满，5 分钟：吸收 25000，饥饿加 37500 再减 25000"""

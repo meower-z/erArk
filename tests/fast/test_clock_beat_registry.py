@@ -110,6 +110,38 @@ class ClockBeatUnitTest(FastTestCase):
         reg.unregister("beta.tick")
         self.assertEqual(reg.beat_names(), ())
 
+    def test_beats_run_by_phase_then_owner_then_registration(self) -> None:
+        """节拍按 phase 升序、再按会话活跃归属序、最后按同归属登记序执行并校验 phase 类型。"""
+
+        def emit(name: str) -> clock_beat_registry.BeatHandler:
+            return lambda _v, _b: (contract.emit(name),)
+
+        reg = clock_beat_registry.BeatRegistry()
+        reg.register("late", emit("late"), owner="beta", phase=1)
+        reg.register("z", emit("z"), owner="alpha")
+        reg.register("a", emit("a"), owner="alpha", phase=0)
+        reg.register("mid", emit("mid"), owner="beta")
+        reg.rebuild(("beta", "alpha"))
+        reg.register("early", emit("early"), owner="alpha", phase=-1)
+        view = contract.SyntheticView(clock=10, characters={"0": {}})
+        beat = clock_beat_registry.CharacterBeat("0", 5, 10, 5)
+        order = ("early", "mid", "z", "a", "late")
+        self.assertEqual(reg.beat_names(), order)
+        self.assertEqual(
+            reg.collect_beat(view, beat),
+            tuple(map(contract.emit, order)),
+        )
+        reg.register("late", emit("late"), owner="beta", phase=-2)
+        self.assertEqual(reg.beat_names(), ("late", "early", "mid", "z", "a"))
+        for bad_phase in (True, 1.5, "1"):
+            with self.assertRaises(TypeError):
+                reg.register(
+                    "bad_phase",
+                    emit("bad_phase"),
+                    owner="alpha",
+                    phase=cast(Any, bad_phase),
+                )
+
     def test_invalid_handler_return_raises_type_error(self) -> None:
         """节拍处理函数未返回 tuple[Change, ...] 时在收集边界抛出 TypeError。"""
         reg = clock_beat_registry.BeatRegistry()
@@ -137,6 +169,9 @@ class ClockBeatUnitTest(FastTestCase):
 class ClockBeatSessionAndTimeHooksTest(FastTestCase):
     """集成校验：会话重建、卸载/回滚隔离、常规 TimeElapse 与时停名义结算"""
 
+    legacy = time_hooks.LEGACY_REALTIME_SETTLE_BEAT
+    post = time_hooks.LEGACY_REALTIME_POST_SETTLE_BEAT
+
     def tearDown(self) -> None:
         clock_beat_registry.unregister_beat("test.contract.beat")
         clock_beat_registry.unregister_beat("test.rollback.beat")
@@ -147,16 +182,13 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
     def test_session_rebuild_across_core_load_mount_and_rollback(self) -> None:
         """core.load、on_load 回滚、mount_plugins 与 unmount_plugins 均准确重建节拍表。"""
         core.load(())
-        self.assertNotIn(
-            time_hooks.LEGACY_REALTIME_SETTLE_BEAT,
-            clock_beat_registry.beat_names(),
-        )
+        self.assertNotIn(self.legacy, clock_beat_registry.beat_names())
+        self.assertNotIn(self.post, clock_beat_registry.beat_names())
 
         core.load((time_hooks,))
-        self.assertIn(
-            time_hooks.LEGACY_REALTIME_SETTLE_BEAT,
-            clock_beat_registry.beat_names(),
-        )
+        loaded = clock_beat_registry.beat_names()
+        self.assertIn(self.legacy, loaded)
+        self.assertIn(self.post, loaded)
 
         bad_mod = types.ModuleType("test_clock_beat_registry_bad_mod")
 
@@ -172,11 +204,7 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
         )
         with self.assertRaises(RuntimeError):
             core.load((time_hooks, bad_mod))
-        self.assertNotIn("test.rollback.beat", clock_beat_registry.beat_names())
-        self.assertIn(
-            time_hooks.LEGACY_REALTIME_SETTLE_BEAT,
-            clock_beat_registry.beat_names(),
-        )
+        self.assertEqual(clock_beat_registry.beat_names(), loaded)
 
         plugin = contract.Plugin("demo_beat")
         clock_beat_registry.register_beat(
@@ -189,13 +217,13 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
         contract.mount_plugins((plugin,))
         self.assertEqual(
             clock_beat_registry.beat_names(),
-            (time_hooks.LEGACY_REALTIME_SETTLE_BEAT, "test.contract.beat"),
+            (self.legacy, "test.contract.beat", self.post),
         )
 
         contract.unmount_plugins()
         self.assertEqual(
             clock_beat_registry.beat_names(),
-            (time_hooks.LEGACY_REALTIME_SETTLE_BEAT,),
+            (self.legacy, self.post),
         )
 
         core.unload()
@@ -241,13 +269,13 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
         )
         self.assertEqual(
             clock_beat_registry.beat_names(),
-            (time_hooks.LEGACY_REALTIME_SETTLE_BEAT, "test.contract.beat"),
+            (self.legacy, "test.contract.beat", self.post),
         )
 
         session.leave_session((time_hooks,))
         self.assertEqual(
             clock_beat_registry.beat_names(),
-            (time_hooks.LEGACY_REALTIME_SETTLE_BEAT,),
+            (self.legacy, self.post),
         )
 
     def test_contract_beat_fires_in_normal_elapse_and_time_stop(self) -> None:

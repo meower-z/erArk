@@ -17,7 +17,11 @@ from unittest import mock
 
 from immutables import Map
 
-from plugins import clock_beat_registry, hunger as hunger_plugin
+from plugins import (
+    action_effect_registry,
+    clock_beat_registry,
+    hunger as hunger_plugin,
+)
 from Script.Core import constant, num
 from Script.Design import character_behavior, game_time, handle_premise
 from Script.Kernel import contract, core
@@ -31,6 +35,7 @@ from Script.Modules.domains import (
     roster,
 )
 from Script.Modules.gameplay_resolution import intent, time_hooks
+from Script.Settle import realtime_settle
 from tests import chara_abilities as ca, kernel_data
 from tests.chara_activity import behave
 from tests.fast.base import FastTestCase
@@ -206,11 +211,13 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             frozenset({hunger_plugin.NEEDS_LEGACY_KEY}),
         )
         names = clock_beat_registry.beat_names()
-        self.assertIn(time_hooks.LEGACY_REALTIME_SETTLE_BEAT, names)
-        self.assertIn(hunger_plugin.GROWTH_BEAT_NAME, names)
-        self.assertLess(
-            names.index(time_hooks.LEGACY_REALTIME_SETTLE_BEAT),
-            names.index(hunger_plugin.GROWTH_BEAT_NAME),
+        legacy = names.index(time_hooks.LEGACY_REALTIME_SETTLE_BEAT)
+        growth = names.index(hunger_plugin.GROWTH_BEAT_NAME)
+        post = names.index(time_hooks.LEGACY_REALTIME_POST_SETTLE_BEAT)
+        self.assertLess(legacy, growth)
+        self.assertLess(growth, post)
+        self.assertTrue(
+            action_effect_registry.has_effect(hunger_plugin.FEED_EFFECT_ID)
         )
 
     def test_adapter_unclamped_set_offstage_and_read_only_guard(
@@ -400,14 +407,18 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         self,
     ) -> None:
         """常规 TimeElapse 保持先增长后夹紧再精液吸收的顺序（含 0/240 边界）并通过 stale_read_guard"""
-        base = self._prepare_elapse_world((1, 2, 3, 4, 5, 6), save_seed=4242)
+        base = self._prepare_elapse_world((1, 2, 3, 4, 5, 6, 7), save_seed=4242)
         start_dt = game_time.at(base)
         behave(1, constant.Behavior.REST, start_time=start_dt, duration=20)
         behave(2, constant.Behavior.SLEEP, start_time=start_dt, duration=20)
         kernel_data.set_needs(3, drunk=num.from_int(30))
-        kernel_data.put(hunger.set, 5, num.Num(0))
+        for cid in (5, 7):
+            kernel_data.put(hunger.set, cid, num.Num(0))
         kernel_data.put(hunger.set, 6, num.Num(hunger_plugin.HUNGER_MAX))
         with kernel_data.writing():
+            with dirty.editing(7) as d:
+                for part in (8, 15):
+                    d.body_semen[part][1] = num.from_int(600)
             for cid in (4, 5, 6):
                 with dirty.editing(cid) as d:
                     d.body_semen[8] = ["腹", num.from_int(250), 1, 250]
@@ -476,6 +487,10 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             num.Num(
                 int(hunger.get(4, before_snap)) + _expected_growth(4) - absorbed
             ),
+        )
+        self.assertEqual(hunger.get(7, after), num.Num(0))
+        self.assertEqual(
+            dirty.get(7, "absorbed_total_semen", after), num.from_int(12)
         )
         growth5 = _expected_growth(5)
         self.assertGreater(growth5, absorbed)
@@ -628,3 +643,86 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             core.step()
         self.assertEqual(core.world().clock, base)
         self.assertEqual(hunger.get(1), before_hunger)
+
+    def test_semen_absorb_and_post_beat_work_when_hunger_disabled(self) -> None:
+        """hunger 插件卸载后，时间流逝与直接 semen_absorb 仍正常吸收精液且安全跳过饥饿扣减"""
+        prev = contract.active_plugins()
+        prev_reads = {
+            p.id: contract.legacy_reads_of(p.id)
+            for p in prev
+            if contract.legacy_reads_of(p.id)
+        }
+        without_hunger = tuple(p for p in prev if p.id != "hunger")
+        without_reads = {
+            pid: keys for pid, keys in prev_reads.items() if pid != "hunger"
+        }
+
+        def _restore() -> None:
+            if prev:
+                contract.mount_plugins(prev, legacy_reads=prev_reads)
+            else:
+                contract.unmount_plugins()
+            self.world.reset()
+
+        self.addCleanup(_restore)
+        base = self._prepare_elapse_world((1,), save_seed=99)
+        with kernel_data.writing():
+            with dirty.editing(1) as d:
+                d.body_semen[8][1] = num.from_int(250)
+                d.body_semen[15][1] = num.from_int(250)
+        snap = core.world().snapshot_with_index()
+        stripped = Map(
+            {
+                who: (
+                    core.Character(ch.action, ch.data.delete(hunger_plugin.KEY))
+                    if hunger_plugin.KEY in ch.data
+                    else ch
+                )
+                for who, ch in snap.characters.items()
+            }
+        )
+        contract.mount_plugins(without_hunger, legacy_reads=without_reads)
+        core.reset_state(core.GameState(snap.clock, stripped, snap.data))
+        self.assertIsNone(contract.active_plugin("hunger"))
+        self.assertFalse(
+            action_effect_registry.has_effect(hunger_plugin.FEED_EFFECT_ID)
+        )
+        self.assertNotIn(
+            hunger_plugin.GROWTH_BEAT_NAME, clock_beat_registry.beat_names()
+        )
+        self.assertIn(
+            time_hooks.LEGACY_REALTIME_POST_SETTLE_BEAT,
+            clock_beat_registry.beat_names(),
+        )
+
+        from Script.Design import handle_npc_ai
+
+        with (
+            contract.stale_read_guard(True),
+            mock.patch.object(handle_npc_ai, "early_end", return_value=False),
+        ):
+            core.step()
+        self.assertEqual(core.world().clock, base + 5)
+        self.assertEqual(dirty.get(1, "absorbed_total_semen"), num.from_int(5))
+
+        with kernel_data.writing():
+            realtime_settle.semen_absorb(1, 5, 8)
+        self.assertGreater(
+            dirty.get(1, "absorbed_total_semen"), num.from_int(5)
+        )
+
+    def test_direct_semen_absorb_commits_hunger_feed_when_enabled(
+        self,
+    ) -> None:
+        """在 hunger 启用时，直接于 writing 事务内调用 semen_absorb 会通过 hunger.feed 扣减饥饿"""
+        self.world.chara(0, "博士")
+        self.world.chara(1, "干员")
+        kernel_data.put(hunger.set, 1, num.from_int(100))
+        with kernel_data.writing():
+            with dirty.editing(1) as d:
+                d.body_semen[8][1] = num.from_int(250)
+            realtime_settle.semen_absorb(1, 5, 8)
+        self.assertEqual(
+            hunger.get(1),
+            num.Num(num.from_int(100) - 250 * 20 * 5),
+        )

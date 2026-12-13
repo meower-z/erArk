@@ -4,7 +4,7 @@ version = "0.1.0"
 schema_version = 1
 display_name = "饥饿"
 description = "角色饥饿度状态、时间流逝增长与旧档迁移"
-dependencies = ["clock_beat_registry"]
+dependencies = ["action_effect_registry", "clock_beat_registry"]
 legacy_reads = ["body.needs"]
 
 [python]
