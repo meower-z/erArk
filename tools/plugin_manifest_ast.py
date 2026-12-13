@@ -81,18 +81,13 @@ def walk_repo_files(
     subdir: str,
     suffix: str,
     skip_po: bool = False,
-    skip_dirs: frozenset[str] | None = None,
 ) -> list[str]:
     """按确定性顺序枚举 root/subdir 下指定后缀的 POSIX 相对路径。"""
     base = root / subdir
     if not base.is_dir():
         return []
     is_data = PurePosixPath(subdir).parts[:1] == ("data",)
-    base_skip = (
-        (SKIP_DIRS - {"target"} if is_data else SKIP_DIRS)
-        if skip_dirs is None
-        else skip_dirs
-    )
+    base_skip = SKIP_DIRS - {"target"} if is_data else SKIP_DIRS
     found: list[str] = []
     for current, dirs, files in os.walk(base):
         excluded = (

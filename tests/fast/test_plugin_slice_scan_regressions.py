@@ -175,3 +175,63 @@ class PluginSliceScanRegressionsTest(FastTestCase):
             ],
         )
         self.assertEqual(plugin_pys, ["plugins/demo/mod.py"])
+
+    def test_cve_decimal_operands_do_not_match_numeric_effect_ids(
+        self,
+    ) -> None:
+        """验证 CVE_ 表达式中的小数不会拆成数字并误命中 BehaviorEffect 编号。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_tree(
+                root,
+                {
+                    "Script/Modules/domains/demo.py": (
+                        'KEY = "body.demo"\n'
+                        "def get(cid: int, field: str) -> int:\n    return 0\n"
+                    ),
+                    "Script/Core/constant_effect.py": (
+                        "class BehaviorEffect:\n"
+                        "    EFF_THREE = 3\n"
+                        "    EFF_TWELVE = 12\n"
+                    ),
+                    "Script/Settle/demo.py": (
+                        "from Script.Core import constant_effect\n"
+                        "from Script.Modules.domains import demo\n"
+                        "@add_settle_behavior_effect(\n"
+                        "    constant_effect.BehaviorEffect.EFF_THREE\n"
+                        ")\n"
+                        "def f3(c: int) -> None:\n    demo.get(c, 'x')\n"
+                        "@add_settle_behavior_effect(\n"
+                        "    constant_effect.BehaviorEffect.EFF_TWELVE\n"
+                        ")\n"
+                        "def f12(c: int) -> None:\n    demo.get(c, 'x')\n"
+                    ),
+                    "data/csv/Behavior_Effect.csv": (
+                        "cid,behavior_id,effect_id\n"
+                        "int,str,str\n"
+                        "c,c,c\n"
+                        "id,beh,eff\n"
+                        "编号,行为,效果\n"
+                        "261,hold,1513 - CVE_A2_Growth|20_G_0.3 - 12\n"
+                    ),
+                    "data/csv/Official_Event.csv": (
+                        "cid,option_1_effect\n"
+                        "int,str\n"
+                        "c,c\n"
+                        "id,eff\n"
+                        "编号,效果\n"
+                        "1,CVE_A1_Growth|1_G_0.3&12\n"
+                    ),
+                },
+            )
+            report = scanner.scan_slice(
+                root, [slice_ast.FieldTarget("demo", "x")], ()
+            )
+        hits = {(r.path, r.token) for r in report.data_rows}
+        self.assertEqual(
+            hits,
+            {
+                ("data/csv/Behavior_Effect.csv", "12"),
+                ("data/csv/Official_Event.csv", "12"),
+            },
+        )

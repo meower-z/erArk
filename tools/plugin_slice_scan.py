@@ -78,6 +78,10 @@ def _is_meta_header(rows: Sequence[Sequence[str]]) -> bool:
     )
 
 
+def _numeric_effect_tokens(cell: str, sep: str) -> set[str]:
+    return {part for raw in cell.split(sep) if (part := raw.strip()).isdigit()}
+
+
 def _scan_csv_rows(
     root: Path,
     premise_ids: set[str],
@@ -156,7 +160,7 @@ def _scan_csv_rows(
                 for idx in option_eff_cols:
                     if idx < row_len:
                         matched |= (
-                            set(TOKEN_RE.findall(row[idx]))
+                            _numeric_effect_tokens(row[idx], "&")
                             & behavior_effect_ids
                         )
             if 0 <= behavior_eff_col < row_len:
@@ -177,7 +181,8 @@ def _scan_csv_rows(
                 )
                 if allowed:
                     matched |= (
-                        set(TOKEN_RE.findall(row[behavior_eff_col])) & allowed
+                        _numeric_effect_tokens(row[behavior_eff_col], " - ")
+                        & allowed
                     )
             for token in matched:
                 hits.setdefault(token, []).append(line_no)
