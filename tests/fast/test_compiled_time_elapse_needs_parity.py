@@ -18,9 +18,10 @@ from unittest import mock
 
 from immutables import Map
 
+from plugins import clock_beat_registry, hunger as hunger_plugin
 from Script.Core import constant, num
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     activity,
@@ -125,6 +126,20 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             realtime_settle.character_aotu_change_value(
                 cid, game_time.at(end), game_time.at(start)
             )
+            active_min = realtime_settle.get_true_add_time(
+                cid, game_time.at(end), game_time.at(start)
+            )
+            beat = clock_beat_registry.CharacterBeat(
+                str(cid), start, end, active_min, False
+            )
+            changes = hunger_plugin.growth_beat(
+                contract.view(hunger_plugin.PLUGIN.id), beat
+            )
+            if changes:
+                contract.commit_changes(
+                    core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
+                )
+            realtime_settle.settle_semen_absorb(cid, active_min)
             return {**needs.of(cid), "hunger": hunger.get(cid)}
 
     def test_evolve_time_matches_realtime_settle_across_scenarios(

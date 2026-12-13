@@ -2,8 +2,9 @@
 饥饿度遗留读写适配器（Extract 阶段过渡层）
 ==========================================
 在遗留结算、前提与调试代码尚未完全迁入 plugins/hunger 之前，
-提供与原 needs.get/set/add 一致的实时 World 读写门面；底层键名与默认值均以 plugins.hunger 为唯一真源，
-本模块不重复声明 Schema 表。
+提供与原 needs.get/set 一致的实时 World / roster.offstage 读写门面与语义化 sate/feed 入口；
+时间流逝窗口内的在编 feed 经 contract.submit 与增长节拍按序折叠，
+底层键名与默认值均以 plugins.hunger 为唯一真源，本模块不重复声明 Schema 表。
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 from typing import cast
 
 from Script.Core.num import Num
-from Script.Kernel import contract
+from Script.Kernel import contract, core
 from Script.Modules.domains import _store
 from plugins import hunger as hunger_plugin
 
@@ -31,23 +32,22 @@ def set(cid: int, value: Num) -> None:
     _store.put(str(cid), KEY, value, default=DEFAULT)
 
 
-def add(
-    cid: int,
-    by: Num,
-    *,
-    max: Num | None = None,
-    min: Num | None = None,
-) -> None:
-    """给角色饥饿度加上 by，按可选上下界夹紧后写入实时 World"""
-    value = int(get(cid)) + int(by)
-    if max is not None and value > int(max):
-        value = int(max)
-    if min is not None and value < int(min):
-        value = int(min)
-    set(cid, Num(value))
+def sate(cid: int) -> None:
+    """将角色饥饿度归零（实时写入当前 World 或离场停放表）"""
+    set(cid, Num(hunger_plugin.HUNGER_MIN))
 
 
-def jitter_growth(cid: int, base: Num) -> Num:
-    """经 plugins.hunger 的键控随机流对基础饥饿增量做整百分比浮动"""
-    view = contract.view(hunger_plugin.PLUGIN.id)
-    return Num(hunger_plugin.jitter_growth(int(base), view, str(cid)))
+def feed(cid: int, amount: Num) -> None:
+    """按非负定点量降低角色饥饿度（时间流逝窗口内在编走契约提交，其余实时写入 World 或离场表）"""
+    who = str(cid)
+    delta = int(amount)
+    if delta < 0:
+        raise ValueError(f"feed amount must be >= 0, got {delta}")
+    w = _store.writable_world()
+    if delta == 0:
+        return
+    if w.has_character(who) and core.current_time_window() is not None:
+        contract.submit(hunger_plugin.feed(who, delta))
+        return
+    value = max(hunger_plugin.HUNGER_MIN, int(get(cid)) - delta)
+    _store.put(who, KEY, Num(value), default=DEFAULT)

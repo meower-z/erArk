@@ -429,6 +429,8 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(invariant_manifest.kind, "tool")
         hunger_manifest = by_id["hunger"]
         self.assertEqual(hunger_manifest.kind, "gameplay")
+        self.assertEqual(hunger_manifest.dependencies, ("clock_beat_registry",))
+        self.assertEqual(hunger_manifest.legacy_reads, ("body.needs",))
         self.assertIsNone(hunger_manifest.optional)
         self.assertEqual(
             hunger_manifest.python,

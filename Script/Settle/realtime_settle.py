@@ -49,8 +49,6 @@ TIRED_PER_MINUTE_NPC = num.Num(972)
 """ 干员醒着时每分钟的疲劳 """
 URINE_PER_MINUTE = num.Num(8000)
 """ 每分钟的尿意（尿意增长难度为「中」时；难度按 设置值/2 缩放） """
-HUNGER_PER_MINUTE = num.Num(7500)
-""" 体力气力全满时每分钟的饥饿 """
 MILK_PER_MINUTE = num.Num(3750)
 """ 有泌乳素质的干员每分钟的乳汁 """
 
@@ -146,22 +144,6 @@ def character_aotu_change_value(
         )
         needs.add(character_id, "urine", add_urinate, max=num.from_int(300))
 
-    # 获取当前体力气力与最大值的比例，当前比例越低，调整系数越高，最高为无体力时的2倍，最低为满比例时的1倍
-    # 比例读体力气力的整数部分：它们反馈进饥饿的比率，读精确值会让分母逐段变大
-    hit_max = needs.get(character_id, "hit_max")
-    mana_max = needs.get(character_id, "mana_max")
-    hit_num = 2 * hit_max - num.whole(needs.get(character_id, "hit"))
-    mana_num = 2 * mana_max - num.whole(needs.get(character_id, "mana"))
-
-    # 结算饥饿值
-    base_hunger = num.Num(true_add_time * HUNGER_PER_MINUTE)
-    add_hunger: num.Num = num.mul_ratio(
-        hunger.jitter_growth(character_id, base_hunger),
-        hit_num * mana_num,
-        hit_max * mana_max,
-    )
-    hunger.add(character_id, add_hunger, max=num.from_int(240))
-
     # 结算醉酒值
     drunk_sex_common.reduce_drunk_point(character_id, true_add_time)
 
@@ -202,12 +184,6 @@ def character_aotu_change_value(
         # 结算精液流动
         if dirty.has_semen_flow(character_id):
             settle_semen_flow(character_id, true_add_time)
-
-        # 结算精液消化吸收
-        if dirty.body_semen_amount(character_id, 8) > 0:
-            semen_absorb(character_id, true_add_time, 8)
-        if dirty.body_semen_amount(character_id, 15) > 0:
-            semen_absorb(character_id, true_add_time, 15)
 
         # 结算乳汁量，仅结算有泌乳素质的
         if abilities.talent(character_id)[27]:
@@ -369,6 +345,16 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
         d.semen_flow = new_flow_list
 
 
+def settle_semen_absorb(character_id: int, true_add_time: int) -> None:
+    """结算干员体内精液消化吸收及饥饿度降低（在饥饿增长节拍之后运行以保持先涨后扣夹紧顺序）"""
+    if character_id == 0 or true_add_time <= 0:
+        return
+    if dirty.body_semen_amount(character_id, 8) > 0:
+        semen_absorb(character_id, true_add_time, 8)
+    if dirty.body_semen_amount(character_id, 15) > 0:
+        semen_absorb(character_id, true_add_time, 15)
+
+
 def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:
     """
     结算精液吸收\n
@@ -394,7 +380,7 @@ def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:
         # 更新吸收精液量
         d.absorbed_total_semen = num.Num(d.absorbed_total_semen + absorb_ml)
         # 根据吸收的精液量来减少饥饿度
-        hunger.add(character_id, num.Num(-absorb_ml), min=num.Num(0))
+        hunger.feed(character_id, absorb_ml)
         # 如果现存量小于3ml，则清零
         if d.body_semen[body_part][1] < num.from_int(3):
             d.body_semen[body_part][1] = num.Num(0)
