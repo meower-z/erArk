@@ -16,12 +16,15 @@
 """
 
 from fractions import Fraction
+from typing import Any, cast
 
 import datetime
 
 from Script.Core import game_type, save_handle
 from Script.Design import game_time
+from Script.Kernel import contract, core
 from Script.Modules.domains import (
+    _store,
     dirty,
     h_meters,
     hunger,
@@ -213,6 +216,11 @@ class OldSaveIntsTest(FastTestCase):
         loaded = {"character_data": {1: npc}, "rhodes_island": island}
         with kernel_data.scratch():
             upgrade.adopt_v0(loaded)
+            raw_needs = cast(dict[str, Any], needs.of(1))
+            self.assertEqual(raw_needs["hunger"], 2_400_000)
+            contract.run_claim_and_adopt(
+                core.world(), offstage_key=_store.OFFSTAGE
+            )
             got = needs.of(1)
             got_hunger = hunger.get(1)
             strategy = power.strategy_of(4)
@@ -246,6 +254,11 @@ class OldSaveIntsTest(FastTestCase):
         vars(npc)["pregnancy"] = rebuilt
         with kernel_data.scratch():
             upgrade.adopt_v0(loaded)
+            raw_needs = cast(dict[str, Any], needs.of(1))
+            self.assertEqual(raw_needs["hunger"], 0)
+            contract.run_claim_and_adopt(
+                core.world(), offstage_key=_store.OFFSTAGE
+            )
             got = needs.of(1)
             got_hunger = hunger.get(1)
             strategies = power.strategies()

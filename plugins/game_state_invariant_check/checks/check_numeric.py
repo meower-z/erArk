@@ -19,7 +19,6 @@ from Script.Modules.domains import (
     flags,
     h_meters,
     h_state as h_state_domain,
-    hunger,
     hypnosis as hypnosis_domain,
     identity,
     modes,
@@ -45,6 +44,7 @@ _ALL = CharacterUniverse.ALL
 _PLAYER = CharacterUniverse.PLAYER
 _DEBUG = frozenset({modes.DEBUG})
 _NUM04_UNCLAMPED_STR = frozenset({"71"})
+_HUNGER_KEY = "hunger.level"
 _NUM27_BOUNDS: tuple[tuple[str, str, int], ...] = (
     ("tired", "needs.tired", 160 * num.SCALE),
     ("sleep", "needs.sleep", 100 * num.SCALE),
@@ -1041,10 +1041,11 @@ def _check_num_27_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
         for key, label, upper in _NUM27_BOUNDS
         if not (_exact(raw_needs[key]) and 0 <= raw_needs[key] <= upper)
     }
-    raw_hunger = ctx.char_stored(cid, hunger.KEY)
-    hunger_val: object = hunger.DEFAULT if raw_hunger is None else raw_hunger
-    if not (_exact(hunger_val) and 0 <= hunger_val <= 240 * num.SCALE):
-        bad_fields["hunger.level"] = hunger_val
+    raw_hunger = ctx.char_stored(cid, _HUNGER_KEY)
+    if raw_hunger is not None and not (
+        _exact(raw_hunger) and 0 <= raw_hunger <= 240 * num.SCALE
+    ):
+        bad_fields[_HUNGER_KEY] = raw_hunger
     if not bad_fields:
         return []
     return [
@@ -1066,7 +1067,7 @@ def _check_num_27_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
         frozenset(
             {
                 needs.KEY,
-                hunger.KEY,
+                _HUNGER_KEY,
                 activity.BEHAVIOR,
                 activity.STATE,
                 flags.KEY,
