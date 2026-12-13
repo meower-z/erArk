@@ -14,6 +14,7 @@ import types
 from typing import Any, cast
 
 from plugins import character_lifecycle_registry as cl_reg
+from plugins import hunger
 from Script.Design import game_time
 from Script.Kernel import contract, core
 from Script.Kernel.state import frozen_action
@@ -230,7 +231,7 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         self.world.chara(1, "1")
         with kernel_data.writing():
             svc.chara_off_line(1)
-        contract.mount_plugins((plugin,))
+        contract.mount_plugins((hunger.PLUGIN, plugin))
         return meter, arrivals
 
     def test_pick_parks_arrival_change_when_operator_leaves_again(self) -> None:
@@ -250,6 +251,7 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         with kernel_data.writing():
             roster.add(1)
         self.assertEqual(contract.view().get(meter, "1"), 0)
+        self.assertEqual(hunger.level(contract.view(), "1"), 0)
 
     def test_pick_replays_two_arrivals_of_one_operator(self) -> None:
         meter, arrivals = self._mount_arrival_hook()
@@ -261,6 +263,7 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             svc.chara_on_line(1, game_time.now())
             svc.chara_off_line(1)
             svc.chara_on_line(1, game_time.now())
+            self.assertEqual(hunger.level(contract.view(), "1"), 0)
 
         self.assertFalse(roster.has(1))
         self.assertEqual(arrivals, [])
@@ -268,6 +271,7 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         self.assertTrue(roster.has(1))
         self.assertEqual(arrivals, ["1", "1"])
         self.assertEqual(contract.view().get(meter, "1"), 0)
+        self.assertEqual(hunger.level(contract.view(), "1"), 0)
 
     def test_pick_cancels_or_replays_departures_in_order(self) -> None:
         plugin = contract.Plugin("draft_probe")
