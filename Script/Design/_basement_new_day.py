@@ -10,8 +10,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from plugins import new_day_registry
-from Script.Kernel import contract
 from Script.Modules.domains import facility
+
+PHASE_BASE = "base"
 
 
 def _work_people() -> None:
@@ -114,23 +115,13 @@ _LEGACY_BASE_STEPS: tuple[tuple[str, int, Callable[[], object]], ...] = (
 )
 
 
-def _wrap_step(fn: Callable[[], object]) -> new_day_registry.NewDayHandler:
-    def _run(
-        _view: contract.BaseView, _context: new_day_registry.NewDayContext
-    ) -> contract.Changes:
-        fn()
-        return ()
-
-    return _run
-
-
 def register_legacy_hooks(owner: str) -> None:
     """按固定排序位将旧版 14 项基地跨日结算步骤注册为 base 阶段常驻钩子。"""
     for name, order, step in _LEGACY_BASE_STEPS:
         new_day_registry.register_hook(
             name,
-            _wrap_step(step),
-            phase=new_day_registry.PHASE_BASE,
+            new_day_registry.wrap_step(step),
+            phase=PHASE_BASE,
             owner=owner,
             order=order,
             always_on=True,

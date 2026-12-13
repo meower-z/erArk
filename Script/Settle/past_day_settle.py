@@ -14,7 +14,7 @@ from Script.Design import (
     basement,
 )
 from Script.Config import normal_config
-from Script.Kernel import contract, core
+from Script.Kernel import core
 from Script.Modules.domains import abilities, flags, growth, history, needs
 from Script.Modules.domains import pregnancy, roster, tallies, relations
 from Script.Modules.domains import identity
@@ -132,16 +132,6 @@ def _settle_day_post() -> None:
         assistant_service.select_random_assistant()
 
 
-def _wrap_day_step(fn: Callable[[], object]) -> new_day_registry.NewDayHandler:
-    def _run(
-        _view: contract.BaseView, _context: new_day_registry.NewDayContext
-    ) -> contract.Changes:
-        fn()
-        return ()
-
-    return _run
-
-
 _LEGACY_DAY_STEPS: tuple[tuple[str, int, Callable[[], object]], ...] = (
     ("legacy.day.pre_base", 10, _settle_day_pre),
     ("legacy.day.basement", 20, _settle_day_basement),
@@ -151,7 +141,7 @@ _LEGACY_DAY_STEPS: tuple[tuple[str, int, Callable[[], object]], ...] = (
 for _step_name, _step_order, _step_fn in _LEGACY_DAY_STEPS:
     new_day_registry.register_hook(
         _step_name,
-        _wrap_day_step(_step_fn),
+        new_day_registry.wrap_step(_step_fn),
         phase=new_day_registry.PHASE_DAY,
         owner=__name__,
         order=_step_order,

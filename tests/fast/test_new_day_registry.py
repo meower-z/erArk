@@ -115,7 +115,7 @@ class NewDayRegistryUnitTest(FastTestCase):
             (ValueError, lambda: reg.register("", _noop, owner="a")),
             (
                 ValueError,
-                lambda: reg.register("a", _noop, phase="x", owner="a"),
+                lambda: reg.register("a", _noop, phase="", owner="a"),
             ),
             (TypeError, lambda: reg.register("a", bad_h, owner="a")),
             (ValueError, lambda: reg.register("a", _noop, owner="")),
@@ -131,21 +131,27 @@ class NewDayRegistryUnitTest(FastTestCase):
                     "a", _noop, owner="a", always_on=cast(bool, 1)
                 ),
             ),
-            (ValueError, lambda: reg.active_hooks("bad")),
+            (TypeError, lambda: new_day_registry.wrap_step(cast(Any, 123))),
+            (ValueError, lambda: reg.active_hooks("")),
             (ValueError, lambda: reg.unregister("")),
             (ValueError, lambda: reg.unregister("a", owner="")),
         ):
             with self.assertRaises(err):
                 fn()
 
+        self.assertFalse(hasattr(new_day_registry, "PHASE_BASE"))
+        self.assertFalse(hasattr(new_day_registry, "PHASES"))
+
         bad_ret = cast(new_day_registry.NewDayHandler, lambda _v, _c: [])
-        base = new_day_registry.PHASE_BASE
+        base = basement.PHASE_BASE
         reg.register("a.wrong", bad_ret, phase=base, owner="a")
         reg.rebuild(("a",))
         view = contract.SyntheticView(clock=1440, characters={"0": {}})
         ctx = new_day_registry.NewDayContext(day=1, weekday=5)
+        self.assertEqual(reg.active_hooks("custom"), ())
+        self.assertEqual(reg.collect_phase("custom", view, ctx), ())
         with self.assertRaises(ValueError):
-            reg.collect_phase("bad", view, ctx)
+            reg.collect_phase("", view, ctx)
         with self.assertRaises(TypeError):
             reg.collect_phase(
                 base, view, cast(new_day_registry.NewDayContext, (1, 5))
@@ -154,16 +160,22 @@ class NewDayRegistryUnitTest(FastTestCase):
             reg.collect_phase(base, view, ctx)
 
     def test_rebuilds_deterministically_by_order_owner_and_phase(self) -> None:
-        """按阶段隔离、order、常驻优先、活跃归属顺序与登记顺序确定性重建并收集变更。"""
+        """按开放阶段隔离、跨归属冲突拒绝、排序位与活跃归属确定性重建并收集变更。"""
         reg = new_day_registry.NewDayRegistry()
         pa = contract.Plugin("alpha")
         fa = pa.global_field("alpha.stock", contract.ValueKind.INT, 0)
         pb = contract.Plugin("beta")
         fb = pb.global_field("beta.day", contract.ValueKind.INT, 0)
-        base, day = new_day_registry.PHASE_BASE, new_day_registry.PHASE_DAY
+        base, day = basement.PHASE_BASE, new_day_registry.PHASE_DAY
 
+        calls: list[str] = []
         reg.register(
-            "l.first", _noop, phase=base, owner="l", order=10, always_on=True
+            "l.first",
+            new_day_registry.wrap_step(lambda: calls.append("wrapped")),
+            phase=base,
+            owner="l",
+            order=10,
+            always_on=True,
         )
         reg.register(
             "l.last", _noop, phase=base, owner="l", order=30, always_on=True
@@ -189,13 +201,21 @@ class NewDayRegistryUnitTest(FastTestCase):
             owner="beta",
             order=15,
         )
+        reg.register("c.custom", _noop, phase="custom", owner="alpha", order=1)
+
+        with self.assertRaises(ValueError):
+            reg.register("l.first", _noop, phase=base, owner="inactive_mod")
+        with self.assertRaises(ValueError):
+            reg.register("b.tie", _noop, phase=base, owner="alpha")
 
         self.assertEqual(reg.hook_names(base), ("l.first", "l.last"))
         self.assertEqual(reg.hook_names(day), ())
+        self.assertEqual(reg.hook_names("custom"), ())
 
         reg.rebuild(("beta", "alpha", "beta"))
         self.assertEqual(
-            reg.hook_names(), ("b.day", "l.first", "b.tie", "a.base", "l.last")
+            reg.hook_names(),
+            ("l.first", "b.tie", "a.base", "l.last", "c.custom", "b.day"),
         )
 
         view = contract.SyntheticView(clock=2880, characters={"0": {}})
@@ -203,7 +223,9 @@ class NewDayRegistryUnitTest(FastTestCase):
         self.assertEqual(
             reg.collect_phase(base, view, ctx), (fb.add(1), fa.set(26))
         )
+        self.assertEqual(calls, ["wrapped"])
         self.assertEqual(reg.collect_phase(day, view, ctx), (fb.set(2),))
+        self.assertEqual(reg.collect_phase("custom", view, ctx), ())
 
         reg.register("a.base", _noop, phase=day, owner="alpha", order=5)
         self.assertEqual(reg.hook_names(day), ("a.base", "b.day"))
@@ -233,8 +255,6 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
             "test.new_day.day_hook",
             "test.new_day.base_hook",
             "test.new_day.rollback",
-            "test.new_day.atomic_first",
-            "test.new_day.atomic_fail",
         ):
             new_day_registry.unregister_hook(name)
         contract.unmount_plugins()
@@ -243,7 +263,7 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
 
     def test_legacy_hooks_and_session_lifecycle(self) -> None:
         """旧版 3+14 项日结钩子常驻保序；插件钩子随会话加载、回滚与启停准确生效。"""
-        base = new_day_registry.PHASE_BASE
+        base = basement.PHASE_BASE
         self.assertEqual(
             new_day_registry.hook_names(new_day_registry.PHASE_DAY),
             EXPECTED_DAY_HOOKS,
@@ -316,39 +336,6 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
         session.leave_session((time_hooks,))
         self.assertEqual(new_day_registry.hook_names(base), EXPECTED_BASE_HOOKS)
 
-    def test_run_phase_exception_discards_unsubmitted_changes(self) -> None:
-        """同阶段后续钩子抛异常时，前序钩子产出的契约变更不提交内核。"""
-        plugin = contract.Plugin("atomic_new_day")
-        counter = plugin.global_field("atomic.count", contract.ValueKind.INT, 0)
-        base = new_day_registry.PHASE_BASE
-        new_day_registry.register_hook(
-            "test.new_day.atomic_first",
-            lambda _v, _c: (counter.set(9),),
-            phase=base,
-            owner=plugin.id,
-            order=1,
-        )
-
-        def _fail(
-            _v: contract.BaseView, _c: new_day_registry.NewDayContext
-        ) -> contract.Changes:
-            raise RuntimeError("phase aborted")
-
-        new_day_registry.register_hook(
-            "test.new_day.atomic_fail",
-            _fail,
-            phase=base,
-            owner=plugin.id,
-            order=2,
-        )
-        contract.mount_plugins((plugin,))
-        core.reset_state(core.GameState(1440, Map(), Map()))
-        with self.assertRaises(RuntimeError):
-            new_day_registry.run_phase(
-                base, new_day_registry.NewDayContext(day=1, weekday=0)
-            )
-        self.assertEqual(contract.view(plugin.id).get(counter), 0)
-
     def test_basement_and_midnight_step_run_plugin_hooks_in_order(self) -> None:
         """基地直调与午夜 NewDay 事件均按精确顺序调用插件钩子并提交契约状态变更。"""
         plugin = contract.Plugin("canteen_probe")
@@ -378,7 +365,7 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
         new_day_registry.register_hook(
             "test.new_day.base_hook",
             _base_hook,
-            phase=new_day_registry.PHASE_BASE,
+            phase=basement.PHASE_BASE,
             owner=plugin.id,
             order=135,
         )

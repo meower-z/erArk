@@ -201,6 +201,7 @@ def _settle_prisoners() -> None:
     prison_service.settle_prisoners()
 
 
+PHASE_BASE = _basement_new_day.PHASE_BASE
 _basement_new_day.register_legacy_hooks(__name__)
 
 
@@ -208,7 +209,7 @@ def update_base_resouce_newday() -> None:
     """按跨日结算登记表依次执行当日基地资源刷新。"""
     clock = core.clock()
     new_day_registry.run_phase(
-        new_day_registry.PHASE_BASE,
+        PHASE_BASE,
         new_day_registry.NewDayContext(
             day=game_time.day(clock),
             weekday=game_time.clock_day_of_week(clock),
