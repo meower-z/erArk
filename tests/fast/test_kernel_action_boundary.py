@@ -53,11 +53,12 @@ class ActionBoundaryTest(KernelTestCase):
             core.world().set_table(None, "counter", 1)
             return ()
 
-        @toy.on_commit(global_keys=("counter",))
-        def observe(before, after, delta):
-            seen.append((before.index.get("lookup"), after.index["lookup"]))
-            self.assertEqual(before.characters["1"].action.action_id, act.name)
-            return after
+        @toy.on_world_commit(tables=("counter",))
+        def observe(w, _feed, _roster, _cause):
+            seen.append(
+                (core.state().index.get("lookup"), w.get_index("lookup"))
+            )
+            self.assertEqual(w.action("1").action_id, act.name)
 
         @toy.input_hook(core.pick_next_action)
         def pick(who):
@@ -67,8 +68,8 @@ class ActionBoundaryTest(KernelTestCase):
         core.step()
         self.assertEqual(seen, [(None, "new")])
 
-    def test_legacy_event_reuses_committed_step_start(self) -> None:
-        """旧触发器连续读取已提交的状态，超过增量历史长度也不重建整场。"""
+    def test_event_reuses_committed_step_start(self) -> None:
+        """事件触发器连续读取已提交的状态，超过增量历史长度也不重建整场。"""
         toy = Toy()
         checks = []
         key = toy.name("counter")
@@ -78,8 +79,8 @@ class ActionBoundaryTest(KernelTestCase):
         def record(*args):
             pass
 
-        def check(state):
-            checks.append(core.value(state, None, key))
+        def check(view: core.ReadOnlyWorldView) -> None:
+            checks.append(view.get_table(None, key))
 
         @toy.event("observe", check)
         def observe(data):

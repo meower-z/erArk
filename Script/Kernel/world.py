@@ -31,7 +31,6 @@ from Script.Kernel.journal import (
     LANE_GLOBAL_CELL,
     OBJ_INDEX,
 )
-from Script.Kernel.read_track import Slot
 from Script.Kernel.schema import Schema
 from Script.Kernel.state import (
     EMPTY_DATA,
@@ -51,6 +50,7 @@ from Script.Kernel.world_views import (
     ColdValue,
     ReadOnlyViolationError,
     ReadOnlyWorldView,
+    Slot,
     StaleViewError,
     freeze_cold,
 )
@@ -196,7 +196,6 @@ class World(_WorldBase):
                     )
                     if published:
                         self._dirty_index_slots.update(published)
-                        self._restored_index = self._index
                 if parent is not None:
                     parent.update(published)
             finally:

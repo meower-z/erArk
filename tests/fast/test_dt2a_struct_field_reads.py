@@ -6,7 +6,7 @@
 from unittest import mock
 
 from Script.Design import game_time
-from Script.Kernel import _world_structs, core, read_track
+from Script.Kernel import _world_structs, core, world_views
 from Script.Modules import load_order
 from Script.Modules.domains import (
     achievement,
@@ -168,7 +168,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
     ) -> None:
         """ReadOnlyWorldView 显式与隐式读取记录精确读槽且不触发 get_struct_view"""
         self._seed_live_world()
-        reads: set[read_track.Slot] = set()
+        reads: set[world_views.Slot] = set()
         view = core.world().read_only_view(reads=reads)
 
         with mock.patch.object(
@@ -210,7 +210,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
         ):
             self.assertIn(slot, reads)
 
-        implicit_reads: set[read_track.Slot] = set()
+        implicit_reads: set[world_views.Slot] = set()
         implicit_view = core.world().read_only_view(reads=implicit_reads)
         with (
             mock.patch.object(

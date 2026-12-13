@@ -100,10 +100,10 @@ class SceneByRoomKernelRegressionTest(KernelTestCase):
         target_left_evals: list[str] = []
         fired: list[str] = []
 
-        def watch_room_c(g: core.GameState) -> str | None:
-            occ = scene_state.occupants(ROOM_C_PATH, g)
+        def watch_room_c(v: core.ReadOnlyWorldView) -> str | None:
+            occ = scene_state.occupants(ROOM_C_PATH, v)
             room_c_evals.append(occ)
-            if 1 in occ and not g.data.get("ack_c"):
+            if 1 in occ and not v.get_table(None, "ack_c"):
                 return "entered_c"
             return None
 
@@ -112,12 +112,14 @@ class SceneByRoomKernelRegressionTest(KernelTestCase):
             fired.append("room_c")
             return (core.StateChange(None, "ack_c", None, True),)
 
-        def watch_target_left(g: core.GameState, who: str) -> str | None:
+        def watch_target_left(
+            v: core.ReadOnlyWorldView, who: str
+        ) -> str | None:
             target_left_evals.append(who)
             cid = int(who)
-            if cid == 0 or g.data.get(f"ack_left_{who}"):
+            if cid == 0 or v.get_table(None, f"ack_left_{who}"):
                 return None
-            return who if character_behavior.target_left(cid, g) else None
+            return who if character_behavior.target_left(cid, v) else None
 
         @core.event(
             toy.name("WatchTargetLeft"),

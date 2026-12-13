@@ -355,12 +355,14 @@ class CurrentActionContextTest(KernelTestCase):
             snap("end_out")
             return effs
 
-        @toy.on_commit(global_keys=(mark,))
+        @toy.on_world_commit(tables=(mark,))
         def on_mark(
-            _b: core.GameState, after: core.GameState, delta: core.CommitDelta
-        ) -> core.GameState:
-            snap(f"commit:{delta.cause}")
-            return after
+            _w: core.World,
+            _feed: tuple[tuple[int, int, int], ...],
+            _roster: frozenset[str],
+            cause: core.CommitCause,
+        ) -> None:
+            snap(f"commit:{cause}")
 
         @toy.event("Ping", flag("ping"))
         def on_ping(who: str) -> core.Effects:

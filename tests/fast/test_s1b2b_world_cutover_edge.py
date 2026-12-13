@@ -8,9 +8,9 @@ from Script.Kernel import (
     _world_preview,
     _world_undo,
     core,
-    read_track,
     schema as kschema,
     state as kstate,
+    world_views,
 )
 from Script.Modules.domains import activity, scene_state
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
@@ -23,9 +23,9 @@ class KernelWorldPreviewAndUndoEdgeTest(KernelTestCase):
         """ReadOnlyWorldView.snapshot() 必须向读追踪集合写入 UNTRACKED（I03）"""
         w = core.World(kschema.Schema())
         w.add_character("0")
-        reads: set[read_track.Slot] = set()
+        reads: set[world_views.Slot] = set()
         snap = w.read_only_view(reads=reads).snapshot()
-        self.assertIn(read_track.UNTRACKED, reads)
+        self.assertIn(world_views.UNTRACKED, reads)
         self.assertIn("0", snap.characters)
 
     def test_preview_world_contract_struct_slots_and_derived_filter(
@@ -144,38 +144,25 @@ class KernelWorldPreviewAndUndoEdgeTest(KernelTestCase):
         self.assertTrue(w2._index_written)
         self.assertIn(("i", "my.idx"), w2._dirty_index_slots)
 
-    def test_rule_and_on_commit_index_updates_sync_to_world(self) -> None:
-        """@core.rule 与 @core.on_commit 对 GameState.index 的更新均同步进 World._index（I21）"""
+    def test_on_world_commit_index_updates_sync_to_snapshot_and_preview(
+        self,
+    ) -> None:
+        """@core.on_world_commit 对 World._index 的更新同步至快照与离线 preview"""
         toy = Toy()
         key = toy.name("val")
 
-        @toy.rule("val")
-        def _apply(g: core.GameState, ch: core.Change) -> core.GameState:
-            return core.with_index(
-                core.with_value(g, ch.who, ch.key, ch.operand),
-                "rule.idx",
-                ch.operand,
-            )
-
-        @toy.on_commit(char_keys=(key,))
-        def _maintain(
-            _b: core.GameState, g: core.GameState, _d: core.CommitDelta
-        ) -> core.GameState:
-            return core.with_index(g, "commit.idx", core.value(g, "1", key))
-
-        @core.on_world_commit(tables=(key,))
-        @toy.own
+        @toy.on_world_commit(tables=(key,))
         def _world_obs(
             w: core.World,
             _f: tuple[tuple[int, int, int], ...],
             _r: frozenset[str],
             _c: core.CommitCause,
         ) -> None:
-            w.set_index("world.saw", w.get_index("rule.idx"))
+            w.set_index("world.saw", w.get_table("1", key))
 
         @toy.action("SetVal")
         def set_val(_act: core.Action) -> core.Effects:
-            return (core.Change("1", key, "set", 77),)
+            return (core.StateChange("1", key, None, 77),)
 
         toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(set_val, who, 1))
@@ -185,21 +172,18 @@ class KernelWorldPreviewAndUndoEdgeTest(KernelTestCase):
         core.step()
         self.assertEqual(
             (
-                core.world().get_index("rule.idx"),
-                core.world().get_index("commit.idx"),
                 core.world().get_index("world.saw"),
-                core.state().index.get("rule.idx"),
-                core.state().index.get("commit.idx"),
+                core.state().index.get("world.saw"),
             ),
-            (77, 77, 77, 77, 77),
+            (77, 77),
         )
 
         before = core.state()
-        after = core.with_index(before, "scan.idx", 55)
+        after = core.with_value(before, "1", key, 55)
         synced = core._world_rt.sync_world_preview(
-            before, after, {("c", "1", key)}, set(), True, "direct"
+            before, after, {("c", "1", key)}, set(), "direct"
         )
-        self.assertEqual(synced.index.get("scan.idx"), 55)
+        self.assertEqual(synced.index.get("world.saw"), 55)
 
     def test_scene_state_leading_zero_and_sync_derived_live(self) -> None:
         """拒绝前导零键（I23），sync_derived_live 回滚重置、异常保序、名册去重（I25）"""

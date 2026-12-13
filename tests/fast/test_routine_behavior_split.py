@@ -4,7 +4,7 @@
 锁定两项重构不变量：
 1. ROUTINE_BEHAVIOR_KINDS 常规行为经 intent.behavior_action 解析为独立 gameplay_resolution.<kind>
    行动并登记各自 <action_id>.end 钩子；显式非通用 kind 优先，旧 gameplay_resolution.Behavior 兼容。
-2. cloth_see 不挂接 core.apply_effects，改为经 @core.on_commit 监听相关键，无关提交不触发。
+2. cloth_see 不挂接 core.apply_effects，改为经 @core.on_world_commit 监听相关键，无关提交不触发。
 """
 
 from Script.Core import constant

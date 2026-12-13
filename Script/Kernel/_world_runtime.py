@@ -7,23 +7,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from Script.Kernel import _world_draft as _wd, _world_legacy
 from Script.Kernel._world_boundary import Boundary, State, freeze
 from Script.Kernel._world_commit import (
+    CommitCause,
     WorldCommitListener as WorldCommitListener,
     WorldCommitTable as WorldCommitTable,
 )
 from Script.Kernel._world_undo import clear_pending_flush
-from Script.Kernel.commit_hooks import CommitCause, CommitHookTable
-from Script.Kernel.read_track import Slot, with_action
 from Script.Kernel.schema import Schema
-from Script.Kernel.state import Action, GameState
+from Script.Kernel.state import Action, GameState, with_action
 from Script.Kernel.triggers import EventSpec
 from Script.Kernel.world import World
-from Script.Kernel.world_views import ReadOnlyWorldView
+from Script.Kernel.world_views import ReadOnlyWorldView, Slot
 
 if TYPE_CHECKING:
     from Script.Kernel.plugins import EventTable
@@ -37,7 +36,6 @@ class WorldRuntime:
     __slots__ = (
         "_schema",
         "_commit_table",
-        "_commit_hooks",
         "_world",
         "_synced_state",
         "_synced_epoch",
@@ -56,12 +54,10 @@ class WorldRuntime:
         self,
         schema: Schema,
         commit_table: WorldCommitTable,
-        commit_hooks: CommitHookTable | None = None,
     ) -> None:
-        """以给定模式、World 提交监听表与快照维护钩子表初始化实时 World 运行时宿主"""
+        """以给定模式与 World 提交监听表初始化实时 World 运行时宿主"""
         self._schema = schema
         self._commit_table = commit_table
-        self._commit_hooks = commit_hooks
         self._world: World | None = None
         self._synced_state: State | None = None
         self._synced_epoch: int = 0
@@ -80,8 +76,8 @@ class WorldRuntime:
 
     def live_state(self, context: Any) -> GameState:
         """同步派生索引并返回反映实时 World 尚未回流写入的当前不可变 GameState"""
-        if context.read_view is not None:
-            context.read_view.mark_untracked()
+        if self._active_world_view is not None:
+            self._active_world_view.mark_untracked()
             return freeze(context.boundary)
         w = self._world
         if w is None or not self._has_pending_flush():
@@ -191,14 +187,6 @@ class WorldRuntime:
     ) -> R:
         """在当前同步 World 只读保护锁下执行回调，兼容 pick 内 reset_state 换入新世界"""
         self.ensure_world(state, sub=sub)
-        token = self.enter_read_only()
-        try:
-            return fn(*args)
-        finally:
-            self.exit_read_only(token)
-
-    def call_trigger_read_only[R](self, fn: Any, *args: object) -> R:
-        """在不预先构造 World 的前提下对触发器求值施加只读锁，惰性构造时自动继承锁深度"""
         token = self.enter_read_only()
         try:
             return fn(*args)
@@ -453,27 +441,12 @@ class WorldRuntime:
         """在不排空步变更流的前提下，将未同步的直接写入增量同步至实时 World 派生索引"""
         _world_legacy.sync_derived_live(self)
 
-    def sync_snapshot(
-        self,
-        before: GameState,
-        after: GameState,
-        changed_slots: set[Slot],
-        roster_touched: set[str],
-        *,
-        cause: CommitCause = "direct",
-    ) -> GameState:
-        """统一快照提交入口：执行已载入的 @on_commit 与 @on_world_commit 派生维护器"""
-        return _world_legacy.sync_snapshot(
-            self, before, after, changed_slots, roster_touched, cause=cause
-        )
-
     def sync_world_preview(
         self,
         before: GameState,
         after: GameState,
         changed_slots: set[Slot],
         roster_touched: set[str],
-        scan_fallback: bool,
         cause: CommitCause,
     ) -> GameState:
         """在离线 preview 路径上按改动槽位运行命中的 @on_world_commit 监听器"""
@@ -483,12 +456,18 @@ class WorldRuntime:
             after,
             changed_slots,
             roster_touched,
-            scan_fallback,
             cause,
         )
 
     def eval_world_trigger(
-        self, spec: EventSpec, who: str | None, game: State, sub: int = 0
+        self,
+        spec: EventSpec,
+        who: str | None,
+        game: State,
+        sub: int = 0,
+        send: Callable[[str, tuple[object, ...]], object] | None = None,
     ) -> tuple[object, set[Slot]]:
         """在只读保护锁下求值 World 原生触发器，并返回 (触发数据, 精确触达槽集合)"""
-        return _world_legacy.eval_world_trigger(self, spec, who, game, sub)
+        return _world_legacy.eval_world_trigger(
+            self, spec, who, game, sub, send
+        )

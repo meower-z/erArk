@@ -6,7 +6,7 @@ Slice S1b-2b 架构切换回归测试
    步中途抛错时由 Journal 原子回滚全部直写、名册进出与离场变更，草稿帧完全隔离。
 2. 活跃玩法维护器（roster / scene_state / cloth_see）全部切换为 @core.on_world_commit，
    步内写后即读派生索引不提前耗尽变更流，步尾 cloth_see 仍按完整变更流正常触发。
-3. 全部 11 个活跃玩法事件均走 world_trigger + ReadOnlyWorldView，不回退传统 TrackedGameState。
+3. 全部 11 个活跃玩法事件均走 ReadOnlyWorldView 触发器。
 """
 
 import os
@@ -185,32 +185,23 @@ class GameplayWorldCutoverTest(FastTestCase):
     def test_backend_load_order_uses_only_on_world_commit_maintainers(
         self,
     ) -> None:
-        """BACKEND_LOAD_ORDER 下零活跃 @on_commit 维护器，三大维护器均在 on_world_commit"""
+        """BACKEND_LOAD_ORDER 下三大维护器均在 on_world_commit"""
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
-        self.assertFalse(core._commit_hooks.has_loaded())
+        self.assertFalse(hasattr(core, "_commit_hooks"))
         self.assertTrue(core._world_commit_hooks.has_loaded())
         for mod in (roster, scene_state, cloth_see):
             self.assertIn(mod.__name__, core._world_commit_hooks._by_module)
-            self.assertNotIn(mod.__name__, core._commit_hooks._by_module)
 
     def test_all_eleven_gameplay_events_run_world_trigger_only(self) -> None:
-        """全部 11 个活跃玩法事件均声明 world_trigger 与非空静态读表，步进时不回退 eval_check"""
+        """全部 11 个活跃玩法事件均声明触发器与非空静态读表，步进正常"""
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
         for name in GAMEPLAY_EVENT_NAMES:
             spec = core._event_specs[name]
-            self.assertIsNotNone(
-                spec.world_trigger, f"{name} missing world_trigger"
-            )
+            self.assertIsNotNone(spec.trigger, f"{name} missing trigger")
             self.assertTrue(
                 spec.read_tables, f"{name} missing static read_tables"
             )
-
-        with mock.patch.object(
-            core,
-            "_eval_check",
-            side_effect=AssertionError("legacy eval_check must not run"),
-        ):
-            core.step()
+        core.step()
 
     def test_mid_step_derived_sync_preserves_feed_for_cloth_see_commit(
         self,

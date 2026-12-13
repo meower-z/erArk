@@ -13,28 +13,14 @@ from types import MappingProxyType, ModuleType
 from typing import Any, Literal
 
 from Script.Kernel._world_boundary import State
-from Script.Kernel.commit_hooks import (
-    CommitCause,
-    CommitDelta,
-    transition_snapshot,
-)
+from Script.Kernel._world_commit import CommitCause
 from Script.Kernel.effects import (
     AddCharacter,
-    Change,
     Intercept,
     Interrupt,
     Notice,
     RemoveCharacter,
     StateChange,
-)
-from Script.Kernel.read_track import (
-    TrackedGameState,
-    _collect_writes,
-    _rule_frames,
-    begin_rule_writes,
-    end_rule_writes,
-    record_writes,
-    run_rule_all,
 )
 from Script.Kernel.scheduler import ActionScheduler
 from Script.Kernel.state import (
@@ -42,11 +28,7 @@ from Script.Kernel.state import (
     ActionStatus,
     Character,
     GameState,
-    _data_only_frames,
-    _record_data_only_chars,
-    begin_data_only_scope,
     diff_map_keys,
-    end_data_only_scope,
     frozen,
     is_persistent_map,
 )
@@ -55,11 +37,47 @@ from Script.Kernel.triggers import TriggerTracker
 type Phase = Literal["idle", "pick", "settle"]
 
 
+class _RetiredChange:
+    pass
+
+
+class _EmptyCommitHooks:
+    _router = object()
+
+    @staticmethod
+    def has_loaded() -> bool:
+        return False
+
+
+_EMPTY_COMMIT_HOOKS = _EmptyCommitHooks()
+_EMPTY_OWNERS: dict[str, str] = {}
+
+
+def _retired_op(*_args: object, **_kwargs: object) -> Any:
+    raise RuntimeError("legacy GameState dual-track retired")
+
+
+class _EngineCoreProxy:
+    __slots__ = ("_mod",)
+
+    def __init__(self, mod: ModuleType) -> None:
+        object.__setattr__(self, "_mod", mod)
+
+    def __getattribute__(self, name: str) -> Any:
+        if name == "_commit_hooks":
+            return _EMPTY_COMMIT_HOOKS
+        if name == "_owners":
+            return _EMPTY_OWNERS
+        mod = object.__getattribute__(self, "_mod")
+        if name == "__dict__":
+            return mod.__dict__
+        return getattr(mod, name)
+
+
 @dataclass(slots=True)
 class _RunContext:
     state: State
     boundary: State
-    read_view: TrackedGameState | None = None
     phase: Phase = "idle"
     dead: list[tuple[object, ...]] = field(default_factory=list)
     sub: int = 0
@@ -94,9 +112,10 @@ def build_rust_engine(
     """构造 Rust KernelEngine 实例并显式注入内核运行时与 WorldRuntime 绑定表"""
     if rust_mod is None:
         return None
+    empty_frames: list[Any] = []
     return rust_mod.KernelEngine(
         {
-            "core_module": core_module,
+            "core_module": _EngineCoreProxy(core_module),
             "context": context,
             "bodies": bodies,
             "actions": actions,
@@ -109,36 +128,36 @@ def build_rust_engine(
             "FINISHED": ActionStatus.FINISHED,
             "INTERRUPTED": ActionStatus.INTERRUPTED,
             "StateChange": StateChange,
-            "Change": Change,
+            "Change": _RetiredChange,
             "Interrupt": Interrupt,
             "AddCharacter": AddCharacter,
             "RemoveCharacter": RemoveCharacter,
             "Notice": Notice,
             "Intercept": Intercept,
-            "CommitDelta": CommitDelta,
+            "CommitDelta": _RetiredChange,
             "Changelist": changelist_cls,
             "DroppedChanges": dropped_cls,
             "EventCycle": event_cycle_cls,
             "EventStillTrue": event_still_true_cls,
             "HookSealed": hook_sealed_cls,
             "_PickAborted": pick_aborted_cls,
-            "run_rule_all": run_rule_all,
-            "begin_data_only_scope": begin_data_only_scope,
-            "end_data_only_scope": end_data_only_scope,
-            "data_only_frames": _data_only_frames,
-            "record_data_only_chars": _record_data_only_chars,
-            "begin_rule_writes": begin_rule_writes,
-            "end_rule_writes": end_rule_writes,
-            "rule_frames": _rule_frames,
-            "record_writes": record_writes,
-            "_collect_writes": _collect_writes,
+            "run_rule_all": _retired_op,
+            "begin_data_only_scope": _retired_op,
+            "end_data_only_scope": _retired_op,
+            "data_only_frames": empty_frames,
+            "record_data_only_chars": _retired_op,
+            "begin_rule_writes": _retired_op,
+            "end_rule_writes": _retired_op,
+            "rule_frames": empty_frames,
+            "record_writes": _retired_op,
+            "_collect_writes": _retired_op,
             "frozen": frozen,
             "is_persistent_map": is_persistent_map,
             "diff_map_keys": diff_map_keys,
             "Mapping": Mapping,
             "MappingProxyType": MappingProxyType,
             "_eval_trigger_check": eval_trigger_check,
-            "transition_snapshot": transition_snapshot,
+            "transition_snapshot": _retired_op,
             "_send": send_fn,
             "idle_name": idle_name,
             "cycle_limit": cycle_limit,

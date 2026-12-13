@@ -398,11 +398,11 @@ class RustKernelRuntimeEndToEndTest(KernelTestCase):
             trace.append(f"pick:{who}:{core.instant()[0]}")
             return core.Intercept(core.new_action(work, who, 10))
 
-        def check_room(g: core.GameState, who: str) -> str | None:
-            rooms = g.data.get("rooms")
+        def check_room(v: core.ReadOnlyWorldView, who: str) -> str | None:
+            rooms = v.get_table(None, "rooms")
             if isinstance(rooms, Mapping):
                 val = rooms.get(who)
-                if val == "alarm" and not g.characters[who].data.get("ack"):
+                if val == "alarm" and not v.get_table(who, "ack"):
                     return who
             return None
 

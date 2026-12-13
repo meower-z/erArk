@@ -149,11 +149,11 @@ class EventsTiredChainTest(SlowTestCase):
         )
         flip = {"a": True}
 
-        def a_holds(game: core.GameState) -> bool | None:
+        def a_holds(view: core.ReadOnlyWorldView) -> bool | None:
             """事件 A 的触发：flip 为真"""
             return True if flip["a"] else None
 
-        def b_holds(game: core.GameState) -> bool | None:
+        def b_holds(view: core.ReadOnlyWorldView) -> bool | None:
             """事件 B 的触发：flip 为假"""
             return None if flip["a"] else True
 

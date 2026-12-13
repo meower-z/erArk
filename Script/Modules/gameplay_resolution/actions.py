@@ -141,7 +141,6 @@ def _target_left_for(game: _store.StateView, who: str) -> str | None:
     _target_left_for,
     scope="per-protagonist",
     order_key=int,
-    world_trigger=_target_left_for,
     read_tables=(
         activity.TARGET,
         flags.KEY,

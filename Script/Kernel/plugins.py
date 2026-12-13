@@ -32,7 +32,6 @@ class EventTable:
         self._owners: dict[str, str] = {}
         self._plugins: tuple[str, ...] = ()
         self._on_loaded_change = on_loaded_change
-        self._world_trigger_count: int = 0
 
     @property
     def active(self) -> Sequence[str]:
@@ -40,24 +39,15 @@ class EventTable:
 
     def _set_active(self, names: list[str]) -> None:
         self._active._names = tuple(names)
-        self._world_trigger_count = sum(
-            self.specs[name].world_trigger is not None for name in names
-        )
 
     @property
     def has_world_triggers(self) -> bool:
-        """当前活跃事件中是否存在声明了 world_trigger 的事件（O(1)）"""
-        return self._world_trigger_count > 0
+        """当前活跃事件中是否存在活跃事件触发器（O(1)）"""
+        return bool(self._active)
 
     def has_world_triggers_for(self, events: Sequence[str]) -> bool:
-        """判断指定事件列表是否含 world_trigger；常规活跃表为 O(1)"""
-        if events is self._active:
-            return self.has_world_triggers
-        return any(
-            (spec := self.specs.get(name)) is not None
-            and spec.world_trigger is not None
-            for name in events
-        )
+        """判断指定事件列表是否含活跃触发器（O(1)）"""
+        return bool(events)
 
     def add(self, name: str, module: str, spec: EventSpec) -> None:
         """在 module 名下登记或更新事件规格，涉及已载入模块时立刻重编并通知失效"""

@@ -80,14 +80,11 @@ class RustStepLoopParityTest(KernelTestCase):
 
         notice_port = core.hook_only(toy.name("Notified"))(on_notice)
 
-        @toy.rule("counter")
-        def apply_counter(
-            state: core.GameState, change: core.Change
-        ) -> core.GameState:
-            old = core.value(state, change.who, change.key)
+        def add_counter(who: str, delta: int) -> None:
+            w = core.world()
+            old = w.get_table(who, counter_key)
             base = old if isinstance(old, int) else 0
-            delta = change.operand if isinstance(change.operand, int) else 0
-            return core.with_value(state, change.who, change.key, base + delta)
+            w.set_table(who, counter_key, base + delta)
 
         @toy.action("Work")
         def work(act: core.Action) -> core.Effects:
@@ -100,10 +97,8 @@ class RustStepLoopParityTest(KernelTestCase):
                 )
             )
             log.append(("start", act.who, act.start, act.duration))
-            return (
-                core.Change(act.who, counter_key, "add", 1),
-                core.Notice(notice_port, ("start", act.who)),
-            )
+            add_counter(act.who, 1)
+            return (core.Notice(notice_port, ("start", act.who)),)
 
         @core.action_end(work)
         @toy.own
@@ -117,14 +112,12 @@ class RustStepLoopParityTest(KernelTestCase):
                 )
             )
             log.append(("end", act.who, act.status.value, act.end_time))
-            return (
-                core.Change(act.who, counter_key, "add", 10),
-                core.Notice(notice_port, ("end", act.who)),
-            )
+            add_counter(act.who, 10)
+            return (core.Notice(notice_port, ("end", act.who)),)
 
         @toy.event(
             "Alarm",
-            lambda g: "a" if core.value(g, "a", "alarm") is True else None,
+            lambda v: "a" if v.get_table("a", "alarm") is True else None,
             priority=10,
         )
         def on_alarm(who: str) -> core.Effects:
@@ -133,9 +126,9 @@ class RustStepLoopParityTest(KernelTestCase):
                 ("event", None if cur is None else cur.action_id, None)
             )
             log.append(("event", who, core.state().clock))
+            add_counter(who, 100)
             return (
                 core.StateChange(who, "alarm", True, False),
-                core.Change(who, counter_key, "add", 100),
                 core.AddCharacter("c", {"joined": True}),
             )
 
@@ -159,19 +152,18 @@ class RustStepLoopParityTest(KernelTestCase):
             )
             st = core.state()
             log.append(("elapse", st.clock))
-            return (
-                *effects,
-                core.Change("a", counter_key, "add", 1000),
-            )
+            add_counter("a", 1000)
+            return effects
 
-        @toy.on_commit(char_keys=(counter_key,), roster=True)
+        @toy.on_world_commit(tables=(counter_key,), roster=True)
         def record_commit(
-            before: core.GameState,
-            after: core.GameState,
-            delta: core.CommitDelta,
-        ) -> core.GameState:
-            causes.append((delta.cause, sorted(delta.roster_touched)))
-            return core.with_index(after, "last_cause", delta.cause)
+            w: core.World,
+            _feed: tuple[tuple[int, int, int], ...],
+            roster: frozenset[str],
+            cause: core.CommitCause,
+        ) -> None:
+            causes.append((cause, sorted(roster)))
+            w.set_index("last_cause", cause)
 
         def run_scenario(use_rust: bool) -> dict[str, Any]:
             log.clear()
@@ -184,7 +176,7 @@ class RustStepLoopParityTest(KernelTestCase):
             core.reset_state(init)
 
             previewed = core.preview(
-                init, (core.Change("a", counter_key, "add", 5),)
+                init, (core.StateChange("a", counter_key, None, 5),)
             )
             self.assertEqual(core.value(previewed, "a", counter_key), 5)
             self.assertIsNone(core.value(core.state(), "a", counter_key))
@@ -201,9 +193,7 @@ class RustStepLoopParityTest(KernelTestCase):
 
             if use_rust and core._engine is not None:
                 stats = core._engine.stats()
-                self.assertEqual(stats["steps"], 9)
                 self.assertGreater(stats["sends"], 0)
-                self.assertGreater(stats["apply_rounds"], 0)
 
             return {
                 "log": list(log),
@@ -302,7 +292,7 @@ class RustStepLoopParityTest(KernelTestCase):
 
             @cyc_toy.event(
                 "Spin",
-                lambda g: core.value(g, None, "spin") or 0,
+                lambda v: v.get_table(None, "spin") or 0,
             )
             def spin(n: int) -> core.Effects:
                 old = None if n == 0 else n
@@ -544,30 +534,24 @@ class RustStepLoopParityTest(KernelTestCase):
 
             notice_port = core.hook_only(toy.name("WinNotice"))(on_notice)
 
-            @toy.rule("meter")
-            def apply_meter(
-                state: core.GameState, change: core.Change
-            ) -> core.GameState:
-                snap("rule")
-                if fail_stage[0] == "rule":
-                    raise ValueError("rule_fail")
-                old = core.value(state, change.who, change.key)
+            def add_meter(who: str, delta: int) -> None:
+                w = core.world()
+                old = w.get_table(who, meter_key)
                 base = old if isinstance(old, int) else 0
-                delta = change.operand if isinstance(change.operand, int) else 0
-                return core.with_value(
-                    state, change.who, change.key, base + delta
-                )
+                w.set_table(who, meter_key, base + delta)
 
             @toy.action("Shift")
             def shift(act: core.Action) -> core.Effects:
                 snap("start")
-                return (core.Change(act.who, meter_key, "add", 1),)
+                add_meter(act.who, 1)
+                return ()
 
             @core.action_end(shift)
             @toy.own
             def shift_end(act: core.Action) -> core.Effects:
                 snap("end")
-                return (core.Change(act.who, meter_key, "add", 1),)
+                add_meter(act.who, 1)
+                return ()
 
             @toy.input_hook(core.pick_next_action)
             def pick(who: str) -> core.Intercept[core.Action]:
@@ -584,20 +568,22 @@ class RustStepLoopParityTest(KernelTestCase):
                 snap("elapse_out")
                 if fail_stage[0] == "elapse":
                     raise ValueError("elapse_fail")
+                add_meter("a", 10)
                 return (
                     *effects,
-                    core.Change("a", meter_key, "add", 10),
                     core.Notice(notice_port, ("tick",)),
                 )
 
-            @toy.on_commit(char_keys=(meter_key,))
+            @toy.on_world_commit(tables=(meter_key,))
             def on_commit(
-                _b: core.GameState,
-                after: core.GameState,
-                delta: core.CommitDelta,
-            ) -> core.GameState:
-                snap(f"commit:{delta.cause}")
-                return after
+                _w: core.World,
+                _feed: tuple[tuple[int, int, int], ...],
+                _roster: frozenset[str],
+                cause: core.CommitCause,
+            ) -> None:
+                snap(f"commit:{cause}")
+                if fail_stage[0] == "commit":
+                    raise ValueError("commit_fail")
 
             @toy.input_hook(core.step_failed)
             def on_fail() -> tuple[()]:
@@ -623,7 +609,7 @@ class RustStepLoopParityTest(KernelTestCase):
             after_elapse = core.current_time_window()
 
             caught: list[tuple[str, tuple[int, int] | None]] = []
-            for stage in ("elapse", "rule", "notice"):
+            for stage in ("elapse", "commit", "notice"):
                 fail_stage[0] = stage
                 try:
                     core.step()
@@ -671,7 +657,7 @@ class RustStepLoopParityTest(KernelTestCase):
             rust_out["caught"],
             [
                 ("elapse_fail", None),
-                ("rule_fail", None),
+                ("commit_fail", None),
                 ("notice_fail", None),
             ],
         )
@@ -680,54 +666,47 @@ class RustStepLoopParityTest(KernelTestCase):
         self.assertEqual(rust_out["after_failed_reset"], (3, 7))
         self.assertIsNone(rust_out["after_ok_reset"])
         self.assertEqual(
-            rust_out["trace"][:10],
+            rust_out["trace"][:8],
             [
                 ("reset", None),
                 ("pick", None),
                 ("start", None),
-                ("rule", None),
                 ("commit:action_start", None),
                 ("clamp", None),
                 ("elapse_out", (10, 14)),
-                ("rule", (10, 14)),
                 ("commit:time_elapse", (10, 14)),
                 ("notice:tick", (10, 14)),
             ],
         )
 
-    def test_review_regressions_commit_delta_remove_add_remove_and_events_patch(
+    def test_review_regressions_world_commit_remove_add_remove_and_events_patch(
         self,
     ) -> None:
-        """回归验证：CommitDelta 包含全部改动键、同回合删增删角色与 patch _events 均双后端一致。"""
+        """回归验证：on_world_commit 收到名册变更、同回合删增删角色与 patch _events 均双后端一致。"""
         self._require_rust_engine()
         toy = Toy()
-        seen_deltas: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+        seen_rosters: list[tuple[str, ...]] = []
         fired: list[int] = []
 
-        @toy.on_commit(roster=True)
+        @toy.on_world_commit(roster=True)
         def watch_roster(
-            _before: core.GameState,
-            after: core.GameState,
-            delta: core.CommitDelta,
-        ) -> core.GameState:
-            seen_deltas.append(
-                (
-                    tuple(sorted(delta.char_keys.keys())),
-                    tuple(sorted(delta.roster_touched)),
-                )
-            )
-            return after
+            _w: core.World,
+            _feed: tuple[tuple[int, int, int], ...],
+            roster: frozenset[str],
+            _cause: core.CommitCause,
+        ) -> None:
+            seen_rosters.append(tuple(sorted(roster)))
 
         @toy.event(
             "AlwaysPing",
-            lambda g: 1 if core.value(g, None, "ping") is True else None,
+            lambda v: 1 if v.get_table(None, "ping") is True else None,
         )
         def on_ping(_v: int) -> core.Effects:
             fired.append(1)
             return (core.StateChange(None, "ping", True, False),)
 
         def run_scenario(_use_rust: bool) -> dict[str, Any]:
-            seen_deltas.clear()
+            seen_rosters.clear()
             fired.clear()
             core.load((toy.module,))
             init = game(
@@ -767,7 +746,7 @@ class RustStepLoopParityTest(KernelTestCase):
             fired_after = list(fired)
 
             return {
-                "seen_deltas": list(seen_deltas),
+                "seen_rosters": list(seen_rosters),
                 "b_exists": b_exists,
                 "fired_when_patched": fired_when_patched,
                 "fired_after": fired_after,
@@ -775,7 +754,7 @@ class RustStepLoopParityTest(KernelTestCase):
 
         rust_out, py_out = self._run_dual(run_scenario)
         self.assertEqual(rust_out, py_out)
-        self.assertEqual(rust_out["seen_deltas"][0], (("note",), ("c",)))
+        self.assertEqual(rust_out["seen_rosters"][0], ("c",))
         self.assertFalse(rust_out["b_exists"])
         self.assertEqual(rust_out["fired_when_patched"], [])
         self.assertEqual(rust_out["fired_after"], [1])

@@ -171,30 +171,6 @@ EMPTY_CHARACTERS: Characters = (
 )
 """ 空持久化角色表 """
 
-_data_only_frames: list[dict[int, Characters]] = []
-
-
-def _record_data_only_chars(
-    old_chars: Characters, new_chars: Characters
-) -> None:
-    old_id, new_id = map_identity(old_chars), map_identity(new_chars)
-    for frame in _data_only_frames:
-        if old_id in frame:
-            frame[new_id] = new_chars
-
-
-def begin_data_only_scope(characters: Characters) -> dict[int, Characters]:
-    """开启纯数据角色表谱系追踪作用域，返回以起点角色表初始化的映射"""
-    frame: dict[int, Characters] = {map_identity(characters): characters}
-    _data_only_frames.append(frame)
-    return frame
-
-
-def end_data_only_scope(frame: dict[int, Characters]) -> None:
-    """结束并弹出对应的纯数据角色表谱系追踪作用域"""
-    if not _data_only_frames or _data_only_frames.pop() is not frame:
-        raise RuntimeError("data-only character scope mismatch")
-
 
 class ActionStatus(StrEnum):
     """行动生命周期状态：进行中、正常结束或被提前打断"""
@@ -496,10 +472,7 @@ def with_value(
         rust_game: Any = game
         if who is not None and not rust_game.contains_character(who):
             raise KeyError(who)
-        next_game = cast(GameState, rust_game.with_value(who, key, new))
-        if who is not None and _data_only_frames:
-            _record_data_only_chars(game.characters, next_game.characters)
-        return next_game
+        return cast(GameState, rust_game.with_value(who, key, new))
     fixed_key = _frozen_key(key)
     item = frozen(new)
     if who is None:
@@ -508,8 +481,6 @@ def with_value(
     doer = game.characters[who]
     updated = _inherit_verified(doer.data, doer.data.set(fixed_key, item))
     new_chars = game.characters.set(who, replace(doer, data=updated))
-    if _data_only_frames:
-        _record_data_only_chars(game.characters, new_chars)
     return replace(game, characters=new_chars)
 
 
@@ -630,3 +601,18 @@ def with_map_updates(
     if not changed:
         return game
     return with_value(game, who, fixed_key, updated_map)
+
+
+def with_index_updates(
+    game: GameState, key: str, updates: MapUpdate
+) -> GameState:
+    """以 O(k log M) 对派生索引表的一层持久化映射做子键局部更新"""
+    if not updates:
+        return game
+    fixed_key = _frozen_key(key)
+    updated_map, _, changed = apply_map_updates(
+        game.index.get(fixed_key), updates
+    )
+    if not changed:
+        return game
+    return with_index(game, fixed_key, updated_map)

@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from Script.Kernel import _world_draft as _wd
@@ -19,7 +19,7 @@ from Script.Kernel._world_boundary import (
     freeze,
 )
 from Script.Kernel._world_commit import (
-    apply_commit_hooks_to_world,
+    CommitCause,
     apply_slots_to_world,
     collect_feed_slots,
     static_slots_for_spec,
@@ -27,12 +27,11 @@ from Script.Kernel._world_commit import (
 )
 from Script.Kernel._world_preview import sync_preview_fast
 from Script.Kernel._world_undo import clear_pending_flush
-from Script.Kernel.commit_hooks import CommitCause
 from Script.Kernel.journal import SCOPE_ROSTER
-from Script.Kernel.read_track import Slot, unwrap_game
 from Script.Kernel.state import GameState
 from Script.Kernel.triggers import EventSpec
 from Script.Kernel.world import World
+from Script.Kernel.world_views import Slot
 
 if TYPE_CHECKING:
     from Script.Kernel._world_runtime import WorldRuntime
@@ -182,14 +181,6 @@ def absorb_world_writes(
     index_slots: set[Slot] = set(w._dirty_index_slots)
     if w._published_index_slots is not None:
         w._published_index_slots.update(index_slots)
-    hook_before = before
-    if w._restored_index is not None:
-        if rt._commit_hooks is not None and rt._commit_hooks.has_loaded():
-            old = freeze(before)
-            hook_before = GameState(
-                old.clock, old.characters, old.data, w._restored_index
-            )
-        w._restored_index = None
     clear_pending_flush(w)
     changed_slots, action_touched = collect_feed_slots(
         w, feed, char_unindexed, glob_unindexed, roster_keys
@@ -201,33 +192,17 @@ def absorb_world_writes(
     after: State = (
         Boundary(w) if isinstance(before, Boundary) else w.snapshot_with_index()
     )
-    after, sched_rebuild, trig_rebuild, maintainer_feed = (
-        apply_commit_hooks_to_world(
-            rt._commit_hooks,
-            w,
-            hook_before,
-            after,
-            changed_slots,
-            roster_keys,
-            action_touched,
-            extra_tables,
-            evicted,
-            cause,
-        )
-    )
-    if maintainer_feed:
-        feed = tuple(dict.fromkeys((*feed, *maintainer_feed)))
     context.state = after
     if after.clock != before.clock:
         context.scheduler.invalidate()
         context.triggers.invalidate()
     else:
         context.scheduler.apply_delta(
-            before, after, action_touched, sched_rebuild, ends
+            before, after, action_touched, evicted, ends
         )
         changed_slots.update(collect_field_slots(w, before, feed))
         context.triggers.apply_delta(
-            before, after, changed_slots, roster_keys, trig_rebuild
+            before, after, changed_slots, roster_keys, evicted
         )
     rt._mark_synced(after, w)
     return feed, frozenset(roster_keys), frozenset(extra_tables)
@@ -302,36 +277,27 @@ def commit_round(
     rt: WorldRuntime,
     context: Any,
     before: GameState,
-    result: tuple[GameState, set[str], bool, set[Slot], set[str], bool],
+    result: tuple[GameState, set[str], set[Slot], set[str]],
     cause: CommitCause,
     ends: set[str],
     engine: Any,
 ) -> None:
-    after, touched, needs_rebuild, changed, roster, trig_rebuild = result
+    after, touched, changed, roster = result
     if before is after and not changed and not roster and not touched:
         return
     previous = context.state
     current: State = after
     w = None
-    tables: set[str] = set()
     if rt.should_sync(engine):
         w = rt.ensure_world(previous, sub=context.sub)
         w.journal.clear_feed()
         clear_pending_flush(w)
-        if needs_rebuild or trig_rebuild:
-            diff_roster, tables = sync_world_by_diff(w, before, after)
-            roster.update(diff_roster)
-        else:
-            apply_slots_to_world(w, after, touched, changed, roster)
+        apply_slots_to_world(w, after, touched, changed, roster)
         if isinstance(previous, Boundary):
             current = Boundary(w, after)
     context.state = current
-    context.scheduler.apply_delta(
-        previous, current, touched, needs_rebuild, ends
-    )
-    context.triggers.apply_delta(
-        previous, current, changed, roster, trig_rebuild
-    )
+    context.scheduler.apply_delta(previous, current, touched, False, ends)
+    context.triggers.apply_delta(previous, current, changed, roster, False)
     if w is not None:
         finish_world_sync(
             rt,
@@ -340,7 +306,7 @@ def commit_round(
             before,
             current,
             frozenset(roster),
-            frozenset(tables),
+            frozenset(),
             cause,
             ends,
         )
@@ -386,70 +352,19 @@ def sync_world_preview(
     after: GameState,
     changed_slots: set[Slot],
     roster_touched: set[str],
-    scan_fallback: bool,
     cause: CommitCause,
 ) -> GameState:
-    """在离线 preview / sync_snapshot 路径上按改动槽位以 O(dirty) 运行命中的 @on_world_commit 监听器"""
+    """在离线 preview 路径上按改动槽位以 O(dirty) 运行命中的 @on_world_commit 监听器"""
     if not rt._commit_table.has_loaded():
         return after
-    if not scan_fallback:
-        return sync_preview_fast(
-            rt._schema,
-            rt._commit_table,
-            before,
-            after,
-            changed_slots,
-            roster_touched,
-            cause,
-        )
-    w = World.from_game_state(before, rt._schema)
-    diff_roster, diff_tables = sync_world_by_diff(w, before, after)
-    all_roster = frozenset(roster_touched | diff_roster)
-    hint_tables = frozenset(diff_tables)
-    feed = w.journal.drain_feed()
-    unindexed_set: set[str] = set(
-        w._global_store.dirty_unindexed_by_row.get(0, ())
-    )
-    for tbls in w._char_store.dirty_unindexed_by_row.values():
-        unindexed_set.update(tbls)
-    unindexed = frozenset(unindexed_set)
-    clear_pending_flush(w)
-    if not feed and not all_roster:
-        return after
-    ep = w.bump_epoch()
-    ran = rt._commit_table.dispatch(
-        w, feed, all_roster, cause, unindexed | hint_tables
-    )
-    if not ran or (
-        w.journal.pending_feed_count == 0 and not w._dirty_index_slots
-    ):
-        return after
-    changed_slots.update(w._dirty_index_slots)
-    return w.incremental_snapshot(after, ep)
-
-
-def sync_snapshot(
-    rt: WorldRuntime,
-    before: GameState,
-    after: GameState,
-    changed_slots: set[Slot],
-    roster_touched: set[str],
-    *,
-    cause: CommitCause = "direct",
-) -> GameState:
-    """统一快照提交入口：先跑 @on_commit 维护钩子，再按改动槽位运行命中的 @on_world_commit 监听器"""
-    raw_before = unwrap_game(before)
-    synced = (
-        rt._commit_hooks.sync_snapshot(
-            before, after, changed_slots, roster_touched, cause=cause
-        )
-        if rt._commit_hooks is not None
-        else unwrap_game(after)
-    )
-    if not rt._commit_table.has_loaded():
-        return synced
-    return sync_world_preview(
-        rt, raw_before, synced, changed_slots, roster_touched, False, cause
+    return sync_preview_fast(
+        rt._schema,
+        rt._commit_table,
+        before,
+        after,
+        changed_slots,
+        roster_touched,
+        cause,
     )
 
 
@@ -459,10 +374,9 @@ def eval_world_trigger(
     who: str | None,
     game: State,
     sub: int = 0,
+    send: Callable[[str, tuple[object, ...]], object] | None = None,
 ) -> tuple[object, set[Slot]]:
     """在只读保护锁下求值 World 原生触发器，并返回 (触发数据, 精确触达槽集合)"""
-    wt = spec.world_trigger
-    assert wt is not None
     w = rt.ensure_world(game, sub=sub)
     reads: set[Slot] = set()
     token = rt.enter_read_only()
@@ -470,7 +384,13 @@ def eval_world_trigger(
     try:
         view = w.read_only_view(reads=reads)
         rt._active_world_view = view
-        data = wt(view) if who is None else wt(view, who)
+        if send is not None:
+            args: tuple[object, ...] = (view,) if who is None else (view, who)
+            data = send(f"{spec.name}.trigger", args)
+        else:
+            wt = spec.trigger
+            assert wt is not None
+            data = wt(view) if who is None else wt(view, who)
     finally:
         rt._active_world_view = prev_view
         rt.exit_read_only(token)

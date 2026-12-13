@@ -20,9 +20,9 @@ from unittest import mock
 from Script.Design import map_handle
 from Script.Kernel import (
     core,
-    read_views,
     state as kernel_state_mod,
     triggers,
+    world_views,
 )
 from Script.Modules.domains import activity, roster, scene_state
 from Script.Modules.save_load import kernel_state
@@ -70,42 +70,35 @@ class GameStateIndexKernelTest(KernelTestCase):
         self.assertNotIn("index", encoded)
 
     def test_tracked_index_isolates_subkeys_and_global_data(self) -> None:
-        """TrackedGameState.index 按细粒度索引子键唤醒触发器，与全局数据及无关子键完全隔离"""
+        """ReadOnlyWorldView 派生索引子键按细粒度槽唤醒触发器，与全局数据及无关子键完全隔离"""
         toy = Toy()
         evals: list[object] = []
         fired: list[str] = []
 
-        def watch_sub_b(g: core.GameState) -> str | None:
-            idx = core.index_value(g, "demo.map")
-            val = (
-                cast(Mapping[str, core.JSON], idx).get("b")
-                if idx is not None
-                else None
-            )
+        def watch_sub_b(v: core.ReadOnlyWorldView) -> str | None:
+            val = v.get_index_entry("demo.map", "b", None)
             evals.append(val)
-            return "hit" if val == 2 and not g.data.get("done") else None
+            return "hit" if val == 2 and not v.get_table(None, "done") else None
 
         @toy.event("WatchIndexSubB", watch_sub_b)
         def on_sub_b(_tag: str) -> core.Effects:
             fired.append("b")
             return (core.StateChange(None, "done", None, True),)
 
-        @core.on_commit(global_keys=("bump_a", "bump_b"))
+        @toy.on_world_commit(tables=("bump_a", "bump_b"))
         def maintain_demo(
-            _before: core.GameState,
-            after: core.GameState,
-            delta: core.CommitDelta,
-        ) -> core.GameState:
+            w: core.World,
+            _feed: tuple[tuple[int, int, int], ...],
+            _roster: frozenset[str],
+            _cause: core.CommitCause,
+        ) -> None:
             updates: dict[str, core.JSON] = {}
-            if "bump_a" in delta.global_keys:
-                updates["a"] = after.data["bump_a"]
-            if "bump_b" in delta.global_keys:
-                updates["b"] = after.data["bump_b"]
-            return (
-                core.with_index_updates(after, "demo.map", updates)
-                if updates
-                else after
-            )
+            if w.has_table(None, "bump_a"):
+                updates["a"] = w.get_table(None, "bump_a")
+            if w.has_table(None, "bump_b"):
+                updates["b"] = w.get_table(None, "bump_b")
+            if updates:
+                w.update_index_map("demo.map", updates)
 
         steps = [
             (core.StateChange(None, "other", None, 1),),
@@ -127,7 +120,7 @@ class GameStateIndexKernelTest(KernelTestCase):
         base = core.with_index(
             game(0, {"0": 0}), "demo.map", core.frozen_data({"a": 0, "b": 0})
         )
-        core.load((__import__(__name__, fromlist=["*"]), toy.module))
+        core.load((toy.module,))
         core.reset_state(base)
 
         core.step()
@@ -148,10 +141,14 @@ class GameStateIndexKernelTest(KernelTestCase):
         evals: list[tuple[int, ...]] = []
         fired: list[str] = []
 
-        def watch_roster(g: core.GameState) -> str | None:
-            active = roster.active_sorted(g)
+        def watch_roster(v: core.ReadOnlyWorldView) -> str | None:
+            active = roster.active_sorted(v)
             evals.append(active)
-            return "joined" if 2 in active and not g.data.get("ack") else None
+            return (
+                "joined"
+                if 2 in active and not v.get_table(None, "ack")
+                else None
+            )
 
         @toy.event("WatchRosterIndex", watch_roster)
         def on_roster(_tag: str) -> core.Effects:
@@ -269,16 +266,15 @@ class RoomPersistentSetAndRosterIndexTest(FastTestCase):
                 self.assertEqual(roster.count(), 3)
 
         self.assertEqual(core.world().get_index(roster.ACTIVE_INDEX), (1, 2, 3))
-        reads: set[read_views.Slot] = set()
-        spec = triggers.EventSpec("test.roster_index", "global")
-        result, reads = triggers.eval_check(
-            spec,
-            None,
-            core.world().snapshot_with_index(),
-            lambda _n, _a: roster.active_sorted(),
-            core._swap_read_view,
+        spec = triggers.EventSpec(
+            "test.roster_index",
+            "global",
+            trigger=lambda _v: roster.active_sorted(),
+        )
+        result, reads = core._world_rt.eval_world_trigger(
+            spec, None, core.state()
         )
         self.assertEqual(result, (1, 2, 3))
         self.assertIn(("i", roster.ACTIVE_INDEX), reads)
-        self.assertNotIn(read_views.UNTRACKED, reads)
-        self.assertNotIn(read_views.GLOBAL_ALL, reads)
+        self.assertNotIn(world_views.UNTRACKED, reads)
+        self.assertNotIn(world_views.GLOBAL_ALL, reads)

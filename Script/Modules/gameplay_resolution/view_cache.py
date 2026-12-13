@@ -2,7 +2,7 @@
 列式世界只读视角缓存原语
 ========================
 按当前 World（含 epoch、名册代际、时钟与表级单调写计数）缓存纯只读查询结果。
-在事件触发器读追踪视图（TrackedGameState / ReadOnlyWorldView）下自动旁路缓存，保证读槽记录完整。
+在事件触发器读追踪视图（ReadOnlyWorldView）下自动旁路缓存，保证读槽记录完整。
 """
 
 from collections.abc import Callable
@@ -40,7 +40,7 @@ def cached_query[T](
     T -- 只读查询结果
     """
     global _cached_world, _cached_meta
-    if core.has_read_view() or core.world_read_view() is not None:
+    if core.world_read_view() is not None:
         return compute()
     world = core.world()
     meta = (world.epoch, world.roster_epoch, world.clock)

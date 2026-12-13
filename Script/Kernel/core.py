@@ -21,7 +21,10 @@ from Script.Kernel._core_engine import (
 from Script.Kernel._world_legacy import commit_round as _commit_round
 from Script.Kernel._native import load_native
 from Script.Kernel._world_boundary import State, freeze, has_character, stored
-from Script.Kernel._world_commit import sync_world_by_diff as sync_world_by_diff
+from Script.Kernel._world_commit import (
+    CommitCause as CommitCause,
+    sync_world_by_diff as sync_world_by_diff,
+)
 from Script.Kernel._world_draft import (
     PickDraft as PickDraft,
     in_pick_draft as in_pick_draft,
@@ -32,15 +35,8 @@ from Script.Kernel._world_runtime import (
     WorldCommitTable,
     WorldRuntime,
 )
-from Script.Kernel.commit_hooks import (
-    CommitCause as CommitCause,
-    CommitDelta as CommitDelta,
-    CommitHookTable,
-    CommitMaintainer as CommitMaintainer,
-)
 from Script.Kernel.effects import (
     AddCharacter as AddCharacter,
-    Change as Change,
     Effect as Effect,
     Effects as Effects,
     HookOnly as HookOnly,
@@ -65,20 +61,6 @@ from Script.Kernel.plugins import (
     LifecycleCallback as LifecycleCallback,
     PluginLifecycle,
 )
-from Script.Kernel.read_track import (
-    Slot,
-    StateBatch as StateBatch,
-    TrackedGameState,
-    has_rule_frames,
-    record_writes,
-    unwrap_game,
-    with_action as with_action,
-    with_data as with_data,
-    with_index as with_index,
-    with_index_updates as with_index_updates,
-    with_map_updates as with_map_updates,
-    with_value as with_value,
-)
 from Script.Kernel.scheduler import ActionScheduler, finished_no_end
 from Script.Kernel.schema import default_schema
 from Script.Kernel.state import (
@@ -98,18 +80,25 @@ from Script.Kernel.state import (
     frozen_data as frozen_data,
     index_value as index_value,
     value as value,
+    with_action as with_action,
+    with_data as with_data,
+    with_index as with_index,
+    with_index_updates as with_index_updates,
+    with_map_updates as with_map_updates,
+    with_value as with_value,
 )
+from Script.Kernel.state_batch import StateBatch as StateBatch
 from Script.Kernel.triggers import (
     EventScope as EventScope,
     EventSpec,
     TriggerTracker,
-    eval_check as _eval_check,
     eval_event as _eval_event,
 )
 from Script.Kernel.world import World as World
 from Script.Kernel.world_views import (
     ReadOnlyViolationError as ReadOnlyViolationError,
     ReadOnlyWorldView as ReadOnlyWorldView,
+    Slot,
     StaleViewError as StaleViewError,
     WorldReader as WorldReader,
 )
@@ -143,15 +132,9 @@ else:
     _context = _RunContext(_EMPTY, _EMPTY)
 _bodies: dict[str, Callable[..., Any]] = {}
 _hooks = HookTable()
-_commit_hooks = CommitHookTable(
-    lambda: _context.triggers.invalidate(),
-    get_engine=lambda: _engine,
-)
-on_commit = _commit_hooks.on_commit
 _world_commit_hooks = WorldCommitTable()
 on_world_commit = _world_commit_hooks.on_world_commit
-_world_rt = WorldRuntime(default_schema(), _world_commit_hooks, _commit_hooks)
-sync_snapshot = _world_rt.sync_snapshot
+_world_rt = WorldRuntime(default_schema(), _world_commit_hooks)
 sync_world_derived = _world_rt.sync_derived_live
 world_read_view = _world_rt.active_world_view
 _event_table = EventTable(
@@ -376,8 +359,7 @@ def state() -> GameState:
     Return arguments:
     GameState -- 游戏状态
     """
-    view = _context.read_view
-    if view is not None:
+    if (view := _world_rt.active_world_view()) is not None:
         view.mark_untracked()
     else:
         _world_rt.flush_if_idle(_context, _ends)
@@ -385,16 +367,8 @@ def state() -> GameState:
 
 
 def _read_boundary() -> State:
-    view: Any = _context.read_view
-    if view is not None:
-        return view
     _world_rt.flush_if_idle(_context, _ends)
     return _context.boundary
-
-
-def read_state() -> GameState:
-    """供工作集读取当前状态；处于事件触发器求值期间返回自动读追踪视图"""
-    return freeze(_read_boundary())
 
 
 def boundary_has_character(who: str) -> bool:
@@ -411,8 +385,7 @@ def boundary_value(who: str | None, key: str) -> JSON:
 
 def world() -> World:
     """返回与当前内核状态同步的实时列式 World；只读阶段处于 read_only_guard 写保护之下"""
-    view = _context.read_view
-    if view is not None:
+    if (view := _world_rt.active_world_view()) is not None:
         view.mark_untracked()
     return _world_rt.ensure_world(_context.state, sub=_context.sub)
 
@@ -423,16 +396,10 @@ def read_only_world() -> ReadOnlyWorldView:
 
 
 def clock() -> int:
-    """读取当前时钟（分钟）；处于事件触发器求值期间自动记录时钟读槽"""
+    """读取当前时钟（分钟）"""
+    if (view := _world_rt.active_world_view()) is not None:
+        return view.clock
     return _read_boundary().clock
-
-
-def _swap_read_view(
-    view: TrackedGameState | None,
-) -> TrackedGameState | None:
-    prev = _context.read_view
-    _context.read_view = view
-    return prev
 
 
 def instant() -> tuple[int, int]:
@@ -445,21 +412,11 @@ def live_state() -> GameState:
     return _world_rt.live_state(_context)
 
 
-def has_read_view() -> bool:
-    """当前是否正处于传统事件触发器的自动读追踪视图内"""
-    return _context.read_view is not None
-
-
 def has_event_hooks(name: str, exclude_module: str | None = None) -> bool:
     """判断钩子点 name 上是否存在（排除 exclude_module 后的）已载入输入或输出钩子"""
     if exclude_module is None:
         return name in _dispatch
     return bool(_hooks.loaded_modules_for(name) - {exclude_module})
-
-
-def rule_body(key: str) -> Callable[..., Any] | None:
-    """返回数据项 key 登记的所有者规则本体函数，未登记时返回 None"""
-    return _bodies.get(f"apply {key}")
 
 
 def in_settlement() -> bool:
@@ -645,59 +602,15 @@ def time_elapse(start: int, end: int) -> Effects:
     return ()
 
 
-type Rule = Callable[[GameState, Change], GameState]
-_owners: dict[str, str] = {}
-
-
-def rule(
-    key: str,
-    *,
-    native_id: str | None = None,
-) -> Callable[[Rule], HookOnly[GameState, Change, GameState]]:
-    """
-    装饰器：把函数登记为数据项 key 的所有者规则，规则收到状态与 Change，返回新状态
-    每个 key 只归一个模块，另一个模块再登记时报错。装饰后得到钩子点 "apply <key>" 的句柄
-    Keyword arguments:
-    key -- 数据项名
-    native_id -- 可选原生 Rust 回调标识
-    Return arguments:
-    Callable -- 装饰器
-    """
-
-    def register(fn: Rule) -> HookOnly[GameState, Change, GameState]:
-        if _owners.setdefault(key, fn.__module__) != fn.__module__:
-            raise RuntimeError(f"{key} is owned by {_owners[key]}")
-        return hook_only(f"apply {key}", native_id=native_id)(fn)
-
-    return register
-
-
-type _RoundResult = tuple[GameState, set[str], bool, set[Slot], set[str], bool]
+type _RoundResult = tuple[GameState, set[str], set[Slot], set[str]]
 
 
 def _round_tracked(
     game: GameState,
     effects: Effects,
     track: bool = False,
-    cause: CommitCause = "direct",
 ) -> _RoundResult:
-    if _engine is not None:
-        return cast(
-            _RoundResult,
-            _engine.apply_round(
-                game, effects, _owners, track=track, cause=cause
-            ),
-        )
-    return _apply_round(
-        game,
-        effects,
-        _owners,
-        idle.name,
-        _send,
-        track,
-        _commit_hooks,
-        cause=cause,
-    )
+    return _apply_round(game, effects, idle.name, track)
 
 
 def preview(game: GameState, effects: Effects) -> GameState:
@@ -709,18 +622,9 @@ def preview(game: GameState, effects: Effects) -> GameState:
     Return arguments:
     GameState -- 应用后的状态
     """
-    raw = unwrap_game(game)
-    track = has_rule_frames()
-    need_track = track or _world_commit_hooks.has_loaded()
-    after, _, _, changed, roster, trig_rebuilt = _round_tracked(
-        raw, effects, track=need_track, cause="direct"
-    )
-    after = _world_rt.sync_world_preview(
-        raw, after, changed, roster, trig_rebuilt, "direct"
-    )
-    if track and not trig_rebuilt and not roster:
-        record_writes(raw, after, changed)
-    return after
+    need_track = _world_commit_hooks.has_loaded()
+    after, _, changed, roster = _round_tracked(game, effects, track=need_track)
+    return _world_rt.sync_world_preview(game, after, changed, roster, "direct")
 
 
 def _apply_effects(effects: Effects, cause: CommitCause) -> None:
@@ -746,13 +650,11 @@ def apply_effects(effects: Effects) -> bool:
     try:
         _world_rt.flush_direct_writes(_context, _ends, cause)
         current = _context.state
-        if effects and _apply_world_effects(
-            current, effects, _owners, idle.name
-        ):
+        if effects and _apply_world_effects(current, effects, idle.name):
             _world_rt.flush_direct_writes(_context, _ends, cause)
         elif effects:
             before = freeze(current)
-            result = _round_tracked(before, effects, track=True, cause=cause)
+            result = _round_tracked(before, effects, track=True)
             _commit_round(
                 _world_rt, _context, before, result, cause, _ends, _engine
             )
@@ -839,10 +741,8 @@ class Event[D](HookOnly[D, Effects]):
     """事件的句柄：钩子点的参数是触发函数交回的数据，结果是事件的效果"""
 
 
-type Trigger[D] = Callable[[GameState], D | None]
-type ProtagonistTrigger[D] = Callable[[GameState, str], D | None]
-type WorldTrigger[D] = Callable[[ReadOnlyWorldView], D | None]
-type ProtagonistWorldTrigger[D] = Callable[[ReadOnlyWorldView, str], D | None]
+type Trigger[D] = Callable[[ReadOnlyWorldView], D | None]
+type ProtagonistTrigger[D] = Callable[[ReadOnlyWorldView, str], D | None]
 _events: Sequence[str] = _event_table.active
 _event_specs: dict[str, EventSpec] = _event_table.specs
 
@@ -860,7 +760,6 @@ def event[D](
     priority: int = 0,
     native_id: str | None = None,
     trigger_native_id: str | None = None,
-    world_trigger: WorldTrigger[D] | None = None,
     read_tables: tuple[str, ...] = (),
     read_clock: bool = False,
     read_actions: bool = False,
@@ -878,7 +777,6 @@ def event[D](
     priority: int = 0,
     native_id: str | None = None,
     trigger_native_id: str | None = None,
-    world_trigger: ProtagonistWorldTrigger[D] | None = None,
     read_tables: tuple[str, ...] = (),
     read_clock: bool = False,
     read_actions: bool = False,
@@ -895,15 +793,14 @@ def event[D](
     priority: int = 0,
     native_id: str | None = None,
     trigger_native_id: str | None = None,
-    world_trigger: WorldTrigger[D] | ProtagonistWorldTrigger[D] | None = None,
     read_tables: tuple[str, ...] = (),
     read_clock: bool = False,
     read_actions: bool = False,
     read_roster: bool = False,
 ) -> Callable[[Callable[[D], Effects]], Event[D]]:
     """
-    把函数登记为事件 name 的处理函数，trigger 返回数据（成立）或 None。
-    静态 priority 越大越先结算，同优先级先后无保证；可选提供 world_trigger 与静态依赖声明。
+    把函数登记为事件 name 的处理函数，trigger 接收 ReadOnlyWorldView 并返回数据（成立）或 None。
+    静态 priority 越大越先结算，同优先级先后无保证；支持静态依赖声明。
     事件须遵守纯度契约：
     (a) 触发只读状态不抽随机数
     (b) 结算后不再交回同数据，否则抛 EventStillTrue
@@ -916,8 +813,7 @@ def event[D](
         scope,
         order_key,
         priority,
-        world_trigger=world_trigger,
-        legacy_trigger=cast(Callable[..., Any], trigger),
+        trigger=cast(Callable[..., Any], trigger),
         read_tables=read_tables,
         read_clock=read_clock,
         read_actions=read_actions,
@@ -946,18 +842,16 @@ def trigger[D](ev: Event[D]) -> HookOnly[*tuple[Any, ...], D | None]:
 def _eval_trigger_check(
     spec: EventSpec, who: str | None, game: State
 ) -> tuple[object, set[Slot]]:
-    if (
-        spec.world_trigger is not None
-        and f"{spec.name}.trigger" not in _dispatch
-        and _bodies.get(f"{spec.name}.trigger") is spec.legacy_trigger
-    ):
-        return _world_rt.eval_world_trigger(spec, who, game, _context.sub)
-    return _world_rt.call_trigger_read_only(
-        _eval_check, spec, who, freeze(game), _send, _swap_read_view
+    hooked = (
+        f"{spec.name}.trigger" in _dispatch
+        or _bodies.get(f"{spec.name}.trigger") is not spec.trigger
+    )
+    return _world_rt.eval_world_trigger(
+        spec, who, game, _context.sub, _send if hooked else None
     )
 
 
-def _trigger(name: str, game: GameState) -> object:
+def _trigger(name: str, game: GameState | WorldReader) -> object:
     return _eval_event(name, _event_specs.get(name), game, _send)
 
 
@@ -1062,7 +956,6 @@ def _end_one() -> bool:
 
 def _activate_plugins(plugins: tuple[str, ...]) -> None:
     _hooks.load(plugins)
-    _commit_hooks.load(plugins)
     _world_commit_hooks.load(plugins)
     _event_table.load(plugins)
     if _engine is not None:

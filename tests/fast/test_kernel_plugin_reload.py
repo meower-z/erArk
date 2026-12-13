@@ -36,9 +36,9 @@ class KernelPluginReloadTest(KernelTestCase):
         toy = Toy()
         checks: list[str] = []
 
-        def check(g: core.GameState) -> core.JSON:
+        def check(v: core.ReadOnlyWorldView) -> core.JSON:
             checks.append("old")
-            return g.data.get("missing")
+            return v.get_table(None, "missing")
 
         toy.input_hook(core.clamp_time_elapse)(
             lambda start, _end: core.Intercept(start + 1)
@@ -95,16 +95,18 @@ class KernelPluginReloadTest(KernelTestCase):
 
         ping = core.export(base.name("Ping"))(base.own(lambda val: val))
         optional.output_hook(ping)(lambda val: f"[{val}]")
-        optional.on_commit(global_keys=("src",))(
-            lambda _b, after, _d: core.with_value(
-                after, None, "derived", after.data["src"]
+        optional.on_world_commit(tables=("src",))(
+            lambda w, _f, _r, _c: w.set_table(
+                None, "derived", w.get_table(None, "src")
             )
         )
 
-        def opt_global_check(g: core.GameState) -> str | None:
+        def opt_global_check(v: core.ReadOnlyWorldView) -> str | None:
             evals.append("opt_global")
             return (
-                "ok" if g.data.get("go") and not g.data.get("ack_g") else None
+                "ok"
+                if v.get_table(None, "go") and not v.get_table(None, "ack_g")
+                else None
             )
 
         @optional.event("OptGlobal", opt_global_check)
@@ -112,9 +114,11 @@ class KernelPluginReloadTest(KernelTestCase):
             fired.append("opt_global")
             return (core.StateChange(None, "ack_g", None, True),)
 
-        def opt_protag_check(g: core.GameState, who: str) -> str | None:
+        def opt_protag_check(v: core.ReadOnlyWorldView, who: str) -> str | None:
             evals.append(f"opt_p:{who}")
-            if core.value(g, who, "flag") and not g.data.get(f"ack_p:{who}"):
+            if v.get_table(who, "flag") and not v.get_table(
+                None, f"ack_p:{who}"
+            ):
                 return who
             return None
 
@@ -128,17 +132,19 @@ class KernelPluginReloadTest(KernelTestCase):
             fired.append(f"opt_p:{who}")
             return (core.StateChange(None, f"ack_p:{who}", None, True),)
 
-        def dead_global_check(g: core.GameState) -> str | None:
+        def dead_global_check(v: core.ReadOnlyWorldView) -> str | None:
             evals.append("dead_global")
-            return "dead" if g.data.get("go") else None
+            return "dead" if v.get_table(None, "go") else None
 
         unloaded.event("DeadGlobal", dead_global_check)(
             lambda _v: fired.append("dead_global") or ()
         )
 
-        def dead_protag_check(g: core.GameState, who: str) -> str | None:
+        def dead_protag_check(
+            v: core.ReadOnlyWorldView, who: str
+        ) -> str | None:
             evals.append(f"dead_p:{who}")
-            return who if core.value(g, who, "flag") else None
+            return who if v.get_table(who, "flag") else None
 
         @core.event(
             unloaded.name("DeadProtag"),
@@ -226,10 +232,10 @@ class KernelPluginReloadTest(KernelTestCase):
             core.with_value(game(0, {"a": 10}), None, "ready", True), active
         )
 
-        def ready_check(g: core.GameState) -> str | None:
+        def ready_check(v: core.ReadOnlyWorldView) -> str | None:
             return (
                 "live"
-                if g.data.get("ready") and not g.data.get("ack")
+                if v.get_table(None, "ready") and not v.get_table(None, "ack")
                 else None
             )
 
@@ -239,9 +245,10 @@ class KernelPluginReloadTest(KernelTestCase):
             autospec=True,
             side_effect=triggers.TriggerTracker.invalidate,
         ) as inv_spy:
-            inactive.event("LateDead", lambda g: "dead" if g.data else None)(
-                lambda _v: fired.append("dead") or ()
-            )
+            inactive.event(
+                "LateDead",
+                lambda v: "dead" if v.get_table(None, "ready") else None,
+            )(lambda _v: fired.append("dead") or ())
             self.assertEqual(inv_spy.call_count, 0)
             self.assertEqual(core._events, [])
 
@@ -436,8 +443,10 @@ class KernelPluginReloadTest(KernelTestCase):
 
         @optional.event(
             "OptPing",
-            lambda g: (
-                "hit" if g.data.get("ping") and not g.data.get("ack") else None
+            lambda v: (
+                "hit"
+                if v.get_table(None, "ping") and not v.get_table(None, "ack")
+                else None
             ),
         )
         def on_opt(_v: str) -> core.Effects:

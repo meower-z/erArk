@@ -8,7 +8,6 @@
 
 import dataclasses
 from collections.abc import Mapping
-from dataclasses import replace
 from unittest import mock
 
 from immutables import Map
@@ -18,7 +17,7 @@ from tests.fast.kernel_toys import KernelTestCase, Toy, flag, game
 
 
 class TriggerLifecycleAndSoundnessTest(KernelTestCase):
-    """角色增删、规则增量与回退重建、换态回滚、全局多命中与纯闭包兜底"""
+    """角色增删、增量更新、换态回滚、全局多命中与纯闭包兜底"""
 
     def test_add_and_remove_character_lifecycle_and_self_removal(self) -> None:
         """入岛立即创建并触发主角检查，离岛清理全部订阅且允许事件移除自身主角"""
@@ -26,12 +25,12 @@ class TriggerLifecycleAndSoundnessTest(KernelTestCase):
         fired: list[tuple[str, str]] = []
         roster_hits: list[int] = []
 
-        def on_ready(state: core.GameState, who: str) -> str | None:
-            return who if core.value(state, who, "boom") else None
+        def on_ready(view: core.ReadOnlyWorldView, who: str) -> str | None:
+            return who if view.get_table(who, "boom") else None
 
-        def on_count(state: core.GameState) -> int | None:
-            n = len(state.characters)
-            return n if n >= 2 and not core.value(state, None, "saw") else None
+        def on_count(view: core.ReadOnlyWorldView) -> int | None:
+            n = len(view.character_keys())
+            return n if n >= 2 and not view.get_table(None, "saw") else None
 
         @core.event(toy.name("Boom"), on_ready, scope="per-protagonist")
         @toy.own
@@ -72,35 +71,24 @@ class TriggerLifecycleAndSoundnessTest(KernelTestCase):
         )
         self.assertEqual(roster_hits, [])
 
-    def test_rules_reset_rollback_and_global_multi_hit(self) -> None:
-        """纯规则零重建、绕过规则自动回退、换态回滚与全局事件连续多命中均保持完备"""
+    def test_incremental_writes_reset_rollback_and_global_multi_hit(
+        self,
+    ) -> None:
+        """增量直写零重建、换态回滚与全局事件连续多命中均保持完备"""
         toy = Toy()
         fired: list[str] = []
-
-        @toy.rule("score")
-        def score_rule(g: core.GameState, ch: core.Change) -> core.GameState:
-            if ch.op == "raw":
-                assert ch.who is not None
-                c = g.characters[ch.who]
-                return replace(
-                    g,
-                    characters=g.characters.set(
-                        ch.who, replace(c, data=c.data.set(ch.key, ch.operand))
-                    ),
-                )
-            return core.with_value(g, ch.who, ch.key, ch.operand)
-
         score_key = toy.name("score")
 
         @core.event(
             toy.name("High"),
-            lambda g, who: who if core.value(g, who, score_key) == 5 else None,
+            lambda v, who: who if v.get_table(who, score_key) == 5 else None,
             scope="per-protagonist",
         )
         @toy.own
         def on_high(who: str) -> core.Effects:
             fired.append(f"high:{who}")
-            return (core.Change(who, score_key, "set", 0),)
+            core.world().set_table(who, score_key, 0)
+            return ()
 
         @toy.event("Multi", flag("m"))
         def on_multi(who: str) -> core.Effects:
@@ -109,8 +97,8 @@ class TriggerLifecycleAndSoundnessTest(KernelTestCase):
 
         @toy.action("Bump")
         def bump(act: core.Action) -> core.Effects:
-            op = "raw" if act.who == "b" else "set"
-            return (core.Change(act.who, score_key, op, 5),)
+            core.world().set_table(act.who, score_key, 5)
+            return ()
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:
@@ -147,7 +135,7 @@ class TriggerLifecycleAndSoundnessTest(KernelTestCase):
             core.step()
             core.step()
             core.step()
-            self.assertEqual(rebuilds, 1)
+            self.assertEqual(rebuilds, 0)
             self.assertEqual(fired[-1], "high:b")
 
         core.reset_state(game(0, {"a": 10}, {"a": {"m": True}}))
@@ -155,28 +143,20 @@ class TriggerLifecycleAndSoundnessTest(KernelTestCase):
         core.step()
         self.assertEqual(fired, ["m:a"])
 
-    def test_step_rollback_trigger_hook_and_batch_preview_rules(self) -> None:
-        """异常回滚、触发输入钩子抑制恢复、StateBatch 与 preview 规则均零漏检且零多余重建"""
+    def test_step_rollback_and_trigger_hook(self) -> None:
+        """异常回滚与触发输入钩子抑制恢复均零漏检且零多余重建"""
         toy = Toy()
         blocker = Toy()
         fired: list[str] = []
         fail_once = [True]
-
-        @toy.rule("combo")
-        def combo(g: core.GameState, ch: core.Change) -> core.GameState:
-            g1 = core.with_data(g, {"gflag": True})
-            b = core.StateBatch(g1)
-            b.set_value(ch.who, ch.key, ch.operand)
-            return core.preview(b.finish(), ())
-
         combo_key = toy.name("combo")
 
         @core.event(
             toy.name("Combo"),
-            lambda g, who: (
+            lambda v, who: (
                 who
-                if core.value(g, who, combo_key) == 1
-                and core.value(g, None, "gflag")
+                if v.get_table(who, combo_key) == 1
+                and v.get_table(None, "gflag")
                 else None
             ),
             scope="per-protagonist",
@@ -187,10 +167,8 @@ class TriggerLifecycleAndSoundnessTest(KernelTestCase):
                 fail_once[0] = False
                 raise RuntimeError("boom")
             fired.append(who)
-            return (
-                core.Change(who, combo_key, "set", 0),
-                core.StateChange(None, "gflag", True, False),
-            )
+            core.world().set_table(who, combo_key, 0)
+            return (core.StateChange(None, "gflag", True, False),)
 
         @blocker.input_hook(core.trigger(on_combo))
         def mute(*_args: object) -> core.Intercept[None]:
@@ -198,7 +176,9 @@ class TriggerLifecycleAndSoundnessTest(KernelTestCase):
 
         @toy.action("Trigger")
         def trigger_act(act: core.Action) -> core.Effects:
-            return (core.Change(act.who, combo_key, "set", 1),)
+            core.world().set_table(None, "gflag", True)
+            core.world().set_table(act.who, combo_key, 1)
+            return ()
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:

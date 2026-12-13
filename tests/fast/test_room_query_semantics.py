@@ -15,7 +15,7 @@ from Script.Core import constant, constant_promise, num
 from Script.Design import game_time, handle_npc_ai, handle_premise
 from Script.Design.npc_ai_target_filter import TargetSnapshot
 from Script.Design.handle_premise import handle_premise_H, handle_premise_place
-from Script.Kernel import core, read_views, triggers
+from Script.Kernel import core, triggers, world_views
 from Script.Modules import load_order
 from Script.Modules.domains import (
     action_info,
@@ -247,30 +247,26 @@ class RoomQuerySemanticsTest(FastTestCase):
     def test_room_premise_read_tracking_stays_per_room(self) -> None:
         """房间人数前提在真实内核触发读视图下仅订阅自身位置与所在房间细粒度索引子键，不订阅粗槽或时钟"""
         self.world.move(self.npc2.cid, ROOM)
-        spec = triggers.EventSpec("test.room_over_two", "global")
-
-        def send(_name: str, _args: tuple[object, ...]) -> object:
-            return handle_premise.handle_premise(
+        spec = triggers.EventSpec(
+            "test.room_over_two",
+            "global",
+            trigger=lambda _v: handle_premise.handle_premise(
                 constant_promise.Premise.SCENE_OVER_TWO, 1
-            )
-
-        result, reads = triggers.eval_check(
-            spec,
-            None,
-            core.world().snapshot_with_index(),
-            send,
-            core._swap_read_view,
+            ),
+        )
+        result, reads = core._world_rt.eval_world_trigger(
+            spec, None, core.state()
         )
         self.assertEqual(result, 1)
         self.assertIn(("is", scene_state.BY_ROOM, ROOM_PATH), reads)
         self.assertNotIn(("is", scene_state.BY_ROOM, OTHER_ROOM_PATH), reads)
         self.assertNotIn(("i", scene_state.BY_ROOM), reads)
         self.assertNotIn(("g", scene_state.BY_ROOM), reads)
-        self.assertNotIn(read_views.INDEX_ALL, reads)
-        self.assertNotIn(read_views.GLOBAL_ALL, reads)
-        self.assertNotIn(read_views.UNTRACKED, reads)
-        self.assertNotIn(read_views.CLOCK, reads)
-        self.assertNotIn(read_views.ROSTER, reads)
+        self.assertNotIn(world_views.INDEX_ALL, reads)
+        self.assertNotIn(world_views.GLOBAL_ALL, reads)
+        self.assertNotIn(world_views.UNTRACKED, reads)
+        self.assertNotIn(world_views.CLOCK, reads)
+        self.assertNotIn(world_views.ROSTER, reads)
 
     def _check_draw(self, who: int, allowed: list[int]) -> None:
         rng = random.Random()
@@ -376,16 +372,19 @@ class RoomQuerySemanticsTest(FastTestCase):
         )
         moved = core.preview(base, (move,))
 
-        def send(_name: str, _args: tuple[object, ...]) -> object:
-            return True if handle_npc_ai.has_free_character(2) else None
-
-        spec = triggers.EventSpec("test.scene_interact", "global")
+        spec = triggers.EventSpec(
+            "test.scene_interact",
+            "global",
+            trigger=lambda _v: (
+                True if handle_npc_ai.has_free_character(2) else None
+            ),
+        )
         for snapshot, expected in ((moved, True), (base, None)):
-            result, reads = triggers.eval_check(
-                spec, None, snapshot, send, core._swap_read_view
+            result, reads = core._world_rt.eval_world_trigger(
+                spec, None, snapshot
             )
             self.assertEqual(result, expected)
-            self.assertNotIn(read_views.UNTRACKED, reads)
+            self.assertNotIn(world_views.UNTRACKED, reads)
         self._check_draw(1, [0])
 
     def test_interaction_plugin_can_leave_and_rejoin(self) -> None:

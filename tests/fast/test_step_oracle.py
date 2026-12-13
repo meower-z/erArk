@@ -209,14 +209,11 @@ class StepOracleRecorderTest(KernelTestCase):
 
         notice_port = core.hook_only(toy.name("NoticePort"))(on_notice)
 
-        @toy.rule("counter")
-        def apply_counter(
-            state: core.GameState, change: core.Change
-        ) -> core.GameState:
-            old = core.value(state, change.who, change.key)
+        def add_counter(who: str, delta: int) -> None:
+            w = core.world()
+            old = w.get_table(who, counter_key)
             base = old if isinstance(old, int) else 0
-            delta = change.operand if isinstance(change.operand, int) else 0
-            return core.with_value(state, change.who, change.key, base + delta)
+            w.set_table(who, counter_key, base + delta)
 
         @toy.action("Work")
         def work(act: core.Action) -> core.Effects:
@@ -225,31 +222,23 @@ class StepOracleRecorderTest(KernelTestCase):
             if cfg["extra_rng_step"] == cfg["seen_steps"]:
                 random.random()
             tag = "alt_start" if cfg["alt_notice"] else "start"
-            return (
-                core.Change(
-                    act.who, counter_key, "add", cfg["mutate_value"] + draw
-                ),
-                core.Notice(notice_port, (tag, act.who)),
-            )
+            add_counter(act.who, cfg["mutate_value"] + draw)
+            return (core.Notice(notice_port, (tag, act.who)),)
 
         @core.action_end(work)
         @toy.own
         def work_end(act: core.Action) -> core.Effects:
-            return (
-                core.Change(act.who, counter_key, "add", 10),
-                core.Notice(notice_port, ("end", act.who)),
-            )
+            add_counter(act.who, 10)
+            return (core.Notice(notice_port, ("end", act.who)),)
 
         @toy.event(
             "Ping",
-            lambda g: "a" if core.value(g, "a", "ping") is True else None,
+            lambda v: "a" if v.get_table("a", "ping") is True else None,
             priority=5,
         )
         def on_ping(who: str) -> core.Effects:
-            return (
-                core.StateChange(who, "ping", True, False),
-                core.Change(who, counter_key, "add", 100),
-            )
+            add_counter(who, 100)
+            return (core.StateChange(who, "ping", True, False),)
 
         @toy.input_hook(core.pick_next_action)
         def pick(who: str) -> core.Intercept[core.Action]:

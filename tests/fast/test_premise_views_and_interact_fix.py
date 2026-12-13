@@ -16,7 +16,7 @@ from Script.Design.handle_premise import (
     handle_premise_place,
     state_views,
 )
-from Script.Kernel import core, read_views, state as kernel_state, triggers
+from Script.Kernel import core, state as kernel_state, triggers, world_views
 from Script.Modules.domains import (
     _store,
     action_info,
@@ -249,25 +249,21 @@ class StateViewsCacheTest(FastTestCase):
         self.assertEqual(
             handle_premise_place.handle_scene_others_conscious(1), 1
         )
-        spec = triggers.EventSpec("test.others_conscious", "global")
-
-        def send(_name: str, _args: tuple[object, ...]) -> object:
-            return handle_premise.handle_premise(
+        spec = triggers.EventSpec(
+            "test.others_conscious",
+            "global",
+            trigger=lambda _v: handle_premise.handle_premise(
                 constant_promise.Premise.SCENE_OTHERS_CONSCIOUS, 1
-            )
-
-        result, reads = triggers.eval_check(
-            spec,
-            None,
-            core.world().snapshot_with_index(),
-            send,
-            core._swap_read_view,
+            ),
+        )
+        result, reads = core._world_rt.eval_world_trigger(
+            spec, None, core.state()
         )
         self.assertEqual(result, 1)
         self.assertIn(("is", scene_state.BY_ROOM, ROOM_PATH), reads)
         self.assertNotIn(("is", scene_state.BY_ROOM, OTHER_ROOM_PATH), reads)
-        self.assertNotIn(read_views.UNTRACKED, reads)
-        self.assertNotIn(read_views.INDEX_ALL, reads)
+        self.assertNotIn(world_views.UNTRACKED, reads)
+        self.assertNotIn(world_views.INDEX_ALL, reads)
 
     def test_live_world_in_epoch_dep_write_and_world_trigger_bypass(
         self,

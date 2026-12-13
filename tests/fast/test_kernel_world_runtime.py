@@ -105,22 +105,19 @@ class KernelWorldRuntimeTest(KernelTestCase):
             toy = Toy()
             score_k, note_k, n = toy.name("score"), toy.name("note"), [0]
 
-            @toy.rule("score")
-            def apply_score(
-                g: core.GameState, ch: core.Change
-            ) -> core.GameState:
-                cur = core.value(g, ch.who, ch.key)
+            def add_score(who: str, delta: int) -> None:
+                w = core.world()
+                cur = w.get_table(who, score_k)
                 base = cur if isinstance(cur, int) else 0
-                delta = ch.operand if isinstance(ch.operand, int) else 0
-                return core.with_value(g, ch.who, ch.key, base + delta)
+                w.set_table(who, score_k, base + delta)
 
             @toy.action("Work")
             def work(act: core.Action) -> core.Effects:
                 n[0] += 1
                 if n[0] == 1:
+                    add_score(act.who, 5)
                     return (
                         core.StateChange(act.who, note_k, None, "started"),
-                        core.Change(act.who, score_k, "add", 5),
                         core.AddCharacter("c", {note_k: "newbie"}),
                     )
                 if n[0] == 2:
@@ -131,7 +128,7 @@ class KernelWorldRuntimeTest(KernelTestCase):
                 return (core.RemoveCharacter("c"),) if n[0] == 3 else ()
 
             core.action_end(work)(
-                toy.own(lambda act: (core.Change(act.who, score_k, "add", 1),))
+                toy.own(lambda act: (add_score(act.who, 1), ())[1])
             )
             toy.input_hook(core.pick_next_action)(
                 lambda who: core.Intercept(
@@ -215,8 +212,7 @@ class KernelWorldRuntimeTest(KernelTestCase):
 
             core.event(
                 toy.name("RoCheck"),
-                lambda _g: None,
-                world_trigger=_wt_check,
+                _wt_check,
                 read_clock=True,
             )(toy.own(lambda _d: ()))
 
@@ -371,34 +367,28 @@ class KernelWorldRuntimeTest(KernelTestCase):
             core.unload()
             self.assertFalse(core._world_commit_hooks.has_loaded())
 
-    def test_world_trigger_deps_priority_still_true_and_hook_fallback(
+    def test_world_trigger_deps_priority_still_true_and_hook_dispatch(
         self,
     ) -> None:
-        """验证 world_trigger 静态依赖跳过、优先级/order_key、EventStillTrue 与钩子回退"""
+        """验证触发器静态依赖跳过、优先级/order_key、EventStillTrue 与 trigger 钩子派发"""
         with mock.patch.object(core, "_engine", None):
             toy, hook_toy = Toy(), Toy()
             hp_k, noise_k = toy.name("hp"), toy.name("noise")
             evals: list[tuple[str, str | None]] = []
             fired: list[str] = []
-            legacy_hits: list[str] = []
+            hook_hits: list[object] = []
 
             def wt_high(v: core.ReadOnlyWorldView, who: str) -> str | None:
                 evals.append(("high", who))
                 val = v.get_table(who, hp_k)
                 return who if isinstance(val, int) and val < 5 else None
 
-            def legacy_high(g: core.GameState, who: str) -> str | None:
-                legacy_hits.append(f"legacy:{who}")
-                val = g.characters[who].data.get(hp_k)
-                return who if isinstance(val, int) and val < 5 else None
-
             @core.event(
                 toy.name("LowHp"),
-                legacy_high,
+                wt_high,
                 scope="per-protagonist",
                 order_key=int,
                 priority=10,
-                world_trigger=wt_high,
                 read_tables=(hp_k,),
             )
             @toy.own
@@ -409,12 +399,11 @@ class KernelWorldRuntimeTest(KernelTestCase):
 
             @core.event(
                 toy.name("GlobalArm"),
-                lambda _g: None,
-                priority=1,
-                world_trigger=lambda v: (
+                lambda v: (
                     evals.append(("low", None)),
                     "go" if v.get_table(None, "arm") else None,
                 )[1],
+                priority=1,
                 read_tables=("arm",),
             )
             @toy.own
@@ -445,25 +434,26 @@ class KernelWorldRuntimeTest(KernelTestCase):
             for _ in range(3):
                 core.step()
             self.assertEqual(
-                (fired, legacy_hits), (["high:2", "high:10", "low"], [])
+                (fired, hook_hits), (["high:2", "high:10", "low"], [])
             )
             evals.clear()
             core.step()
             self.assertEqual(evals, [])
 
-            hook_toy.output_hook(core.trigger(on_low_hp))(lambda res: res)
+            def record_hook(res: object) -> object:
+                hook_hits.append(res)
+                return res
+
+            hook_toy.output_hook(core.trigger(on_low_hp))(record_hook)
             core.load((toy.module, hook_toy.module))
             core.reset_state(game(0, {"2": 5}, {"2": {hp_k: 1}}))
             core.step()
-            self.assertIn("legacy:2", legacy_hits)
+            self.assertIn("2", hook_hits)
 
             stuck_toy = Toy()
             core.event(
                 stuck_toy.name("StuckWT"),
-                lambda _g: None,
-                world_trigger=lambda v: (
-                    "stuck" if v.get_table(None, "s") else None
-                ),
+                lambda v: ("stuck" if v.get_table(None, "s") else None),
                 read_tables=("s",),
             )(stuck_toy.own(lambda _d: ()))
             s_init = core.with_value(game(0, {"a": 5}), None, "s", True)
