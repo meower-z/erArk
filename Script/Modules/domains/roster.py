@@ -157,6 +157,16 @@ def rebuild_state(game: core.GameState) -> core.GameState:
 derived_registry.register_derived(ACTIVE_INDEX, rebuild_world)
 
 
+@core.on_load
+def _on_load() -> None:
+    rebuild_world(core.world())
+
+
+@core.on_unload
+def _on_unload() -> None:
+    core.world().delete_index(ACTIVE_INDEX)
+
+
 @core.on_world_commit(roster=True)
 def _maintain_active_roster(
     world: core.World,

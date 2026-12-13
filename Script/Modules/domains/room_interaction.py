@@ -250,8 +250,6 @@ def has_other_non_hidden_h(cid: int) -> bool:
 
 
 def rebuild_world(world: core.World) -> None:
-    if __name__ not in core.loaded_plugins():
-        return
     rooms: dict[str, Room] = {}
     locations = state.MapBatch()
     npc_ids = (int(k) for k in world.character_keys() if roster.is_npc_key(k))
@@ -266,7 +264,7 @@ def rebuild_world(world: core.World) -> None:
 
 
 derived_registry.register_derived(INDEX, rebuild_world)
-derived_registry.register_derived(LOCATIONS)
+derived_registry.register_derived(LOCATIONS, owner=__name__)
 
 
 @core.on_load

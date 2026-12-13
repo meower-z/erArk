@@ -366,6 +366,7 @@ class KernelWorldRuntimeEdgeTest(KernelTestCase):
         flag_a, flag_b = toy.name("flag_a"), toy.name("flag_b")
 
         @core.hook_only(toy.name("ClearNotice"))
+        @toy.own
         def port(_k: str) -> None:
             return None
 

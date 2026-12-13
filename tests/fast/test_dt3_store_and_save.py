@@ -26,6 +26,7 @@ from Script.Modules.save_load import (
     upgrade,
 )
 from tests.fast.base import FastTestCase
+from tests.fast.kernel_toys import Toy
 
 SAVE_ID = "dt3_world_codec_test"
 
@@ -343,9 +344,10 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
             world.delete_index("p.drop_me")
             world.set_index("p.keep", 42)
 
-        with mock.patch.dict(derived_registry._derived, {}, clear=True):
-            derived_registry.register_derived("p.keep", _rebuild)
-            derived_registry.rebuild_world(w)
+        toy = Toy()
+        core.load((toy.module,))
+        derived_registry.register_derived("p.keep", toy.own(_rebuild))
+        derived_registry.rebuild_world(w)
         self.assertIsNone(w.get_index("p.drop_me"))
         self.assertEqual(w.get_index("p.keep"), 42)
 

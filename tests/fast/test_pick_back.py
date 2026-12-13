@@ -6,6 +6,7 @@
 - 取消的那一轮没有行动开始，时钟不走，core.state() 不变；下一轮从场景面板开始。
 """
 
+import sys
 from collections.abc import Callable
 from unittest import mock
 
@@ -40,7 +41,9 @@ class PickBackTest(FastTestCase):
         self.enterContext(mock.patch.object(core, "_events", []))
         self.enterContext(
             mock.patch.object(
-                load_order, "LOAD_ORDER", (player_pick, player_hook)
+                load_order,
+                "LOAD_ORDER",
+                (sys.modules[__name__], player_pick, player_hook),
             )
         )
         self.enterContext(mock.patch.object(py_cmd, "clr_cmd"))

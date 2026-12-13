@@ -31,6 +31,11 @@ def _on_load() -> None:
     core.world().delete_index(INDEX)
 
 
+@core.on_unload
+def _on_unload() -> None:
+    core.world().delete_index(INDEX)
+
+
 @core.on_world_commit(tables=(action_info.KEY,), roster=True)
 def _maintain(
     world: core.World,

@@ -66,6 +66,7 @@ class KernelPluginReloadTest(KernelTestCase):
         first, second = Toy(), Toy()
         checks: list[str] = []
         a = first.event("A", lambda _: checks.append("a"))(lambda _: ())
+        c = first.event("C", lambda _: checks.append("c"))(lambda _: ())
         b = second.event("B", lambda _: checks.append("b"))(lambda _: ())
         self.start(game(0, {"a": 10}), first)
         active = core._events
@@ -73,17 +74,20 @@ class KernelPluginReloadTest(KernelTestCase):
         self.assertRaises(
             TypeError, operator.setitem, active, slice(None), [b.name]
         )
-        names = [b.name]
+        names = [c.name]
         with mock.patch.object(core, "_events", names):
             self.assertFalse(core._fire_event())
             names[:] = [a.name]
             self.assertFalse(core._fire_event())
             names.clear()
             self.assertFalse(core._fire_event())
+            names[:] = [b.name]
+            with self.assertRaisesRegex(RuntimeError, "not active"):
+                core._fire_event()
             core.load((second.module,))
         self.assertEqual(list(active), [b.name])
         self.assertFalse(core._fire_event())
-        self.assertEqual(checks, ["a", "b", "a", "b"])
+        self.assertEqual(checks, ["a", "c", "c", "a", "b"])
 
     def test_event_hook_and_commit_filtering_across_reload_and_remount(
         self,
@@ -280,7 +284,7 @@ class KernelPluginReloadTest(KernelTestCase):
     def test_lifecycle_order_idempotency_export_body_and_state_preserved(
         self,
     ) -> None:
-        """载入由内到外、卸载由外到内且同模块逆序；重复加载卸载幂等；卸载保留本体与状态"""
+        """载入由内到外、卸载由外到内且同模块逆序；重复加载卸载幂等；卸载停用本体并保留状态"""
         inner, outer = Toy(), Toy()
         log: list[str] = []
 
@@ -311,8 +315,13 @@ class KernelPluginReloadTest(KernelTestCase):
         core.unload()
         self.assertEqual(core.loaded_plugins(), ())
         self.assertEqual(log, ["out_u", "in_u2", "in_u1"])
-        self.assertEqual(point(2), 3)
+        with self.assertRaisesRegex(RuntimeError, "not active"):
+            point(2)
         self.assertEqual(core.world().snapshot_with_index(), init)
+
+        core.load((inner.module,))
+        self.assertEqual(point(2), 3)
+        core.unload()
 
         log.clear()
         core.unload()

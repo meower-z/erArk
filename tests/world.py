@@ -186,7 +186,9 @@ def act(fn: Callable[[], object]) -> None:
         raise player_pick.LeftGame
 
     global _left
-    core.load(load_order.LOAD_ORDER)
+    expected = tuple(m.__name__ for m in load_order.LOAD_ORDER)
+    if core.loaded_plugins() != expected:
+        core.load(load_order.LOAD_ORDER)
     if world_changed(_left):
         core.reset_state(kernel_data.reprojected(core.world()))
     saved, player_pick.chooser = player_pick.chooser, chooser

@@ -27,11 +27,12 @@ from Script.Kernel import core
 from Script.Modules.domains import identity, roster
 from Script.Modules.gameplay_resolution import hidden_sex_discovered
 from Script.Modules.gameplay_resolution import hidden_sex_service as service
-from Script.Modules.gameplay_resolution import intent, npc_reactions, npc_starters
+from Script.Modules.gameplay_resolution import intent, npc_reactions, npc_starters, starts
 from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import place
 from tests.world import DEFAULT_SCENE, STANDARD_OUTFIT, start_time
 map_config.init_map_data(edges=False)
+core.load((starts, service))
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 2):
     kernel_data.put(identity.put, identity.Identity(cid, name=str(cid), sex=1))

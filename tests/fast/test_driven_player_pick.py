@@ -7,6 +7,7 @@ start_flow.start_frame 是唯一的循环：标题与建角色面板在内核外
 穿过 core.step() 回到 start_frame。
 """
 
+import sys
 from collections.abc import Callable
 from unittest import mock
 
@@ -66,7 +67,9 @@ class DrivenPlayerPick(FastTestCase):
         self.enterContext(mock.patch.object(core, "_events", []))
         self.enterContext(
             mock.patch.object(
-                load_order, "LOAD_ORDER", (player_pick, player_hook)
+                load_order,
+                "LOAD_ORDER",
+                (sys.modules[__name__], player_pick, player_hook),
             )
         )
         self.enterContext(

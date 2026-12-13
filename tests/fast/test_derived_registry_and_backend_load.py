@@ -26,6 +26,7 @@ from Script.Modules.gameplay_resolution import (
 )
 from Script.Modules.save_load import kernel_state, reset
 from tests.fast.base import FastTestCase
+from tests.fast.kernel_toys import Toy
 from tests.ui_free_subprocess import run_ui_free
 
 HEADLESS_BACKEND_LOAD = """
@@ -49,7 +50,9 @@ payload["reset_is_last"] = backend_load_order.BACKEND_LOAD_ORDER[-1] is reset
 def rebuild_summary(world: core.World) -> None:
     world.set_index("plugin.summary", len(world.character_keys()))
 
-derived_registry.register_derived("plugin.summary", rebuild_summary)
+derived_registry.register_derived(
+    "plugin.summary", rebuild_summary, owner=core.__name__
+)
 char = core.Character(
     core.Action("0", core.idle.name, None, 10, 1), core.EMPTY_DATA
 )
@@ -119,36 +122,37 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
             order.append("b")
             world.set_index("p.b", world.get_index("p.a"))
 
-        with mock.patch.dict(derived_registry._derived, {}, clear=True):
-            self.assertEqual(derived_registry.derived_keys(), frozenset())
-            derived_registry.register_derived("p.drop")
-            derived_registry.register_derived("p.a", build_a)
-            kernel_state.register_derived("p.b", build_b)
-            self.assertEqual(
-                derived_registry.derived_keys(),
-                frozenset({"p.drop", "p.a", "p.b"}),
-            )
-            self.assertIs(kernel_state._derived, derived_registry._derived)
+        toy = Toy()
+        core.load((toy.module,))
+        self.assertEqual(derived_registry.derived_keys(), frozenset())
+        derived_registry.register_derived("p.drop", owner=toy.module.__name__)
+        derived_registry.register_derived("p.a", toy.own(build_a))
+        kernel_state.register_derived("p.b", toy.own(build_b))
+        self.assertEqual(
+            derived_registry.derived_keys(),
+            frozenset({"p.drop", "p.a", "p.b"}),
+        )
+        self.assertIs(kernel_state._derived, derived_registry._derived)
 
-            base = core.GameState(
-                20,
-                Map(
-                    {
-                        "0": core.Character(
-                            core.Action("0", core.idle.name, None, 20, 1),
-                            core.EMPTY_DATA,
-                        )
-                    }
-                ),
-                core.frozen_data({"keep": "ok"}),
-                core.frozen_data({"p.drop": 1, "p.a": 99, "p.b": 99}),
-            )
-            encoded = kernel_state.encode(base)
-            for key in ("p.drop", "p.a", "p.b"):
-                self.assertNotIn(key, encoded["data"])
-            encoded["data"]["p.drop"] = "dirty"
-            encoded["data"]["p.a"] = "dirty"
-            decoded = kernel_state.decode(encoded, tagged=True)
+        base = core.GameState(
+            20,
+            Map(
+                {
+                    "0": core.Character(
+                        core.Action("0", core.idle.name, None, 20, 1),
+                        core.EMPTY_DATA,
+                    )
+                }
+            ),
+            core.frozen_data({"keep": "ok"}),
+            core.frozen_data({"p.drop": 1, "p.a": 99, "p.b": 99}),
+        )
+        encoded = kernel_state.encode(base)
+        for key in ("p.drop", "p.a", "p.b"):
+            self.assertNotIn(key, encoded["data"])
+        encoded["data"]["p.drop"] = "dirty"
+        encoded["data"]["p.a"] = "dirty"
+        decoded = kernel_state.decode(encoded, tagged=True)
 
         self.assertEqual(order, ["a", "b"])
         self.assertEqual(decoded.data.get("keep"), "ok")
@@ -192,10 +196,8 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
             trace.append("settle_player_target")
             seen_at_settle.append(core.world().get_index("demo.derived"))
 
-        self.enterContext(
-            mock.patch.dict(derived_registry._derived, {}, clear=True)
-        )
-        derived_registry.register_derived("demo.derived", rebuild_demo)
+        toy = Toy()
+        derived_registry.register_derived("demo.derived", toy.own(rebuild_demo))
         for mod, attr, fn in (
             (save_handle, "install_save", lambda *_a: None),
             (save_handle, "exact_stats", lambda *_a: None),
@@ -204,7 +206,7 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
             (character_behavior, "settle_player_target", fake_settle_target),
         ):
             self.enterContext(mock.patch.object(mod, attr, fn))
-        core.load(load_order.LOAD_ORDER)
+        core.load((*load_order.LOAD_ORDER, toy.module))
 
         record: core.JSON = {
             "name": "测试",

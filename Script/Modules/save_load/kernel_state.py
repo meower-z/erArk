@@ -59,6 +59,8 @@ _derived = derived_registry._derived
 def register_derived(
     key: str,
     rebuild: derived_registry.DerivedRebuilder | None = None,
+    *,
+    owner: str | None = None,
 ) -> None:
     """
     登记运行态派生索引键：委托至共享派生登记表，解码与 Reset 后按序在 World 上就地重建派生索引，
@@ -66,8 +68,9 @@ def register_derived(
     Keyword arguments:
     key -- 存放在运行态派生索引中的键名
     rebuild -- 解码后就地修改 World 的重建回调，为 None 时仅在读档时剥离旧 data 残留
+    owner -- 可选归属模块名，缺省取 rebuild.__module__，rebuild 为 None 时必须显式传入
     """
-    derived_registry.register_derived(key, rebuild)
+    derived_registry.register_derived(key, rebuild, owner=owner)
 
 
 def on_settled(fn: Settled) -> Settled:
