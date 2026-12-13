@@ -860,3 +860,35 @@ reads = "Script/Kernel/ 下全部 .py 文件的源码文本，解析语法树提
 used_for = "测试：Script/Kernel/ 零领域键、零玩法前缀、零业务导入与零 5 分钟常量"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R112"
+file = "tools/plugin_slice_scan.py"
+symbol = "scan_slice"
+mechanism = "ast"
+reads = "Script/Modules/domains/*.py、Script/Core/constant_promise.py、Script/Core/constant_effect.py、Script/Modules/save_load/*.py、Script/Core/save_handle.py 与 Script/ 下命中预筛字节的 .py 文件语法树，以及 plugins/*/plugin.toml"
+used_for = "工具：扫描旧代码字段读写定义、前提/结算注册、镜像字面量、CSV 引用、存档键与插件 Sever 就绪度"
+when = "dev-tool"
+capture = "command"
+command = ["python", "tools/plugin_slice_scan.py", "needs.hunger", "--all-plugins", "--json"]
+outputs = []
+
+[[reader]]
+id = "R113"
+file = "tools/plugin_manifest_ast.py"
+symbol = "scan_plugin_importers"
+mechanism = "ast"
+reads = "Script/ 下 .py 文件的导入语句（或由调用方提供的语法树）"
+used_for = "工具与静态守卫共用：查找 Script/ 中导入指定插件包的全部旧代码位置"
+when = "dev-tool"
+capture = "suite"
+
+[[reader]]
+id = "R114"
+file = "tools/plugin_slice_ast.py"
+symbol = "scan_script_file"
+mechanism = "ast"
+reads = "Script/ 下命中预筛字节的 .py 文件语法树与 Script/Core 常量定义"
+used_for = "工具：提取旧代码领域字段读写定义、前提注册与结算效果注册"
+when = "dev-tool"
+capture = "suite"
