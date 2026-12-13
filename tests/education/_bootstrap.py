@@ -140,6 +140,7 @@ from Script.Modules.domains import pregnancy, relations, roster, warehouse
 from tests.education._growth_ref import child_growth as child_growth
 from tests.education._narrative import install as _install_narrative
 from tests.education._outside_step import outside_step_keys
+from tests.education._session import enter_session as _enter_session
 
 kernel_state.reset_clock(kernel_state.first_clock())
 
@@ -363,12 +364,11 @@ _kernel_left: world.WorldStamp | None = None
 def sync(keep_queue: bool = False) -> None:
     """内核状态已变时重新投影，keep_queue 为假时清空残留队列、私有目标与约束"""
     from Script.Kernel import core
-    from Script.Modules import load_order
     from Script.Modules.domains import npc_constraints, player_pending
     from Script.Modules.npc_action_choice import goals
 
     global _kernel_left
-    core.load(load_order.LOAD_ORDER)
+    _enter_session()
     if world.world_changed(_kernel_left):
         behave(0, start_time=game_time.now(), duration=0)
         if not keep_queue:
@@ -453,7 +453,6 @@ def npc_turn(character_id: int, keep_queue: bool = False) -> None:
     from immutables import Map
 
     from Script.Kernel import core
-    from Script.Modules import load_order
 
     global _kernel_left
     sync(keep_queue)
@@ -471,12 +470,12 @@ def npc_turn(character_id: int, keep_queue: bool = False) -> None:
         for key, c in game.characters.items()
     }
     core.reset_state(replace(game, characters=Map(characters)))
-    core.load((*load_order.LOAD_ORDER, sys.modules[__name__]))
+    _enter_session((sys.modules[__name__],))
     try:
         with kernel_project.stepping():
             core.step()
     finally:
-        core.load(load_order.LOAD_ORDER)
+        _enter_session()
         _kernel_left = None
 
 
@@ -496,9 +495,8 @@ def _no_event(*_args: object) -> "kernel.Intercept[None]":
 def _hook_events() -> None:
     """给内核登记过的每个事件的触发函数挂上 _no_event（只在 npc_turn 把本模块排进载入顺序时生效）"""
     from Script.Kernel import core
-    from Script.Modules import load_order
 
-    core.load(load_order.LOAD_ORDER)
+    _enter_session(force=True)
     for name in core._events:
         core.input_hook(core.trigger(core.Event(name)))(_no_event)
 
