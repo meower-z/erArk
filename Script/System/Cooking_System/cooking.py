@@ -178,86 +178,75 @@ def cook(
     return create_food("", recipe_id, cook_level, maker)
 
 
-def init_food_shop_data(
-    update_restaurant_id: int = -2, new_day_flag: bool = False
-) -> None:
+def restock_canteen(*, clear: bool = False) -> None:
     """
-    初始化食物商店内的食物数据\n
-    Keyword arguments:\n
-    update_restaurant_id -- 餐馆id，默认为-2，如果不是-2则仅刷新对应id的餐馆的食物\n
-    new_day_flag -- 是否为新的一天，默认为False\n
+    按在编干员人数刷新食堂预制菜货架（每人 3 份，品质 1~5）。
+    clear 为 True 时先清空食堂货架。
     """
-    # 如果是新的一天则清空食物数据
-    if new_day_flag:
+    if clear:
         kitchen.clear()
     max_people = roster.count()
-    # 初始化食堂内的食物
-    if update_restaurant_id in [-1, -2]:
-        cook_index = 0
-        while 1:
-            recipes_id_list = list(game_config.config_recipes.keys())
-            recipes_id = random.choice(recipes_id_list)
-            food_list: dict[str, Food] = {}
-            now_recipe_data = game_config.config_recipes[recipes_id]
-            # 只能制作预制菜
-            if now_recipe_data.type != 5:
-                continue
-            # 随机1~5的烹饪技能等级
-            cook_level = random.randint(1, 5)
-            new_food = cook(food_list, recipes_id, cook_level, "")
-            kitchen.stock(str(recipes_id), new_food)
-            cook_index += 1
-            if cook_index >= max_people * 3:
-                break
-    # 初始化餐馆内的食物
-    for restaurant_id in game_config.config_restaurant:
-        # 仅刷新指定id的餐馆
-        if update_restaurant_id >= 0:
-            if restaurant_id != update_restaurant_id:
-                continue
+    recipes_id_list = list(game_config.config_recipes.keys())
+    cook_index = 0
+    while True:
+        recipes_id = random.choice(recipes_id_list)
+        if game_config.config_recipes[recipes_id].type != 5:
+            continue
+        cook_level = random.randint(1, 5)
+        new_food = create_food("", recipes_id, cook_level, "")
+        kitchen.stock(str(recipes_id), new_food)
+        cook_index += 1
+        if cook_index >= max_people * 3:
+            break
+
+
+def restock_restaurants(
+    restaurant_id: int | None = None, *, include_stall: bool = False
+) -> None:
+    """
+    按在编干员人数刷新指定餐馆或全部餐馆货架；include_stall 为 True 时同时刷新地摊小贩。
+    """
+    if restaurant_id is not None and restaurant_id < 0:
+        raise ValueError(f"restaurant_id must be >= 0, got {restaurant_id!r}")
+    max_people = roster.count()
+    for rid in game_config.config_restaurant:
+        if restaurant_id is not None and rid != restaurant_id:
+            continue
+        recipes_id_list = [
+            x
+            for x in game_config.config_recipes
+            if game_config.config_recipes[x].restaurant == rid
+        ]
         cook_index = 0
         shelf: dict[str, dict[str, int]] = {}
-        while 1:
-            food_list = {}
-            # 只能选择该餐馆自己的食谱
-            recipes_id_list = [
-                x
-                for x in game_config.config_recipes
-                if game_config.config_recipes[x].restaurant == restaurant_id
-            ]
+        while True:
             recipes_id = random.choice(recipes_id_list)
             now_recipe_data = game_config.config_recipes[recipes_id]
-            # 难度上无法制作的菜谱直接跳过
             if now_recipe_data.difficulty == 999:
                 continue
-            # 无法制作的种类的菜谱直接跳过
             if now_recipe_data.type in {4, 5, 8, 9}:
                 continue
             cook_level = random.randint(3, 7)
-            new_food = cook(food_list, recipes_id, cook_level, "")
+            new_food = create_food("", recipes_id, cook_level, "")
             shelf.setdefault(str(recipes_id), {})[
                 str(new_food.uid)
             ] = new_food.quality
             cook_index += 1
             if cook_index >= max_people:
                 break
-        economy.stock(restaurant_id, shelf)
-    # 如果是新的一天则初始化地摊小贩的食物
-    if new_day_flag:
+        economy.stock(rid, shelf)
+    if include_stall:
+        recipes_id_list = [
+            x
+            for x in game_config.config_recipes
+            if game_config.config_recipes[x].type in [1, 2]
+        ]
         cook_index = 0
         shelf = {}
-        while 1:
-            food_list = {}
-            # 选择零食和饮料类型的食谱
-            recipes_id_list = [
-                x
-                for x in game_config.config_recipes
-                if game_config.config_recipes[x].type in [1, 2]
-            ]
+        while True:
             recipes_id = random.choice(recipes_id_list)
-            now_recipe_data = game_config.config_recipes[recipes_id]
             cook_level = random.randint(1, 8)
-            new_food = cook(food_list, recipes_id, cook_level, "")
+            new_food = create_food("", recipes_id, cook_level, "")
             shelf.setdefault(str(recipes_id), {})[
                 str(new_food.uid)
             ] = new_food.quality

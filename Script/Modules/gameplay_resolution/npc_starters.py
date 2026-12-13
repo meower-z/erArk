@@ -131,7 +131,11 @@ def restock_shop(who: int, data: intent.Intent) -> None:
     """刷新食堂（-1）或餐厅的食物"""
     from Script.System.Cooking_System import cooking
 
-    cooking.init_food_shop_data(int(str(_args(data)["shop"])))
+    shop = int(str(_args(data)["shop"]))
+    if shop == -1:
+        cooking.restock_canteen()
+    else:
+        cooking.restock_restaurants(shop)
 
 
 def _find(

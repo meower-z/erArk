@@ -1,7 +1,7 @@
 """
 旧版基地跨日结算步骤登记（_basement_new_day）
 =============================================
-将 Script/Design/basement.py 的 14 项既有基地每日刷新步骤登记到
+将 Script/Design/basement.py 的 15 项既有基地每日刷新步骤登记到
 plugins.new_day_registry 的 base 阶段，保持既有执行顺序、延迟导入与动态属性查找。
 """
 
@@ -85,10 +85,16 @@ def _health_check() -> None:
     daily_base_service.settle_health_check()
 
 
-def _food_shop() -> None:
+def _canteen_restock() -> None:
     from Script.System.Cooking_System import cooking
 
-    cooking.init_food_shop_data(new_day_flag=True)
+    cooking.restock_canteen(clear=True)
+
+
+def _restaurant_restock() -> None:
+    from Script.System.Cooking_System import cooking
+
+    cooking.restock_restaurants(include_stall=True)
 
 
 def _prisoners() -> None:
@@ -110,13 +116,14 @@ _LEGACY_BASE_STEPS: tuple[tuple[str, int, Callable[[], object]], ...] = (
     ("legacy.basement.aromatherapy", 100, _aromatherapy),
     ("legacy.basement.pink_certificate", 110, _pink_certificate),
     ("legacy.basement.health_check", 120, _health_check),
-    ("legacy.basement.food_shop", 130, _food_shop),
+    ("legacy.basement.canteen_restock", 130, _canteen_restock),
+    ("legacy.basement.restaurant_restock", 132, _restaurant_restock),
     ("legacy.basement.prisoners", 140, _prisoners),
 )
 
 
 def register_legacy_hooks(owner: str) -> None:
-    """按固定排序位将旧版 14 项基地跨日结算步骤注册为 base 阶段常驻钩子。"""
+    """按固定排序位将旧版 15 项基地跨日结算步骤注册为 base 阶段常驻钩子。"""
     for name, order, step in _LEGACY_BASE_STEPS:
         new_day_registry.register_hook(
             name,

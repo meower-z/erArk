@@ -111,7 +111,7 @@ class RosterPlayerExclusionCallersTest(FastTestCase):
         self.assertEqual(sorted(projected.characters), ["0", "1", "2"])
         self.assertEqual(roster.active_sorted(projected), (1, 2))
 
-        cooking.init_food_shop_data(new_day_flag=True)
+        cooking.restock_canteen(clear=True)
         total_dishes = sum(len(foods) for foods in kitchen.shelves().values())
         self.assertEqual(total_dishes, roster.count() * 3)
 

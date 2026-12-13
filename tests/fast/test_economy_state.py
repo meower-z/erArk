@@ -108,9 +108,9 @@ class EconomyStateTest(FastTestCase):
         self.assertEqual(warehouse.amount(1, game), 42)
 
     def restock(self) -> None:
-        """按 3 名已招募干员给新的一天进货"""
+        """按 3 名已招募干员给新的一天餐馆与地摊进货"""
         roster.set_active({1, 2, 3})
-        cooking.init_food_shop_data(new_day_flag=True)
+        cooking.restock_restaurants(include_stall=True)
 
     def test_new_day_restock(self) -> None:
         """每家餐馆进 3 份本店食谱的食物，品质 3 到 7。地摊小贩进 3 份零食或饮料，品质 1 到 8"""
