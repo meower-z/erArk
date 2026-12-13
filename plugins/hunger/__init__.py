@@ -10,7 +10,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from plugins import action_effect_registry, clock_beat_registry
+from plugins import (
+    action_effect_registry,
+    character_lifecycle_registry,
+    clock_beat_registry,
+)
 from Script.Kernel import contract
 
 HUNGER_MIN: int = 0
@@ -179,6 +183,13 @@ def _feed_effect(
 
 PLUGIN.claim("body.needs", _claim_legacy_hunger)
 PLUGIN.adopt(_adopt_hunger)
+character_lifecycle_registry.register_hook(
+    "hunger.on_line",
+    lambda _view, context: feed(context.who, HUNGER_MAX),
+    phase="on_line",
+    owner=PLUGIN.id,
+    order=20,
+)
 clock_beat_registry.register_beat(
     GROWTH_BEAT_NAME,
     growth_beat,

@@ -9,10 +9,11 @@ import importlib
 from typing import Any, cast
 from unittest import mock
 
+from plugins import hunger as hunger_plugin
 from Script.Config import game_config
 from Script.Core import constant, constant_effect, game_type, num
 from Script.Design import game_time
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.domains import activity, diplomacy, dirty, flags, h_state
 from Script.Modules.domains import hunger, location, needs, prison, relations
 from Script.Modules.domains import roster, status
@@ -74,6 +75,7 @@ from tests import kernel_data, world
 map_config.init_map_data(edges=False)
 world.MinimalWorld.__init__ = lambda self: None
 from tests.fast import WORLD, test_roster_lifecycle_service as case
+case.contract.mount_plugins((case.hunger_plugin.PLUGIN,))
 WORLD.reset = lambda: (
     kernel_data.reset_clock(world.start_time(), {}),
     kernel_data.written(warehouse.start, {}),
@@ -226,6 +228,43 @@ class FreshProcessTest(FastTestCase):
 
 class SettleEffectTest(FastTestCase):
     """结算效果包装函数与生命周期服务等价性测试类。"""
+
+    def test_repeated_online_resets_in_one_step(self) -> None:
+        self.world.chara(0)
+        self.world.chara(ASSISTANT)
+        kernel_data.written(svc.chara_off_line, ASSISTANT)
+        who = str(ASSISTANT)
+        arrival = contract.Plugin("arrival")
+
+        def arrive(_view: contract.View, cid: int) -> contract.Changes:
+            svc.chara_on_line(cid, game_time.now())
+            svc.chara_on_line(cid, game_time.now())
+            return ()
+
+        arrival.event(
+            "return",
+            watch=(contract.ROSTER,),
+            trigger=lambda view: None if view.has(who) else ASSISTANT,
+            handler=arrive,
+        )
+        contract.mount_plugins((hunger_plugin.PLUGIN, arrival))
+        self.addCleanup(contract.unmount_plugins)
+        with contract.stale_read_guard():
+            core.step()
+        self.assertTrue(roster.has(ASSISTANT))
+        self.assertEqual(hunger.get(ASSISTANT), 0)
+
+    def test_online_reset_rolls_back_with_roster(self) -> None:
+        self.world.chara(0)
+        self.world.chara(ASSISTANT)
+        with kernel_data.writing():
+            hunger.set(ASSISTANT, num.from_int(30))
+            svc.chara_off_line(ASSISTANT)
+        with contract.stale_read_guard(), kernel_data.scratch():
+            svc.chara_on_line(ASSISTANT, game_time.now())
+            self.assertEqual(hunger.get(ASSISTANT), 0)
+        self.assertFalse(roster.has(ASSISTANT))
+        self.assertEqual(hunger.get(ASSISTANT), num.from_int(30))
 
     def outcome(self, call: Callable[[], object]) -> core.GameState:
         """在已准备好的世界单次写入块内执行调用，记录排入打断并返回最终游戏状态。"""

@@ -13,14 +13,7 @@ from Script.Config import game_config
 from Script.Core import constant, num
 from Script.Design import attr_calculation
 from Script.Kernel import core
-from Script.Modules.domains import (
-    activity,
-    dirty,
-    flags,
-    h_state,
-    hunger,
-    needs,
-)
+from Script.Modules.domains import activity, dirty, flags, h_state, needs
 from Script.Modules.domains import relations, roster, status
 
 PHASE_OFF_LINE = "off_line"
@@ -77,7 +70,6 @@ def _legacy_on_line(
     )
     zero = num.from_int(0)
     needs.set(character_id, tired=zero, urine=zero, sleep=zero)
-    hunger.sate(character_id)
     old_imprisonment = flags.get(character_id, "imprisonment")
     old_in_diplomatic_visit = flags.get(character_id, "in_diplomatic_visit")
     flags.reset(character_id)
@@ -136,7 +128,7 @@ def chara_off_line(character_id: int) -> None:
 def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
     """
     使角色上线并重置在编基础状态：经 character_lifecycle_registry 执行 on_line 阶段全部活跃钩子，
-    旧版步骤重置需求与饥饿度、重置标记并保留 in_diplomatic_visit 与原 imprisonment、
+    旧版步骤重置生理需求、重置标记并保留 in_diplomatic_visit 与原 imprisonment、
     合并空闲行为并设为 STATUS_ARDER、打断当前行动并在缺失时加入在编名册。
     Keyword arguments:
     character_id -- 角色id
@@ -151,3 +143,4 @@ def chara_on_line(character_id: int, now_time: datetime.datetime) -> None:
             payload=now_time,
         ),
     )
+    core.instant()

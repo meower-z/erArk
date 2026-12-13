@@ -338,7 +338,7 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         )
         self.assertEqual(
             cl_reg.hook_names(svc.PHASE_ON_LINE),
-            ("legacy.roster.on_line",),
+            ("legacy.roster.on_line", "hunger.on_line"),
         )
 
         bad_mod = types.ModuleType("test_lifecycle_registry_bad_mod")
@@ -479,6 +479,7 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             svc.chara_on_line(1, now)
         self.assertTrue(roster.has(1))
         self.assertEqual(contract.view(plugin.id).get(meter, "1"), 0)
+        self.assertFalse(core.world().has_table("1", hunger.KEY))
 
         self.assertEqual(
             observed,
