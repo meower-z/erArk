@@ -369,9 +369,6 @@ class PortableReleaseTest(FastTestCase):
                     "@core.on_load\n"
                     "def _on_load() -> None:\n"
                     '    EVENTS.append("loaded")\n'
-                    "@core.on_unload\n"
-                    "def _on_unload() -> None:\n"
-                    '    EVENTS.append("unloaded")\n'
                 ),
             )
 
@@ -401,11 +398,6 @@ class PortableReleaseTest(FastTestCase):
                 core.load(modules)
                 self.assertIn(mod_full, core.loaded_plugins())
                 self.assertEqual(vars(modules[0])["EVENTS"], ["loaded"])
-
-                core.unload()
-                self.assertEqual(
-                    vars(modules[0])["EVENTS"], ["loaded", "unloaded"]
-                )
             finally:
                 core.load(prev_loaded)
                 plugins.__path__[:] = orig_plugin_path

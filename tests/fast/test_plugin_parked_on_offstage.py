@@ -38,7 +38,7 @@ class PluginParkedOnOffstageTest(FastTestCase):
     """覆盖禁用期角色在编/离场迁移后的插件停放数据还原与冲突拦截"""
 
     def tearDown(self) -> None:
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         super().tearDown()
 
     def test_onstage_offstage_swap_while_disabled_preserves_parked_data(
@@ -70,7 +70,7 @@ class PluginParkedOnOffstageTest(FastTestCase):
         )
         doc_on = kernel_state.encode_world(w_on)
 
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         w_off = kernel_state.decode_world(doc_on, tagged=True)
         _store.park_character(w_off, "1", keep_data=True)
         _store.unpark_character(w_off, "2")
@@ -137,7 +137,7 @@ class PluginParkedOnOffstageTest(FastTestCase):
         )
         doc_on = kernel_state.encode_world(w_on)
 
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         w_off = kernel_state.decode_world(doc_on, tagged=True)
         _store.park_character(w_off, "1", keep_data=True)
         _store.park_character(w_off, "2", keep_data=False)

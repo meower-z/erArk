@@ -35,10 +35,6 @@ from Script.Kernel._contract_plugin import (
     EventDef,
     Plugin,
 )
-from Script.Kernel._contract_session import (
-    SESSION_ACTIVATION,
-    SessionActivation,
-)
 from Script.Kernel._contract_view import TriggerView, View, WatchSet
 from Script.Kernel._world_boundary import Boundary
 from Script.Kernel._world_draft import active_draft, in_pick_draft
@@ -65,7 +61,7 @@ def _claim_unique(name: str, seen: set[str], label: str) -> None:
 class ContractRuntime:
     """管理当前对局会话挂载的契约插件、待提交变更缓冲、索引维护与提交后 Emit"""
 
-    def __init__(self, activation: SessionActivation | None = None) -> None:
+    def __init__(self) -> None:
         self._plugins: tuple[Plugin, ...] = ()
         self._by_id: dict[str, Plugin] = {}
         self._order: dict[str, int] = {}
@@ -79,9 +75,6 @@ class ContractRuntime:
         self._pending_emits: list[Emit] = []
         self._strict_watch: bool = False
         self._time_hook_installed: bool = False
-        self._activation: SessionActivation = (
-            SessionActivation() if activation is None else activation
-        )
 
     @property
     def strict_watch(self) -> bool:
@@ -177,11 +170,11 @@ class ContractRuntime:
 
     def _clear_mounted(self, core: Any) -> None:
         for name in self._mounted_actions:
-            core._action_table.remove(name)
+            core._remove_action(name)
         for name in self._mounted_events:
             core._event_table.remove(name)
-            core._body_table.remove(name)
-            core._body_table.remove(f"{name}.trigger")
+            core._remove_body(name)
+            core._remove_body(f"{name}.trigger")
         self._mounted_actions.clear()
         self._mounted_events.clear()
         self._plugins = ()
@@ -192,16 +185,6 @@ class ContractRuntime:
         self._indexes.clear()
         self._emit_subs.clear()
         self.clear_pending()
-
-    def unmount_plugins(self) -> None:
-        """卸载全部当前挂载的契约插件并清理其 Schema、行动、事件、命令与索引"""
-        from Script.Kernel import core
-
-        core._require_idle("unmount_plugins")
-        self._clear_mounted(core)
-        default_schema().sync_owner_tables({})
-        core._invalidate_runtime()
-        self._activation.set_mounted(())
 
     def _validate_mount(
         self,
@@ -224,9 +207,9 @@ class ContractRuntime:
             for act_name in plugin._actions:
                 _claim_unique(act_name, seen_actions, "action")
                 if act_name not in prev_actions and (
-                    core._action_table.has(act_name)
-                    or core._body_table.has(act_name)
-                    or core._body_table.has(f"{act_name}.end")
+                    act_name in core._actions
+                    or act_name in core._bodies
+                    or f"{act_name}.end" in core._bodies
                 ):
                     raise ValueError(
                         f"action {act_name!r} collides with existing registration"
@@ -237,8 +220,8 @@ class ContractRuntime:
                 _claim_unique(ev_name, seen_events, "event")
                 if ev_name not in prev_events and (
                     core._event_table.has(ev_name)
-                    or core._body_table.has(ev_name)
-                    or core._body_table.has(f"{ev_name}.trigger")
+                    or ev_name in core._bodies
+                    or f"{ev_name}.trigger" in core._bodies
                 ):
                     raise ValueError(
                         f"event {ev_name!r} collides with existing registration"
@@ -268,7 +251,7 @@ class ContractRuntime:
         *,
         legacy_reads: Mapping[str, Iterable[str]] | None = None,
     ) -> None:
-        """在空闲态按拓扑序原子挂载会话契约插件并重建 Schema 与内核登记表"""
+        """在空闲态按拓扑序原子挂载契约插件并重建 Schema 与内核登记表"""
         from Script.Kernel import core
 
         core._require_idle("mount_plugins")
@@ -276,7 +259,9 @@ class ContractRuntime:
             core, plugins, legacy_reads
         )
         if not plugins:
-            self.unmount_plugins()
+            self._clear_mounted(core)
+            default_schema().sync_owner_tables({})
+            core._invalidate_runtime()
             return
         specs_by_owner = {p.id: p.table_specs() for p in plugins}
         default_schema().sync_owner_tables(specs_by_owner)
@@ -290,7 +275,7 @@ class ContractRuntime:
         core_mod = core.__name__
         for plugin in plugins:
             for act_def in plugin._actions.values():
-                self._register_action(core, core_mod, act_def)
+                self._register_action(core, act_def)
             for cmd_def in plugin._commands.values():
                 self._commands[cmd_def.name] = cmd_def
             for ev_def in plugin._events.values():
@@ -300,20 +285,15 @@ class ContractRuntime:
                     sub_def.handler
                 )
         core._invalidate_runtime()
-        self._activation.set_mounted(tuple(self._by_id))
 
-    def _register_action(
-        self, core: Any, core_mod: str, defn: ActionDef
-    ) -> None:
+    def _register_action(self, core: Any, defn: ActionDef) -> None:
         def _start_wrap(act: Action) -> tuple[()]:
             view = self.view(defn.owner)
             changes = _check_changes(defn.start(view, act), defn.name)
             self.submit(changes)
             return ()
 
-        core._action_table.register_action(
-            defn.name, _start_wrap, owner=core_mod
-        )
+        core._register_action(defn.name, _start_wrap)
         self._mounted_actions.append(defn.name)
         if defn.end is not None:
             end_fn = defn.end
@@ -324,9 +304,7 @@ class ContractRuntime:
                 self.submit(changes)
                 return ()
 
-            core._action_table.register_end(
-                defn.name, _end_wrap, owner=core_mod
-            )
+            core._register_end(defn.name, _end_wrap)
 
     def _register_event(self, core: Any, core_mod: str, defn: EventDef) -> None:
         def _trig_wrap(rw: ReadOnlyWorldView, *rest: str) -> Any:
@@ -362,10 +340,10 @@ class ContractRuntime:
             read_actions=defn.watch.actions,
             read_roster=defn.watch.roster,
         )
-        core._body_table.add(
-            f"{defn.name}.trigger", core_mod, _trig_wrap, hook_only=True
-        )
-        core._body_table.add(defn.name, core_mod, _handler_wrap, hook_only=True)
+        core._bodies[f"{defn.name}.trigger"] = _trig_wrap
+        core._hook_only.add(f"{defn.name}.trigger")
+        core._bodies[defn.name] = _handler_wrap
+        core._hook_only.add(defn.name)
         core._event_table.add(defn.name, core_mod, spec)
         self._mounted_events.append(defn.name)
 
@@ -447,4 +425,4 @@ class ContractRuntime:
         return emits
 
 
-RUNTIME = ContractRuntime(activation=SESSION_ACTIVATION)
+RUNTIME = ContractRuntime()

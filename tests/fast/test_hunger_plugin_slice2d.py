@@ -362,12 +362,12 @@ class HungerSlice2dRuntimeTest(FastTestCase):
 
         _sate_and_read.__module__ = toy_name
         _pick_probe.__module__ = toy_name
-        core.action(act_name, owner=toy_name)(_sate_and_read)
+        core.action(act_name)(_sate_and_read)
         core.input_hook(core.pick_next_action)(_pick_probe)
 
         def _cleanup_sate_probe() -> None:
             core.load(prev_mods)
-            core._action_table.remove(act_name)
+            core._remove_action(act_name)
             sys.modules.pop(toy_name, None)
 
         self.addCleanup(_cleanup_sate_probe)
@@ -658,10 +658,27 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         }
 
         def _restore() -> None:
+            if not action_effect_registry.has_effect(
+                hunger_plugin.FEED_EFFECT_ID
+            ):
+                action_effect_registry.register_effect(
+                    hunger_plugin.FEED_EFFECT_ID,
+                    hunger_plugin._feed_effect,
+                    owner=hunger_plugin.PLUGIN.id,
+                )
+            if (
+                hunger_plugin.GROWTH_BEAT_NAME
+                not in clock_beat_registry.beat_names()
+            ):
+                clock_beat_registry.register_beat(
+                    hunger_plugin.GROWTH_BEAT_NAME,
+                    hunger_plugin.growth_beat,
+                    owner=hunger_plugin.PLUGIN.id,
+                )
             if prev:
                 contract.mount_plugins(prev, legacy_reads=prev_reads)
             else:
-                contract.unmount_plugins()
+                contract.mount_plugins(())
             self.world.reset()
 
         self.addCleanup(_restore)
@@ -681,6 +698,8 @@ class HungerSlice2dRuntimeTest(FastTestCase):
                 for who, ch in snap.characters.items()
             }
         )
+        action_effect_registry.unregister_effect(hunger_plugin.FEED_EFFECT_ID)
+        clock_beat_registry.unregister_beat(hunger_plugin.GROWTH_BEAT_NAME)
         contract.mount_plugins(without_hunger, legacy_reads=without_reads)
         core.reset_state(core.GameState(snap.clock, stripped, snap.data))
         self.assertIsNone(contract.active_plugin("hunger"))

@@ -39,22 +39,7 @@ OPEN_MAP = "open_map"
 """ Intent.args 的键：玩家这一段移动开始后仍打开地图面板 """
 
 _checks: dict[str, Check] = {}
-""" 当前会话已载入插件的 action_id 到开始前复查的映射 """
-_check_defs: dict[str, tuple[str, Check]] = {}
-""" 全部已登记复查到 (归属模块名, 复查函数) 的映射 """
-_active_plugins: frozenset[str] = frozenset()
-
-
-def _rebuild_checks(plugins: tuple[str, ...]) -> None:
-    global _active_plugins
-    _active_plugins = frozenset(plugins)
-    _checks.clear()
-    for action_id, (owner, fn) in _check_defs.items():
-        if owner in _active_plugins:
-            _checks[action_id] = fn
-
-
-core.on_activate(_rebuild_checks)
+""" action_id 到开始前复查的映射 """
 
 
 def _register_action(
@@ -62,7 +47,6 @@ def _register_action(
     extra: Extra | None = None,
     *,
     after_end: EndHook | None = None,
-    owner: str | None = None,
 ) -> core.Start:
     """
     统一登记一种行动的开始与结束钩子：内核开始 gameplay_resolution.<kind> 时调用 behave，
@@ -71,26 +55,19 @@ def _register_action(
     kind -- 行动的种类
     extra -- 本种类自己的开始代码，为 None 时直接登记 behave
     after_end -- 通用收尾后运行的附加收尾钩子，为 None 时直接登记 actions.wrap_up
-    owner -- 可选归属模块名，缺省取 extra.__module__ 或本模块名
     Return arguments:
     Start -- 已登记的行动句柄
     """
-    mod = (
-        owner
-        if owner is not None
-        else (extra.__module__ if extra is not None else __name__)
-    )
     if extra is None:
-        handle = core.action(intent.KIND_PREFIX + kind, owner=mod)(behave)
+        handle = core.action(intent.KIND_PREFIX + kind)(behave)
     else:
 
         def start(act: core.Action) -> core.Effects:
             return behave(act, extra)
 
-        start.__module__ = mod
-        handle = core.action(intent.KIND_PREFIX + kind, owner=mod)(start)
+        handle = core.action(intent.KIND_PREFIX + kind)(start)
     if after_end is None:
-        core.action_end(handle, owner=mod)(actions.wrap_up)
+        core.action_end(handle)(actions.wrap_up)
     else:
 
         def end(act: core.Action) -> core.Effects:
@@ -98,8 +75,7 @@ def _register_action(
             after_end(int(act.who), act)
             return ()
 
-        end.__module__ = mod
-        core.action_end(handle, owner=mod)(end)
+        core.action_end(handle)(end)
     return handle
 
 
@@ -135,12 +111,9 @@ def check(kind: str) -> Callable[[Check], Check]:
 
     def register(fn: Check) -> Check:
         action_id = intent.KIND_PREFIX + kind
-        if action_id in _check_defs:
+        if action_id in _checks:
             raise RuntimeError(f"{action_id} already has a check")
-        owner = fn.__module__
-        _check_defs[action_id] = (owner, fn)
-        if owner in _active_plugins:
-            _checks[action_id] = fn
+        _checks[action_id] = fn
         return fn
 
     return register

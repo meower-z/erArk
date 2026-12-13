@@ -33,8 +33,8 @@ class ClockBeatBatchingTest(FastTestCase):
 
     def tearDown(self) -> None:
         contract._RUNTIME.clear_pending()
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
     def test_idle_multi_beat_shares_pre_write_boundary_and_batches_pending(
@@ -85,7 +85,6 @@ class ClockBeatBatchingTest(FastTestCase):
         reg = clock_beat_registry.BeatRegistry()
         reg.register("batch.a", _beat_a, owner=plugin_a.id)
         reg.register("batch.b", _beat_b, owner=plugin_b.id)
-        reg.rebuild((plugin_a.id, plugin_b.id))
 
         beat = clock_beat_registry.CharacterBeat("0", 95, 100, 5)
         reg.run_character_beat(beat)
@@ -128,7 +127,6 @@ class ClockBeatBatchingTest(FastTestCase):
             lambda _v, b: (shared.set(b.who, 2),),
             owner=plugin_b.id,
         )
-        reg.rebuild((plugin_a.id, plugin_b.id))
 
         reg.run_character_beat(
             clock_beat_registry.CharacterBeat("0", 95, 100, 5)
@@ -170,7 +168,6 @@ class ClockBeatBatchingTest(FastTestCase):
         reg = clock_beat_registry.BeatRegistry()
         reg.register("err.a", _beat_a, owner=plugin_a.id)
         reg.register("err.b", _boom, owner=plugin_b.id)
-        reg.rebuild((plugin_a.id, plugin_b.id))
 
         beat = clock_beat_registry.CharacterBeat("0", 95, 100, 5)
         with self.assertRaisesRegex(RuntimeError, "later beat failed"):
@@ -220,7 +217,6 @@ class ClockBeatBatchingTest(FastTestCase):
         reg = clock_beat_registry.BeatRegistry()
         reg.register("mixed.legacy", _legacy_beat, owner="legacy_mod")
         reg.register("mixed.contract", _contract_beat, owner=plugin_b.id)
-        reg.rebuild(("legacy_mod", plugin_b.id))
 
         reg.run_character_beat(
             clock_beat_registry.CharacterBeat("0", 95, 100, 5)
@@ -260,7 +256,6 @@ class ClockBeatBatchingTest(FastTestCase):
         reg = clock_beat_registry.BeatRegistry()
         reg.register("rng.a", _record_rng(plugin_a.id), owner=plugin_a.id)
         reg.register("rng.b", _record_rng(plugin_b.id), owner=plugin_b.id)
-        reg.rebuild((plugin_a.id, plugin_b.id))
 
         reg.run_character_beat(
             clock_beat_registry.CharacterBeat("0", 95, 100, 5)

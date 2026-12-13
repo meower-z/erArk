@@ -37,7 +37,7 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     ) -> None:
         clock_beat_registry.unregister_beat("test.slice2b.alpha")
         clock_beat_registry.unregister_beat("test.slice2b.zeta")
-        core.unload()
+        core.load(())
         if prev_plugins:
             contract.mount_plugins(prev_plugins, legacy_reads=prev_reads)
 
@@ -217,23 +217,39 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
                 view.rng("noise", beat.who).randint(1, 1000)
             return ()
 
+        self.addCleanup(
+            clock_beat_registry.unregister_beat, "test.slice2b.alpha"
+        )
+        self.addCleanup(
+            clock_beat_registry.unregister_beat, "test.slice2b.zeta"
+        )
+
+        baseline, base_rng, _, _ = self._run_elapse_step(npc_ids=(1,))
         clock_beat_registry.register_beat(
             "test.slice2b.alpha", _noisy_global_and_keyed_beat, owner=alpha.id
+        )
+        with_alpha, alpha_rng, _, _ = self._run_elapse_step(
+            npc_ids=(1,), extra_plugins=(alpha,)
         )
         clock_beat_registry.register_beat(
             "test.slice2b.zeta", _noisy_global_and_keyed_beat, owner=zeta.id
         )
-
-        baseline, base_rng, _, _ = self._run_elapse_step(npc_ids=(1,))
-        with_alpha, alpha_rng, _, _ = self._run_elapse_step(
-            npc_ids=(1,), extra_plugins=(alpha,)
-        )
         with_both, _, _, _ = self._run_elapse_step(
             npc_ids=(1,), extra_plugins=(alpha, zeta)
+        )
+        clock_beat_registry.unregister_beat("test.slice2b.alpha")
+        clock_beat_registry.unregister_beat("test.slice2b.zeta")
+        clock_beat_registry.register_beat(
+            "test.slice2b.zeta", _noisy_global_and_keyed_beat, owner=zeta.id
+        )
+        clock_beat_registry.register_beat(
+            "test.slice2b.alpha", _noisy_global_and_keyed_beat, owner=alpha.id
         )
         reordered, _, _, _ = self._run_elapse_step(
             npc_ids=(1,), extra_plugins=(zeta, alpha)
         )
+        clock_beat_registry.unregister_beat("test.slice2b.alpha")
+        clock_beat_registry.unregister_beat("test.slice2b.zeta")
         extra_npc, _, _, _ = self._run_elapse_step(npc_ids=(1, 2, 3))
 
         self.assertEqual(with_alpha, baseline)

@@ -216,9 +216,7 @@ class SaveCodecTest(FastTestCase):
 
         toy = Toy()
         core.load((starts, toy.module))
-        kernel_state.register_derived(
-            "plugin.transient", owner=toy.module.__name__
-        )
+        kernel_state.register_derived("plugin.transient")
         kernel_state.register_derived("plugin.first", toy.own(rebuild_first))
         kernel_state.register_derived("plugin.second", toy.own(rebuild_second))
         saved = core.GameState(
@@ -317,7 +315,7 @@ class SaveCodecTest(FastTestCase):
         """存档编码不再写出 map_paths，GameState.index 天然不落盘；解码将所有 JSON 对象统一还原为持久化 Map"""
         toy = Toy()
         core.load((toy.module,))
-        kernel_state.register_derived("plugin.map", owner=toy.module.__name__)
+        kernel_state.register_derived("plugin.map")
         bare = core.GameState(
             10,
             Map(

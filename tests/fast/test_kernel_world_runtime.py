@@ -352,7 +352,7 @@ class KernelWorldRuntimeTest(KernelTestCase):
         )
         core.step()
         self.assertEqual((seen_roster, seen_b), ([frozenset({"b"})], []))
-        core.unload()
+        core.load(())
         self.assertFalse(core._world_commit_hooks.has_loaded())
 
     def test_world_trigger_deps_priority_still_true_and_hook_dispatch(

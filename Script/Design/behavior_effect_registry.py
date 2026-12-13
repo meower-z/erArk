@@ -1,8 +1,8 @@
 """
-行为结算效果会话登记桥（behavior_effect_registry）
-================================================
-将旧版行为结算效果与 plugins.action_effect_registry 衔接为按会话重建的统一映射，
-并在每次活跃归属变更时就地同步 Script.Core.constant.settle_behavior_effect_data。
+行为结算效果登记桥（behavior_effect_registry）
+==============================================
+将旧版行为结算效果与 plugins.action_effect_registry 衔接为统一映射，
+并同步更新 Script.Core.constant.settle_behavior_effect_data。
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def _dispatch_plugin_effect(
 def _sync_one_behavior_effect(
     entry: action_effect_registry.EffectEntry,
 ) -> None:
-    if isinstance(entry.handler, _LegacyEffectAdapter) and entry.always_on:
+    if isinstance(entry.handler, _LegacyEffectAdapter):
         constant.settle_behavior_effect_data[entry.effect_id] = (
             entry.handler.func
         )
@@ -84,7 +84,7 @@ def _sync_behavior_effects() -> None:
         _sync_one_behavior_effect(entry)
 
 
-action_effect_registry.on_rebuild(
+action_effect_registry.on_change(
     _sync_behavior_effects, on_put=_sync_one_behavior_effect
 )
 
@@ -96,7 +96,7 @@ def add_settle_behavior_effect(
 ) -> Callable[
     [Callable[SettleParams, SettleReturn]], Callable[SettleParams, SettleReturn]
 ]:
-    """添加行为结算处理并登记至 action_effect_registry，随会话活跃归属就地重建"""
+    """添加行为结算处理并登记至 action_effect_registry"""
 
     def decorator(
         func: Callable[SettleParams, SettleReturn],
@@ -110,12 +110,10 @@ def add_settle_behavior_effect(
         adapter = _LegacyEffectAdapter(
             behavior_effect_id, cast(Callable[..., object], return_wrapper)
         )
-        is_always_on = owner is None
         action_effect_registry.register_effect(
             behavior_effect_id,
             adapter,
             owner=func.__module__ if owner is None else owner,
-            always_on=is_always_on,
         )
         return return_wrapper
 
@@ -127,5 +125,5 @@ def unregister_settle_behavior_effect(
     *,
     owner: str | None = None,
 ) -> None:
-    """移除已登记的行为结算效果并同步重建 constant.settle_behavior_effect_data"""
+    """移除已登记的行为结算效果并同步更新 constant.settle_behavior_effect_data"""
     action_effect_registry.unregister_effect(behavior_effect_id, owner=owner)

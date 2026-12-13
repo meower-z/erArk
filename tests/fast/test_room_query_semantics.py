@@ -387,13 +387,15 @@ class RoomQuerySemanticsTest(FastTestCase):
             self.assertNotIn(world_views.UNTRACKED, reads)
         self._check_draw(1, [0])
 
-    def test_interaction_plugin_can_leave_and_rejoin(self) -> None:
+    def test_interaction_plugin_fallback_without_index_and_on_load_rebuild(
+        self,
+    ) -> None:
         self.addCleanup(core.load, load_order.LOAD_ORDER)
         core.load((scene_state,))
+        core.world().delete_index(room_interaction.INDEX)
+        core.world().delete_index(room_interaction.LOCATIONS)
         self.assertIsNone(core.world().get_index(room_interaction.INDEX))
         self.assertIsNone(core.world().get_index(room_interaction.LOCATIONS))
-        saved = kernel_state.encode(core.world())
-        core.reset_state(kernel_state.decode(saved, tagged=True))
         kernel_data.put(flags.set, 0, is_h=True)
         self._check_draw(1, [])
         self.world.move(2, ROOM)

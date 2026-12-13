@@ -103,7 +103,6 @@ character_lifecycle_registry.register_hook(
     phase=PHASE_OFF_LINE,
     owner=__name__,
     order=10,
-    always_on=True,
 )
 character_lifecycle_registry.register_hook(
     "legacy.roster.on_line",
@@ -111,7 +110,6 @@ character_lifecycle_registry.register_hook(
     phase=PHASE_ON_LINE,
     owner=__name__,
     order=10,
-    always_on=True,
 )
 
 

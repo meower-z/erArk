@@ -126,12 +126,6 @@ class NewDayRegistryUnitTest(FastTestCase):
                     "a", _noop, owner="a", order=cast(int, True)
                 ),
             ),
-            (
-                TypeError,
-                lambda: reg.register(
-                    "a", _noop, owner="a", always_on=cast(bool, 1)
-                ),
-            ),
             (TypeError, lambda: new_day_registry.wrap_step(cast(Any, 123))),
             (ValueError, lambda: reg.active_hooks("")),
             (ValueError, lambda: reg.unregister("")),
@@ -146,7 +140,6 @@ class NewDayRegistryUnitTest(FastTestCase):
         bad_ret = cast(new_day_registry.NewDayHandler, lambda _v, _c: [])
         base = basement.PHASE_BASE
         reg.register("a.wrong", bad_ret, phase=base, owner="a")
-        reg.rebuild(("a",))
         view = contract.SyntheticView(clock=1440, characters={"0": {}})
         ctx = new_day_registry.NewDayContext(day=1, weekday=5)
         self.assertEqual(reg.active_hooks("custom"), ())
@@ -160,8 +153,10 @@ class NewDayRegistryUnitTest(FastTestCase):
         with self.assertRaises(TypeError):
             reg.collect_phase(base, view, ctx)
 
-    def test_rebuilds_deterministically_by_order_owner_and_phase(self) -> None:
-        """按开放阶段隔离、跨归属冲突拒绝、排序位与活跃归属确定性重建并收集变更。"""
+    def test_orders_deterministically_by_order_registration_and_phase(
+        self,
+    ) -> None:
+        """按开放阶段隔离、跨归属冲突拒绝、排序位与登记顺序确定排列并收集变更。"""
         reg = new_day_registry.NewDayRegistry()
         pa = contract.Plugin("alpha")
         fa = pa.global_field("alpha.stock", contract.ValueKind.INT, 0)
@@ -176,23 +171,20 @@ class NewDayRegistryUnitTest(FastTestCase):
             phase=base,
             owner="l",
             order=10,
-            always_on=True,
         )
+        reg.register("l.last", _noop, phase=base, owner="l", order=30)
         reg.register(
-            "l.last", _noop, phase=base, owner="l", order=30, always_on=True
+            "b.tie",
+            lambda _v, _c: (fb.add(1),),
+            phase=base,
+            owner="beta",
+            order=20,
         )
         reg.register(
             "a.base",
             lambda _v, c: (fa.set(c.day * 10 + c.weekday),),
             phase=base,
             owner="alpha",
-            order=20,
-        )
-        reg.register(
-            "b.tie",
-            lambda _v, _c: (fb.add(1),),
-            phase=base,
-            owner="beta",
             order=20,
         )
         reg.register(
@@ -209,11 +201,6 @@ class NewDayRegistryUnitTest(FastTestCase):
         with self.assertRaises(ValueError):
             reg.register("b.tie", _noop, phase=base, owner="alpha")
 
-        self.assertEqual(reg.hook_names(base), ("l.first", "l.last"))
-        self.assertEqual(reg.hook_names(day), ())
-        self.assertEqual(reg.hook_names("custom"), ())
-
-        reg.rebuild(("beta", "alpha", "beta"))
         self.assertEqual(
             reg.hook_names(),
             ("l.first", "b.tie", "a.base", "l.last", "c.custom", "b.day"),
@@ -255,41 +242,20 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
         for name in (
             "test.new_day.day_hook",
             "test.new_day.base_hook",
-            "test.new_day.rollback",
         ):
             new_day_registry.unregister_hook(name)
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
-    def test_legacy_hooks_and_session_lifecycle(self) -> None:
-        """旧版 3+15 项日结钩子常驻保序；插件钩子随会话加载、回滚与启停准确生效。"""
+    def test_legacy_hooks_and_plugin_slot_order(self) -> None:
+        """旧版 3+15 项日结钩子保序；插件钩子按 order 插槽定位且启动装载后正常生效。"""
         base = basement.PHASE_BASE
         self.assertEqual(
             new_day_registry.hook_names(new_day_registry.PHASE_DAY),
             EXPECTED_DAY_HOOKS,
         )
         self.assertEqual(new_day_registry.hook_names(base), EXPECTED_BASE_HOOKS)
-
-        bad_mod = types.ModuleType("test_new_day_registry_bad_mod")
-
-        def _boom() -> None:
-            raise RuntimeError("boom")
-
-        _boom.__module__ = bad_mod.__name__
-        core.on_load(_boom)
-        new_day_registry.register_hook(
-            "test.new_day.rollback",
-            _noop,
-            phase=base,
-            owner=bad_mod.__name__,
-            order=135,
-        )
-        with self.assertRaises(RuntimeError):
-            core.load((bad_mod,))
-        self.assertNotIn(
-            "test.new_day.rollback", new_day_registry.hook_names(base)
-        )
 
         plugin = contract.Plugin("session_new_day")
         new_day_registry.register_hook(
@@ -338,7 +304,7 @@ class NewDayRegistrySessionAndLegacyBridgeTest(FastTestCase):
             names.index("legacy.basement.prisoners"),
             names.index("test.new_day.base_hook") + 1,
         )
-        session.leave_session((time_hooks,))
+        new_day_registry.unregister_hook("test.new_day.base_hook")
         self.assertEqual(new_day_registry.hook_names(base), EXPECTED_BASE_HOOKS)
 
     def test_basement_and_midnight_step_run_plugin_hooks_in_order(self) -> None:

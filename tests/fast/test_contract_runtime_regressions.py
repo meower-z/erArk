@@ -58,7 +58,7 @@ class ContractRuntimeRegressionsTest(FastTestCase):
     def tearDown(self) -> None:
         contract.set_strict_watch(False)
         contract.set_stale_read_check(False)
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         super().tearDown()
 
     def test_draft_starts_after_pending_writes_and_replays_net_changes(

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
-import types
 from unittest import mock
 
 from Script.Core import constant
@@ -72,19 +71,17 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
         for name in (
             "test_prem_plugin.flag",
             "test_prem_plugin.weight",
-            "test_prem_plugin.rollback",
             "test_prem_legacy_dup",
         ):
             premise_registry.unregister_premise(name)
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
-    def test_plugin_premises_rebuild_across_mount_unmount_and_rollback(
+    def test_plugin_premises_sync_and_unregister(
         self,
     ) -> None:
-        """插件前提仅在归属活跃时进入 handle_premise_data，卸载或载入失败后自动移除。"""
-        plugin = contract.Plugin("test_prem_plugin")
+        """插件前提登记后立即同步至 handle_premise_data，注销后移除且不影响旧前提。"""
 
         @premise_registry.add_premise(
             "test_prem_plugin.flag", owner="test_prem_plugin"
@@ -92,11 +89,8 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
         def _flag(cid: int) -> int:
             return 1 if cid == 1 else 0
 
-        self.assertNotIn("test_prem_plugin.flag", constant.handle_premise_data)
-        self.assertIn("hunger_le_79", constant.handle_premise_data)
-
-        contract.mount_plugins((plugin,))
         self.assertIn("test_prem_plugin.flag", constant.handle_premise_data)
+        self.assertIn("hunger_le_79", constant.handle_premise_data)
         self.assertEqual(
             handle_premise.handle_premise("test_prem_plugin.flag", 1), 1
         )
@@ -104,27 +98,9 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
             handle_premise.handle_premise("test_prem_plugin.flag", 0), 0
         )
 
-        contract.unmount_plugins()
+        premise_registry.unregister_premise("test_prem_plugin.flag")
         self.assertNotIn("test_prem_plugin.flag", constant.handle_premise_data)
         self.assertIn("hunger_le_79", constant.handle_premise_data)
-
-        bad_mod = types.ModuleType("test_prem_rollback_mod")
-
-        def _boom() -> None:
-            raise RuntimeError("boom")
-
-        _boom.__module__ = bad_mod.__name__
-        core.on_load(_boom)
-        premise_registry.register_premise(
-            "test_prem_plugin.rollback",
-            lambda _cid: 1,
-            owner=bad_mod.__name__,
-        )
-        with self.assertRaises(RuntimeError):
-            core.load((bad_mod,))
-        self.assertNotIn(
-            "test_prem_plugin.rollback", constant.handle_premise_data
-        )
 
     def test_duplicate_premise_registration_rejected(self) -> None:
         """重复注册同名常驻前提或插件前提均抛出 ValueError。"""
@@ -362,10 +338,10 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
             with self.assertRaises(KeyError):
                 talk_test_service._premise_met("definitely_missing_xyz", 1)
 
-    def test_rebuild_triggers_dict_proxy_setitem_and_preserves_unmanaged(
+    def test_sync_triggers_dict_proxy_setitem_and_preserves_unmanaged(
         self,
     ) -> None:
-        """会话重建通过下标写入触发字典代理（如性能分析代理），并保留表外直写条目。"""
+        """登记与注销通过下标写入触发字典代理（如性能分析代理），并保留表外直写条目。"""
         setitem_keys: list[str] = []
 
         class _Proxy(dict):
@@ -386,10 +362,8 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
                 lambda _cid: 2.0,
                 owner="test_prem_plugin",
             )
-            plugin = contract.Plugin("test_prem_plugin")
-            contract.mount_plugins((plugin,))
             self.assertIn("test_prem_plugin.flag", setitem_keys)
             self.assertIs(proxy["unmanaged_direct_entry"], custom_fn)
-            contract.unmount_plugins()
+            premise_registry.unregister_premise("test_prem_plugin.flag")
             self.assertNotIn("test_prem_plugin.flag", proxy)
             self.assertIs(proxy["unmanaged_direct_entry"], custom_fn)

@@ -50,9 +50,7 @@ payload["reset_is_last"] = backend_load_order.BACKEND_LOAD_ORDER[-1] is reset
 def rebuild_summary(world: core.World) -> None:
     world.set_index("plugin.summary", len(world.character_keys()))
 
-derived_registry.register_derived(
-    "plugin.summary", rebuild_summary, owner=core.__name__
-)
+derived_registry.register_derived("plugin.summary", rebuild_summary)
 char = core.Character(
     core.Action("0", core.idle.name, None, 10, 1), core.EMPTY_DATA
 )
@@ -123,9 +121,12 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
             world.set_index("p.b", world.get_index("p.a"))
 
         toy = Toy()
+        self.enterContext(
+            mock.patch.dict(derived_registry._derived, {}, clear=True)
+        )
         core.load((toy.module,))
         self.assertEqual(derived_registry.derived_keys(), frozenset())
-        derived_registry.register_derived("p.drop", owner=toy.module.__name__)
+        derived_registry.register_derived("p.drop")
         derived_registry.register_derived("p.a", toy.own(build_a))
         kernel_state.register_derived("p.b", toy.own(build_b))
         self.assertEqual(
@@ -197,6 +198,7 @@ class DerivedRegistryAndBackendLoadTest(FastTestCase):
             seen_at_settle.append(core.world().get_index("demo.derived"))
 
         toy = Toy()
+        self.enterContext(mock.patch.dict(derived_registry._derived))
         derived_registry.register_derived("demo.derived", toy.own(rebuild_demo))
         for mod, attr, fn in (
             (save_handle, "install_save", lambda *_a: None),

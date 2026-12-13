@@ -61,7 +61,6 @@ class ActionEffectRegistryUnitTest(FastTestCase):
             action_effect_registry.EffectHandler, lambda _v, _c: []
         )
         reg.register("alpha.wrong", bad_handler, owner="alpha")
-        reg.rebuild(("alpha",))
         view = contract.SyntheticView(clock=10, characters={"0": {}})
         ctx = action_effect_registry.ActionEffectContext("0", add_time=5)
         with self.assertRaises(TypeError):
@@ -69,31 +68,30 @@ class ActionEffectRegistryUnitTest(FastTestCase):
         with self.assertRaises(KeyError):
             reg.collect_effect("missing.effect", view, ctx)
 
-    def test_rebuild_override_restore_and_synthetic_collect(self) -> None:
-        """插件效果可按会话覆盖常驻旧版效果，卸载后自动还原，且支持 SyntheticView 收集。"""
+    def test_register_override_unregister_and_synthetic_collect(self) -> None:
+        """独立登记表支持登记、覆盖、增量回调、注销与 SyntheticView 纯函数收集。"""
         reg = action_effect_registry.ActionEffectRegistry()
-        rebuilds: list[tuple[action_effect_registry.EffectId, ...]] = []
+        full_changes = 0
+        puts: list[action_effect_registry.EffectId] = []
 
-        def listener() -> None:
-            rebuilds.append(reg.effect_ids())
+        def on_full() -> None:
+            nonlocal full_changes
+            full_changes += 1
 
-        reg.on_rebuild(listener)
-        reg.on_rebuild(listener)
-        rebuilds.clear()
-        reg.rebuild(())
-        self.assertEqual(rebuilds, [()])
+        def on_put(entry: action_effect_registry.EffectEntry) -> None:
+            puts.append(entry.effect_id)
+
+        reg.on_change(on_full, on_put=on_put)
+        reg.on_change(on_full, on_put=on_put)
+        self.assertEqual(full_changes, 2)
+        full_changes = 0
 
         plugin = contract.Plugin("alpha")
         score = plugin.character_field(
             "alpha.score", contract.ValueKind.INT, default=0
         )
 
-        reg.register(
-            34,
-            lambda _v, _c: (),
-            owner="legacy",
-            always_on=True,
-        )
+        reg.register(34, lambda _v, _c: (), owner="legacy")
         reg.register(
             34,
             lambda _v, ctx: (score.set(ctx.who, 99),),
@@ -104,20 +102,14 @@ class ActionEffectRegistryUnitTest(FastTestCase):
             lambda _v, ctx: (score.add(ctx.who, ctx.add_time),),
             owner="alpha",
         )
+        self.assertEqual(full_changes, 0)
+        self.assertEqual(puts, [34, 34, "alpha.boost"])
 
         self.assertTrue(reg.has(34))
-        self.assertFalse(reg.has("alpha.boost"))
-        entry_before = reg.get(34)
-        self.assertIsNotNone(entry_before)
-        assert entry_before is not None
-        self.assertTrue(entry_before.always_on)
-
-        reg.rebuild(("alpha",))
         self.assertTrue(reg.has("alpha.boost"))
         entry_active = reg.get(34)
         assert entry_active is not None
         self.assertEqual(entry_active.owner, "alpha")
-        self.assertFalse(entry_active.always_on)
 
         view = contract.SyntheticView(clock=10, characters={"1": {}})
         ctx = action_effect_registry.ActionEffectContext(
@@ -131,68 +123,11 @@ class ActionEffectRegistryUnitTest(FastTestCase):
             (score.add("1", 15),),
         )
 
-        reg.rebuild(())
-        self.assertFalse(reg.has("alpha.boost"))
-        entry_restored = reg.get(34)
-        assert entry_restored is not None
-        self.assertTrue(entry_restored.always_on)
-
         reg.unregister(34, owner="legacy")
+        self.assertTrue(reg.has(34))
+        reg.unregister(34, owner="alpha")
         self.assertFalse(reg.has(34))
-
-    def test_always_on_incremental_put_and_mode_flip_cleanup(self) -> None:
-        """常驻登记走增量 on_put 避免全量重建，同一归属切换 always_on 自动清理旧表。"""
-        reg = action_effect_registry.ActionEffectRegistry()
-        full_rebuilds = 0
-        puts: list[action_effect_registry.EffectId] = []
-
-        def on_full() -> None:
-            nonlocal full_rebuilds
-            full_rebuilds += 1
-
-        def on_put(entry: action_effect_registry.EffectEntry) -> None:
-            puts.append(entry.effect_id)
-
-        reg.on_rebuild(on_full, on_put=on_put)
-        self.assertEqual(full_rebuilds, 1)
-        reg.register(101, lambda _v, _c: (), owner="legacy", always_on=True)
-        reg.register(102, lambda _v, _c: (), owner="legacy", always_on=True)
-        self.assertEqual(full_rebuilds, 1)
-        self.assertEqual(puts, [101, 102])
-
-        plugin = contract.Plugin("beta")
-        counter = plugin.character_field(
-            "beta.counter", contract.ValueKind.INT, default=0
-        )
-        view = contract.SyntheticView(clock=10, characters={"1": {}})
-        ctx = action_effect_registry.ActionEffectContext("1", add_time=1)
-
-        reg.register(
-            "beta.x",
-            lambda _v, c: (counter.set(c.who, 1),),
-            owner="beta",
-            always_on=False,
-        )
-        reg.rebuild(("beta",))
-        reg.register(
-            "beta.x",
-            lambda _v, c: (counter.set(c.who, 2),),
-            owner="beta",
-            always_on=True,
-        )
-        reg.rebuild(("beta",))
-        self.assertEqual(
-            reg.collect_effect("beta.x", view, ctx), (counter.set("1", 2),)
-        )
-
-        reg.register(
-            "beta.x",
-            lambda _v, c: (counter.set(c.who, 3),),
-            owner="beta",
-            always_on=False,
-        )
-        reg.rebuild(())
-        self.assertFalse(reg.has("beta.x"))
+        self.assertEqual(full_changes, 1)
 
     def test_action_effect_registry_stays_within_infra_boundary(self) -> None:
         """action_effect_registry 仅绑定 Script.Kernel.contract 与标准库。"""
@@ -218,12 +153,12 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
         )
         action_effect_registry.unregister_effect(self.TEST_SCOPED_ID)
         action_effect_registry.unregister_effect(self.TEST_EVENT_ID)
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
     def test_legacy_and_plugin_effects_sync_and_dispatch(self) -> None:
-        """旧版效果与契约插件效果同步至 settle_behavior_effect_data 并于卸载后隔离。"""
+        """旧版效果与契约插件效果同步至 settle_behavior_effect_data 并贯通行为与事件结算。"""
         self.world.chara(0, "博士")
         self.world.chara(1, "甲")
         self.world.chara(2, "乙")
@@ -264,14 +199,6 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
             lambda _v, ctx: (meter.add(ctx.who, 7),),
             owner="test_effect_plugin",
         )
-
-        self.assertNotIn(
-            self.TEST_SCOPED_ID, constant.settle_behavior_effect_data
-        )
-        self.assertNotIn(
-            self.TEST_EVENT_ID, constant.settle_behavior_effect_data
-        )
-
         contract.mount_plugins((plugin,))
         self.assertIn(self.TEST_SCOPED_ID, constant.settle_behavior_effect_data)
         self.assertIn(self.TEST_EVENT_ID, constant.settle_behavior_effect_data)
@@ -309,7 +236,8 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
                 contract.view("test_effect_plugin").get(meter, "1"), 17
             )
 
-        contract.unmount_plugins()
+        action_effect_registry.unregister_effect(self.TEST_SCOPED_ID)
+        action_effect_registry.unregister_effect(self.TEST_EVENT_ID)
         self.assertNotIn(
             self.TEST_SCOPED_ID, constant.settle_behavior_effect_data
         )
@@ -318,8 +246,8 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
         )
         self.assertIn(self.TEST_LEGACY_ID, constant.settle_behavior_effect_data)
 
-    def test_always_on_replacement_and_invalid_decorator_safety(self) -> None:
-        """经 register_effect 替换常驻旧版效果时派发新处理函数，非法装饰器不污染表。"""
+    def test_replacement_and_invalid_decorator_safety(self) -> None:
+        """经 register_effect 替换旧版效果时派发新处理函数，非法装饰器不污染表。"""
         self.world.chara(0, "博士")
         self.world.chara(1, "甲")
         legacy_hits: list[int] = []
@@ -345,7 +273,6 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
             self.TEST_LEGACY_ID,
             _replacement,
             owner="replacement_owner",
-            always_on=True,
         )
         with kernel_data.scratch():
             behave(1, behavior_id="rest")

@@ -310,8 +310,7 @@ class KernelHookDispatchTest(KernelTestCase):
         self.assertEqual(point("x"), "body(x>late)<a")
 
         core.load(())
-        with self.assertRaisesRegex(RuntimeError, "not active"):
-            point("x")
+        self.assertEqual(point("x"), "body(x)")
 
     def test_duplicate_module_in_load_order_and_reentrant_calls(self) -> None:
         """重复模块与重入调用均保持逐层进出的拦截与输出顺序"""
@@ -435,7 +434,6 @@ class KernelHookSealTest(KernelTestCase):
             return res
 
         events: list[str] = []
-        baseline.on_unload(lambda: events.append("baseline_unload"))
         owner.on_load(lambda: events.append("owner_load"))
 
         core.load((baseline.module,))
@@ -500,7 +498,7 @@ class KernelHookSealTest(KernelTestCase):
         with self.assertRaises(core.HookSealed):
             core.load((owner.module, intruder.module))
 
-        core.unload()
+        core.load(())
         core.load((intruder.module,))
         core.reset_state(game(0, {"a": 0}))
         core.step()
@@ -512,7 +510,7 @@ class KernelHookSealTest(KernelTestCase):
         kpoint = self.make_export(owner, "KernelOwned")
         core.seal(kpoint, core.__name__)
         self.addCleanup(core.unseal, kpoint, core.__name__)
-        core.unload()
+        core.load(())
         intruder.output_hook(kpoint)(lambda s: s)
         with self.assertRaises(core.HookSealed):
             core.load((intruder.module,))

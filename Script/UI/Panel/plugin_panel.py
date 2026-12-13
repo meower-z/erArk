@@ -2,7 +2,7 @@
 主菜单可选插件管理面板
 ====================
 在标题界面提供可选插件的三态启用管理（已启用 / 自动启用 / 未启用）、依赖级联禁用确认与恢复默认操作。
-所有改动立即写入 PluginStore，不触发任何未启用插件的模块导入。
+所有改动立即写入 PluginStore（plugins.json），重启游戏后生效，不触发任何未启用插件的模块导入。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from types import FunctionType
 
-from Script.Core import constant, flow_handle, get_text, py_cmd
+from Script.Core import flow_handle, get_text, py_cmd
 from Script.Modules import plugins
 from Script.Modules.plugins import (
     ActivationState,
@@ -21,54 +21,10 @@ from Script.Modules.plugins import (
     PluginSelection,
     PluginStore,
 )
-from Script.UI.Moudle import draw, view
+from Script.UI.Moudle import draw
 
 _: FunctionType = get_text._
 """ 翻译api """
-
-
-def enter_session_for_load() -> str | None:
-    """按当前可选插件配置挂载对局插件，失败时回退基础插件并返回可读错误原因"""
-    from Script.Modules import load_order
-
-    try:
-        plugins.SESSION.enter_session(
-            load_order.LOAD_ORDER,
-            outer_order=load_order.OUTER_BACKEND_ORDER,
-        )
-    except plugins.PluginOrderError as exc:
-        plugins.SESSION.leave_session(load_order.LOAD_ORDER)
-        return _("插件依赖或加载顺序异常：{reason}").format(reason=exc)
-    except plugins.PluginLoadError as exc:
-        plugins.SESSION.leave_session(load_order.LOAD_ORDER)
-        return _("可选插件 {plugin_id} 加载失败（{module_name}）").format(
-            plugin_id=exc.plugin_id,
-            module_name=exc.module_name,
-        )
-    except Exception as exc:
-        plugins.SESSION.leave_session(load_order.LOAD_ORDER)
-        return _("可选插件初始化失败：{reason}").format(reason=exc)
-    return None
-
-
-def leave_session_after_failed_load() -> None:
-    """标题界面读档被拒绝后卸载已挂载的可选插件，回到基础插件集合"""
-    from Script.Modules import load_order
-
-    plugins.SESSION.leave_session(load_order.LOAD_ORDER)
-
-
-def enter_session_or_abort(width: int) -> bool:
-    """进入新游戏前挂载对局插件；若失败则提示原因并回到标题面板"""
-    reason = enter_session_for_load()
-    if reason is None:
-        return True
-    err_draw = draw.WaitDraw()
-    err_draw.text = f"\n{reason}\n"
-    err_draw.width = width
-    err_draw.draw()
-    view.now_panel_id = constant.Panel.TITLE
-    return False
 
 
 def _print_newline() -> None:
@@ -284,8 +240,8 @@ class PluginManagePanel:
 
             hint_draw = draw.NormalDraw()
             hint_draw.text = _(
-                "○此处管理开局前启用的可选插件，未启用的插件不会被加载。\n"
-                "○启用插件时会自动开启其前置依赖，改动会立即保存并在进入新游戏或读档时生效。\n"
+                "○此处管理启动时加载的可选插件，未启用的插件不会被加载。\n"
+                "○启用插件时会自动开启其前置依赖，改动会立即保存并在重启游戏后生效。\n"
             )
             hint_draw.width = self.width
             hint_draw.draw()

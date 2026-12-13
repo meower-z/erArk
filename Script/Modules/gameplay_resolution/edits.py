@@ -18,22 +18,7 @@ EDIT = intent.KIND_PREFIX + "Edit"
 type Apply = Callable[[int, Mapping[str, core.JSON]], None]
 """ 具名编辑：角色id、参数 """
 _named: dict[str, Apply] = {}
-""" 当前会话已载入插件的具名编辑表 """
-_defs: dict[str, tuple[str, Apply]] = {}
-""" 全部已登记具名编辑到 (归属模块名, 处理函数) 的映射 """
-_active_plugins: frozenset[str] = frozenset()
-
-
-def _rebuild_active(plugins: tuple[str, ...]) -> None:
-    global _active_plugins
-    _active_plugins = frozenset(plugins)
-    _named.clear()
-    for name, (owner, fn) in _defs.items():
-        if owner in _active_plugins:
-            _named[name] = fn
-
-
-core.on_activate(_rebuild_active)
+""" 已登记的具名编辑表 """
 
 
 def edit(name: str) -> Callable[[Apply], Apply]:
@@ -46,12 +31,9 @@ def edit(name: str) -> Callable[[Apply], Apply]:
     """
 
     def register(fn: Apply) -> Apply:
-        if name in _defs:
+        if name in _named:
             raise RuntimeError(f"edit {name} is registered twice")
-        owner = fn.__module__
-        _defs[name] = (owner, fn)
-        if owner in _active_plugins:
-            _named[name] = fn
+        _named[name] = fn
         return fn
 
     return register

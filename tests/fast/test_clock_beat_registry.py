@@ -63,10 +63,10 @@ class ClockBeatUnitTest(FastTestCase):
         with self.assertRaises(ValueError):
             clock_beat_registry.CharacterBeat("0", 5, 10, -1)
 
-    def test_registry_rebuilds_in_active_owner_order_and_collects_synthetic(
+    def test_registry_orders_by_registration_and_collects_synthetic(
         self,
     ) -> None:
-        """独立登记表按活跃归属顺序重建并可通过 SyntheticView 纯函数式收集变更。"""
+        """独立登记表按登记顺序生效并可通过 SyntheticView 纯函数式收集变更。"""
         reg = clock_beat_registry.BeatRegistry()
         plugin_a = contract.Plugin("alpha")
         counter_a = plugin_a.character_field(
@@ -78,20 +78,17 @@ class ClockBeatUnitTest(FastTestCase):
         )
 
         reg.register(
-            "beta.tick",
-            lambda view, beat: (counter_b.add(beat.who, beat.active_minutes),),
-            owner="beta",
-        )
-        reg.register(
             "alpha.tick",
             lambda view, beat: (
                 counter_a.add(beat.who, beat.active_minutes * 2),
             ),
             owner="alpha",
         )
-        self.assertEqual(reg.beat_names(), ())
-
-        reg.rebuild(("alpha", "beta"))
+        reg.register(
+            "beta.tick",
+            lambda view, beat: (counter_b.add(beat.who, beat.active_minutes),),
+            owner="beta",
+        )
         self.assertEqual(reg.beat_names(), ("alpha.tick", "beta.tick"))
 
         view = contract.SyntheticView(clock=100, characters={"0": {}})
@@ -104,24 +101,23 @@ class ClockBeatUnitTest(FastTestCase):
             (counter_a.add("0", 10), counter_b.add("0", 5)),
         )
 
-        reg.rebuild(("beta",))
+        reg.unregister("alpha.tick")
         self.assertEqual(reg.beat_names(), ("beta.tick",))
 
         reg.unregister("beta.tick")
         self.assertEqual(reg.beat_names(), ())
 
-    def test_beats_run_by_phase_then_owner_then_registration(self) -> None:
-        """节拍按 phase 升序、再按会话活跃归属序、最后按同归属登记序执行并校验 phase 类型。"""
+    def test_beats_run_by_phase_then_registration(self) -> None:
+        """节拍按 phase 升序、再按登记顺序执行并校验 phase 类型。"""
 
         def emit(name: str) -> clock_beat_registry.BeatHandler:
             return lambda _v, _b: (contract.emit(name),)
 
         reg = clock_beat_registry.BeatRegistry()
         reg.register("late", emit("late"), owner="beta", phase=1)
+        reg.register("mid", emit("mid"), owner="beta")
         reg.register("z", emit("z"), owner="alpha")
         reg.register("a", emit("a"), owner="alpha", phase=0)
-        reg.register("mid", emit("mid"), owner="beta")
-        reg.rebuild(("beta", "alpha"))
         reg.register("early", emit("early"), owner="alpha", phase=-1)
         view = contract.SyntheticView(clock=10, characters={"0": {}})
         beat = clock_beat_registry.CharacterBeat("0", 5, 10, 5)
@@ -147,7 +143,6 @@ class ClockBeatUnitTest(FastTestCase):
         reg = clock_beat_registry.BeatRegistry()
         bad_handler = cast(clock_beat_registry.BeatHandler, lambda _v, _b: [])
         reg.register("bad", bad_handler, owner="alpha")
-        reg.rebuild(("alpha",))
         view = contract.SyntheticView(clock=10, characters={"0": {}})
         beat = clock_beat_registry.CharacterBeat("0", 5, 10, 5)
         with self.assertRaises(TypeError):
@@ -174,65 +169,34 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
 
     def tearDown(self) -> None:
         clock_beat_registry.unregister_beat("test.contract.beat")
-        clock_beat_registry.unregister_beat("test.rollback.beat")
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
-    def test_session_rebuild_across_core_load_mount_and_rollback(self) -> None:
-        """core.load、on_load 回滚、mount_plugins 与 unmount_plugins 均准确重建节拍表。"""
-        core.load(())
-        self.assertNotIn(self.legacy, clock_beat_registry.beat_names())
-        self.assertNotIn(self.post, clock_beat_registry.beat_names())
+    def test_legacy_and_plugin_beats_ordered_by_phase(self) -> None:
+        """旧版主节拍（phase=-1）、插件节拍（phase=0）与收尾节拍（phase=1）按阶段有序。"""
+        names = clock_beat_registry.beat_names()
+        self.assertIn(self.legacy, names)
+        self.assertIn(self.post, names)
+        self.assertLess(names.index(self.legacy), names.index(self.post))
 
-        core.load((time_hooks,))
-        loaded = clock_beat_registry.beat_names()
-        self.assertIn(self.legacy, loaded)
-        self.assertIn(self.post, loaded)
-
-        bad_mod = types.ModuleType("test_clock_beat_registry_bad_mod")
-
-        def _fail_load() -> None:
-            raise RuntimeError("boom")
-
-        _fail_load.__module__ = bad_mod.__name__
-        core.on_load(_fail_load)
-        clock_beat_registry.register_beat(
-            "test.rollback.beat",
-            lambda _v, _b: (),
-            owner=bad_mod.__name__,
-        )
-        with self.assertRaises(RuntimeError):
-            core.load((time_hooks, bad_mod))
-        self.assertEqual(clock_beat_registry.beat_names(), loaded)
-
-        plugin = contract.Plugin("demo_beat")
         clock_beat_registry.register_beat(
             "test.contract.beat",
             lambda _v, _b: (),
-            owner=plugin.id,
+            owner="demo_beat",
         )
-        self.assertNotIn("test.contract.beat", clock_beat_registry.beat_names())
-
-        contract.mount_plugins((plugin,))
-        self.assertEqual(
-            clock_beat_registry.beat_names(),
-            (self.legacy, "test.contract.beat", self.post),
+        updated = clock_beat_registry.beat_names()
+        self.assertLess(
+            updated.index(self.legacy), updated.index("test.contract.beat")
         )
-
-        contract.unmount_plugins()
-        self.assertEqual(
-            clock_beat_registry.beat_names(),
-            (self.legacy, self.post),
+        self.assertLess(
+            updated.index("test.contract.beat"), updated.index(self.post)
         )
 
-        core.unload()
-        self.assertEqual(clock_beat_registry.beat_names(), ())
-
-    def test_plugin_session_enter_and_leave_rebuilds_contract_beat(
+    def test_plugin_session_startup_mounts_contract_beat(
         self,
     ) -> None:
-        """PluginSession.enter_session / leave_session 切换契约插件时自动启停其节拍。"""
+        """PluginSession 启动装载契约插件时按阶段顺序激活其节拍。"""
         plugin = contract.Plugin("session_beat")
         clock_beat_registry.register_beat(
             "test.contract.beat",
@@ -267,15 +231,13 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
             selection=PluginSelection(enabled={plugin.id: True}),
             importer=lambda name: fake_mod,
         )
-        self.assertEqual(
-            clock_beat_registry.beat_names(),
-            (self.legacy, "test.contract.beat", self.post),
+        names = clock_beat_registry.beat_names()
+        self.assertIn("test.contract.beat", names)
+        self.assertLess(
+            names.index(self.legacy), names.index("test.contract.beat")
         )
-
-        session.leave_session((time_hooks,))
-        self.assertEqual(
-            clock_beat_registry.beat_names(),
-            (self.legacy, self.post),
+        self.assertLess(
+            names.index("test.contract.beat"), names.index(self.post)
         )
 
     def test_contract_beat_fires_in_normal_elapse_and_time_stop(self) -> None:
@@ -300,6 +262,19 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
             observed.append((beat, roll))
             return (acc.add(beat.who, beat.active_minutes),)
 
+        legacy_beats = {
+            name: item
+            for name, item in clock_beat_registry._REGISTRY._entries.items()
+            if item[1].owner == time_hooks.__name__
+        }
+        self.addCleanup(clock_beat_registry._REGISTRY._refresh)
+        self.enterContext(
+            mock.patch.dict(
+                clock_beat_registry._REGISTRY._entries,
+                legacy_beats,
+                clear=True,
+            )
+        )
         clock_beat_registry.register_beat(
             "test.contract.beat", _probe_beat, owner=plugin.id
         )
@@ -460,32 +435,6 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
                 core.world().get_table("0", "beat_probe.minutes"), 12
             )
 
-    def test_session_activation_consistency_and_dedup(self) -> None:
-        reg = clock_beat_registry.BeatRegistry()
-        reg.register("beat_a", lambda _v, _b: (), owner="mod_a")
-        reg.rebuild(("mod_a", "mod_a", "mod_b"))
-        self.assertEqual(reg.beat_names(), ("beat_a",))
-
-        seen: list[tuple[str, ...]] = []
-        contract.on_activate(seen.append)
-        try:
-            self.assertEqual(seen[-1], contract.active_owners())
-            self.assertNotIn("Script.Kernel.core", seen[-1])
-            dup_mod = types.ModuleType("clock_beat_registry_dup_mod")
-            core.load((dup_mod, dup_mod))
-            self.assertEqual(seen[-1], contract.active_owners())
-            self.assertEqual(seen[-1].count("clock_beat_registry_dup_mod"), 1)
-            self.assertNotIn("Script.Kernel.core", seen[-1])
-            probe = contract.Plugin("activation_probe")
-            contract.mount_plugins((probe,))
-            self.assertEqual(seen[-1], contract.active_owners())
-            self.assertNotIn("Script.Kernel.core", seen[-1])
-            contract.unmount_plugins()
-            self.assertEqual(seen[-1], contract.active_owners())
-            self.assertNotIn("Script.Kernel.core", seen[-1])
-        finally:
-            contract._SESSION_ACTIVATION._listeners.remove(seen.append)
-
     def test_contract_view_flushes_idle_writes_and_marks_trigger_untracked(
         self,
     ) -> None:
@@ -494,7 +443,7 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
         probe = contract.Plugin("view_flush_probe")
         counter = probe.global_field("count", contract.ValueKind.INT, 0)
         contract.mount_plugins((probe,))
-        self.addCleanup(contract.unmount_plugins)
+        self.addCleanup(contract.mount_plugins, ())
         core.reset_state(core.GameState(100, Map(), Map()))
         contract.submit((counter.set(7),))
         self.assertEqual(contract.view(probe.id).get(counter), 7)

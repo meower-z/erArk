@@ -47,13 +47,6 @@ class StatusTagRegistryUnitTest(FastTestCase):
                 "alpha.bad",
                 lambda _v, _w: None,
                 owner="alpha",
-                always_on=cast(bool, 1),
-            )
-        with self.assertRaises(TypeError):
-            reg.register(
-                "alpha.bad",
-                lambda _v, _w: None,
-                owner="alpha",
                 display_group=cast(str, 17),
             )
         with self.assertRaises(ValueError):
@@ -68,7 +61,6 @@ class StatusTagRegistryUnitTest(FastTestCase):
             status_tag_registry.StatusTagHandler, lambda _v, _w: "not-a-tag"
         )
         reg.register("alpha.wrong", bad_handler, owner="alpha")
-        reg.rebuild(("alpha",))
         view = contract.SyntheticView(clock=10, characters={"0": {}})
         with self.assertRaises(ValueError):
             reg.collect_tags(view, "")
@@ -88,8 +80,10 @@ class StatusTagRegistryUnitTest(FastTestCase):
         with self.assertRaises(ValueError):
             reg.status_tags("0", hidden_groups=("",))
 
-    def test_rebuilds_in_order_and_collects_with_synthetic_view(self) -> None:
-        """按 order、常驻优先与活跃归属顺序重建，纯 SyntheticView 收集并跳过 None。"""
+    def test_orders_by_order_then_registration_and_collects_synthetic(
+        self,
+    ) -> None:
+        """按 order 与登记顺序排列，纯 SyntheticView 收集并跳过 None。"""
         reg = status_tag_registry.StatusTagRegistry()
         plugin_a = contract.Plugin("alpha")
         level_a = plugin_a.character_field(
@@ -101,14 +95,18 @@ class StatusTagRegistryUnitTest(FastTestCase):
             lambda _v, _w: status_tag_registry.StatusTag(" <旧1>", "red", ""),
             owner="legacy",
             order=10,
-            always_on=True,
         )
         reg.register(
             "legacy.third",
             lambda _v, _w: status_tag_registry.StatusTag(" <旧3>", "blue", ""),
             owner="legacy",
             order=30,
-            always_on=True,
+        )
+        reg.register(
+            "beta.same_order",
+            lambda _v, _w: status_tag_registry.StatusTag(" <乙>", "green", ""),
+            owner="beta",
+            order=20,
         )
         reg.register(
             "alpha.mid",
@@ -120,16 +118,7 @@ class StatusTagRegistryUnitTest(FastTestCase):
             owner="alpha",
             order=20,
         )
-        reg.register(
-            "beta.same_order",
-            lambda _v, _w: status_tag_registry.StatusTag(" <乙>", "green", ""),
-            owner="beta",
-            order=20,
-        )
 
-        self.assertEqual(reg.tag_names(), ("legacy.first", "legacy.third"))
-
-        reg.rebuild(("beta", "alpha", "beta"))
         self.assertEqual(
             reg.tag_names(),
             ("legacy.first", "beta.same_order", "alpha.mid", "legacy.third"),
@@ -151,7 +140,7 @@ class StatusTagRegistryUnitTest(FastTestCase):
             [" <旧1>", " <乙>", " <高>", " <旧3>"],
         )
 
-        reg.rebuild(("alpha",))
+        reg.unregister("beta.same_order")
         self.assertEqual(
             reg.tag_names(), ("legacy.first", "alpha.mid", "legacy.third")
         )
@@ -199,7 +188,6 @@ class StatusTagRegistryUnitTest(FastTestCase):
             display_group="extra",
         )
         reg.register("alpha.plain", _plain, owner="alpha", order=30)
-        reg.rebuild(("alpha",))
 
         view = contract.SyntheticView(clock=10, characters={"0": {}})
         self.assertEqual(
@@ -253,15 +241,14 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         status_tag_registry.unregister_tag("test_tag_plugin.marker")
         status_tag_registry.unregister_tag("test_tag_plugin.vital")
         status_tag_registry.unregister_tag("test_tag_plugin.partial")
-        status_tag_registry.unregister_tag("test_tag_plugin.rollback")
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
-    def test_legacy_tags_registered_and_plugin_tag_toggles_with_session(
+    def test_legacy_tags_and_plugin_tag_order_and_evaluation(
         self,
     ) -> None:
-        """旧版 18 项标识常驻且顺序不变；插件标识随 mount/unmount 启停并按 order 插槽定位。"""
+        """旧版 18 项标识顺序不变；登记的插件标识按 order 插槽定位并正确求值。"""
         self.world.chara(0, "博士")
         self.world.chara(1, "甲")
         self.assertIs(
@@ -284,10 +271,6 @@ class StatusTagSessionIntegrationTest(FastTestCase):
             owner="test_tag_plugin",
             order=35,
         )
-        self.assertNotIn(
-            "test_tag_plugin.marker", status_tag_registry.tag_names()
-        )
-
         contract.mount_plugins((plugin,))
         names = status_tag_registry.tag_names()
         self.assertIn("test_tag_plugin.marker", names)
@@ -309,7 +292,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
                 status_tag_registry.StatusTag(" <标>", "coral", "测试标识"),
             )
 
-        contract.unmount_plugins()
+        status_tag_registry.unregister_tag("test_tag_plugin.marker")
         self.assertNotIn(
             "test_tag_plugin.marker", status_tag_registry.tag_names()
         )
@@ -396,24 +379,3 @@ class StatusTagSessionIntegrationTest(FastTestCase):
                 localized,
             )
             self.assertNotIn("", translated_calls)
-
-    def test_failed_core_load_rolls_back_status_tag_activation(self) -> None:
-        """core.load 失败回滚后，失败模块登记的状态标识不留在活跃表中。"""
-        bad_mod = types.ModuleType("test_status_tag_rollback_mod")
-
-        def _boom() -> None:
-            raise RuntimeError("boom")
-
-        _boom.__module__ = bad_mod.__name__
-        core.on_load(_boom)
-        status_tag_registry.register_tag(
-            "test_tag_plugin.rollback",
-            lambda _v, _w: status_tag_registry.StatusTag(" <滚>"),
-            owner=bad_mod.__name__,
-            order=200,
-        )
-        with self.assertRaises(RuntimeError):
-            core.load((bad_mod,))
-        self.assertNotIn(
-            "test_tag_plugin.rollback", status_tag_registry.tag_names()
-        )

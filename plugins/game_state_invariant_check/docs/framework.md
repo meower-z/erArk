@@ -16,7 +16,7 @@ plugins/game_state_invariant_check/
   ├─ check_log.py ────────── 日志轮转、检查级去重、落盘（record_error_log / write_error_log）
   ├─ snapshot.py ─────────── 不可变 GameState → JSON 安全快照
   ├─ worker.py ───────────── 后台守护线程、有界队列、增量评估与带外诊断通知
-  └─ plugin.py ───────────── 正式可选内核插件入口（on_load / on_unload / 钩子）
+  └─ plugin.py ───────────── 正式可选内核插件入口（on_load / 钩子）
 ```
 
 `checks/__init__.py` 对每个检查模块单独 `try/except` 导入：一个模块导入失败不影响其余模块注册。这些 import 写成显式的静态 import，PyInstaller 才能收集到这些模块。
@@ -54,9 +54,9 @@ __all__ = [
 
 本包通过 `plugins/game_state_invariant_check/plugin.toml` 自动发现并以纯字符串模块名注册为可选工具插件 `game_state_invariant_check`（`kind="tool"`、`modules=("plugins.game_state_invariant_check.plugin",)`、`default_enabled=False`）。未启用时仅存在静态清单，`plugins.game_state_invariant_check` 严格零导入。
 
-玩家在主菜单“插件管理”启用该插件并进入对局时，`PluginSession` 将 `plugins.game_state_invariant_check.plugin` 组装进内核加载顺序（位于 `player_reactions` 内侧与 `tk_ui.player_hook` 外侧，因此待续强制转换在 `player_reactions` 截断，仅在真实玩家决策边界与状态重置后触发检查）：
+玩家在主菜单“插件管理”启用该插件并重启游戏后，`PluginSession` 将 `plugins.game_state_invariant_check.plugin` 组装进内核加载顺序（位于 `player_reactions` 内侧与 `tk_ui.player_hook` 外侧，因此待续强制转换在 `player_reactions` 截断，仅在真实玩家决策边界与状态重置后触发检查）：
 
-- `on_plugin_load` / `on_plugin_unload`：管理单个 `StaticCheckWorker` 后台守护线程的启动与回收（并注册 `atexit` 兜底停机）。
+- `on_plugin_load` / `atexit`：管理单个 `StaticCheckWorker` 后台守护线程的启动与进程退出回收。
 - `@core.output_hook(core.reset)`：提交带 `reset_engine=True` 的快照检查任务，始终原样返回 `game`。
 - `@core.input_hook(core.pick_next_action)`：仅在 `who == actions.PLAYER` 时提交当前不可变 `core.state()` 快照与最近输入，始终原样放行 `(who,)`。
 - `StaticCheckWorker`：O(1) 非阻塞入队，对连续相同快照做同帧去重；队列满（默认上限 16）时淘汰最旧项并保留其 `reset_engine` 标记。后台线程独占一个 `IncrementalContractEngine`，当 `identity.KEY` 缺失或不含玩家 `"0"` 时自动重置引擎并跳过。若 `stop()` 在评估完成前被调用，过期结果直接丢弃，不写日志也不发通知。

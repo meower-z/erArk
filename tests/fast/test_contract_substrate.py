@@ -59,7 +59,7 @@ class ContractSubstrateTest(FastTestCase):
     def tearDown(self) -> None:
         contract.set_strict_watch(False)
         contract.set_stale_read_check(False)
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         super().tearDown()
 
     def test_plugin_declaration_has_zero_global_side_effects(self) -> None:
@@ -403,7 +403,7 @@ class ContractSubstrateTest(FastTestCase):
             core.step()
 
         contract.set_strict_watch(False)
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         p2 = contract.Plugin("stale_demo")
         x = p2.character_field("x", contract.ValueKind.INT, 1)
         contract.mount_plugins((p2,))
@@ -412,4 +412,4 @@ class ContractSubstrateTest(FastTestCase):
             contract.submit((x.set("1", 9),))
             with self.assertRaises(contract.StaleReadError):
                 world_access.stored_value(core.world(), "1", x.key)
-            contract.unmount_plugins()
+            contract.mount_plugins(())

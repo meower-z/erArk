@@ -78,12 +78,7 @@ def title_panel() -> None:
     if now_key == now_list[0]:
         view.now_panel_id = constant.Panel.CREATOR_CHARACTER
     elif now_key == now_list[1]:
-        if plugin_panel.enter_session_or_abort(width):
-            try:
-                see_save_info_panel.SeeSaveListPanel(width, False).draw()
-            finally:
-                if view.now_panel_id == constant.Panel.TITLE:
-                    plugin_panel.leave_session_after_failed_load()
+        see_save_info_panel.SeeSaveListPanel(width, False).draw()
     elif now_key == now_list[2]:
         system_setting.Game_Basic_Settings_Panel(width).draw()
     elif now_key == now_list[3]:

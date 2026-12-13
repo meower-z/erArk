@@ -145,7 +145,6 @@ for _step_name, _step_order, _step_fn in _LEGACY_DAY_STEPS:
         phase=new_day_registry.PHASE_DAY,
         owner=__name__,
         order=_step_order,
-        always_on=True,
     )
 
 

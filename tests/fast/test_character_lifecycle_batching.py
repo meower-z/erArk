@@ -37,8 +37,8 @@ class CharacterLifecycleBatchingTest(FastTestCase):
 
     def tearDown(self) -> None:
         contract._RUNTIME.clear_pending()
-        contract.unmount_plugins()
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         super().tearDown()
 
     def test_idle_direct_write_and_nested_phase_share_pre_write_boundary(
@@ -140,7 +140,6 @@ class CharacterLifecycleBatchingTest(FastTestCase):
             owner=plugin_b.id,
             order=30,
         )
-        reg.rebuild(("legacy", plugin_a.id, plugin_b.id))
 
         reg.run_phase("main", ctx)
 
@@ -200,7 +199,6 @@ class CharacterLifecycleBatchingTest(FastTestCase):
         reg.register(
             "outer.after", _boom, phase="main", owner=plugin_b.id, order=20
         )
-        reg.rebuild(("legacy", plugin_a.id, plugin_b.id))
 
         with self.assertRaisesRegex(RuntimeError, "outer failed"):
             reg.run_phase("main", ctx)
@@ -263,7 +261,6 @@ class CharacterLifecycleBatchingTest(FastTestCase):
         reg.register(
             "atomic.fail", _fail, phase="enter", owner=plugin.id, order=2
         )
-        reg.rebuild((plugin.id,))
         contract.mount_plugins((plugin,))
         _reset_idle_world()
         with self.assertRaises(RuntimeError):

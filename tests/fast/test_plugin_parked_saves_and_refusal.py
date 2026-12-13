@@ -39,12 +39,12 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
     """验证每插件停放命名空间、单遍旧档迁移与读档期禁用插件拒载"""
 
     def tearDown(self) -> None:
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         super().tearDown()
 
     def test_v36_frozen_and_legacy_encode_omits_plugins_key(self) -> None:
         """无活跃契约插件且无停放数据时编码不含 plugins 键且版本维持 36"""
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         self.assertEqual(upgrade.CURRENT, 36)
         w = core.World(schema.default_schema(), clock=42)
         encoded = kernel_state.encode_world(w)
@@ -84,7 +84,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         self.assertNotIn(flag.key, doc_on["data"])
         self.assertEqual(doc_on["characters"]["1"]["data"]["legacy.keep"], "ok")
 
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         w_off = kernel_state.decode_world(doc_on, tagged=True)
         self.assertIn("park_demo", plugin_saves.parked_plugins(w_off))
         self.assertFalse(w_off.has_table("1", lvl.key))
@@ -189,7 +189,7 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
         )
         self.assertNotIn(lvl.key, saved_on["data"]["roster.offstage"]["2"])
 
-        contract.unmount_plugins()
+        contract.mount_plugins(())
         w_off = kernel_state.decode_world(saved_on, tagged=True)
         saved_off = kernel_state.encode_world(w_off)
         self.assertEqual(

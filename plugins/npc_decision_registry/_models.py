@@ -52,7 +52,6 @@ class CandidateRuleEntry:
     premises: tuple[str, ...] = ()
     evaluator: CandidateEvaluator | None = None
     order: int = 0
-    always_on: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +61,6 @@ class DecisionBuilderEntry:
     decision_id: DecisionId
     owner: str
     builder: DecisionBuilder
-    always_on: bool = False
 
 
 def check_non_empty_str(value: object, label: str) -> str:
@@ -130,7 +128,6 @@ def build_rule_entry(
     evaluator: CandidateEvaluator | None = None,
     owner: str | None = None,
     order: int = 0,
-    always_on: bool = False,
 ) -> CandidateRuleEntry:
     """校验并构造不可变的 CandidateRuleEntry。"""
     checked_id = check_non_empty_str(rule_id, "rule_id")
@@ -157,10 +154,6 @@ def build_rule_entry(
         raise TypeError(
             f"rule order for {checked_id!r} must be int, got {order!r}"
         )
-    if not isinstance(always_on, bool):
-        raise TypeError(
-            f"rule always_on for {checked_id!r} must be bool, got {always_on!r}"
-        )
     return CandidateRuleEntry(
         rule_id=checked_id,
         tier=tier,
@@ -169,7 +162,6 @@ def build_rule_entry(
         premises=checked_premises,
         evaluator=evaluator,
         order=order,
-        always_on=always_on,
     )
 
 
@@ -178,7 +170,6 @@ def build_builder_entry(
     builder: DecisionBuilder,
     *,
     owner: str | None = None,
-    always_on: bool = False,
 ) -> DecisionBuilderEntry:
     """校验并构造不可变的 DecisionBuilderEntry。"""
     checked_id = check_decision_id(decision_id)
@@ -189,13 +180,8 @@ def build_builder_entry(
     resolved_owner = check_non_empty_str(
         builder.__module__ if owner is None else owner, "builder owner"
     )
-    if not isinstance(always_on, bool):
-        raise TypeError(
-            f"builder always_on for {checked_id!r} must be bool, got {always_on!r}"
-        )
     return DecisionBuilderEntry(
         decision_id=checked_id,
         owner=resolved_owner,
         builder=builder,
-        always_on=always_on,
     )

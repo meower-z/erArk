@@ -37,8 +37,8 @@ class EducationBootstrapSessionTest(FastTestCase):
         self,
     ) -> None:
         """经 edu_session.enter_session 进入会话并重建世界后，hunger.level 命中有效列槽并失效 hunger_ge_80 缓存"""
-        plugins.SESSION.leave_session(load_order.LOAD_ORDER)
-        core.unload()
+        contract.mount_plugins(())
+        core.load(())
         self.assertIsNone(contract.active_plugin("hunger"))
         self.assertFalse(schema.default_schema().has(hunger.KEY))
 

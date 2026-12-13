@@ -141,10 +141,6 @@ class Toy:
         """登记这个插件的载入生命周期回调"""
         return core.on_load(self.own(fn))
 
-    def on_unload(self, fn: core.LifecycleCallback) -> core.LifecycleCallback:
-        """登记这个插件的卸载生命周期回调"""
-        return core.on_unload(self.own(fn))
-
 
 def game(
     clock: int,

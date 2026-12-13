@@ -55,7 +55,6 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     assert sess.assemble(base, plugins.PluginSelection()) == (base, ())
     assert sess.enter_session(base, plugins.PluginSelection()) == ()
-    sess.leave_session(base)
 payload["plugin_mods"] = [
     n
     for n in sys.modules
@@ -102,7 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
     core.step()
     assert core.world().action("0").status is core.ActionStatus.IN_PROGRESS
     assert sc.flush_worker(5.0)
-    sess.leave_session(backend_load_order.BACKEND_LOAD_ORDER)
+    sc.on_plugin_unload()
     assert sc.active_worker() is None
 payload["leaked"] = [
     t.name for t in threading.enumerate() if t.name == "static-check-worker"
@@ -204,23 +203,19 @@ class StaticCheckPluginLifecycleTest(FastTestCase):
         self.addCleanup(core.load, load_order.LOAD_ORDER)
         self.addCleanup(sc_plugin.on_plugin_unload)
 
-    def test_repeated_toggle_cycles_leak_no_threads(self) -> None:
-        """连续 5 轮开关与 enter_session/leave_session 循环后无任何残留工作线程。"""
+    def test_startup_worker_restarts_cleanly_without_thread_leak(self) -> None:
+        """独立装载并停止后台工作线程后无任何残留线程。"""
         store = PluginStore(self.tmpdir / "plugins.json")
-        session = PluginSession(registry=plugins.REGISTRY, store=store)
         base = (ModuleType("test.static_check.base_cycle"),)
         on = PluginSelection(enabled={PLUGIN_ID: True})
-        off = PluginSelection(enabled={PLUGIN_ID: False})
-        for idx in range(5):
-            if idx % 2 == 0:
-                got = session.enter_session(base, on)
-                self.assertEqual(got, (PLUGIN_ID,))
-                w = sc_plugin.active_worker()
-                self.assertTrue(w is not None and w.is_alive())
-            else:
-                self.assertEqual(session.enter_session(base, off), ())
-                self.assertIsNone(sc_plugin.active_worker())
-            session.leave_session(base)
+        for _ in range(3):
+            core.load(())
+            session = PluginSession(registry=plugins.REGISTRY, store=store)
+            got = session.enter_session(base, on)
+            self.assertEqual(got, (PLUGIN_ID,))
+            w = sc_plugin.active_worker()
+            self.assertTrue(w is not None and w.is_alive())
+            sc_plugin.on_plugin_unload()
             self.assertIsNone(sc_plugin.active_worker())
         names = [t.name for t in threading.enumerate()]
         self.assertNotIn("static-check-worker", names)
@@ -231,7 +226,6 @@ class StaticCheckPluginLifecycleTest(FastTestCase):
         session = PluginSession(registry=plugins.REGISTRY, store=store)
         base = (player_reactions,)
         sel = PluginSelection(enabled={PLUGIN_ID: True})
-        self.addCleanup(session.leave_session, base)
         session.enter_session(base, sel, outer_order=(player_reactions,))
         submitted: list[CheckTask] = []
         spy_worker = mock.Mock()
