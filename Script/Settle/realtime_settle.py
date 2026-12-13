@@ -154,8 +154,9 @@ def character_aotu_change_value(
     mana_num = 2 * mana_max - num.whole(needs.get(character_id, "mana"))
 
     # 结算饥饿值
+    base_hunger = num.Num(true_add_time * HUNGER_PER_MINUTE)
     add_hunger: num.Num = num.mul_ratio(
-        num.jitter(num.Num(true_add_time * HUNGER_PER_MINUTE), 80, 120),
+        hunger.jitter_growth(character_id, base_hunger),
         hit_num * mana_num,
         hit_max * mana_max,
     )

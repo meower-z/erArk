@@ -18,6 +18,12 @@ HUNGER_MAX: int = 240 * contract.NUM_SCALE
 """ 饥饿度定点上限（240 × 10_000） """
 DEFAULT_LEVEL: int = HUNGER_MAX
 """ 角色未显式写入饥饿度时的默认定点值（满饥饿 240） """
+JITTER_TAG: str = "jitter"
+""" 饥饿增长随机浮动在键控随机流中的派生标签 """
+JITTER_LOW: int = 80
+""" 饥饿增长随机浮动整百分比下限 """
+JITTER_HIGH: int = 120
+""" 饥饿增长随机浮动整百分比上限 """
 
 PLUGIN = contract.Plugin("hunger", schema_version=1)
 """ 饥饿插件契约声明对象 """
@@ -45,6 +51,14 @@ def clamp_level(value: object) -> int:
     if value > HUNGER_MAX:
         return HUNGER_MAX
     return value
+
+
+def jitter_growth(
+    base: int, view: contract.View | contract.SyntheticView, who: str
+) -> int:
+    """按插件键控随机流 view.rng('jitter', who) 对基础饥饿增量做整百分比随机浮动并向下取整"""
+    pct = view.rng(JITTER_TAG, who).randint(JITTER_LOW, JITTER_HIGH)
+    return (base * pct) // 100
 
 
 def _claim_legacy_hunger(ctx: contract.ClaimContext) -> None:

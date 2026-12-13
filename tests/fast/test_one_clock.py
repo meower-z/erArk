@@ -22,7 +22,7 @@ from immutables import Map
 
 from Script.Core import constant, num
 from Script.Design import character_behavior, game_time
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     flags,
@@ -319,6 +319,7 @@ class ContinuousEvolutionContractTest(FastTestCase):
 
         with (
             mock.patch("random.randint", return_value=100),
+            mock.patch.object(contract.KeyedRng, "randint", return_value=100),
             mock.patch.object(handle_npc_ai, "early_end", return_value=False),
         ):
             steps = total // chunk_minutes

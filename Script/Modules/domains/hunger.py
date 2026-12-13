@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import cast
 
 from Script.Core.num import Num
+from Script.Kernel import contract
 from Script.Modules.domains import _store
 from plugins import hunger as hunger_plugin
 
@@ -44,3 +45,9 @@ def add(
     if min is not None and value < int(min):
         value = int(min)
     set(cid, Num(value))
+
+
+def jitter_growth(cid: int, base: Num) -> Num:
+    """经 plugins.hunger 的键控随机流对基础饥饿增量做整百分比浮动"""
+    view = contract.view(hunger_plugin.PLUGIN.id)
+    return Num(hunger_plugin.jitter_growth(int(base), view, str(cid)))

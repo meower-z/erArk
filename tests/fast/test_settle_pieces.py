@@ -14,6 +14,7 @@ from unittest import mock
 
 from Script.Core import constant, num
 from Script.Design import game_time
+from Script.Kernel import contract
 from Script.Modules.domains import (
     dirty,
     h_meters,
@@ -188,7 +189,10 @@ class SettlePiecesTest(FastTestCase):
         with dirty.editing(1) as d:
             d.body_semen[8][1] = num.from_int(250)
         hunger.set(1, num.from_int(100))
-        with mock.patch("random.randint", return_value=100):
+        with (
+            mock.patch("random.randint", return_value=100),
+            mock.patch.object(contract.KeyedRng, "randint", return_value=100),
+        ):
             self.settle(1, [0, 5])
         self.assertEqual(
             dirty.body_semen_amount(1, 8), num.exact(Fraction(495, 2))
@@ -204,6 +208,6 @@ class SettlePiecesTest(FastTestCase):
         kernel_data.set_needs(chara.cid, hit=num.from_int(50))
         self.enterContext(kernel_data.scratch())
         hunger.set(1, num.Num(0))
-        with mock.patch("random.randint", return_value=100):
+        with mock.patch.object(contract.KeyedRng, "randint", return_value=100):
             self.settle(1, [0, 5])
         self.assertEqual(hunger.get(1), num.exact(Fraction(45, 8)))
