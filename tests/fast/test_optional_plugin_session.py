@@ -164,8 +164,8 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
     def test_start_flow_mounts_on_entry_and_unloads_on_left_game_and_exit(
         self,
     ) -> None:
-        """start_frame 空闲态仅载基础插件，进局挂载可选插件，LeftGame 与 SessionCancelled 均卸载"""
-        base, opt = Toy(), Toy()
+        """start_frame 空闲态仅载基础插件，进局挂载可选插件于外层之前，LeftGame 与 SessionCancelled 均卸载"""
+        base, outer, opt = Toy(), Toy(), Toy()
         log: list[str] = []
         opt.on_load(lambda: log.append("opt_load"))
         opt.on_unload(lambda: log.append("opt_unload"))
@@ -182,20 +182,37 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         def fake_title() -> None:
             title_visits[0] += 1
             self.assertFalse(session.is_active)
-            self.assertEqual(core.loaded_plugins(), (base.module.__name__,))
+            self.assertEqual(
+                core.loaded_plugins(),
+                (base.module.__name__, outer.module.__name__),
+            )
             view.now_panel_id = constant.Panel.IN_SCENE
 
         def fake_step() -> None:
             step_calls[0] += 1
             self.assertTrue(session.is_active)
-            self.assertIn(opt.module.__name__, core.loaded_plugins())
+            self.assertEqual(
+                core.loaded_plugins(),
+                (
+                    base.module.__name__,
+                    opt.module.__name__,
+                    outer.module.__name__,
+                ),
+            )
             if step_calls[0] == 1:
                 view.now_panel_id = constant.Panel.TITLE
                 raise player_pick.LeftGame
             raise SessionCancelled("window closed")
 
         self.enterContext(
-            mock.patch.object(load_order, "LOAD_ORDER", (base.module,))
+            mock.patch.object(
+                load_order, "LOAD_ORDER", (base.module, outer.module)
+            )
+        )
+        self.enterContext(
+            mock.patch.object(
+                load_order, "OUTER_BACKEND_ORDER", (outer.module,)
+            )
         )
         self.enterContext(mock.patch.object(plugins, "SESSION", session))
         self.enterContext(
@@ -214,7 +231,10 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
 
         self.assertEqual((title_visits[0], step_calls[0]), (2, 2))
         self.assertFalse(session.is_active)
-        self.assertEqual(core.loaded_plugins(), (base.module.__name__,))
+        self.assertEqual(
+            core.loaded_plugins(),
+            (base.module.__name__, outer.module.__name__),
+        )
         self.assertEqual(
             log, ["opt_load", "opt_unload", "opt_load", "opt_unload"]
         )

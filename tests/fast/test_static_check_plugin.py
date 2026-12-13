@@ -79,7 +79,11 @@ with tempfile.TemporaryDirectory() as tmp:
         store=plugins.PluginStore(Path(tmp) / "plugins.json"),
     )
     sel = plugins.PluginSelection(enabled={"game_state_invariant_check": True})
-    active = sess.enter_session(backend_load_order.BACKEND_LOAD_ORDER, sel)
+    active = sess.enter_session(
+        backend_load_order.BACKEND_LOAD_ORDER,
+        sel,
+        outer_order=backend_load_order.OUTER_BACKEND_ORDER,
+    )
     assert active == ("game_state_invariant_check",)
     from plugins.game_state_invariant_check import plugin as sc
 
@@ -137,14 +141,35 @@ class StaticCheckPluginSubprocessTest(FastTestCase):
             ),
         )
         sel = PluginSelection(enabled={PLUGIN_ID: True})
+        outer_names = tuple(
+            m.__name__ for m in backend_load_order.OUTER_BACKEND_ORDER
+        )
         full_names = plugins.REGISTRY.plan_order(
-            [m.__name__ for m in load_order.LOAD_ORDER], sel
+            [m.__name__ for m in load_order.LOAD_ORDER],
+            sel,
+            outer_modules=outer_names,
         )
-        self.assertEqual(full_names[-1], PLUGIN_MODULE)
+        self.assertLess(
+            full_names.index("Script.Modules.tk_ui.player_hook"),
+            full_names.index(PLUGIN_MODULE),
+        )
+        self.assertLess(
+            full_names.index(PLUGIN_MODULE),
+            full_names.index(
+                "Script.Modules.gameplay_resolution.player_reactions"
+            ),
+        )
+        self.assertEqual(full_names[-len(outer_names) :], outer_names)
         backend_names = plugins.REGISTRY.plan_order(
-            [m.__name__ for m in backend_load_order.BACKEND_LOAD_ORDER], sel
+            [m.__name__ for m in backend_load_order.BACKEND_LOAD_ORDER],
+            sel,
+            outer_modules=outer_names,
         )
-        self.assertEqual(backend_names[-1], PLUGIN_MODULE)
+        self.assertLess(
+            backend_names.index(PLUGIN_MODULE),
+            backend_names.index(outer_names[0]),
+        )
+        self.assertEqual(backend_names[-len(outer_names) :], outer_names)
         child = run_ui_free(
             UNSELECTED_SCRIPT, blocked=frozenset({PLUGIN_PACKAGE})
         )
@@ -207,7 +232,7 @@ class StaticCheckPluginLifecycleTest(FastTestCase):
         base = (player_reactions,)
         sel = PluginSelection(enabled={PLUGIN_ID: True})
         self.addCleanup(session.leave_session, base)
-        session.enter_session(base, sel)
+        session.enter_session(base, sel, outer_order=(player_reactions,))
         submitted: list[CheckTask] = []
         spy_worker = mock.Mock()
         spy_worker.submit.side_effect = submitted.append

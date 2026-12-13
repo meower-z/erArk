@@ -32,7 +32,10 @@ def enter_session_for_load() -> str | None:
     from Script.Modules import load_order
 
     try:
-        plugins.SESSION.enter_session(load_order.LOAD_ORDER)
+        plugins.SESSION.enter_session(
+            load_order.LOAD_ORDER,
+            outer_order=load_order.OUTER_BACKEND_ORDER,
+        )
     except plugins.PluginOrderError as exc:
         plugins.SESSION.leave_session(load_order.LOAD_ORDER)
         return _("插件依赖或加载顺序异常：{reason}").format(reason=exc)
@@ -130,15 +133,17 @@ class PluginManagePanel:
         registry: PluginRegistry | None = None,
         store: PluginStore | None = None,
         base_modules: Sequence[str] = (),
+        outer_modules: Sequence[str] = (),
         page_size: int = 8,
     ) -> None:
-        """初始化插件管理面板并绑定登记表、存储、基础模块序与分页大小"""
+        """初始化插件管理面板并绑定登记表、存储、基础模块序、外层后缀与分页大小"""
         self.width = width
         self.registry: PluginRegistry = (
             registry if registry is not None else plugins.REGISTRY
         )
         self.store: PluginStore = store if store is not None else plugins.STORE
         self.base_modules: tuple[str, ...] = tuple(base_modules)
+        self.outer_modules: tuple[str, ...] = tuple(outer_modules)
         self.page_size = max(1, page_size)
         self.current_page = 0
 
@@ -289,7 +294,11 @@ class PluginManagePanel:
             dep_error: str | None = None
             try:
                 activations = self.registry.resolve_activations(selection)
-                self.registry.plan_order(self.base_modules, selection)
+                self.registry.plan_order(
+                    self.base_modules,
+                    selection,
+                    outer_modules=self.outer_modules,
+                )
             except PluginOrderError as exc:
                 dep_error = str(exc)
             if dep_error is not None:

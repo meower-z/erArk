@@ -345,8 +345,19 @@ class PluginRegistry:
         self,
         base_modules: Sequence[str],
         active: tuple[OptionalPluginSpec, ...],
+        *,
+        outer_modules: Sequence[str] = (),
     ) -> tuple[str, ...]:
         base = tuple(base_modules)
+        outer = tuple(outer_modules)
+        if outer:
+            if len(outer) > len(base) or base[-len(outer) :] != outer:
+                raise PluginOrderError(
+                    "outer_modules 必须为基础加载顺序的连续外层后缀"
+                )
+            split = len(base) - len(outer)
+        else:
+            split = len(base)
         if not active:
             return base
         base_set = set(base)
@@ -359,14 +370,20 @@ class PluginRegistry:
                     f"可选插件 {spec.plugin_id} 声明的模块已存在于基础加载顺序中: {dup}"
                 )
             extra.extend(spec.modules)
-        return (*base, *extra)
+        return (*base[:split], *extra, *base[split:])
 
     def plan_order(
-        self, base_modules: Sequence[str], selection: PluginSelection
+        self,
+        base_modules: Sequence[str],
+        selection: PluginSelection,
+        *,
+        outer_modules: Sequence[str] = (),
     ) -> tuple[str, ...]:
         """求解基础模块与已启用可选插件合并后的由内到外模块名序列"""
         return self._plan_from_active(
-            base_modules, self.enabled_specs(selection)
+            base_modules,
+            self.enabled_specs(selection),
+            outer_modules=outer_modules,
         )
 
     def resolve_modules(
@@ -374,13 +391,16 @@ class PluginRegistry:
         base_order: Sequence[ModuleType],
         selection: PluginSelection,
         *,
+        outer_order: Sequence[ModuleType] = (),
         importer: Callable[[str], ModuleType] = importlib.import_module,
     ) -> tuple[ModuleType, ...]:
         """按 DAG 拓扑序组装模块元组，基础模块直接复用，仅按需导入已启用可选插件模块"""
         active = self.enabled_specs(selection)
         base_by_name = {mod.__name__: mod for mod in base_order}
         planned = self._plan_from_active(
-            tuple(mod.__name__ for mod in base_order), active
+            tuple(mod.__name__ for mod in base_order),
+            active,
+            outer_modules=tuple(mod.__name__ for mod in outer_order),
         )
         mod_owner = {
             mod_name: spec.plugin_id

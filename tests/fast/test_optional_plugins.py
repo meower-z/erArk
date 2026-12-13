@@ -238,18 +238,25 @@ class OptionalPluginRegistryAndStoreTest(FastTestCase):
         )
 
         base = tuple(m.__name__ for m in backend_load_order.BACKEND_LOAD_ORDER)
-        planned = reg.plan_order(base, sel)
+        outer = tuple(
+            m.__name__ for m in backend_load_order.OUTER_BACKEND_ORDER
+        )
+        planned = reg.plan_order(base, sel, outer_modules=outer)
+        split = len(base) - len(outer)
         self.assertEqual(
-            planned[len(base) :],
+            planned[split : split + 4],
             ("opt.clock_beat", "opt.hunger", "opt.canteen", "opt.zebra"),
         )
+        self.assertEqual(planned[split + 4 :], outer)
 
         full_base = tuple(m.__name__ for m in load_order.LOAD_ORDER)
-        full_planned = reg.plan_order(full_base, sel)
+        full_planned = reg.plan_order(full_base, sel, outer_modules=outer)
+        full_split = len(full_base) - len(outer)
         self.assertEqual(
-            full_planned[len(full_base) :],
+            full_planned[full_split : full_split + 4],
             ("opt.clock_beat", "opt.hunger", "opt.canteen", "opt.zebra"),
         )
+        self.assertEqual(full_planned[full_split + 4 :], outer)
 
         cascaded = reg.disable_with_dependents(sel, "clock_beat")
         self.assertEqual(
@@ -293,6 +300,15 @@ class OptionalPluginRegistryAndStoreTest(FastTestCase):
         with self.assertRaises(PluginOrderError):
             dup_base.plan_order(
                 base, PluginSelection(enabled={"overlap": True})
+            )
+
+        bad_outer = PluginRegistry()
+        bad_outer.register(_spec("ok", "opt.ok"))
+        with self.assertRaises(PluginOrderError):
+            bad_outer.plan_order(
+                base,
+                PluginSelection(enabled={"ok": True}),
+                outer_modules=("Script.Modules.save_load.autosave",),
             )
 
     def test_store_persistence_legacy_order_ignored_corruption_and_reset(

@@ -22,7 +22,10 @@ def start_frame() -> None:
                 io_init.begin_panel_frame()
                 constant.panel_data[view.now_panel_id]()
                 continue
-            plugins.SESSION.ensure_session_loaded(load_order.LOAD_ORDER)
+            plugins.SESSION.ensure_session_loaded(
+                load_order.LOAD_ORDER,
+                outer_order=load_order.OUTER_BACKEND_ORDER,
+            )
             try:
                 core.step()
             except player_pick.LeftGame:

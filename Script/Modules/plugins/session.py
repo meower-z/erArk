@@ -73,13 +73,17 @@ class PluginSession:
         base_order: Sequence[ModuleType],
         selection: PluginSelection | None = None,
         *,
+        outer_order: Sequence[ModuleType] = (),
         importer: Callable[[str], ModuleType] = importlib.import_module,
     ) -> tuple[tuple[ModuleType, ...], tuple[str, ...]]:
         """按当前选择惰性解析并返回合并后的模块序列及拓扑序已启用可选插件 id"""
         effective = self._store.load() if selection is None else selection
         active_specs = self._registry.enabled_specs(effective)
         modules = self._registry.resolve_modules(
-            base_order, effective, importer=importer
+            base_order,
+            effective,
+            outer_order=outer_order,
+            importer=importer,
         )
         active_ids = tuple(spec.plugin_id for spec in active_specs)
         return modules, active_ids
@@ -111,12 +115,16 @@ class PluginSession:
         base_order: Sequence[ModuleType],
         selection: PluginSelection | None = None,
         *,
+        outer_order: Sequence[ModuleType] = (),
         importer: Callable[[str], ModuleType] = importlib.import_module,
     ) -> tuple[str, ...]:
         """组装并经 core.load 挂载当前启用的可选插件，成功后标记对局已激活"""
         effective = self._store.load() if selection is None else selection
         modules, active_ids = self.assemble(
-            base_order, effective, importer=importer
+            base_order,
+            effective,
+            outer_order=outer_order,
+            importer=importer,
         )
         self._active_selection = effective
         try:
@@ -129,11 +137,14 @@ class PluginSession:
         return active_ids
 
     def ensure_session_loaded(
-        self, base_order: Sequence[ModuleType]
+        self,
+        base_order: Sequence[ModuleType],
+        *,
+        outer_order: Sequence[ModuleType] = (),
     ) -> tuple[str, ...]:
         """若尚未进入对局则执行 enter_session，否则直接返回已激活的可选插件 id"""
         if not self._session_active:
-            return self.enter_session(base_order)
+            return self.enter_session(base_order, outer_order=outer_order)
         return self._active_optional_ids
 
     def leave_session(self, base_order: Sequence[ModuleType]) -> None:
