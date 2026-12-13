@@ -200,6 +200,23 @@ class PluginSession:
         self._active_optional_ids = active_ids
         return active_ids
 
+    def mount_always_on(
+        self,
+        *,
+        importer: Callable[[str], ModuleType] = importlib.import_module,
+    ) -> tuple[str, ...]:
+        """幂等挂载全部常驻（非可选）契约插件，已一致时直接返回避免重复重建 Schema"""
+        active_all = self._registry.active_plugin_ids(PluginSelection())
+        always_ids = tuple(
+            pid
+            for pid in active_all
+            if self._registry.always_on_spec(pid) is not None
+        )
+        contract_plugins = self._resolve_contract_plugins(always_ids, importer)
+        if contract.active_plugins() != contract_plugins:
+            contract.mount_plugins(contract_plugins)
+        return tuple(p.id for p in contract_plugins)
+
     def ensure_session_loaded(
         self,
         base_order: Sequence[ModuleType],

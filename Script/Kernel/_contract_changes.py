@@ -249,3 +249,48 @@ class ClaimContext:
             self._world.set_table(
                 None, off_key, map_set(off, who, updated_entry)
             )
+
+    def delete_legacy_field(
+        self, key: str, subkey: str, who: str | None = None
+    ) -> None:
+        """删除全局、在编角色或离场停放表中单个共享结构体/映射表的指定子键"""
+        if who is None or self._world.has_character(who):
+            if not self._world.has_table(who, key):
+                return
+            store = (
+                self._world._global_store
+                if who is None
+                else self._world._char_store
+            )
+            if key in store.struct_index:
+                self._world.delete_struct_field(who, key, subkey)
+                if self._world._struct_is_empty(who, key):
+                    self._world.delete_table(who, key)
+                return
+            current = self._world.get_table(who, key)
+            if isinstance(current, Mapping) and subkey in current:
+                updated = map_delete(current, subkey)
+                if updated:
+                    self._world.set_table(who, key, updated)
+                else:
+                    self._world.delete_table(who, key)
+            return
+        off_key = self._offstage_key
+        if off_key is None:
+            return
+        off = self._offstage_map()
+        if off is None or who not in off:
+            return
+        entry = off[who]
+        if not isinstance(entry, Mapping) or key not in entry:
+            return
+        subtable = entry[key]
+        if not isinstance(subtable, Mapping) or subkey not in subtable:
+            return
+        updated_sub = map_delete(subtable, subkey)
+        updated_entry = (
+            map_set(entry, key, updated_sub)
+            if updated_sub
+            else map_delete(entry, key)
+        )
+        self._world.set_table(None, off_key, map_set(off, who, updated_entry))
