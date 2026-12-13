@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import sys
 from types import ModuleType
 
@@ -116,8 +116,9 @@ class PluginSession:
         self,
         active_ids: tuple[str, ...],
         importer: Callable[[str], ModuleType],
-    ) -> tuple[contract.Plugin, ...]:
+    ) -> tuple[tuple[contract.Plugin, ...], dict[str, tuple[str, ...]]]:
         found: list[contract.Plugin] = []
+        legacy_reads: dict[str, tuple[str, ...]] = {}
         for pid in active_ids:
             manifest = self._catalog.get(pid)
             if (
@@ -138,10 +139,14 @@ class PluginSession:
                     f"plugin {pid!r} entry declared mismatched id {obj.id!r}"
                 )
             found.append(obj)
-        return tuple(found)
+            if manifest.legacy_reads:
+                legacy_reads[pid] = manifest.legacy_reads
+        return tuple(found), legacy_reads
 
     def _reconcile_contracts(
-        self, prev_contract: tuple[contract.Plugin, ...]
+        self,
+        prev_contract: tuple[contract.Plugin, ...],
+        prev_legacy_reads: Mapping[str, frozenset[str]],
     ) -> None:
         loaded = set(core.loaded_plugins())
         keep = tuple(
@@ -150,10 +155,17 @@ class PluginSession:
             if (spec := self._registry.get(plugin.id)) is None
             or all(mod in loaded for mod in spec.modules)
         )
-        if keep == contract.active_plugins():
+        keep_reads = {
+            plugin.id: prev_legacy_reads.get(plugin.id, frozenset())
+            for plugin in keep
+        }
+        if keep == contract.active_plugins() and all(
+            contract.legacy_reads_of(plugin.id) == keep_reads[plugin.id]
+            for plugin in keep
+        ):
             return
         with contextlib.suppress(RuntimeError):
-            contract.mount_plugins(keep)
+            contract.mount_plugins(keep, legacy_reads=keep_reads)
 
     def enter_session(
         self,
@@ -172,19 +184,27 @@ class PluginSession:
             importer=importer,
         )
         active_all = self._registry.active_plugin_ids(effective)
-        contract_plugins = self._resolve_contract_plugins(active_all, importer)
+        contract_plugins, legacy_reads = self._resolve_contract_plugins(
+            active_all, importer
+        )
         prev_mod_names = core.loaded_plugins()
         prev_contract = contract.active_plugins()
+        prev_legacy_reads = {
+            plugin.id: contract.legacy_reads_of(plugin.id)
+            for plugin in prev_contract
+        }
         self._active_selection = effective
         try:
             core.load(modules)
         except BaseException:
-            self._reconcile_contracts(prev_contract)
+            self._reconcile_contracts(prev_contract, prev_legacy_reads)
             self._sync_from_kernel(base_order)
             raise
         if contract_plugins or prev_contract:
             try:
-                contract.mount_plugins(contract_plugins)
+                contract.mount_plugins(
+                    contract_plugins, legacy_reads=legacy_reads
+                )
             except BaseException:
                 prev_modules = tuple(
                     sys.modules[name]
@@ -193,7 +213,7 @@ class PluginSession:
                 )
                 with contextlib.suppress(BaseException):
                     core.load(prev_modules)
-                self._reconcile_contracts(prev_contract)
+                self._reconcile_contracts(prev_contract, prev_legacy_reads)
                 self._sync_from_kernel(base_order)
                 raise
         self._session_active = True
@@ -214,12 +234,16 @@ class PluginSession:
     def leave_session(self, base_order: Sequence[ModuleType]) -> None:
         """在空闲态切回基础模块集合以卸载离开的可选插件，并同步会话标记"""
         prev_contract = contract.active_plugins()
+        prev_legacy_reads = {
+            plugin.id: contract.legacy_reads_of(plugin.id)
+            for plugin in prev_contract
+        }
         try:
             core.load(base_order)
             if prev_contract:
                 contract.unmount_plugins()
         except BaseException:
-            self._reconcile_contracts(prev_contract)
+            self._reconcile_contracts(prev_contract, prev_legacy_reads)
             raise
         finally:
             self._sync_from_kernel(base_order)

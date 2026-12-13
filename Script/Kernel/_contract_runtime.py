@@ -7,15 +7,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, cast
 
 from Script.Kernel._contract_changes import (
+    EMPTY_LEGACY_READS,
     Change,
     Changes,
     ClaimContext,
     Emit,
     is_change,
+    normalize_legacy_reads,
 )
 from Script.Kernel._contract_commit import (
     clear_pending_targets,
@@ -38,11 +40,7 @@ from Script.Kernel._contract_session import (
     SESSION_ACTIVATION,
     SessionActivation,
 )
-from Script.Kernel._contract_view import (
-    TriggerView,
-    View,
-    WatchSet,
-)
+from Script.Kernel._contract_view import TriggerView, View, WatchSet
 from Script.Kernel._world_boundary import Boundary
 from Script.Kernel.schema import default_schema
 from Script.Kernel.state import Action
@@ -71,6 +69,7 @@ class ContractRuntime:
         self._plugins: tuple[Plugin, ...] = ()
         self._by_id: dict[str, Plugin] = {}
         self._order: dict[str, int] = {}
+        self._legacy_reads: dict[str, frozenset[str]] = {}
         self._commands: dict[str, CommandDef] = {}
         self._indexes: list[tuple[IndexDef, WatchSet]] = []
         self._emit_subs: dict[str, list[Callable[[Emit], None]]] = {}
@@ -105,6 +104,10 @@ class ContractRuntime:
         """返回当前会话插件 id 到拓扑序位置的映射"""
         return self._order
 
+    def legacy_reads_of(self, plugin_id: str) -> frozenset[str]:
+        """返回当前会话挂载插件获准读取的过渡遗留表键集合"""
+        return self._legacy_reads.get(plugin_id, EMPTY_LEGACY_READS)
+
     def submit(self, changes: Sequence[Change]) -> None:
         """提交一批契约变更到当前步待提交缓冲并登记过期读目标"""
         checked = _check_changes(tuple(changes), "submit")
@@ -131,7 +134,13 @@ class ContractRuntime:
             core._world_rt.flush_if_idle(core._context, core._ends)
         ctx = core._context
         w = core._world_rt.ensure_world(ctx.state, sub=ctx.sub)
-        return View(w, ctx.boundary, sub=ctx.sub, plugin_id=plugin_id)
+        return View(
+            w,
+            ctx.boundary,
+            sub=ctx.sub,
+            plugin_id=plugin_id,
+            legacy_reads=self.legacy_reads_of(plugin_id),
+        )
 
     def _ensure_time_hook(self) -> None:
         if self._time_hook_installed:
@@ -164,6 +173,7 @@ class ContractRuntime:
         self._plugins = ()
         self._by_id.clear()
         self._order.clear()
+        self._legacy_reads.clear()
         self._commands.clear()
         self._indexes.clear()
         self._emit_subs.clear()
@@ -182,8 +192,11 @@ class ContractRuntime:
         self._activation.set_mounted(())
 
     def _validate_mount(
-        self, core: Any, plugins: Sequence[Plugin]
-    ) -> list[tuple[IndexDef, WatchSet]]:
+        self,
+        core: Any,
+        plugins: Sequence[Plugin],
+        legacy_reads: Mapping[str, Iterable[str]] | None = None,
+    ) -> tuple[list[tuple[IndexDef, WatchSet]], dict[str, frozenset[str]]]:
         seen_ids: set[str] = set()
         seen_actions: set[str] = set()
         seen_commands: set[str] = set()
@@ -221,14 +234,35 @@ class ContractRuntime:
             for idx_def in plugin._indexes.values():
                 _claim_unique(idx_def.key, seen_indexes, "index")
                 raw_indexes.append(idx_def)
-        return order_indexes(raw_indexes)
+        normalized_reads: dict[str, frozenset[str]] = {}
+        if legacy_reads is not None:
+            if not isinstance(legacy_reads, Mapping):
+                raise TypeError(
+                    f"legacy_reads must be a mapping, got {type(legacy_reads).__name__}"
+                )
+            for pid, keys in legacy_reads.items():
+                if pid not in seen_ids:
+                    raise ValueError(
+                        f"legacy_reads references unmounted plugin {pid!r}"
+                    )
+                normalized = normalize_legacy_reads(keys)
+                if normalized:
+                    normalized_reads[pid] = normalized
+        return order_indexes(raw_indexes), normalized_reads
 
-    def mount_plugins(self, plugins: Sequence[Plugin]) -> None:
+    def mount_plugins(
+        self,
+        plugins: Sequence[Plugin],
+        *,
+        legacy_reads: Mapping[str, Iterable[str]] | None = None,
+    ) -> None:
         """在空闲态按拓扑序原子挂载会话契约插件并重建 Schema 与内核登记表"""
         from Script.Kernel import core
 
         core._require_idle("mount_plugins")
-        ordered_indexes = self._validate_mount(core, plugins)
+        ordered_indexes, normalized_reads = self._validate_mount(
+            core, plugins, legacy_reads
+        )
         if not plugins:
             self.unmount_plugins()
             return
@@ -239,6 +273,7 @@ class ContractRuntime:
         self._plugins = tuple(plugins)
         self._by_id = {p.id: p for p in plugins}
         self._order = {p.id: idx for idx, p in enumerate(plugins)}
+        self._legacy_reads = normalized_reads
         self._indexes = ordered_indexes
         core_mod = core.__name__
         for plugin in plugins:
@@ -291,6 +326,8 @@ class ContractRuntime:
                 reads=rw._reads,
                 watch=defn.watch,
                 strict_watch=self._strict_watch,
+                plugin_id=defn.owner,
+                legacy_reads=self.legacy_reads_of(defn.owner),
             )
             return defn.trigger(tv, *rest)
 
@@ -364,11 +401,12 @@ class ContractRuntime:
             world,
             changed_slots,
             force_rebuild=force_rebuild,
+            legacy_reads=self._legacy_reads,
         )
 
     def verify_index_parity(self, world: World) -> None:
         """校验每个挂载插件的派生索引当前值与 build(view) 规范全量结果一致"""
-        verify_index_list(self._indexes, world)
+        verify_index_list(self._indexes, world, legacy_reads=self._legacy_reads)
 
     def run_command(self, name: str, args: Any = None) -> tuple[Emit, ...]:
         """在空闲静止边界执行零耗时管理命令并原子提交变更、刷新索引与派发 Emit"""
@@ -387,6 +425,7 @@ class ContractRuntime:
             Boundary(w),
             sub=core._context.sub,
             plugin_id=defn.owner,
+            legacy_reads=self.legacy_reads_of(defn.owner),
         )
         changes = _check_changes(defn.handler(view, args), name)
         with w.transaction():
@@ -407,7 +446,11 @@ class ContractRuntime:
                 claim_def.migrate(claim_ctx)
             for adopt_fn in plugin._adopts:
                 view = View(
-                    world, Boundary(world), sub=world.sub, plugin_id=plugin.id
+                    world,
+                    Boundary(world),
+                    sub=world.sub,
+                    plugin_id=plugin.id,
+                    legacy_reads=self.legacy_reads_of(plugin.id),
                 )
                 changes = _check_changes(adopt_fn(view), f"{plugin.id}.adopt")
                 if changes:

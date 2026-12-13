@@ -10,7 +10,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from Script.Kernel._contract_changes import UndeclaredWatchError
+from Script.Kernel._contract_changes import (
+    UndeclaredWatchError,
+    normalize_legacy_reads,
+    validate_legacy_read,
+)
 from Script.Kernel._contract_fields import (
     CharacterField,
     CharacterMap,
@@ -45,6 +49,8 @@ class _SyntheticBase(BaseView):
         "_clock",
         "_sub",
         "_save_seed",
+        "_plugin_id",
+        "_legacy_reads",
         "_chars",
         "_globals",
         "_actions",
@@ -58,10 +64,12 @@ class _SyntheticBase(BaseView):
         clock: int = 0,
         sub: int = 0,
         save_seed: int = 0,
+        plugin_id: str = "",
         characters: Mapping[str, Mapping[Any, JSON]] | None = None,
         globals_: Mapping[Any, JSON] | None = None,
         actions: Mapping[str, Action] | None = None,
         indexes: Mapping[Any, JSON] | None = None,
+        legacy_reads: Iterable[str] | None = None,
     ) -> None:
         frozen_chars: dict[str, Mapping[str, JSON]] = {}
         for who, data in (characters or {}).items():
@@ -92,6 +100,10 @@ class _SyntheticBase(BaseView):
         object.__setattr__(self, "_clock", clock)
         object.__setattr__(self, "_sub", sub)
         object.__setattr__(self, "_save_seed", save_seed)
+        object.__setattr__(self, "_plugin_id", plugin_id)
+        object.__setattr__(
+            self, "_legacy_reads", normalize_legacy_reads(legacy_reads)
+        )
         object.__setattr__(self, "_chars", frozen_chars)
         object.__setattr__(self, "_globals", frozen_globals)
         object.__setattr__(self, "_actions", act_map)
@@ -150,6 +162,18 @@ class _SyntheticBase(BaseView):
             return raw.get(key)
         return None
 
+    def read_legacy(
+        self,
+        key: str,
+        who: str | None = None,
+        *,
+        default: JSON = None,
+    ) -> JSON:
+        validate_legacy_read(self._plugin_id, self._legacy_reads, key, who)
+        if who is None:
+            return self._globals.get(key, default)
+        return self._chars[who].get(key, default)
+
 
 class SyntheticTriggerView(_SyntheticBase):
     """纯合成触发器视图：无 rng 属性并强制校验 watch 声明"""
@@ -161,20 +185,24 @@ class SyntheticTriggerView(_SyntheticBase):
         *,
         clock: int = 0,
         sub: int = 0,
+        plugin_id: str = "",
         characters: Mapping[str, Mapping[Any, JSON]] | None = None,
         globals_: Mapping[Any, JSON] | None = None,
         actions: Mapping[str, Action] | None = None,
         indexes: Mapping[Any, JSON] | None = None,
         watch: Iterable[WatchTarget] = (),
         strict_watch: bool = True,
+        legacy_reads: Iterable[str] | None = None,
     ) -> None:
         super().__init__(
             clock=clock,
             sub=sub,
+            plugin_id=plugin_id,
             characters=characters,
             globals_=globals_,
             actions=actions,
             indexes=indexes,
+            legacy_reads=legacy_reads,
         )
         object.__setattr__(self, "_watch", compile_watch(watch))
         object.__setattr__(self, "_strict_watch", strict_watch)
@@ -221,11 +249,24 @@ class SyntheticTriggerView(_SyntheticBase):
         self._require(idx_key in self._watch.indexes, f"index {idx_key!r}")
         return super().lookup(index, key)
 
+    def read_legacy(
+        self,
+        key: str,
+        who: str | None = None,
+        *,
+        default: JSON = None,
+    ) -> JSON:
+        validate_legacy_read(self._plugin_id, self._legacy_reads, key, who)
+        self._require(key in self._watch.tables, f"legacy {key!r}")
+        if who is None:
+            return self._globals.get(key, default)
+        return self._chars[who].get(key, default)
+
 
 class SyntheticView(_SyntheticBase):
     """零内核启动的纯内存契约只读视图，供插件快速单测直接构造"""
 
-    __slots__ = ("_plugin_id",)
+    __slots__ = ()
 
     def __init__(
         self,
@@ -238,17 +279,19 @@ class SyntheticView(_SyntheticBase):
         globals_: Mapping[Any, JSON] | None = None,
         actions: Mapping[str, Action] | None = None,
         indexes: Mapping[Any, JSON] | None = None,
+        legacy_reads: Iterable[str] | None = None,
     ) -> None:
         super().__init__(
             clock=clock,
             sub=sub,
             save_seed=save_seed,
+            plugin_id=plugin_id,
             characters=characters,
             globals_=globals_,
             actions=actions,
             indexes=indexes,
+            legacy_reads=legacy_reads,
         )
-        object.__setattr__(self, "_plugin_id", plugin_id)
 
     def rng(self, tag: str, who: str | None = None) -> KeyedRng:
         """按合成视图参数派生确定性键控随机数流"""
@@ -268,10 +311,12 @@ class SyntheticView(_SyntheticBase):
         return SyntheticTriggerView(
             clock=self._clock,
             sub=self._sub,
+            plugin_id=self._plugin_id,
             characters=self._chars,
             globals_=self._globals,
             actions=self._actions,
             indexes=self._indexes,
             watch=watch,
             strict_watch=strict_watch,
+            legacy_reads=self._legacy_reads,
         )

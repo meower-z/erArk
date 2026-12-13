@@ -23,6 +23,7 @@ from Script.Kernel._contract_changes import (
     ReadOnlyViolationError as ReadOnlyViolationError,
     StaleReadError as StaleReadError,
     StaleViewError as StaleViewError,
+    UndeclaredLegacyReadError as UndeclaredLegacyReadError,
     UndeclaredWatchError as UndeclaredWatchError,
     emit as emit,
     interrupt as interrupt,
@@ -85,6 +86,7 @@ mount_plugins = _RUNTIME.mount_plugins
 unmount_plugins = _RUNTIME.unmount_plugins
 active_plugins = _RUNTIME.active_plugins
 active_plugin = _RUNTIME.plugin
+legacy_reads_of = _RUNTIME.legacy_reads_of
 active_owners = _SESSION_ACTIVATION.active_owners
 on_activate = _SESSION_ACTIVATION.on_activate
 view = _RUNTIME.view
@@ -132,6 +134,7 @@ __all__ = (
     "SyntheticTriggerView",
     "SyntheticView",
     "TriggerView",
+    "UndeclaredLegacyReadError",
     "UndeclaredWatchError",
     "ValueKind",
     "View",
@@ -146,6 +149,7 @@ __all__ = (
     "emit",
     "interrupt",
     "is_change",
+    "legacy_reads_of",
     "mount_plugins",
     "on_activate",
     "refresh_indexes",
