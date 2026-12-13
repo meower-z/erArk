@@ -1,0 +1,8 @@
+id = "new_day_registry"
+kind = "infra"
+version = "0.1.0"
+display_name = "跨日结算"
+description = "提供按会话重建的跨日结算钩子登记表，供旧版日结流程与玩法插件按确定顺序执行每日结算"
+
+[python]
+package = "plugins.new_day_registry"

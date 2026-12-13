@@ -1,7 +1,10 @@
 """新一天的刷新，以及陷落角色给予粉红凭证"""
 
+from collections.abc import Callable
 import random
 from types import FunctionType
+
+from plugins import new_day_registry
 from Script.Core import get_text
 from Script.Design import (
     game_time,
@@ -11,6 +14,7 @@ from Script.Design import (
     basement,
 )
 from Script.Config import normal_config
+from Script.Kernel import core
 from Script.Modules.domains import abilities, flags, growth, history, needs
 from Script.Modules.domains import pregnancy, roster, tallies, relations
 from Script.Modules.domains import identity
@@ -28,45 +32,22 @@ def _summary(text: str) -> None:
     )
 
 
-def update_new_day() -> None:
-    """
-    新一天的刷新\n
-    Keyword arguments:
-    无\n
-    Return arguments:
-    无
-    """
+def _settle_day_pre() -> None:
     from Script.System.Cooking_System import cooking
-    from Script.Modules.gameplay_resolution import (
-        assistant_service,
-        diplomacy_service,
-        navigation_service,
-    )
-    from Script.System.Pregnancy_System import pregnancy_handle, egg_handle
     from Script.System.Education_System import (
+        growth_event_handle,
         schedule_template_handle,
         semester_handle,
-        growth_event_handle,
+        sex_class_handle,
     )
-    from Script.System.Official_Event_System import official_event_handle
+    from Script.System.Pregnancy_System import egg_handle, pregnancy_handle
 
-    from Script.System.Education_System import sex_class_handle
-
-    _summary(_("\n已过24点，开始结算各种数据\n\n"))
-
-    # 清理过期的临时性技实操课，避免字典随游戏天数无限膨胀并进存档（Plan 22 四期 §7-16）
-    # 课还在上（课堂模式开着、玩家在 H 里）时，该函数跳过 running 为真的那条：下课时间由玩家决定，
-    # 一节课可以从昨天一直上到今天，
-    #    把正在上的这节删掉，下课时就找不到课程数据了（§7-27）；
-    #    课堂 H 已结束、课堂模式却留着的幽灵课堂先收尾（settle_orphan_class，Plan 32 §3.1），再按日期清
     sex_class_handle.clean_expired_temp_class()
 
-    # 角色刷新
     all_chara_id_set = roster.active()
-    all_chara_id_set.add(0)  # 包含玩家
+    all_chara_id_set.add(0)
     for character_id in all_chara_id_set:
         character_data: identity.Identity = identity.of(character_id)
-        # 处理持有食物变质与过期，并获取过期食物数量
         if normal_config.system_setting.base_setting.get(10, 1):
             expired_food_num = cooking.handle_food_deterioration(character_id)
             if expired_food_num > 0 and character_id == 0:
@@ -75,7 +56,6 @@ def update_new_day() -> None:
                         expired_food_num
                     )
                 )
-        # 清零香薰疗愈的flag
         flags.set(character_data.cid, aromatherapy=0)
         with growth.editing(character_id, create=False) as growth_data:
             if (
@@ -85,21 +65,14 @@ def update_new_day() -> None:
             ):
                 growth_data.skip_class_flag = False
         if character_id:
-            # 排卵日结束仍未结算（玩家当天未睡觉）时的兜底：受精判定与排卵结算
             if pregnancy.of(character_id).ovulation_flag:
                 pregnancy_handle.get_fertilization_rate(character_id)
                 pregnancy_handle.check_fertilization(character_id)
                 egg_handle.check_ovulation(character_id)
-            # 刷新娱乐活动
             handle_npc_ai.get_chara_entertainment(character_id)
-            # 持有需照料的卵的卵生角色，随机一个娱乐时段替换为照料卵
             egg_handle.replace_entertainment_for_eggs(character_id)
-            # 孩子按日程模板改写今日的三个娱乐时段（Plan 22 二期）
-            # 必须在上面的 get_chara_entertainment 之后：顺序颠倒会被当天的随机值冲掉
             schedule_template_handle.apply_schedule_for_child(character_id)
-            # 刷新生理周期
             pregnancy_handle.update_reproduction_period(character_id)
-            # 清零助理服务的flag
             if (
                 flags.get(character_data.cid, "morning_salutation") == 2
                 or relations.assistant_services(character_id)[5] == 0
@@ -110,9 +83,7 @@ def update_new_day() -> None:
                 or relations.assistant_services(character_id)[6] == 0
             ):
                 flags.set(character_data.cid, night_salutation=0)
-            # 清零食物不对劲的flag
             flags.set(character_data.cid, find_food_weird=False)
-            # 根据欲望等级增加欲望值
             needs.add(
                 character_id,
                 "desire",
@@ -121,14 +92,9 @@ def update_new_day() -> None:
                     abilities.ability(character_id)[33] * 2,
                 ),
             )
-            # 每周一次，如果已陷落则提供粉红凭证
             if game_time.now().weekday() == 6:
                 fall_chara_give_pink_voucher(character_id)
 
-    # 非角色部分
-    # 学期切换（Plan 22 一期 §3.13）：一个季月即一个学期，切季月即切学期，期末给每个在学的女儿出成绩单
-    # 必须排在上面的角色刷新之后：出勤数要等昨天的课全部结算完才算数
-    # settle_semester_change 靠逐孩比对学期号来判定，本身幂等，不需要额外的「今天是否已结算」标记
     report_character_list = semester_handle.settle_semester_change()
     if report_character_list:
         growth_event_handle.push_semester_event_for_list(report_character_list)
@@ -142,27 +108,62 @@ def update_new_day() -> None:
                 notice=(Text(text, style="gold_enrod", use_text_width=True),)
             )
         )
-    basement.update_base_resouce_newday()  # 更新基地资源
-    navigation_service.judge_arrive()  # 判断是否到达目的地
-    # 每周一次
+
+
+def _settle_day_basement() -> None:
+    basement.update_base_resouce_newday()
+
+
+def _settle_day_post() -> None:
+    from Script.Modules.gameplay_resolution import (
+        assistant_service,
+        diplomacy_service,
+        navigation_service,
+    )
+
+    navigation_service.judge_arrive()
     if game_time.now().weekday() == 6:
-        diplomacy_service.judge_diplomatic_policy()  # 结算外交政策
-        diplomacy_service.settle_all_country_infection_rate()  # 结算全国度的源石病感染率变化
-    # 每周一的助理轮换
+        diplomacy_service.judge_diplomatic_policy()
+        diplomacy_service.settle_all_country_infection_rate()
     if (
         game_time.now().weekday() == 0
         and handle_premise.handle_pl_assistant_change_every_week_on(0)
     ):
         assistant_service.select_random_assistant()
-    # 今天过生日的女儿把生日事件插到队首（Plan 32 §3.3）。必须在下面的日常派发之前：
-    #    推入之后它已在队列里，日常随机派发不会再抽到它；只靠日常派发的话，当天抽中的机会只有百分之一二
+
+
+_LEGACY_DAY_STEPS: tuple[tuple[str, int, Callable[[], object]], ...] = (
+    ("legacy.day.pre_base", 10, _settle_day_pre),
+    ("legacy.day.basement", 20, _settle_day_basement),
+    ("legacy.day.post_base", 30, _settle_day_post),
+)
+
+for _step_name, _step_order, _step_fn in _LEGACY_DAY_STEPS:
+    new_day_registry.register_hook(
+        _step_name,
+        new_day_registry.wrap_step(_step_fn),
+        phase=new_day_registry.PHASE_DAY,
+        owner=__name__,
+        order=_step_order,
+        always_on=True,
+    )
+
+
+def update_new_day() -> None:
+    """按跨日结算登记表执行新一天的刷新，并在结算后派发生日与公务事件。"""
+    from Script.System.Education_System import growth_event_handle
+    from Script.System.Official_Event_System import official_event_handle
+
+    _summary(_("\n已过24点，开始结算各种数据\n\n"))
+    clock = core.clock()
+    context = new_day_registry.NewDayContext(
+        day=game_time.day(clock),
+        weekday=game_time.clock_day_of_week(clock),
+    )
+    new_day_registry.run_phase(new_day_registry.PHASE_DAY, context)
     growth_event_handle.push_birthday_event()
-    # 按前提筛选并入队今日的公务事件（Plan 23）。必须在上面的角色刷新之后：
-    # 事件前提要读当天刷新过的状态，顺序颠倒会拿到昨天的数据
     official_event_handle.check_new_day_official_event()
-    # 清空今日触发事件记录
     history.clear_today()
-    # 每日指令输入记录
     history.add_daily("\n\n" + game_time.get_date_until_day() + "\n\n")
 
 

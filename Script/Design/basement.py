@@ -2,9 +2,16 @@
 
 import random
 from types import FunctionType
+from plugins import new_day_registry
 from Script.Core import get_text, constant
 from Script.Config import game_config, normal_config
-from Script.Design import handle_premise, map_handle
+from Script.Design import (
+    _basement_new_day,
+    game_time,
+    handle_premise,
+    map_handle,
+)
+from Script.Kernel import core
 from Script.Modules.domains import maintenance, physical_exam, production
 from Script.Modules.domains import chara_life, inventory
 from Script.Modules.domains import economy, facility, official, power, warehouse
@@ -178,51 +185,36 @@ def calc_facility_efficiency(facility_cid: int = -1) -> float:
     return adjust
 
 
-def update_base_resouce_newday() -> None:
-    """
-    每日刷新基地资源数据\n
-    Keyword arguments:
-    无\n
-    Return arguments:
-    无
-    """
-    from Script.Modules.gameplay_resolution import visitor_service
-    from Script.Modules.gameplay_resolution import agriculture_service
-    from Script.Modules.gameplay_resolution import assembly_service
-    from Script.Modules.gameplay_resolution import daily_base_service
-    from Script.Modules.gameplay_resolution import prison_service, trade_service
-    from Script.System.Medical_System import medical_service
-    from Script.System.Cooking_System import cooking
+def _settle_trade() -> None:
+    from Script.Modules.gameplay_resolution import trade_service
 
-    # 清理离任的主负责人、角色维护绑定并同步监狱长，供后续日结使用
-    update_work_people()
-    # 结算公务工作
-    settle_office_work()
-    # 结算精液转化
-    settle_semen()
-    # 结算母乳转化
-    settle_milk()
-    # 结算医疗经营，并输出日报
-    medical_service.settle_medical_department()
-    # 结算农业生产
-    agriculture_service.settle_agriculture_line()
-    # 结算流水线
-    assembly_service.settle_assembly_line(newdayflag=True)
-    # 结算访客抵达和离开
-    visitor_service.settle_visitor_arrivals_and_departures()
     if trade_lines := trade_service.daily_supply_demand_fluctuation():
         _summary(
             "\n" + _("○贸易部结算：\n") + "\n".join(trade_lines) + "\n",
             use_text_width=False,
         )
-    facility.refill_aromatherapy()
-    # 结算粉红凭证
-    settle_pink_certificate()
-    daily_base_service.settle_health_check()
-    # 刷新食堂食物
-    cooking.init_food_shop_data(new_day_flag=True)
-    # 囚犯逃跑结算
+
+
+def _settle_prisoners() -> None:
+    from Script.Modules.gameplay_resolution import prison_service
+
     prison_service.settle_prisoners()
+
+
+PHASE_BASE = _basement_new_day.PHASE_BASE
+_basement_new_day.register_legacy_hooks(__name__)
+
+
+def update_base_resouce_newday() -> None:
+    """按跨日结算登记表依次执行当日基地资源刷新。"""
+    clock = core.clock()
+    new_day_registry.run_phase(
+        PHASE_BASE,
+        new_day_registry.NewDayContext(
+            day=game_time.day(clock),
+            weekday=game_time.clock_day_of_week(clock),
+        ),
+    )
 
 
 def update_work_people() -> None:
