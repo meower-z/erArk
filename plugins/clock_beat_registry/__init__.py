@@ -50,6 +50,7 @@ class BeatEntry:
     name: str
     owner: str
     handler: BeatHandler
+    phase: int = 0
 
 
 def overlap_minutes(
@@ -72,25 +73,23 @@ def _check_beat_changes(result: object, name: str) -> contract.Changes:
 
 
 class BeatRegistry:
-    """按会话活跃归属顺序就地重建的角色时间流逝节拍登记表"""
+    """按阶段与会话活跃归属顺序就地重建的角色时间流逝节拍登记表"""
 
     def __init__(self) -> None:
-        self._active: list[BeatEntry] = []
-        self._by_owner: dict[str, dict[str, BeatHandler]] = {}
-        self._owners: dict[str, str] = {}
+        self._active: tuple[BeatEntry, ...] = ()
+        self._entries: dict[str, BeatEntry] = {}
         self._active_owners: tuple[str, ...] = ()
 
     def rebuild(self, active_owners: tuple[str, ...]) -> None:
-        """按当前会话活跃归属顺序就地重建激活节拍表"""
-        deduped = tuple(dict.fromkeys(active_owners))
-        self._active_owners = deduped
-        self._active.clear()
-        for owner in deduped:
-            bucket = self._by_owner.get(owner)
-            if bucket is None:
-                continue
-            for name, handler in bucket.items():
-                self._active.append(BeatEntry(name, owner, handler))
+        """按阶段与当前会话活跃归属顺序就地重建激活节拍表"""
+        self._active_owners = tuple(dict.fromkeys(active_owners))
+        order = {name: i for i, name in enumerate(self._active_owners)}
+        self._active = tuple(
+            sorted(
+                (e for e in self._entries.values() if e.owner in order),
+                key=lambda e: (e.phase, order[e.owner]),
+            )
+        )
 
     def register(
         self,
@@ -98,6 +97,7 @@ class BeatRegistry:
         handler: BeatHandler,
         *,
         owner: str | None = None,
+        phase: int = 0,
     ) -> None:
         """登记角色时间流逝节拍处理函数；归属处于当前会话活跃列表时立即生效"""
         if not isinstance(name, str) or not name:
@@ -111,34 +111,26 @@ class BeatRegistry:
             raise ValueError(
                 f"beat owner must be non-empty str, got {resolved_owner!r}"
             )
-        prev = self._owners.get(name)
-        if prev is not None and prev != resolved_owner:
-            old_bucket = self._by_owner.get(prev)
-            if old_bucket is not None:
-                old_bucket.pop(name, None)
-        self._owners[name] = resolved_owner
-        self._by_owner.setdefault(resolved_owner, {})[name] = handler
+        if type(phase) is not int:
+            raise TypeError(f"beat phase must be int, got {phase!r}")
+        prev = self._entries.get(name)
+        if prev is not None and prev.owner != resolved_owner:
+            del self._entries[name]
+        self._entries[name] = BeatEntry(name, resolved_owner, handler, phase)
         if resolved_owner in self._active_owners or (
-            prev is not None and prev in self._active_owners
+            prev is not None and prev.owner in self._active_owners
         ):
             self.rebuild(self._active_owners)
 
     def unregister(self, name: str) -> None:
         """移除已登记的角色节拍定义并在当前会话活跃时同步重建"""
-        owner = self._owners.pop(name, None)
-        if owner is None:
-            return
-        bucket = self._by_owner.get(owner)
-        if bucket is not None:
-            bucket.pop(name, None)
-            if not bucket:
-                self._by_owner.pop(owner, None)
-        if owner in self._active_owners:
+        removed = self._entries.pop(name, None)
+        if removed is not None and removed.owner in self._active_owners:
             self.rebuild(self._active_owners)
 
     def active_beats(self) -> tuple[BeatEntry, ...]:
         """按执行顺序返回当前会话已激活的全部节拍登记项"""
-        return tuple(self._active)
+        return self._active
 
     def beat_names(self) -> tuple[str, ...]:
         """按执行顺序返回当前会话已激活的全部节拍名称"""
@@ -149,7 +141,7 @@ class BeatRegistry:
     ) -> contract.Changes:
         """使用指定只读视图纯函数式收集全部激活节拍返回的变更，不提交内核"""
         collected: list[contract.Change] = []
-        for entry in tuple(self._active):
+        for entry in self._active:
             changes = _check_beat_changes(entry.handler(view, beat), entry.name)
             if changes:
                 collected.extend(changes)
@@ -157,7 +149,7 @@ class BeatRegistry:
 
     def run_character_beat(self, beat: CharacterBeat) -> None:
         """按活跃顺序为单个角色收集全部激活节拍变更，并在本轮结束后统一提交契约运行时"""
-        entries = tuple(self._active)
+        entries = self._active
         views = tuple(contract.view(entry.owner) for entry in entries)
         collected: list[contract.Change] = []
         for entry, view in zip(entries, views, strict=True):
