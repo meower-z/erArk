@@ -58,18 +58,15 @@ def parse_manifest(
     python_table = (
         table if isinstance(table := raw.get("python"), Mapping) else {}
     )
-    entry = (
-        raw_entry
-        if isinstance(raw_entry := python_table.get("entry"), str) and raw_entry
-        else None
-    )
-    package = (
-        pkg
-        if isinstance(pkg := python_table.get("package"), str) and pkg
-        else (entry.split(":", 1)[0] or None if entry is not None else None)
-    )
+    raw_entry = python_table.get("entry")
+    entry = raw_entry if isinstance(raw_entry, str) else ""
+    package = python_table.get("package")
+    if not isinstance(package, str) or not package:
+        module = entry.partition(":")[0] or None
+        root = ".".join(PurePosixPath(relative).parent.parts)
+        package = root if module and package_matches(module, root) else module
     optional = isinstance(python_table.get("optional"), Mapping) or (
-        entry is not None and isinstance(raw.get("default_enabled"), bool)
+        bool(entry) and isinstance(raw.get("default_enabled"), bool)
     )
     has_rust = isinstance(raw.get("rust"), Mapping)
     return PluginSpec(

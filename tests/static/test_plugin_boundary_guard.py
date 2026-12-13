@@ -326,9 +326,16 @@ class PluginBoundaryGuardTest(StaticTestCase):
                     'id = "always_entry"\nkind = "gameplay"\n'
                     '[python]\nentry = "plugins.always_entry:PLUGIN"\n'
                 ),
+                "plugins/demo/plugin.toml": (
+                    'id = "demo"\nkind = "gameplay"\n'
+                    "default_enabled = false\n"
+                    '[python]\nentry = "plugins.demo.plugin:PLUGIN"\n'
+                ),
                 "Script/caller.py": (
                     "from plugins.toggle_entry import mod\n"
                     "from plugins.always_entry import mod as always_mod\n"
+                    "import plugins.demo.helpers\n"
+                    "import plugins.demo_extra.helpers\n"
                 ),
             }.items():
                 path = root / rel
@@ -347,7 +354,8 @@ class PluginBoundaryGuardTest(StaticTestCase):
             sever_hits,
             [
                 "Script/caller.py:1: "
-                "plugins.toggle_entry.mod (blocks toggle_entry)"
+                "plugins.toggle_entry.mod (blocks toggle_entry)",
+                "Script/caller.py:3: plugins.demo.helpers (blocks demo)",
             ],
         )
 
