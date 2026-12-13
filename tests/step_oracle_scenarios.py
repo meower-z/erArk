@@ -349,12 +349,6 @@ SCENARIO_SPECS: Mapping[str, ScenarioSpec] = {
 }
 """ 内置预言机场景名到 ScenarioSpec 的注册表 """
 
-SCENARIOS: Mapping[str, tuple[int, bool]] = {
-    name: (spec.npc_count, spec.forced_1min)
-    for name, spec in SCENARIO_SPECS.items()
-}
-""" 兼容旧接口：内置预言机场景名到 (npc_count, forced_1min) 的映射 """
-
 
 def resolve_scenario_options(
     scenario: str,

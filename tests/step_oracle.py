@@ -32,7 +32,6 @@ from tests.step_oracle_recorder import (
 )
 from tests.step_oracle_scenarios import (
     ORACLE_ROOMS as ORACLE_ROOMS,
-    SCENARIOS as SCENARIOS,
     SCENARIO_SPECS as SCENARIO_SPECS,
     ScenarioSpec as ScenarioSpec,
     build_oracle_world as build_oracle_world,
@@ -281,18 +280,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     records = _run_cli_scenario(args)
     elapsed = time.perf_counter() - t0
     if args.command == "record":
-        out_path = write_trace(
-            args.out,
-            records,
-            metadata={
-                "scenario": args.scenario,
-                "minutes": resolved_minutes,
-                "npc_count": resolved_npc,
-                "forced_1min": resolved_forced,
-                "seed": args.seed,
-                "steps": len(records),
-            },
-        )
+        metadata: dict[str, Any] = {
+            "scenario": args.scenario,
+            "minutes": resolved_minutes,
+            "forced_1min": resolved_forced,
+            "seed": args.seed,
+            "steps": len(records),
+        }
+        if args.save_slot is None or args.npc_count is not None:
+            metadata["npc_count"] = resolved_npc
+        out_path = write_trace(args.out, records, metadata=metadata)
         size = out_path.stat().st_size
         print(
             f"RECORDED {len(records)} steps in {elapsed:.2f}s "

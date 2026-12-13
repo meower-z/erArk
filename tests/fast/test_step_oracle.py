@@ -3,7 +3,7 @@
 每步轨迹预言机（tests.step_oracle）的快速单元测试
 ================================================
 覆盖 StepOracleRecorder 多步录制与确定性复现、异常与正常退出时的钩子零残留还原、
-compare_traces 首步分歧定位、ScenarioSpec 注册表与向后兼容导出，以及 CLI 默认参数解析。
+compare_traces 首步分歧定位、ScenarioSpec 注册表与 CLI 默认参数解析。
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ from tests import step_oracle
 from tests.fast.base import FastTestCase
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 from tests.step_oracle import (
-    SCENARIOS,
     SCENARIO_SPECS,
     ScenarioSpec,
     StepOracleRecorder,
@@ -269,10 +268,10 @@ class StepOracleRecorderTest(KernelTestCase):
 
 
 class ScenarioRegistryAndCliTest(FastTestCase):
-    """验证 ScenarioSpec 注册表、兼容 SCENARIOS 映射与 CLI 默认参数回填"""
+    """验证 ScenarioSpec 注册表与 CLI 默认参数及元数据回填"""
 
-    def test_scenario_registry_specs_and_compat_mapping(self) -> None:
-        """所有内置场景注册项字段有效，且 SCENARIOS 保持向后兼容的 (npc_count, forced_1min) 映射"""
+    def test_scenario_registry_specs(self) -> None:
+        """所有内置场景注册项字段有效且绑定对应运行函数"""
         self.assertEqual(
             set(SCENARIO_SPECS),
             {
@@ -289,9 +288,6 @@ class ScenarioRegistryAndCliTest(FastTestCase):
             self.assertGreater(spec.default_minutes, 0)
             self.assertEqual(spec.default_minutes % 5, 0)
             self.assertTrue(spec.snapshot_name.endswith(".jsonl.gz"))
-            self.assertEqual(
-                SCENARIOS[name], (spec.npc_count, spec.forced_1min)
-            )
         self.assertIs(
             SCENARIO_SPECS["normal_rest_n12"].runner, run_rest_scenario
         )
@@ -360,3 +356,53 @@ class ScenarioRegistryAndCliTest(FastTestCase):
             self.assertEqual(meta["npc_count"], 6)
             self.assertFalse(meta["forced_1min"])
             self.assertEqual(meta["steps"], 1)
+
+    def test_cli_record_save_slot_omits_unapplied_npc_count(self) -> None:
+        """CLI record 传 --save-slot 且未传 --npc-count 时不写默认 npc_count，显式传入时写入"""
+        fake_records = [
+            StepRecord(0, 600, 1, "action_start:0:eat_food", "a" * 32, "b" * 32)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out_keep = Path(tmp) / "keep.jsonl.gz"
+            out_override = Path(tmp) / "override.jsonl.gz"
+            with (
+                mock.patch.object(
+                    step_oracle, "_run_cli_scenario", return_value=fake_records
+                ),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(
+                    step_oracle.main(
+                        [
+                            "record",
+                            "--scenario",
+                            "npc_hunger_24h_n6",
+                            "--save-slot",
+                            "99",
+                            "--out",
+                            str(out_keep),
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    step_oracle.main(
+                        [
+                            "record",
+                            "--scenario",
+                            "npc_hunger_24h_n6",
+                            "--save-slot",
+                            "99",
+                            "--npc-count",
+                            "4",
+                            "--out",
+                            str(out_override),
+                        ]
+                    ),
+                    0,
+                )
+            _, meta_keep = read_trace_with_metadata(out_keep)
+            _, meta_override = read_trace_with_metadata(out_override)
+            assert meta_keep is not None and meta_override is not None
+            self.assertNotIn("npc_count", meta_keep)
+            self.assertEqual(meta_override["npc_count"], 4)
