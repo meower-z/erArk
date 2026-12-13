@@ -440,11 +440,16 @@ class BackendIsolationTest(FastTestCase):
             + ")>"
         )
         self.assertEqual(len(out["tags"]), 8)
-        self.assertTrue(all(len(row) == 18 for row in out["tags"]))
-        self.assertEqual(out["tags"][0][3:5], ["", ""])
+        self.assertEqual(
+            [len(row) for row in out["tags"]],
+            [16, 18, 18, 18, 18, 18, 16, 18],
+        )
+        self.assertNotIn(" <饿>", out["tags"][0])
+        self.assertNotIn(" <尿>", out["tags"][0])
         self.assertEqual(out["tags"][1][3:5], [" <饿>", " <尿>"])
-        self.assertEqual(out["tags"][0][8], "")
-        self.assertEqual(out["tags"][6][8], hypnosis_text)
+        self.assertEqual(out["tags"][3][3:5], [" <饿>", " <尿>"])
+        self.assertEqual(out["tags"][0][6], "")
+        self.assertEqual(out["tags"][6][6], hypnosis_text)
         self.assertEqual(out["tips"][0], [False, "授课中"])
         self.assertTrue(out["tips"][1][1].endswith("｜授课：C0"))
         self.assertEqual(
