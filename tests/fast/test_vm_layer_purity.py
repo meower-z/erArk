@@ -1,4 +1,4 @@
-"""内核、规则编译器与原生 VM 桥接层的领域零侵入静态纯度护栏。"""
+"""内核层的领域零侵入静态纯度护栏。"""
 
 import ast
 from pathlib import Path
@@ -51,14 +51,6 @@ _FIVE_MIN_IDENT_RE = re.compile(
     re.IGNORECASE,
 )
 
-_RUST_STR_RE = re.compile(r'"((?:\\.|[^"\\])*)"')
-
-
-def _strip_rust_comments(text: str) -> str:
-    """移除 Rust 行注释与块注释，保留代码字面量与标识符。"""
-    no_block = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
-    return re.sub(r"//[^\n]*", "", no_block)
-
 
 def _python_imports(tree: ast.AST) -> list[str]:
     """提取 Python 语法树中的全部导入目标模块路径。"""
@@ -96,7 +88,7 @@ def _python_string_literals(tree: ast.AST) -> set[str]:
 
 
 class VmLayerPurityTest(FastTestCase):
-    """验证 Kernel、rulec、erark_vm 与 vm/rng 桥接文件零领域键、玩法前缀与 5 分钟常量。"""
+    """验证 Script/Kernel 零领域键、玩法前缀与 5 分钟常量。"""
 
     def _domain_keys(self) -> set[str]:
         keys = set(schema.default_schema().tables())
@@ -117,14 +109,12 @@ class VmLayerPurityTest(FastTestCase):
                 )
 
     def test_python_shared_layers_are_domain_free(self) -> None:
-        """Script/Kernel/ 与 plugins/rulec/ 零业务导入、零领域键、零玩法前缀与 5 分钟常量。"""
+        """Script/Kernel/ 零业务导入、零领域键、零玩法前缀与 5 分钟常量。"""
         root = Path(ROOT)
         domain_keys = self._domain_keys()
         kernel_files = sorted((root / "Script" / "Kernel").glob("*.py"))
-        rulec_files = sorted((root / "plugins" / "rulec").glob("*.py"))
         self.assertGreater(len(kernel_files), 0)
-        self.assertGreater(len(rulec_files), 0)
-        for path in (*kernel_files, *rulec_files):
+        for path in kernel_files:
             rel = path.relative_to(root).as_posix()
             text = path.read_text(encoding="utf-8")
             tree = ast.parse(text)
@@ -138,32 +128,5 @@ class VmLayerPurityTest(FastTestCase):
                         mod == banned or mod.startswith(f"{banned}."),
                         f"{rel}: forbidden import {mod!r}",
                     )
-                if path.parent.name == "rulec":
-                    self.assertFalse(
-                        mod == "Script" or mod.startswith("Script."),
-                        f"{rel}: plugins/rulec must not import {mod!r}",
-                    )
             lits = _python_string_literals(tree)
-            self._assert_literals_pure(rel, lits, domain_keys)
-
-    def test_rust_vm_and_bridges_are_domain_free(self) -> None:
-        """rust/erark_vm/ 与 rust/erark_py/src/{vm,rng}_bridge.rs 零领域键、前缀与 5 分钟常量。"""
-        root = Path(ROOT)
-        domain_keys = self._domain_keys()
-        vm_files = sorted((root / "rust" / "erark_vm" / "src").glob("*.rs"))
-        bridge_files = [
-            root / "rust" / "erark_py" / "src" / "vm_bridge.rs",
-            root / "rust" / "erark_py" / "src" / "rng_bridge.rs",
-        ]
-        self.assertGreater(len(vm_files), 0)
-        for bf in bridge_files:
-            self.assertTrue(bf.is_file(), f"missing {bf}")
-        for path in (*vm_files, *bridge_files):
-            rel = path.relative_to(root).as_posix()
-            code = _strip_rust_comments(path.read_text(encoding="utf-8"))
-            self.assertIsNone(
-                _FIVE_MIN_IDENT_RE.search(code),
-                f"{rel}: forbidden 5-minute constant",
-            )
-            lits = set(_RUST_STR_RE.findall(code))
             self._assert_literals_pure(rel, lits, domain_keys)

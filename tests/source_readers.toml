@@ -842,26 +842,6 @@ when = "test"
 capture = "suite"
 
 [[reader]]
-id = "R108"
-file = "plugins/rulec/frontend.py"
-symbol = "parse_function"
-mechanism = "getsource"
-reads = "待编译规则函数的源码，经 inspect.getsource 与 ast.parse 解析为受限 Python 语法树"
-used_for = "构建期/运行期规则编译器 frontend 常量折叠、常量元组循环展开与子集校验"
-when = "build"
-capture = "suite"
-
-[[reader]]
-id = "R109"
-file = "tests/fast/test_plugin_rulec_deps_codec.py"
-symbol = "RulecDepsCodecTest.test_layer_purity_zero_domain_knowledge"
-mechanism = "ast"
-reads = "plugins/rulec 下全部 .py 文件的导入语句与字符串字面量"
-used_for = "测试：plugins/rulec 严格领域无关且不导入业务层模块或引用领域键名"
-when = "test"
-capture = "suite"
-
-[[reader]]
 id = "R110"
 file = "tests/static/test_fixed_point_scale.py"
 symbol = "scanned"
@@ -876,13 +856,7 @@ id = "R111"
 file = "tests/fast/test_vm_layer_purity.py"
 symbol = "VmLayerPurityTest.test_python_shared_layers_are_domain_free"
 mechanism = "ast"
-reads = "Script/Kernel/ 与 plugins/rulec/ 下全部 .py 文件的源码文本，解析语法树提取导入与字符串字面量"
-used_for = "测试：Script/Kernel/ 与 plugins/rulec/ 零领域键、零玩法前缀、零业务导入与零 5 分钟常量"
+reads = "Script/Kernel/ 下全部 .py 文件的源码文本，解析语法树提取导入与字符串字面量"
+used_for = "测试：Script/Kernel/ 零领域键、零玩法前缀、零业务导入与零 5 分钟常量"
 when = "test"
 capture = "suite"
-
-[[allow]]
-file = "tools/build_rules.py"
-symbol = "<module>"
-pattern = "__file__"
-why = "用 __file__ 定位仓库根目录与默认输出路径 data/rulebook.bin，不读源码内容"

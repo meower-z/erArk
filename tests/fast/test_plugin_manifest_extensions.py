@@ -384,7 +384,7 @@ class PluginManifestExtensionsTest(FastTestCase):
         for manifest in MANIFESTS.manifests():
             self.assertEqual(manifest.extensions, EMPTY_EXTENSIONS)
             self.assertIn(manifest, {manifest})
-        self.assertTrue(MANIFESTS.is_enabled("rulec"))
+        self.assertTrue(MANIFESTS.is_enabled("sampling"))
         self.assertFalse(MANIFESTS.is_enabled("game_state_invariant_check"))
         self.assertTrue(
             MANIFESTS.is_enabled(
