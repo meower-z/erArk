@@ -313,14 +313,32 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         reg.register(_spec("broken", broken.module.__name__))
         session = PluginSession(registry=reg, store=store)
         shown: list[str] = []
+        buttons: list[tuple[str, str]] = []
+        asked: list[list[str]] = []
 
-        class FakeWaitDraw:
+        class FakeNormalDraw:
             def __init__(self) -> None:
                 self.text = ""
                 self.width = 0
+                self.style = ""
 
             def draw(self) -> None:
                 shown.append(self.text)
+
+        class FakeCenterButton:
+            def __init__(
+                self, text: str, return_text: str, width: float
+            ) -> None:
+                self.text = text
+                self.return_text = return_text
+                self.width = width
+
+            def draw(self) -> None:
+                buttons.append((self.text, self.return_text))
+
+        def fake_askfor_all(options: list[str]) -> str:
+            asked.append(list(options))
+            return options[0]
 
         title_visits = [0]
 
@@ -355,7 +373,15 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         )
         self.enterContext(mock.patch.object(io_init, "begin_panel_frame"))
         self.enterContext(
-            mock.patch.object(start_flow.draw, "WaitDraw", FakeWaitDraw)
+            mock.patch.object(start_flow.draw, "NormalDraw", FakeNormalDraw)
+        )
+        self.enterContext(
+            mock.patch.object(start_flow.draw, "CenterButton", FakeCenterButton)
+        )
+        self.enterContext(
+            mock.patch.object(
+                start_flow.flow_handle, "askfor_all", fake_askfor_all
+            )
         )
 
         with self.assertRaises(SessionCancelled):
@@ -364,3 +390,5 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         self.assertEqual(title_visits[0], 1)
         self.assertEqual(len(shown), 1)
         self.assertIn("plugin init failed", shown[0])
+        self.assertEqual([ret for _, ret in buttons], ["continue"])
+        self.assertEqual(asked, [["continue"]])

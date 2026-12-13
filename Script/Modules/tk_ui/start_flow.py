@@ -4,7 +4,7 @@
 from types import FunctionType
 
 from Script.Config import normal_config
-from Script.Core import constant, get_text, io_init, py_cmd
+from Script.Core import constant, flow_handle, get_text, io_init, py_cmd
 from Script.UI.Moudle import draw, view
 
 _: FunctionType = get_text._
@@ -33,13 +33,16 @@ def start_frame() -> None:
         )
         py_cmd.clr_cmd()
         io_init.begin_panel_frame()
-        msg = _(
-            "可选插件启动失败，已按基础模式进入主菜单，可在插件管理中关闭异常插件：{reason}"
+        width = normal_config.config_normal.text_width
+        err_draw = draw.NormalDraw()
+        err_draw.text = _(
+            "\n可选插件启动失败，已按基础模式进入主菜单，可在插件管理中关闭异常插件：{reason}\n\n"
         ).format(reason=exc)
-        err_draw = draw.WaitDraw()
-        err_draw.text = f"\n{msg}\n"
-        err_draw.width = normal_config.config_normal.text_width
+        err_draw.width = width
+        err_draw.style = "warning"
         err_draw.draw()
+        draw.CenterButton(_("[进入主菜单]"), "continue", width).draw()
+        flow_handle.askfor_all(["continue"])
     while True:
         if view.now_panel_id in player_pick.PRE_GAME_PANELS:
             py_cmd.clr_cmd()
