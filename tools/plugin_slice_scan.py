@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN_RE = re.compile(r"[0-9A-Za-z_\u00C0-\u024F]+")
 SAVE_PREFIXES = ("Script/Modules/save_load/", "Script/Core/save_handle.py")
+META_TYPES = frozenset({"int", "str", "float", "bool"})
+META_FLAGS = frozenset({"0", "1"})
+SECOND_BEHAVIOR_CID_MIN = 1000
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -62,44 +65,125 @@ def _ensure_repo_root() -> None:
         sys.path.insert(0, root_text)
 
 
+def _is_meta_header(rows: Sequence[Sequence[str]]) -> bool:
+    if len(rows) < 4:
+        return False
+    types = [cell.strip().lower() for cell in rows[1] if cell.strip()]
+    flags = [cell.strip() for cell in rows[2] if cell.strip()]
+    return (
+        bool(types)
+        and all(item in META_TYPES for item in types)
+        and bool(flags)
+        and all(item in META_FLAGS for item in flags)
+    )
+
+
+def _numeric_effect_tokens(cell: str, sep: str) -> set[str]:
+    return {part for raw in cell.split(sep) if (part := raw.strip()).isdigit()}
+
+
 def _scan_csv_rows(
-    root: Path, premise_ids: set[str], effect_ids: set[str]
+    root: Path,
+    premise_ids: set[str],
+    behavior_effect_ids: set[str],
+    second_effect_ids: set[str],
+    second_behaviors: set[str],
 ) -> tuple[DataRowRef, ...]:
     _ensure_repo_root()
     from tools.plugin_manifest_ast import walk_repo_files
 
-    all_tokens = premise_ids | effect_ids
-    if not all_tokens:
+    if not (premise_ids or behavior_effect_ids or second_effect_ids):
         return ()
     premise_bytes = [tok.encode("utf-8") for tok in premise_ids]
-    effect_bytes = [tok.encode("utf-8") for tok in effect_ids]
+    behavior_bytes = [tok.encode("utf-8") for tok in behavior_effect_ids]
+    second_bytes = [tok.encode("utf-8") for tok in second_effect_ids]
     rows_out: list[DataRowRef] = []
     for rel in walk_repo_files(root, "data", ".csv", skip_po=True):
         with (root / rel).open("rb") as handle:
             hdr_bytes = handle.readline()
             hdr_low = hdr_bytes.lower()
-            has_eff = b"effect" in hdr_low or b"settle" in hdr_low
-            if not (has_eff or b"premise" in hdr_low):
+            can_premise = b"premise" in hdr_low or (
+                b"target_id" in hdr_low and b"effect_id" in hdr_low
+            )
+            can_behavior = b"behavior_id" in hdr_low and b"effect_id" in hdr_low
+            can_option = b"option_" in hdr_low and b"_effect" in hdr_low
+            if not (can_premise or can_behavior or can_option):
                 continue
             body_bytes = handle.read()
-        if not any(b in body_bytes for b in premise_bytes) and not (
-            has_eff and any(b in body_bytes for b in effect_bytes)
-        ):
+        want_premise = can_premise and any(
+            b in body_bytes for b in premise_bytes
+        )
+        want_behavior = (can_behavior or can_option) and any(
+            b in body_bytes for b in behavior_bytes
+        )
+        want_second = can_behavior and any(
+            b in body_bytes for b in second_bytes
+        )
+        if not (want_premise or want_behavior or want_second):
             continue
         text = (hdr_bytes + body_bytes).decode("utf-8-sig", "replace")
         reader = csv.reader(text.splitlines())
-        header = [col.lower() for col in next(reader, ())]
-        eff_cols = {
+        header = [col.strip().lower() for col in next(reader, ())]
+        has_behavior_eff = "behavior_id" in header and "effect_id" in header
+        has_target_eff = "target_id" in header and "effect_id" in header
+        premise_cols = tuple(
             i
             for i, col in enumerate(header)
-            if "effect" in col or "settle" in col
-        }
+            if "premise" in col or (has_target_eff and col == "effect_id")
+        )
+        option_eff_cols = tuple(
+            i
+            for i, col in enumerate(header)
+            if col.startswith("option_") and col.endswith("_effect")
+        )
+        behavior_eff_col = header.index("effect_id") if has_behavior_eff else -1
+        behavior_col = header.index("behavior_id") if has_behavior_eff else -1
+        cid_col = (
+            header.index("cid") if has_behavior_eff and "cid" in header else -1
+        )
+        rows = list(reader)
+        if _is_meta_header(rows):
+            data_rows = rows[4:]
+            start_line = 6
+        else:
+            data_rows = rows
+            start_line = 2
         hits: dict[str, list[int]] = {}
-        for line_no, row in enumerate(reader, 2):
+        for line_no, row in enumerate(data_rows, start_line):
             matched: set[str] = set()
-            for idx, cell in enumerate(row):
-                allowed = all_tokens if idx in eff_cols else premise_ids
-                matched |= set(TOKEN_RE.findall(cell)) & allowed
+            row_len = len(row)
+            if premise_ids:
+                for idx in premise_cols:
+                    if idx < row_len:
+                        matched |= set(TOKEN_RE.findall(row[idx])) & premise_ids
+            if behavior_effect_ids:
+                for idx in option_eff_cols:
+                    if idx < row_len:
+                        matched |= (
+                            _numeric_effect_tokens(row[idx], "&")
+                            & behavior_effect_ids
+                        )
+            if 0 <= behavior_eff_col < row_len:
+                cid_text = (
+                    row[cid_col].strip() if 0 <= cid_col < row_len else ""
+                )
+                beh_text = (
+                    row[behavior_col].strip()
+                    if 0 <= behavior_col < row_len
+                    else ""
+                )
+                is_second = (
+                    cid_text.isdigit()
+                    and int(cid_text) >= SECOND_BEHAVIOR_CID_MIN
+                ) or beh_text in second_behaviors
+                allowed = (
+                    second_effect_ids if is_second else behavior_effect_ids
+                )
+                if allowed:
+                    matched |= (
+                        _numeric_effect_tokens(row[behavior_eff_col], " - ")
+                        & allowed
+                    )
             for token in matched:
                 hits.setdefault(token, []).append(line_no)
         for token, lines in sorted(hits.items()):
@@ -149,10 +233,14 @@ def scan_slice(
     effect_path = root / "Script/Core/constant_effect.py"
     effect_consts = read_constants(effect_path, "BehaviorEffect")
     second_effect_consts = read_constants(effect_path, "SecondEffect")
+    second_behaviors = set(
+        read_constants(
+            root / "Script/Core/constant/SecondBehavior.py", "SecondBehavior"
+        ).values()
+    )
     field_refs: set[FieldRef] = set()
     premises: set[PremiseRef] = set()
     effects: set[EffectRef] = set()
-    target_fields = {f for fs in target_map.values() if fs for f in fs}
     script_files = walk_repo_files(root, "Script", ".py") if target_map else []
     raw_by_path = {rel: (root / rel).read_bytes() for rel in script_files}
     for rel, raw in raw_by_path.items():
@@ -172,8 +260,16 @@ def scan_slice(
                 premises |= ph
                 effects |= eh
                 break
+    target_fields = {target.field for target in targets if target.field} | {
+        ref.field for ref in field_refs if target_map[ref.domain] is None
+    }
     premise_ids = {ref.premise_id for ref in premises}
-    effect_ids = {ref.effect_id for ref in effects}
+    behavior_effect_ids = {
+        ref.effect_id for ref in effects if ref.stage != "second"
+    }
+    second_effect_ids = {
+        ref.effect_id for ref in effects if ref.stage == "second"
+    }
     premise_by_val = {val: key for key, val in premise_consts.items()}
     premise_bytes = [pid.encode("utf-8") for pid in premise_ids]
     exact_saves = {val for _, val in domain_keys} | target_fields
@@ -231,7 +327,13 @@ def scan_slice(
         premises=tuple(sorted(premises)),
         effects=tuple(sorted(effects)),
         mirrored_premises=tuple(sorted(mirrored)),
-        data_rows=_scan_csv_rows(root, premise_ids, effect_ids),
+        data_rows=_scan_csv_rows(
+            root,
+            premise_ids,
+            behavior_effect_ids,
+            second_effect_ids,
+            second_behaviors,
+        ),
         save_keys=tuple(sorted(save_keys)),
         importers=importers,
         toggle_ready={pid: pid not in blocked for pid in requested},

@@ -13,6 +13,7 @@ import ast
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 import sys
+import tempfile
 
 from tests.static import sources
 from tests.static.base import StaticTestCase
@@ -67,6 +68,14 @@ def _import_allowed(
     return False
 
 
+def _default_loaders(
+    root: Path,
+) -> tuple[Callable[[str], bytes] | None, Callable[[str], ast.Module]]:
+    if root.resolve() == ROOT:
+        return sources.source, sources.import_tree
+    return None, lambda rel: ast.parse((root / rel).read_bytes(), rel)
+
+
 def plugin_import_violations(
     specs: Sequence[PluginSpec] | None = None,
     files_by_plugin: Mapping[str, Sequence[str]] | None = None,
@@ -74,8 +83,9 @@ def plugin_import_violations(
     root: Path = ROOT,
 ) -> list[str]:
     """检查各插件源码的导入边界，返回违规记录列表。"""
+    read_bytes, default_tree = _default_loaders(root)
     active = (
-        discover_plugins(root, read_bytes=sources.source)
+        discover_plugins(root, read_bytes=read_bytes)
         if specs is None
         else tuple(specs)
     )
@@ -85,7 +95,7 @@ def plugin_import_violations(
         if files_by_plugin is None
         else files_by_plugin
     )
-    load_tree = sources.import_tree if tree_loader is None else tree_loader
+    load_tree = default_tree if tree_loader is None else tree_loader
     found: list[str] = []
     for spec in active:
         dep_pkgs = tuple(
@@ -108,15 +118,16 @@ def sever_gate_violations(
     root: Path = ROOT,
 ) -> list[str]:
     """检查 Script/ 是否导入任意带 [python.optional] 的可选插件。"""
+    read_bytes, default_tree = _default_loaders(root)
     active = (
-        discover_plugins(root, read_bytes=sources.source)
+        discover_plugins(root, read_bytes=read_bytes)
         if specs is None
         else tuple(specs)
     )
     opt_ids = [spec.plugin_id for spec in active if spec.optional]
     if not opt_ids:
         return []
-    load_tree = sources.import_tree if tree_loader is None else tree_loader
+    load_tree = default_tree if tree_loader is None else tree_loader
     importers = scan_plugin_importers(
         root, active, plugin_ids=opt_ids, tree_loader=load_tree
     )
@@ -256,3 +267,35 @@ class PluginBoundaryGuardTest(StaticTestCase):
                 b'id = "bad_dep"\nkind = "gameplay"\ndependencies = [123]\n',
                 "plugins/bad_dep/plugin.toml",
             )
+
+    def test_helpers_read_from_non_default_root(self) -> None:
+        """验证传入非默认 root 时，边界与 Sever 守卫直接读取该目录而非仓库 ROOT。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, text in {
+                "plugins/opt_mod/plugin.toml": (
+                    'id = "opt_mod"\nkind = "gameplay"\n'
+                    '[python]\npackage = "plugins.opt_mod"\n'
+                    '[python.optional]\nmodules = ["plugins.opt_mod"]\n'
+                ),
+                "plugins/opt_mod/bad.py": (
+                    "from Script.Modules.domains import needs\n"
+                ),
+                "Script/caller.py": "from plugins.opt_mod import bad\n",
+            }.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            import_hits = plugin_import_violations(root=root)
+            sever_hits = sever_gate_violations(root=root)
+        self.assertEqual(
+            import_hits,
+            [
+                "plugins/opt_mod/bad.py:1: "
+                "opt_mod (gameplay) -> Script.Modules.domains.needs"
+            ],
+        )
+        self.assertEqual(
+            sever_hits,
+            ["Script/caller.py:1: plugins.opt_mod.bad (blocks opt_mod)"],
+        )

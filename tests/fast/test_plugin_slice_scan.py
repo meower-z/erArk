@@ -98,6 +98,21 @@ def _synthetic_fixture() -> dict[str, str]:
             "55,eat,2 - 34 - 53\n"
             "56,other,341\n"
         ),
+        "data/csv/Collection_bouns.csv": (
+            "cid,type,count,effect_1,effect_2,effect_3,info\n"
+            "1,t,1,34,0,1,bonus\n"
+        ),
+        "data/csv/Facility_effect.csv": (
+            "cid,name,level,effect,info\n1,room,1,34,val\n"
+        ),
+        "data/csv/Item.csv": "cid,name,effect,info\n1,item,34,val\n",
+        "data/target/default/target.csv": (
+            "cid,state_machine_id,premise_id,type,remarks\n"
+            "100,44,normal|hunger_ge_80,0,eat\n"
+        ),
+        "data/target/default/effect.csv": (
+            "cid,target_id,effect_id\n0,100,hunger_ge_80\n"
+        ),
         "data/po/zh_CN/ignored.csv": ("cid,premise\n" "1,hunger_ge_80\n"),
         "plugins/clean/plugin.toml": (
             'id = "clean"\n'
@@ -187,6 +202,12 @@ class PluginSliceScanTest(FastTestCase):
                 scanner.DataRowRef(
                     "data/talk/chat.csv", "hunger_ge_80", 2, (2, 4)
                 ),
+                scanner.DataRowRef(
+                    "data/target/default/effect.csv", "hunger_ge_80", 1, (2,)
+                ),
+                scanner.DataRowRef(
+                    "data/target/default/target.csv", "hunger_ge_80", 1, (2,)
+                ),
             ),
         )
         save_matches = {(s.path, s.match) for s in report.save_keys}
@@ -216,6 +237,13 @@ class PluginSliceScanTest(FastTestCase):
             )
             _write_tree(root, fixture)
             report = scanner.scan_slice(root, (slice_ast.FieldTarget("needs"),))
+            combined = scanner.scan_slice(
+                root,
+                (
+                    slice_ast.FieldTarget("needs"),
+                    slice_ast.FieldTarget("needs", "hunger"),
+                ),
+            )
             econ = scanner.scan_slice(root, (slice_ast.FieldTarget("economy"),))
         fields = {r.field for r in report.field_refs}
         self.assertEqual(fields, {"hunger", "tired"})
@@ -223,6 +251,15 @@ class PluginSliceScanTest(FastTestCase):
             {p.premise_id for p in report.premises},
             {"hunger_ge_80", "tired_high"},
         )
+        for whole in (report, combined):
+            self.assertIn(
+                ("Script/Modules/save_load/migrate.py", "hunger"),
+                {(s.path, s.match) for s in whole.save_keys},
+            )
+            self.assertIn(
+                ("Script/Modules/save_load/migrate.py", "hunger_point"),
+                {(s.path, s.match) for s in whole.save_keys},
+            )
         self.assertIn(
             ("Script/Modules/domains/economy.py", "coins", "def"),
             {(r.path, r.field, r.kind) for r in econ.field_refs},
@@ -330,7 +367,7 @@ class PluginSliceScanTest(FastTestCase):
             )
             self.assertEqual(len(payload["premises"]), 1)
             self.assertEqual(len(payload["effects"]), 1)
-            self.assertEqual(len(payload["data_rows"]), 2)
+            self.assertEqual(len(payload["data_rows"]), 4)
 
     def test_cli_rejects_invalid_target_unknown_plugin_and_empty_args(
         self,
