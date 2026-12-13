@@ -4,6 +4,7 @@ import datetime
 import random
 from types import FunctionType
 from typing import Any, cast
+from plugins import npc_decision_registry
 from Script.Core import (
     game_path_config,
     game_type,
@@ -265,27 +266,111 @@ def judge_character_cant_move(character_id: int) -> int:
     return cant_move_flag
 
 
-def choose_state_machine(character_id: int) -> int | None:
+def _plugin_rules_for_tier(
+    tier: int | None, searched_tiers: set[int]
+) -> tuple[npc_decision_registry.CandidateRuleEntry, ...]:
+    if tier is not None:
+        return npc_decision_registry.rules_for_tier(tier)
+    active = npc_decision_registry.active_rules()
+    if not active:
+        return ()
+    return tuple(rule for rule in active if rule.tier not in searched_tiers)
+
+
+def _eval_tier_with_plugins(
+    character_id: int,
+    candidates: list[str],
+    plugin_rules: tuple[npc_decision_registry.CandidateRuleEntry, ...],
+    null_target_set: set[str],
+    premise_data: dict[str, float],
+    target_weight_data: dict[str, float],
+    *,
+    get_first_only: bool = False,
+) -> npc_decision_registry.DecisionId | None:
+    who_key = str(character_id)
+
+    def _eval_premise(premise: str) -> float:
+        cached = premise_data.get(premise)
+        if cached is not None:
+            return cached
+        val = max(handle_premise.handle_premise(premise, character_id), 0)
+        premise_data[premise] = val
+        return val
+
+    before = tuple(rule for rule in plugin_rules if rule.order < 0)
+    after = tuple(rule for rule in plugin_rules if rule.order >= 0)
+    buckets: dict[float, list[tuple[str, npc_decision_registry.DecisionId]]] = (
+        {}
+    )
+
+    def _scan(
+        rules: tuple[npc_decision_registry.CandidateRuleEntry, ...],
+    ) -> npc_decision_registry.DecisionId | None:
+        for rule in rules:
+            weight = npc_decision_registry.eval_rule_live(
+                rule, who_key, premise_eval=_eval_premise
+            )
+            if weight <= 0.0:
+                continue
+            if get_first_only or weight >= 100.0:
+                return rule.decision_id
+            buckets.setdefault(weight, []).append(
+                (f"plugin:{rule.rule_id}", rule.decision_id)
+            )
+        return None
+
+    if (hit := _scan(before)) is not None:
+        return hit
+    if candidates:
+        target_data, immediate, _ = _collect_target_weights(
+            character_id,
+            candidates,
+            null_target_set,
+            premise_data,
+            target_weight_data,
+            get_first_only=get_first_only,
+        )
+        if immediate is not None:
+            return game_config.config_target[immediate].state_machine_id
+        for weight, targets in target_data.items():
+            bucket = buckets.setdefault(weight, [])
+            for tid in sorted(targets):
+                bucket.append(
+                    (
+                        f"target:{tid}",
+                        game_config.config_target[tid].state_machine_id,
+                    )
+                )
+    if (hit := _scan(after)) is not None:
+        return hit
+    if not buckets:
+        return None
+    picked_weight = value_handle.get_rand_value_for_value_region(
+        list(buckets.keys())
+    )
+    ordered = sorted(buckets[picked_weight], key=lambda item: item[0])
+    return random.choice(ordered)[1]
+
+
+def choose_decision(
+    character_id: int,
+) -> npc_decision_registry.DecisionId | None:
     """
-    查询角色可用目标活动，选出状态机
+    查询角色可用目标活动与已激活插件候选规则，选出状态机或插件决策标识
     Keyword arguments:
     character_id -- 角色id
     Return arguments:
-    int | None -- 状态机id；角色在H中、是木头人或没有可做的行动时为 None
+    int | str | None -- 决策标识；角色在H中、是木头人或没有可做的行动时为 None
     """
-    # 体控催眠的木头人不赋予新活动，原地等着（睡眠、时停等6异常时例外）
     if hypnosis.of(character_id)[
         "blockhead"
     ] and handle_premise.handle_normal_6(character_id):
         return None
-    # 如果该NPC在H模式
     if flags.get(character_id, "is_h"):
-        # 群交中+要群交自慰时，才能继续下去
         if handle_premise.handle_group_sex_mode_on(
             character_id
         ) and handle_premise.handle_masturebate_flag_3(character_id):
             pass
-        # 否则不赋予新活动，等玩家的下一个行动
         else:
             return None
 
@@ -293,14 +378,13 @@ def choose_state_machine(character_id: int) -> int | None:
     target_weight_data: dict[str, float] = {}
     null_target_set: set[str] = set()
     searched_tiers: set[int] = set()
-    # 跨优先级分层共享属性与谓词缓存，同一决策内每个属性与谓词最多求值一次
     snapshot = npc_ai_target_filter.TargetSnapshot(character_id, premise_data)
     attr_cache: dict[str, Any] = {}
     pred_cache: dict[str, bool] = {}
 
     def _try_tier(
         tier: int | None, *, get_first_only: bool = False
-    ) -> tuple[str, int]:
+    ) -> npc_decision_registry.DecisionId | None:
         nonlocal premise_data
         candidates = npc_ai_target_filter.match_target_tier(
             tier,
@@ -310,13 +394,30 @@ def choose_state_machine(character_id: int) -> int | None:
             searched_tiers,
             null_target_set,
         )
-        if not candidates:
+        plugin_rules = _plugin_rules_for_tier(tier, searched_tiers)
+        if not plugin_rules:
+            if not candidates:
+                if tier is not None:
+                    searched_tiers.add(tier)
+                return None
+            picked, __, hit, premise_data = search_target(
+                character_id,
+                candidates,
+                null_target_set,
+                premise_data,
+                target_weight_data,
+                get_first_only=get_first_only,
+            )
+            snapshot.premise_data = premise_data
             if tier is not None:
                 searched_tiers.add(tier)
-            return "", 0
-        picked, __, hit, premise_data = search_target(
+            if not hit:
+                return None
+            return game_config.config_target[picked].state_machine_id
+        picked_decision = _eval_tier_with_plugins(
             character_id,
             candidates,
+            plugin_rules,
             null_target_set,
             premise_data,
             target_weight_data,
@@ -325,9 +426,9 @@ def choose_state_machine(character_id: int) -> int | None:
         snapshot.premise_data = premise_data
         if tier is not None:
             searched_tiers.add(tier)
-        return picked, hit
+        return picked_decision
 
-    def _try_auto(move_flag: bool, work_flag: bool) -> int:
+    def _try_auto(move_flag: bool, work_flag: bool) -> int | None:
         nonlocal premise_data
         sm, premise_data = npc_auto_work_or_entertainment(
             character_id,
@@ -336,38 +437,28 @@ def choose_state_machine(character_id: int) -> int | None:
             work_flag=work_flag,
         )
         snapshot.premise_data = premise_data
-        return sm
+        return sm if sm else None
 
-    # 首先判定是否有高优先级的行动
-    target, judge = _try_tier(0)
-    # 然后判断需求，先判断需求链中的需求，再判断非链中的需求，最后判断是否需要进入需求链
-    if judge == 0 and not handle_premise.handle_normal_1(character_id):
-        target, judge = _try_tier(12, get_first_only=True)
-    # 非链中的需求
-    if judge == 0 and handle_premise.handle_unnormal_27(character_id):
-        target, judge = _try_tier(13, get_first_only=True)
-    # 进入需求链
-    if judge == 0:
-        target, judge = _try_tier(11, get_first_only=True)
-    # 然后判断助理，先判断助理服务链，再判断非链中的助理服务，最后判断是否要进入助理服务链
-    if judge == 0 and handle_premise.handle_is_assistant(character_id):
-        # 是否正在助理服务链中
+    decision = _try_tier(0)
+    if decision is None and not handle_premise.handle_normal_1(character_id):
+        decision = _try_tier(12, get_first_only=True)
+    if decision is None and handle_premise.handle_unnormal_27(character_id):
+        decision = _try_tier(13, get_first_only=True)
+    if decision is None:
+        decision = _try_tier(11, get_first_only=True)
+    if decision is None and handle_premise.handle_is_assistant(character_id):
         if handle_premise.handle_assistant_salutation_of_ai_disable(
             character_id
         ):
-            target, judge = _try_tier(42)
-        # 是否进行非链的助理服务
-        if judge == 0:
-            target, judge = _try_tier(43)
-        # 是否进入助理服务链
-        if judge == 0:
-            target, judge = _try_tier(41)
-    if judge == 0 and handle_premise.handle_have_work(character_id):
-        # 当前工作数据
+            decision = _try_tier(42)
+        if decision is None:
+            decision = _try_tier(43)
+        if decision is None:
+            decision = _try_tier(41)
+    if decision is None and handle_premise.handle_have_work(character_id):
         work_type_data = game_config.config_work_type[
             chara_life.work_type(character_id)
         ]
-        # 进行工作
         if work_type_data.auto_ai and (
             handle_premise.common_place_judge_by_SceneName(
                 character_id, work_type_data.place
@@ -376,29 +467,25 @@ def choose_state_machine(character_id: int) -> int | None:
                 character_id, work_type_data.place_tag
             )
         ):
-            judge = _try_auto(False, True)
+            decision = _try_auto(False, True)
         else:
-            target, judge = _try_tier(22)
-        # 工作准备
-        if judge == 0:
+            decision = _try_tier(22)
+        if decision is None:
             if work_type_data.auto_ai:
-                judge = _try_auto(True, True)
+                decision = _try_auto(True, True)
             else:
-                target, judge = _try_tier(21)
-    # 然后判断娱乐，需要在娱乐时间
-    if judge == 0:
+                decision = _try_tier(21)
+    if decision is None:
         ent_time_weight = handle_premise.handle_all_entertainment_time(
             character_id
         )
         premise_data["all_entertainment_time"] = max(ent_time_weight, 0)
         pred_cache["all_entertainment_time"] = bool(ent_time_weight > 0)
         if ent_time_weight:
-            # 当前娱乐数据
             enter_time = game_time.judge_entertainment_time(character_id) - 1
             entertainment_type_data = game_config.config_entertainment[
                 chara_life.entertainment_type(character_id)[enter_time]
             ]
-            # 进行娱乐
             if entertainment_type_data.auto_ai and (
                 handle_premise.common_place_judge_by_SceneName(
                     character_id, entertainment_type_data.place
@@ -407,28 +494,85 @@ def choose_state_machine(character_id: int) -> int | None:
                     character_id, entertainment_type_data.place_tag
                 )
             ):
-                judge = _try_auto(False, False)
+                decision = _try_auto(False, False)
             else:
-                target, judge = _try_tier(32)
-            # 娱乐后处理
-            if judge == 0:
-                target, judge = _try_tier(33)
-            # 娱乐准备
-            if judge == 0:
+                decision = _try_tier(32)
+            if decision is None:
+                decision = _try_tier(33)
+            if decision is None:
                 if entertainment_type_data.auto_ai:
-                    judge = _try_auto(True, False)
+                    decision = _try_auto(True, False)
                 else:
-                    target, judge = _try_tier(31)
+                    decision = _try_tier(31)
 
-    # 如果以上都没有，则经全目标 GateFilter 兜底筛选未检索大类的目标行动
-    if judge == 0:
-        target, judge = _try_tier(None)
-    if not judge:
-        return None
-    # judge 为 1 时选中的是目标，否则是ai自动补完的工作或娱乐行动的状态机
-    if judge == 1:
-        return game_config.config_target[target].state_machine_id
-    return judge
+    if decision is None:
+        decision = _try_tier(None)
+    return decision
+
+
+def choose_state_machine(character_id: int) -> int | None:
+    """
+    查询角色可用目标活动，选出状态机
+    Keyword arguments:
+    character_id -- 角色id
+    Return arguments:
+    int | None -- 状态机id；角色在H中、是木头人或没有可做的行动时为 None
+    """
+    picked = choose_decision(character_id)
+    return picked if type(picked) is int else None
+
+
+def _collect_target_weights(
+    character_id: int,
+    target_list: list,
+    null_target: set,
+    premise_data: dict[str, float],
+    target_weight_data: dict[str, float],
+    get_first_only: bool = False,
+) -> tuple[dict[float, set[str]], str | None, float]:
+    target_data: dict[float, set[str]] = {}
+    for target in target_list:
+        if target in null_target:
+            continue
+        if target in target_weight_data:
+            target_data.setdefault(target_weight_data[target], set())
+            target_data[target_weight_data[target]].add(target)
+            continue
+        if target not in game_config.config_target_premise_data:
+            target_weight_data[target] = 1
+            target_data.setdefault(1, set())
+            target_data[1].add(target)
+            continue
+        target_premise_list = game_config.sorted_target_premises(target)
+        now_weight: float = 0
+        now_target_pass_judge = 0
+        premise_judge: float = 1
+        for premise in target_premise_list:
+            premise_judge = 0
+            if premise in premise_data:
+                premise_judge = premise_data[premise]
+            else:
+                premise_judge = handle_premise.handle_premise(
+                    premise, character_id
+                )
+                premise_judge = max(premise_judge, 0)
+                premise_data[premise] = premise_judge
+            if premise_judge:
+                now_weight += premise_judge
+            else:
+                now_target_pass_judge = 1
+                break
+        if now_target_pass_judge:
+            null_target.add(target)
+            target_weight_data[target] = 0
+            continue
+        if premise_judge:
+            target_data.setdefault(now_weight, set())
+            target_data[now_weight].add(target)
+            target_weight_data[target] = now_weight
+            if get_first_only or now_weight >= 100:
+                return target_data, target, now_weight
+    return target_data, None, 0.0
 
 
 def search_target(
@@ -454,92 +598,20 @@ def search_target(
     bool -- 前提是否能够被满足\n
     Dict[str, float] -- 新的前提数据\n
     """
-    target_data: dict[float, set[str]] = {}
-    for target in target_list:
-        if target in null_target:
-            continue
-        if target in target_weight_data:
-            target_data.setdefault(target_weight_data[target], set())
-            target_data[target_weight_data[target]].add(target)
-            continue
-        if target not in game_config.config_target_premise_data:
-            target_weight_data[target] = 1
-            target_data.setdefault(1, set())
-            target_data[1].add(target)
-            continue
-        target_premise_list = game_config.sorted_target_premises(target)
-        now_weight: float = 0
-        now_target_pass_judge = 0
-        now_target_data: dict[float, set[str]] = {}
-        premise_judge: float = 1
-        # 复用载入时预排序的前提元组，免去每次遍历重排，同时保持抽随机数顺序确定。
-        for premise in target_premise_list:
-            premise_judge = 0
-            if premise in premise_data:
-                premise_judge = premise_data[premise]
-            else:
-                premise_judge = handle_premise.handle_premise(
-                    premise, character_id
-                )
-                premise_judge = max(premise_judge, 0)
-                premise_data[premise] = premise_judge
-            if premise_judge:
-                now_weight += premise_judge
-            else:
-                if (
-                    premise in game_config.config_effect_target_data
-                    and premise not in premise_data
-                ):
-                    pass
-                    # 暂时不用该功能
-                    """
-                    now_target_list = game_config.config_effect_target_data[premise] - null_target
-                    now_target, now_target_weight, now_judge = search_target(
-                        character_id,
-                        now_target_list,
-                        null_target,
-                        premise_data,
-                        target_weight_data,
-                    )
-                    if now_judge:
-                        now_target_data.setdefault(now_target_weight, set())
-                        now_target_data[now_target_weight].add(now_target)
-                        now_weight += now_target_weight
-                    else:
-                        now_target_pass_judge = 1
-                        break
-                    """
-                else:
-                    now_target_pass_judge = 1
-                    break
-        if now_target_pass_judge:
-            null_target.add(target)
-            target_weight_data[target] = 0
-            continue
-        if premise_judge:
-            target_data.setdefault(now_weight, set())
-            target_data[now_weight].add(target)
-            target_weight_data[target] = now_weight
-            # 如果只获取第一个符合条件的目标，则直接返回
-            if get_first_only:
-                return target, now_weight, 1, premise_data
-            # 如果权重已经大于100，则直接返回
-            if now_weight >= 100:
-                return target, now_weight, 1, premise_data
-        else:
-            now_value_weight = value_handle.get_rand_value_for_value_region(
-                list(now_target_data.keys())
-            )
-            target_data.setdefault(now_weight, set())
-            # 集合的遍历顺序随字符串哈希变化。排序后，同一随机状态总挑中同一个目标。
-            target_data[now_weight].add(
-                random.choice(sorted(now_target_data[now_value_weight]))
-            )
-    if len(target_data):
+    target_data, immediate, immediate_weight = _collect_target_weights(
+        character_id,
+        target_list,
+        null_target,
+        premise_data,
+        target_weight_data,
+        get_first_only=get_first_only,
+    )
+    if immediate is not None:
+        return immediate, immediate_weight, 1, premise_data
+    if target_data:
         value_weight = value_handle.get_rand_value_for_value_region(
             list(target_data.keys())
         )
-        # 集合的遍历顺序随字符串哈希变化。排序后，同一随机状态总挑中同一个目标。
         final_target = random.choice(sorted(target_data[value_weight]))
         return final_target, value_weight, 1, premise_data
     return "", 0, 0, premise_data

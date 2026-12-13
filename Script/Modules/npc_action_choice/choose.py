@@ -6,6 +6,9 @@ choose 依次检查私有干员目标（goals）、强制跟随（is_follow == 2
 选择只读不写；行动开始时由 gameplay_resolution 与 npc_hook 写入并消费私有目标。
 """
 
+from typing import cast
+
+from plugins import npc_decision_registry
 from Script.Core import constant
 from Script.Design import character_move, handle_npc_ai, handle_state_machine
 from Script.Kernel import core
@@ -19,6 +22,8 @@ MACHINES = state_machines
 
 TICK_MINUTES = 5
 """ Tick 的间隔分钟数 """
+
+_DEFAULT_CHOOSE_STATE_MACHINE = handle_npc_ai.choose_state_machine
 
 
 def _forced_follow_action(character_id: int) -> core.Action | None:
@@ -58,6 +63,27 @@ def _forced_follow_action(character_id: int) -> core.Action | None:
     )
 
 
+def _action_for_decision(
+    decision_id: npc_decision_registry.DecisionId, character_id: int
+) -> core.Action:
+    if npc_decision_registry.has_builder(decision_id):
+        plan = npc_decision_registry.build_decision(
+            decision_id, str(character_id)
+        )
+        if plan is None:
+            return blank(character_id)
+        return core.Action(
+            str(character_id),
+            plan.action_id,
+            cast(core.JSON, plan.action_data),
+            core.world().clock,
+            max(1, plan.duration),
+        )
+    if type(decision_id) is int:
+        return handle_state_machine.plan_of(decision_id, character_id).action()
+    return blank(character_id)
+
+
 def choose(character_id: int) -> core.Action:
     """
     干员选下一个行动，只读状态
@@ -72,10 +98,14 @@ def choose(character_id: int) -> core.Action:
     follow_action = _forced_follow_action(character_id)
     if follow_action is not None:
         return follow_action
-    state_machine_id = handle_npc_ai.choose_state_machine(character_id)
-    if state_machine_id is None:
+    decision_id: npc_decision_registry.DecisionId | None
+    if handle_npc_ai.choose_state_machine is _DEFAULT_CHOOSE_STATE_MACHINE:
+        decision_id = handle_npc_ai.choose_decision(character_id)
+    else:
+        decision_id = handle_npc_ai.choose_state_machine(character_id)
+    if decision_id is None:
         return blank(character_id)
-    return handle_state_machine.plan_of(state_machine_id, character_id).action()
+    return _action_for_decision(decision_id, character_id)
 
 
 def blank(character_id: int) -> core.Action:

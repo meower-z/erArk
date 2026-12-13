@@ -13,6 +13,8 @@ from Script.Kernel import core, schema
 from Script.Modules.domains import _store as domain_store
 from Script.Modules.gameplay_resolution import intent
 from Script.Modules.npc_action_choice import choice
+from Script.Modules.plugins.catalog import ManifestCatalog
+from Script.Modules.save_load import plugin_saves
 
 KEY = "npc_ai.goal"
 """ 干员私有目标在角色数据里的键名 """
@@ -219,3 +221,54 @@ def action_for(
         return None
     kind, goal_intent = found
     return intent.behavior_action(int(who), goal_intent, kind)
+
+
+def _goal_action_id(raw_kind: str, raw_intent: object) -> str:
+    if "." in raw_kind:
+        return raw_kind
+    behavior_id = (
+        raw_intent.get("behavior_id")
+        if isinstance(raw_intent, Mapping)
+        else None
+    )
+    if isinstance(behavior_id, str) and behavior_id:
+        return intent.action_id_for(behavior_id, raw_kind)
+    return intent.KIND_PREFIX + raw_kind
+
+
+@plugin_saves.register_load_validator
+def validate_goals_for_load(
+    world: core.World, catalog: ManifestCatalog
+) -> None:
+    """读档前校验干员私有目标（npc_ai.goal）：目标行动所属插件被禁用时抛 PluginSaveRefused。"""
+    active = core.active_actions()
+    backend_loaded = (intent.KIND_PREFIX + intent.GENERIC_KIND) in active
+    for who in world.character_keys():
+        if not world.has_table(who, KEY):
+            continue
+        raw = world.get_table(who, KEY)
+        if not isinstance(raw, Mapping):
+            continue
+        raw_kind = raw.get("kind")
+        if not isinstance(raw_kind, str) or not raw_kind:
+            continue
+        action_id = _goal_action_id(raw_kind, raw.get("intent"))
+        if action_id in active:
+            continue
+        manifest = catalog.owner_for_action(action_id)
+        if manifest is None and action_id != raw_kind:
+            manifest = catalog.owner_for_action(raw_kind)
+        if manifest is not None:
+            label = f"{manifest.display_name} ({manifest.id})"
+            raise plugin_saves.PluginSaveRefused(
+                f"存档包含待执行干员目标 {action_id}（角色 {who}），需要启用插件：{label}"
+            )
+        if not action_id.startswith(intent.KIND_PREFIX):
+            prefix = action_id.split(".", 1)[0]
+            raise plugin_saves.PluginSaveRefused(
+                f"存档包含未注册干员目标 {action_id}（角色 {who}），可能缺少所需插件：{prefix}"
+            )
+        if backend_loaded:
+            raise plugin_saves.PluginSaveRefused(
+                f"存档包含未注册干员目标 {action_id}（角色 {who}），可能缺少所需插件：{raw_kind}"
+            )
