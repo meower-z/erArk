@@ -152,15 +152,100 @@ def encode_plugins(source: core.World | core.GameState) -> dict[str, Any]:
 
 def _check_owned_keys(
     pid: str, scope: str, raw: object, allowed: frozenset[str]
-) -> None:
+) -> dict[str, object]:
     if not isinstance(raw, dict):
         raise TypeError(f"plugin {pid!r} {scope} data must be a JSON object")
-    for raw_key in raw:
+    checked: dict[str, object] = {}
+    for raw_key, raw_val in raw.items():
         key = kernel_values.str_key(raw_key)
         if key not in allowed:
             raise ValueError(
                 f"plugin {pid!r} save contains unowned {scope} key {key!r}"
             )
+        checked[key] = raw_val
+    return checked
+
+
+def _identity_records(world: core.World) -> Mapping[str, object] | None:
+    from Script.Modules.domains import identity
+
+    stored = _store.stored_value(None, identity.KEY, world)
+    return stored if isinstance(stored, Mapping) else None
+
+
+def _merge_offstage_fields(
+    entry: Mapping[str, core.JSON],
+    fields: Mapping[str, object],
+    tagged: bool,
+) -> core.JSON:
+    updated: Mapping[str, core.JSON] = entry
+    for key, raw_val in fields.items():
+        val = kernel_values.decode_value(raw_val, tagged)
+        updated = map_set(updated, key, val)
+    return updated
+
+
+def _decode_plugin_characters(
+    world: core.World,
+    pid: str,
+    payload: Mapping[object, object],
+    allowed_char: frozenset[str],
+    tagged: bool,
+    updated_off: Mapping[str, core.JSON] | None,
+    identities: Mapping[str, object] | None,
+) -> tuple[Mapping[str, core.JSON] | None, bool]:
+    c_raw = payload.get("characters", {})
+    if not isinstance(c_raw, dict):
+        raise TypeError(f"plugin {pid!r} characters data must be a JSON object")
+    off_raw = payload.get("offstage")
+    if off_raw is not None and not isinstance(off_raw, dict):
+        raise TypeError(f"plugin {pid!r} offstage data must be a JSON object")
+    sections: tuple[tuple[str, dict[object, object]], ...] = (
+        (("character", c_raw), ("offstage", off_raw))
+        if off_raw is not None
+        else (("character", c_raw),)
+    )
+    seen_keys: dict[str, set[str]] = {}
+    off_changed = False
+    for scope, section in sections:
+        for raw_who, raw_fields in section.items():
+            who = kernel_values.str_key(raw_who)
+            fields = _check_owned_keys(pid, scope, raw_fields, allowed_char)
+            prev = seen_keys.get(who)
+            if prev is None:
+                seen_keys[who] = set(fields)
+            else:
+                overlap = prev & fields.keys()
+                if overlap:
+                    dup = sorted(overlap)[0]
+                    raise ValueError(
+                        f"plugin {pid!r} has duplicate key {dup!r} for"
+                        f" character {who!r} in characters and offstage"
+                    )
+                prev.update(fields)
+            if not fields:
+                continue
+            if world.has_character(who):
+                kernel_values.decode_into_world(world, who, fields, tagged)
+                continue
+            if updated_off is None:
+                continue
+            if who in updated_off:
+                existing = updated_off[who]
+                if not isinstance(existing, Mapping):
+                    continue
+                entry: Mapping[str, core.JSON] = existing
+            elif identities is not None and who in identities:
+                entry = core.EMPTY_DATA
+            else:
+                continue
+            updated_off = map_set(
+                updated_off,
+                who,
+                _merge_offstage_fields(entry, fields, tagged),
+            )
+            off_changed = True
+    return updated_off, off_changed
 
 
 def decode_plugins(
@@ -173,6 +258,16 @@ def decode_plugins(
     if not isinstance(raw_plugins, dict):
         raise TypeError(f"plugins section {raw_plugins!r} is not a JSON object")
     parked: dict[str, core.JSON] = {}
+    if world.has_table(None, _store.OFFSTAGE):
+        cur_off = world.get_table(None, _store.OFFSTAGE)
+        updated_off: Mapping[str, core.JSON] | None = (
+            cur_off if isinstance(cur_off, Mapping) else None
+        )
+    else:
+        updated_off = core.EMPTY_DATA
+    off_changed = False
+    identities: Mapping[str, object] | None = None
+    identities_loaded = False
     for raw_pid, block in raw_plugins.items():
         pid = kernel_values.str_key(raw_pid)
         if not isinstance(block, dict):
@@ -195,50 +290,24 @@ def decode_plugins(
             raise TypeError(f"plugin {pid!r} save data must be a JSON object")
         g_raw = payload.get("global", {})
         allowed_global = frozenset(plugin.global_keys())
-        _check_owned_keys(pid, "global", g_raw, allowed_global)
-        if g_raw:
-            kernel_values.decode_into_world(world, None, g_raw, tagged)
-        c_raw = payload.get("characters", {})
-        if not isinstance(c_raw, dict):
-            raise TypeError(
-                f"plugin {pid!r} characters data must be a JSON object"
-            )
-        allowed_char = frozenset(plugin.character_keys())
-        for raw_who, char_fields in c_raw.items():
-            who = kernel_values.str_key(raw_who)
-            _check_owned_keys(pid, "character", char_fields, allowed_char)
-            if not world.has_character(who):
-                continue
-            kernel_values.decode_into_world(world, who, char_fields, tagged)
-        off_raw = payload.get("offstage")
-        if off_raw is not None:
-            if not isinstance(off_raw, dict):
-                raise TypeError(
-                    f"plugin {pid!r} offstage data must be a JSON object"
-                )
-            cur_off = (
-                world.get_table(None, _store.OFFSTAGE)
-                if world.has_table(None, _store.OFFSTAGE)
-                else None
-            )
-            updated_off = cur_off if isinstance(cur_off, Mapping) else None
-            off_changed = False
-            for raw_who, off_fields in off_raw.items():
-                who = kernel_values.str_key(raw_who)
-                _check_owned_keys(pid, "offstage", off_fields, allowed_char)
-                if updated_off is None or who not in updated_off:
-                    continue
-                entry = updated_off[who]
-                if not isinstance(entry, Mapping):
-                    continue
-                for raw_key, raw_val in off_fields.items():
-                    key = kernel_values.str_key(raw_key)
-                    val = kernel_values.decode_value(raw_val, tagged)
-                    entry = map_set(entry, key, val)
-                updated_off = map_set(updated_off, who, entry)
-                off_changed = True
-            if off_changed and updated_off is not None:
-                world.set_table(None, _store.OFFSTAGE, updated_off)
+        g_fields = _check_owned_keys(pid, "global", g_raw, allowed_global)
+        if g_fields:
+            kernel_values.decode_into_world(world, None, g_fields, tagged)
+        if not identities_loaded:
+            identities = _identity_records(world)
+            identities_loaded = True
+        updated_off, changed = _decode_plugin_characters(
+            world,
+            pid,
+            payload,
+            frozenset(plugin.character_keys()),
+            tagged,
+            updated_off,
+            identities,
+        )
+        off_changed = off_changed or changed
+    if off_changed and updated_off is not None:
+        world.set_table(None, _store.OFFSTAGE, updated_off)
     if parked:
         world.set_table(None, PARKED_PLUGINS_KEY, parked)
 
