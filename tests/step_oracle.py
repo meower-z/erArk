@@ -2,16 +2,13 @@
 """
 每步状态与随机流一致性的黄金轨迹预言机
 ======================================
-导出规范化摘要、状态差分、无侵入录制器，并提供 gzipped JSONL 轨迹读写、
-首步分歧对比（compare_traces）、基于 FullWorld 的多角色 REST 场景与
-python -m tests.step_oracle 命令行入口（record / verify / compare）。
+导出规范化摘要、状态差分、无侵入录制器与场景注册表，提供 gzipped JSONL 轨迹读写、
+首步分歧对比（compare_traces）与 python -m tests.step_oracle 命令行入口（record / verify / compare）。
 """
 
 from __future__ import annotations
 
 import argparse
-import contextlib
-import dataclasses
 import gzip
 import json
 import os
@@ -20,7 +17,7 @@ import sys
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from tests.step_oracle_digest import (
     MISSING as MISSING,
@@ -33,25 +30,18 @@ from tests.step_oracle_digest import (
 from tests.step_oracle_recorder import (
     StepOracleRecorder as StepOracleRecorder,
 )
-from tests.world import SEED, FullWorld, act, seed_everything
-
-if TYPE_CHECKING:
-    from Script.Kernel import core
-
-ORACLE_ROOMS: tuple[tuple[str, ...], ...] = (
-    ("宿舍", "1区", "101"),
-    ("生娱", "食堂"),
-    ("书", "图书馆"),
-    ("教", "理论教室一"),
-    ("中枢", "休息室"),
+from tests.step_oracle_scenarios import (
+    ORACLE_ROOMS as ORACLE_ROOMS,
+    SCENARIO_SPECS as SCENARIO_SPECS,
+    ScenarioSpec as ScenarioSpec,
+    build_oracle_world as build_oracle_world,
+    resolve_scenario_options as resolve_scenario_options,
+    run_npc_hunger_24h_scenario as run_npc_hunger_24h_scenario,
+    run_player_eat_scenario as run_player_eat_scenario,
+    run_rest_scenario as run_rest_scenario,
+    run_scenario as run_scenario,
 )
-""" 多角色预言机场景确定性分布使用的房间路径 """
-
-SCENARIOS: Mapping[str, tuple[int, bool]] = {
-    "normal_rest_n12": (12, False),
-    "forced_1min_n12": (12, True),
-}
-""" 内置预言机场景名到 (npc_count, forced_1min) 的映射 """
+from tests.world import SEED, FullWorld
 
 
 def write_trace(
@@ -181,133 +171,16 @@ def compare_traces(
     return None
 
 
-class _ForcedNpcDuration:
-    """临时将非玩家角色的行动时长钳制为指定分钟数的上下文管理器，退出时无条件还原"""
-
-    def __init__(self, minutes: int = 1) -> None:
-        """记录目标钳制分钟数"""
-        self._minutes = minutes
-        self._original: Any = None
-
-    def __enter__(self) -> None:
-        """替换 intent.behavior_action 以钳制非玩家角色行动时长"""
-        from Script.Modules.gameplay_resolution import intent as intent_mod
-
-        original = intent_mod.behavior_action
-        minutes = self._minutes
-
-        def wrapped(
-            who: int,
-            intent: intent_mod.Intent,
-            kind: str | None = None,
-        ) -> core.Action:
-            action = original(who, intent, kind)
-            if who != 0:
-                return dataclasses.replace(action, duration=minutes)
-            return action
-
-        self._original = original
-        intent_mod.behavior_action = wrapped
-
-    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        """无条件还原原始 intent.behavior_action"""
-        if self._original is not None:
-            from Script.Modules.gameplay_resolution import intent as intent_mod
-
-            intent_mod.behavior_action = self._original
-            self._original = None
-
-
-def build_oracle_world(world: FullWorld, *, npc_count: int = 12) -> list[int]:
-    """在 FullWorld 上构建确定性多角色测试局，确保 npc_count 名在编 NPC 均匀分布于多个真实房间"""
-    from Script.Design import character_handle
-    from Script.Modules.domains import facility, roster
-    from Script.Modules.gameplay_resolution import recruit_service
-    from Script.Modules.npc_action_choice import goals
-    from tests import kernel_data
-    from tests.kernel_project import activity, identity
-
-    if not identity.exists(0):
-        world.new_game()
-    active = sorted(roster.active())
-    if len(active) < npc_count:
-        candidates = sorted(recruit_service.find_recruitable_npc())
-        needed = npc_count - len(active)
-        if len(candidates) < needed:
-            raise RuntimeError(
-                f"可招募干员不足：需要 {needed} 名，仅有 {len(candidates)} 名"
-            )
-        with kernel_data.writing():
-            if facility.people_max() < npc_count:
-                raise RuntimeError(
-                    f"宿舍容量不足：需要 {npc_count}，当前上限 {facility.people_max()}"
-                )
-            for cid in candidates[:needed]:
-                character_handle.get_new_character(cid)
-                goals.drop(cid)
-        active = sorted(roster.active())
-    for room in ORACLE_ROOMS:
-        world.scene(list(room))
-    for idx, cid in enumerate(active):
-        world.move(cid, list(ORACLE_ROOMS[idx % len(ORACLE_ROOMS)]))
-    world.move(0, ["中枢", "博士房间"])
-    with kernel_data.writing():
-        activity.set_target(0, 0)
-    return active
-
-
-def run_rest_scenario(
-    world: FullWorld,
-    *,
-    minutes: int = 60,
-    forced_1min: bool = False,
-    seed: int = SEED,
-    recorder: StepOracleRecorder | None = None,
-) -> list[StepRecord]:
-    """固定随机源并执行指定分钟数的玩家 REST 场景，校验时钟精确推进 +minutes 并返回每步轨迹"""
-    from Script.Core import constant
-    from Script.Kernel import core
-    from Script.UI.Panel import see_instruct_panel
-
-    if minutes <= 0 or minutes % 5 != 0:
-        raise ValueError(f"minutes 必须为正的 5 的倍数，实际为 {minutes}")
-    seed_everything(seed)
-    start_clock = core.world().clock
-    active_recorder = recorder if recorder is not None else StepOracleRecorder()
-    duration_ctx: contextlib.AbstractContextManager[None] = (
-        _ForcedNpcDuration(1) if forced_1min else contextlib.nullcontext()
-    )
-    with duration_ctx, active_recorder:
-        remaining = minutes
-        while remaining >= 60:
-            act(
-                lambda: see_instruct_panel.dispatch_instruct(
-                    constant.Instruct.REST
-                )
-            )
-            remaining -= 60
-        while remaining >= 5:
-            act(
-                lambda: see_instruct_panel.dispatch_instruct(
-                    constant.Instruct.WAIT
-                )
-            )
-            remaining -= 5
-    elapsed = core.world().clock - start_clock
-    if elapsed != minutes:
-        raise AssertionError(
-            f"时钟推进不符合预期：期望 +{minutes} 分钟，实际 +{elapsed} 分钟"
-        )
-    return active_recorder.records
-
-
 def _run_cli_scenario(args: argparse.Namespace) -> list[StepRecord]:
-    """按 CLI 参数准备 FullWorld（内置场景或外部存档槽位）并执行 REST 轨迹录制"""
+    """按 CLI 参数准备 FullWorld（内置场景或外部存档槽位）并执行对应轨迹录制"""
     from Script.Modules.save_load import index as save_index, kernel_state
 
-    scenario_npc, scenario_forced = SCENARIOS[args.scenario]
-    npc_count = args.npc_count if args.npc_count is not None else scenario_npc
-    forced_1min = True if args.forced_1min else scenario_forced
+    spec, minutes, npc_count, forced_1min = resolve_scenario_options(
+        args.scenario,
+        minutes=args.minutes,
+        npc_count=args.npc_count,
+        forced_1min=args.forced_1min,
+    )
     world = FullWorld.load()
     if args.save_slot is not None:
         saved_dir = save_index.SAVE_DIR
@@ -317,27 +190,50 @@ def _run_cli_scenario(args: argparse.Namespace) -> list[StepRecord]:
             kernel_state.load(args.save_slot)
         finally:
             save_index.SAVE_DIR = saved_dir
-        if args.npc_count is not None:
-            build_oracle_world(world, npc_count=npc_count)
+        build_world = args.npc_count is not None
     else:
-        build_oracle_world(world, npc_count=npc_count)
-    return run_rest_scenario(
+        build_world = True
+    return run_scenario(
         world,
-        minutes=args.minutes,
+        spec.name,
+        minutes=minutes,
+        npc_count=npc_count,
         forced_1min=forced_1min,
         seed=args.seed,
+        build_world=build_world,
     )
 
 
 def _add_scenario_args(parser: argparse.ArgumentParser) -> None:
     """为 record 与 verify 子命令注册公共场景与可选外部存档参数"""
-    parser.add_argument("--scenario", choices=sorted(SCENARIOS), required=True)
-    parser.add_argument("--minutes", type=int, default=60)
+    parser.add_argument(
+        "--scenario", choices=sorted(SCENARIO_SPECS), required=True
+    )
+    parser.add_argument("--minutes", type=int, default=None)
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--npc-count", type=int, default=None)
     parser.add_argument("--forced-1min", action="store_true")
     parser.add_argument("--save-dir", default=None)
     parser.add_argument("--save-slot", default=None)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """构造 tests.step_oracle 命令行参数解析器"""
+    parser = argparse.ArgumentParser(prog="python -m tests.step_oracle")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    rec_p = sub.add_parser("record")
+    _add_scenario_args(rec_p)
+    rec_p.add_argument("--out", required=True)
+
+    ver_p = sub.add_parser("verify")
+    _add_scenario_args(ver_p)
+    ver_p.add_argument("--golden", required=True)
+
+    cmp_p = sub.add_parser("compare")
+    cmp_p.add_argument("golden")
+    cmp_p.add_argument("actual")
+    return parser
 
 
 def _ensure_hash_seed() -> None:
@@ -353,21 +249,7 @@ def _ensure_hash_seed() -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口：支持 record、verify 与 compare 三种模式"""
-    parser = argparse.ArgumentParser(prog="python -m tests.step_oracle")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    rec_p = sub.add_parser("record")
-    _add_scenario_args(rec_p)
-    rec_p.add_argument("--out", required=True)
-
-    ver_p = sub.add_parser("verify")
-    _add_scenario_args(ver_p)
-    ver_p.add_argument("--golden", required=True)
-
-    cmp_p = sub.add_parser("compare")
-    cmp_p.add_argument("golden")
-    cmp_p.add_argument("actual")
-
+    parser = _build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command == "compare":
         golden = read_trace(args.golden)
@@ -386,20 +268,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "verify":
         args.golden = str(Path(args.golden).resolve())
 
+    _spec, resolved_minutes, resolved_npc, resolved_forced = (
+        resolve_scenario_options(
+            args.scenario,
+            minutes=args.minutes,
+            npc_count=args.npc_count,
+            forced_1min=args.forced_1min,
+        )
+    )
     t0 = time.perf_counter()
     records = _run_cli_scenario(args)
     elapsed = time.perf_counter() - t0
     if args.command == "record":
-        out_path = write_trace(
-            args.out,
-            records,
-            metadata={
-                "scenario": args.scenario,
-                "minutes": args.minutes,
-                "seed": args.seed,
-                "steps": len(records),
-            },
-        )
+        metadata: dict[str, Any] = {
+            "scenario": args.scenario,
+            "minutes": resolved_minutes,
+            "forced_1min": resolved_forced,
+            "seed": args.seed,
+            "steps": len(records),
+        }
+        if args.save_slot is None or args.npc_count is not None:
+            metadata["npc_count"] = resolved_npc
+        out_path = write_trace(args.out, records, metadata=metadata)
         size = out_path.stat().st_size
         print(
             f"RECORDED {len(records)} steps in {elapsed:.2f}s "
