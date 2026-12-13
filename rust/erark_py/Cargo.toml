@@ -10,9 +10,7 @@ test = false
 
 [dependencies]
 condition_filter = { path = "../../plugins/condition_filter" }
-erark_core = { path = "../erark_core" }
 graph = { path = "../../plugins/graph" }
-num-bigint = "0.4"
 pyo3 = { version = "0.23", features = ["extension-module", "abi3-py312"] }
 sampling = { path = "../../plugins/sampling" }
 seasonal_calendar = { path = "../../plugins/seasonal_calendar" }
