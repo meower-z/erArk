@@ -7,7 +7,7 @@
     - 每个 NPC 每游戏小时开始了多少个行动（settle_start 调用数 / NPC 数 / 游戏小时）
     - search_target 每次实际检索了多长的 target 列表、多久落一次全量兜底
     - 内核每一步的耗时随 NPC 数量的分布（均值 / p95 / 最大值）
-    本补丁包裹 core.step / character_behavior.settle_start / handle_npc_ai.choose_state_machine /
+    本补丁包裹 core.step / character_behavior.settle_start / handle_npc_ai.choose_decision /
     handle_npc_ai.search_target 四个函数，收集上述计数，供 run_profile.py 以 --loop-stats 启用。
 
 注意：
@@ -73,7 +73,7 @@ def apply_loop_stats_patch() -> None:
     参数：无
     返回值类型：无
     功能描述：包裹 core.step / character_behavior.settle_start /
-              handle_npc_ai.choose_state_machine / handle_npc_ai.search_target，
+              handle_npc_ai.choose_decision / handle_npc_ai.search_target，
               收集每步耗时、行动开始数与 target 检索规模；幂等
     """
     global _applied
@@ -118,16 +118,16 @@ def apply_loop_stats_patch() -> None:
     character_behavior.settle_start = _counted_settle_start
 
     # ---- AI 决策级：choose_state_machine / search_target ----
-    original_choose_state_machine = handle_npc_ai.choose_state_machine
+    original_choose_decision = handle_npc_ai.choose_decision
 
-    def _timed_choose_state_machine(character_id: int) -> int | None:
+    def _timed_choose_decision(character_id: int) -> int | str | None:
         loop_stats["choose_state_machine_calls"] += 1
         t0 = time.perf_counter()
-        result = original_choose_state_machine(character_id)
+        result = original_choose_decision(character_id)
         loop_stats["choose_state_machine_time"] += time.perf_counter() - t0
         return result
 
-    handle_npc_ai.choose_state_machine = _timed_choose_state_machine
+    handle_npc_ai.choose_decision = _timed_choose_decision
 
     original_search_target = handle_npc_ai.search_target
 

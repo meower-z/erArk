@@ -164,7 +164,7 @@ class NpcIntentsPureTest(FastTestCase):
         无
         """
         with mock.patch.object(
-            handle_npc_ai, "choose_state_machine", return_value=None
+            handle_npc_ai, "choose_decision", return_value=None
         ):
             act = choose.choose(NPC)
         self.assert_json_intent(act)

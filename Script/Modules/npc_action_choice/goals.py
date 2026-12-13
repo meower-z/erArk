@@ -5,7 +5,7 @@ npc_action_choice 的私有干员目标存储（Character.data["npc_ai.goal"]）
 每个干员至多持有一个待开始的私有目标，行动开始时由 npc_hook.consume_goal 消费清空。
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import cast
 
 from Script.Core import constant
@@ -13,6 +13,8 @@ from Script.Kernel import core, schema
 from Script.Modules.domains import _store as domain_store
 from Script.Modules.gameplay_resolution import intent
 from Script.Modules.npc_action_choice import choice
+from Script.Modules.plugins.catalog import ManifestCatalog
+from Script.Modules.save_load import plugin_saves
 
 KEY = "npc_ai.goal"
 """ 干员私有目标在角色数据里的键名 """
@@ -219,3 +221,56 @@ def action_for(
         return None
     kind, goal_intent = found
     return intent.behavior_action(int(who), goal_intent, kind)
+
+
+def _goal_action_id(raw_kind: str, raw_intent: object) -> str:
+    behavior_id = (
+        raw_intent.get("behavior_id")
+        if isinstance(raw_intent, Mapping)
+        else None
+    )
+    if isinstance(behavior_id, str) and behavior_id:
+        return intent.action_id_for(behavior_id, raw_kind)
+    return intent.KIND_PREFIX + raw_kind
+
+
+def _iter_goal_entries(world: core.World) -> Iterator[tuple[str, object]]:
+    for who in world.character_keys():
+        if world.has_table(who, KEY):
+            yield who, world.get_table(who, KEY)
+    if world.has_table(None, domain_store.OFFSTAGE):
+        offstage = world.get_table(None, domain_store.OFFSTAGE)
+        if isinstance(offstage, Mapping):
+            for raw_who, entry in sorted(
+                offstage.items(), key=lambda item: str(item[0])
+            ):
+                if isinstance(entry, Mapping) and KEY in entry:
+                    yield str(raw_who), entry[KEY]
+
+
+@plugin_saves.register_load_validator
+def validate_goals_for_load(
+    world: core.World, catalog: ManifestCatalog
+) -> None:
+    """读档前校验在编与离场干员私有目标（npc_ai.goal）：目标行动所属插件被禁用时抛 PluginSaveRefused。"""
+    active = core.active_actions()
+    backend_loaded = (intent.KIND_PREFIX + intent.GENERIC_KIND) in active
+    for who, raw in _iter_goal_entries(world):
+        if not isinstance(raw, Mapping):
+            continue
+        raw_kind = raw.get("kind")
+        if not isinstance(raw_kind, str) or not raw_kind:
+            continue
+        action_id = _goal_action_id(raw_kind, raw.get("intent"))
+        if action_id in active:
+            continue
+        manifest = catalog.owner_for_action(action_id)
+        if manifest is not None:
+            label = f"{manifest.display_name} ({manifest.id})"
+            raise plugin_saves.PluginSaveRefused(
+                f"存档包含待执行干员目标 {action_id}（角色 {who}），需要启用插件：{label}"
+            )
+        if backend_loaded:
+            raise plugin_saves.PluginSaveRefused(
+                f"存档包含未注册干员目标 {action_id}（角色 {who}），可能缺少所需插件：{raw_kind}"
+            )

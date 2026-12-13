@@ -1,0 +1,8 @@
+id = "npc_decision_registry"
+kind = "infra"
+version = "0.1.0"
+display_name = "NPC决策登记"
+description = "提供按会话重建的 NPC 候选规则与行动计划构建器登记表，供旧版 NPC AI 与玩法插件统一接入"
+
+[python]
+package = "plugins.npc_decision_registry"

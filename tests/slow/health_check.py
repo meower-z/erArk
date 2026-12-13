@@ -132,25 +132,23 @@ class HealthCheckTestCase(SlowTestCase):
         from Script.Design import handle_npc_ai
 
         picks = []
-        choose_state_machine = handle_npc_ai.choose_state_machine
+        choose_decision = handle_npc_ai.choose_decision
 
-        def recorder(character_id: int) -> int | None:
+        def recorder(character_id: int) -> int | str | None:
             """
-            记录型包装：照常选出状态机，记下该角色选出的
+            记录型包装：照常选出决策，记下该角色选出的决策标识
             Keyword arguments:
             character_id -- 角色id
             Return arguments:
-            int | None -- 选出的状态机id
+            int | str | None -- 选出的决策标识
             """
-            state_machine_id = choose_state_machine(character_id)
-            if character_id == cid and state_machine_id is not None:
-                picks.append(
-                    (activity.behavior(cid).start_time, state_machine_id)
-                )
-            return state_machine_id
+            decision_id = choose_decision(character_id)
+            if character_id == cid and decision_id is not None:
+                picks.append((activity.behavior(cid).start_time, decision_id))
+            return decision_id
 
         self.enterContext(
-            mock.patch.object(handle_npc_ai, "choose_state_machine", recorder)
+            mock.patch.object(handle_npc_ai, "choose_decision", recorder)
         )
         return picks
 

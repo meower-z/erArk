@@ -78,7 +78,7 @@ class PlanQueueAnswersHeadTest(FastTestCase):
                 character_behavior, "judge_character_status", settle
             ),
             mock.patch.object(
-                handle_npc_ai, "choose_state_machine", return_value=None
+                handle_npc_ai, "choose_decision", return_value=None
             ),
         ):
             play(

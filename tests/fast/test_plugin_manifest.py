@@ -382,6 +382,7 @@ class PluginManifestTest(FastTestCase):
                 "action_effect_registry",
                 "clock_beat_registry",
                 "condition_filter",
+                "npc_decision_registry",
                 "premise_registry",
                 "seasonal_calendar",
                 "status_tag_registry",
@@ -395,6 +396,7 @@ class PluginManifestTest(FastTestCase):
         for pure_infra_id in (
             "action_effect_registry",
             "clock_beat_registry",
+            "npc_decision_registry",
             "premise_registry",
             "status_tag_registry",
         ):
