@@ -12,11 +12,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum, StrEnum
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, TypeGuard, cast
+from typing import Any, TypeGuard, cast
 
 from immutables import Map, MapMutation
-
-from Script.Kernel._native import load_native
 
 type _Scalar = None | bool | int | float | Fraction | str
 type JSON = _Scalar | tuple[JSON, ...] | Mapping[str, JSON]
@@ -24,77 +22,36 @@ type Data = Mapping[str, JSON]
 type StateData = Map[str, JSON]
 type Characters = Map[str, Character]
 
-_rust = load_native()
-_RUST_MAP: type[Any] | None = None if _rust is None else _rust.PersistentMap
-_RUST_CHARACTERS: type[Any] | None = (
-    None if _rust is None else _rust.PersistentCharacters
-)
-_RUST_ACTION: type[Any] | None = None if _rust is None else _rust.Action
-_RUST_CHARACTER: type[Any] | None = None if _rust is None else _rust.Character
-_RUST_GAME_STATE: type[Any] | None = None if _rust is None else _rust.GameState
-_RUST_DIFF_MAP_KEYS: Any = None if _rust is None else _rust.diff_map_keys
 _MISSING = object()
-PersistentMap: type[Any] = Map if _RUST_MAP is None else _RUST_MAP
-""" 内核当前生效的持久化映射实现（加载 Rust 扩展时为 _erark_rust.PersistentMap，否则为 immutables.Map） """
-PERSISTENT_MAP_TYPES: tuple[type[Any], ...] = (
-    (Map,) if _RUST_MAP is None else (_RUST_MAP, Map)
-)
+PersistentMap: type[Any] = Map
+""" 内核当前生效的持久化映射实现（immutables.Map） """
+PERSISTENT_MAP_TYPES: tuple[type[Any], ...] = (Map,)
 """ 内核识别为不可变持久化映射的类型元组 """
 
 
 def is_persistent_map(value: object) -> TypeGuard[Map[str, Any]]:
-    """判断给定对象是否为内核持久化映射实例（Rust PersistentMap 或 immutables.Map）"""
-    kind = type(value)
-    return kind is Map or (_RUST_MAP is not None and kind is _RUST_MAP)
+    """判断给定对象是否为内核持久化映射实例（immutables.Map）"""
+    return type(value) is Map
 
 
 def is_characters_map(value: object) -> bool:
-    """判断给定对象是否为内核持久化角色表实例（Rust PersistentCharacters 或 immutables.Map）"""
-    kind = type(value)
-    return kind is Map or (
-        _RUST_CHARACTERS is not None and kind is _RUST_CHARACTERS
-    )
+    """判断给定对象是否为内核持久化角色表实例（immutables.Map）"""
+    return type(value) is Map
 
 
 def map_identity(mapping: object) -> int:
-    """返回持久化映射底层结构的唯一标识（Rust 映射/角色表走 identity_id，其余走对象 id）"""
-    kind = type(mapping)
-    if (_RUST_MAP is not None and kind is _RUST_MAP) or (
-        _RUST_CHARACTERS is not None and kind is _RUST_CHARACTERS
-    ):
-        return int(cast(Any, mapping).identity_id())
+    """返回持久化映射底层结构的唯一标识"""
     return id(mapping)
 
 
 def same_map(left: object, right: object) -> bool:
     """O(1) 判断两个持久化映射或角色表是否共享同一底层不可变结构"""
-    if left is right:
-        return True
-    lk = type(left)
-    if lk is not type(right):
-        return False
-    if (_RUST_MAP is not None and lk is _RUST_MAP) or (
-        _RUST_CHARACTERS is not None and lk is _RUST_CHARACTERS
-    ):
-        return bool(
-            cast(Any, left).identity_id() == cast(Any, right).identity_id()
-        )
-    return False
+    return left is right
 
 
 def same_character(left: object, right: object) -> bool:
     """O(1) 判断两个角色快照是否共享同一底层不可变结构"""
-    if left is right:
-        return True
-    if (
-        _RUST_CHARACTER is not None
-        and type(left) is _RUST_CHARACTER
-        and type(right) is _RUST_CHARACTER
-    ):
-        return bool(
-            cast(Any, left).identity_id() == cast(Any, right).identity_id()
-        )
-    return False
+    return left is right
 
 
 class _DeleteSentinel:
@@ -134,8 +91,6 @@ class _MapRef(weakref.ref[Map[Any, Any]]):
 
 
 def _mark_verified(mapping: StateData) -> StateData:
-    if _RUST_MAP is not None and type(mapping) is _RUST_MAP:
-        return mapping
     ident = id(mapping)
     ref = _VERIFIED_MAPS.get(ident)
     if ref is None or ref() is not mapping:
@@ -144,8 +99,6 @@ def _mark_verified(mapping: StateData) -> StateData:
 
 
 def _is_verified_map(value: object) -> bool:
-    if _RUST_MAP is not None and type(value) is _RUST_MAP:
-        return True
     if type(value) is not Map:
         return False
     ref = _VERIFIED_MAPS.get(id(value))
@@ -153,22 +106,12 @@ def _is_verified_map(value: object) -> bool:
 
 
 def _inherit_verified(base: StateData, updated: StateData) -> StateData:
-    if _RUST_MAP is not None and type(updated) is _RUST_MAP:
-        return updated
     return _mark_verified(updated) if _is_verified_map(base) else updated
 
 
-EMPTY_DATA: StateData = (
-    cast(StateData, _rust.freeze_value({}))
-    if _rust is not None
-    else _mark_verified(Map())
-)
+EMPTY_DATA: StateData = _mark_verified(Map())
 """ 空持久化数据表 """
-EMPTY_CHARACTERS: Characters = (
-    cast(Characters, _RUST_CHARACTERS())
-    if _RUST_CHARACTERS is not None
-    else Map()
-)
+EMPTY_CHARACTERS: Characters = Map()
 """ 空持久化角色表 """
 
 
@@ -260,16 +203,6 @@ class GameState:
             raise TypeError("clock must be exact int")
 
 
-_PyAction = Action
-_PyCharacter = Character
-_PyGameState = GameState
-if not TYPE_CHECKING and _rust is not None:
-    _rust.register_action_status_type(ActionStatus)
-    Action = _rust.Action
-    Character = _rust.Character
-    GameState = _rust.GameState
-
-
 def _frozen_key(key: object) -> str:
     if type(key) is str:
         return key
@@ -283,12 +216,7 @@ def frozen(value: JSON) -> JSON:
     kind = type(value)
     if kind in _ATOMS:
         return value
-    if _RUST_MAP is not None:
-        if kind is _RUST_MAP:
-            return value
-        if kind is dict or kind is Map:
-            return EMPTY_DATA if not value else cast(JSON, _RUST_MAP(value))
-    elif kind is Map or kind is dict:
+    if kind is Map or kind is dict:
         return frozen_data(cast(Mapping[str, JSON], value))
     if kind is tuple:
         raw_tuple: Any = value
@@ -317,10 +245,6 @@ def frozen(value: JSON) -> JSON:
 def frozen_data(data: Mapping[str, JSON]) -> StateData:
     """将键为字符串的映射递归冻结为已校验持久化 Map；空映射返回 EMPTY_DATA，已校验持久化 Map O(1) 原样沿用"""
     kind = type(data)
-    if _RUST_MAP is not None:
-        if kind is _RUST_MAP:
-            return cast(StateData, data)
-        return EMPTY_DATA if not data else cast(StateData, _RUST_MAP(data))
     if kind is Map:
         raw: Any = data
         ref = _VERIFIED_MAPS.get(id(raw))
@@ -355,8 +279,6 @@ def frozen_data(data: Mapping[str, JSON]) -> StateData:
 def map_set(base: Mapping[str, JSON], key: str, value: JSON) -> StateData:
     """返回更新持久化映射单键后的已校验 StateData"""
     verified = frozen_data(base)
-    if _RUST_MAP is not None:
-        return verified.set(key, value)
     return _mark_verified(verified.set(_frozen_key(key), frozen(value)))
 
 
@@ -396,9 +318,6 @@ class MapBatch:
         return self._current().get(key, default)
 
     def __setitem__(self, key: str, value: JSON) -> None:
-        if _RUST_MAP is not None:
-            self._writable()[key] = value
-            return
         self._writable()[_frozen_key(key)] = frozen(value)
 
     def pop(self, key: str, default: JSON = None) -> JSON:
@@ -416,16 +335,12 @@ class MapBatch:
 
 def frozen_action(act: Action) -> Action:
     """冻结行动的数据字段并返回行动副本"""
-    if _RUST_ACTION is not None and type(act) is _RUST_ACTION:
-        return cast(Action, cast(Any, act).frozen_copy())
     item = frozen(act.action_data)
     return act if item is act.action_data else replace(act, action_data=item)
 
 
 def frozen_game(game: GameState) -> GameState:
     """将整份 GameState 的角色表、各角色行动与数据、全局数据与派生索引表冻结为持久化表示"""
-    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
-        return cast(GameState, cast(Any, game).frozen_copy())
     mut = EMPTY_CHARACTERS.mutate()
     for who, char in game.characters.items():
         act = frozen_action(char.action)
@@ -456,8 +371,6 @@ def index_value(game: GameState, key: str) -> JSON:
 
 def with_index(game: GameState, key: str, new: JSON) -> GameState:
     """返回更新一项运行态派生索引后的新状态，仅冻结 new 并按路径共享更新 index 映射"""
-    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
-        return cast(GameState, cast(Any, game).with_index(key, new))
     fixed_key = _frozen_key(key)
     item = frozen(new)
     updated = _inherit_verified(game.index, game.index.set(fixed_key, item))
@@ -468,11 +381,6 @@ def with_value(
     game: GameState, who: str | None, key: str, new: JSON
 ) -> GameState:
     """返回改了一项数据的新状态，仅冻结 new 并按路径共享更新持久化映射"""
-    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
-        rust_game: Any = game
-        if who is not None and not rust_game.contains_character(who):
-            raise KeyError(who)
-        return cast(GameState, rust_game.with_value(who, key, new))
     fixed_key = _frozen_key(key)
     item = frozen(new)
     if who is None:
@@ -486,11 +394,6 @@ def with_value(
 
 def with_action(game: GameState, who: str, act: Action) -> GameState:
     """返回更新单个角色当前行动的新状态，同步冻结行动载荷"""
-    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
-        rust_game: Any = game
-        if not rust_game.contains_character(who):
-            raise KeyError(who)
-        return cast(GameState, rust_game.with_action(who, act))
     doer = game.characters[who]
     return replace(
         game,
@@ -504,8 +407,6 @@ def with_data(game: GameState, updates: Mapping[str, JSON]) -> GameState:
     """以瞬态批量写入更新多项全局数据并返回新状态"""
     if not updates:
         return game
-    if _RUST_GAME_STATE is not None and type(game) is _RUST_GAME_STATE:
-        return cast(GameState, cast(Any, game).with_data(updates))
     mut = game.data.mutate()
     for key, item in updates.items():
         mut[_frozen_key(key)] = frozen(item)
@@ -516,11 +417,6 @@ def apply_map_updates(
     current: JSON, updates: MapUpdate
 ) -> tuple[StateData, tuple[str, ...], bool]:
     """以 O(k log M) 对持久化映射做一层子键局部更新，返回 (新映射, 改动子键, 是否变更)"""
-    if _rust is not None:
-        return cast(
-            tuple[StateData, tuple[str, ...], bool],
-            _rust.apply_map_updates(current, updates, DELETE),
-        )
     was_map = type(current) is Map
     base = frozen_data(current) if isinstance(current, Mapping) else EMPTY_DATA
     if not updates:
@@ -568,16 +464,9 @@ def _same_entry(before_val: object, after_val: object) -> bool:
 def diff_map_keys(
     before: Mapping[str, Any], after: Mapping[str, Any]
 ) -> tuple[str, ...]:
-    """返回两份映射之间增删或值变更的顶层键元组，双方均为 Rust PersistentMap 时走原生快速路径"""
+    """返回两份映射之间增删或值变更的顶层键元组"""
     if before is after:
         return ()
-    if (
-        _RUST_MAP is not None
-        and _RUST_DIFF_MAP_KEYS is not None
-        and type(before) is _RUST_MAP
-        and type(after) is _RUST_MAP
-    ):
-        return cast(tuple[str, ...], _RUST_DIFF_MAP_KEYS(before, after))
     return tuple(
         key
         for key in set(before) | set(after)

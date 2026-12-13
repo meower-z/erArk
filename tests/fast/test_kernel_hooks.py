@@ -513,28 +513,21 @@ class KernelHookSealTest(KernelTestCase):
         with self.assertRaises(core.HookSealed):
             core.load((intruder.module,))
 
-    def test_hook_table_modules_for_python_fallback_parity(self) -> None:
-        """HookTable.modules_for / loaded_modules_for 在纯 Python 回退下与 Rust 一致"""
-        from Script.Kernel import hooks as hooks_mod
+    def test_hook_table_modules_for_and_loaded_modules_for(self) -> None:
+        """HookTable.modules_for 与 loaded_modules_for 准确反映登记与载入状态"""
+        table = HookTable()
 
-        with mock.patch.object(hooks_mod, "_rust", None):
-            table = HookTable()
+        def in_a(x: int) -> tuple[int]:
+            return (x,)
 
-            def in_a(x: int) -> tuple[int]:
-                return (x,)
+        def out_b(x: int) -> int:
+            return x
 
-            def out_b(x: int) -> int:
-                return x
-
-            in_a.__module__ = "mod_a"
-            out_b.__module__ = "mod_b"
-            table.add_input("pt", in_a)
-            table.add_output("pt", out_b)
-            self.assertEqual(
-                table.modules_for("pt"), frozenset({"mod_a", "mod_b"})
-            )
-            self.assertEqual(table.loaded_modules_for("pt"), frozenset())
-            table.load(("core", "mod_a"))
-            self.assertEqual(
-                table.loaded_modules_for("pt"), frozenset({"mod_a"})
-            )
+        in_a.__module__ = "mod_a"
+        out_b.__module__ = "mod_b"
+        table.add_input("pt", in_a)
+        table.add_output("pt", out_b)
+        self.assertEqual(table.modules_for("pt"), frozenset({"mod_a", "mod_b"}))
+        self.assertEqual(table.loaded_modules_for("pt"), frozenset())
+        table.load(("core", "mod_a"))
+        self.assertEqual(table.loaded_modules_for("pt"), frozenset({"mod_a"}))
