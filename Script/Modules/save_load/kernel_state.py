@@ -23,9 +23,9 @@ from typing import Any
 
 from Script.Config import normal_config
 from Script.Design import game_time
-from Script.Kernel import core, schema
+from Script.Kernel import contract, core, schema
 from Script.Modules.gameplay_resolution import derived_registry
-from Script.Modules.save_load import index, kernel_values, upgrade
+from Script.Modules.save_load import index, kernel_values, plugin_saves, upgrade
 
 LEGACY_FILE = "2"
 """ 旧存档（版本 1 至 27）的内核状态文件名 """
@@ -144,19 +144,32 @@ def _decode_action(who: str, raw: object, tagged: bool) -> core.Action:
 
 def encode_world(world: core.World) -> dict[str, Any]:
     """直接从列式 World 编码存档 JSON 对象（不含 head，运行态派生索引不落盘）"""
+    plugin_keys = plugin_saves.owned_state_keys()
     characters: dict[str, Any] = {}
     for raw_who in world.character_keys():
         who = kernel_values.str_key(raw_who)
+        char_data = kernel_values.encode_world_data(world, who)
+        if plugin_keys:
+            for key in plugin_keys:
+                char_data.pop(key, None)
         characters[who] = {
             "action": _encode_action(world.action(who)),
-            "data": kernel_values.encode_world_data(world, who),
+            "data": char_data,
         }
-    return {
+    glob_data = kernel_values.encode_world_data(world, None)
+    if plugin_keys:
+        for key in plugin_keys:
+            glob_data.pop(key, None)
+    out: dict[str, Any] = {
         "version": upgrade.CURRENT,
         "clock": world.clock,
         "characters": characters,
-        "data": kernel_values.encode_world_data(world, None),
+        "data": glob_data,
     }
+    plugins_payload = plugin_saves.encode_plugins(world)
+    if plugins_payload:
+        out["plugins"] = plugins_payload
+    return out
 
 
 def encode(game: core.World | core.GameState) -> dict[str, Any]:
@@ -201,7 +214,9 @@ def decode_world(data: dict[str, Any], tagged: bool) -> core.World:
         world.add_character(who, _decode_action(who, c["action"], tagged))
         kernel_values.decode_into_world(world, who, c["data"], tagged)
     kernel_values.decode_into_world(world, None, raw_data, tagged, derived)
+    plugin_saves.decode_plugins(world, data.get("plugins"), tagged)
     derived_registry.rebuild_world(world)
+    contract.refresh_indexes(world, force_rebuild=True)
     world.journal.clear()
     world.clear_dirty()
     return world
@@ -219,6 +234,7 @@ def _encode_current_world() -> dict[str, Any]:
             scratch = core.World.from_game_state(
                 committed, schema.default_schema()
             )
+            scratch._parked_plugins = core.world().parked_plugins()
             _world_settled(scratch)
             return encode_world(scratch)
         return encode(committed if _settled is _as_is else _settled(committed))
@@ -229,6 +245,7 @@ def _encode_current_world() -> dict[str, Any]:
                 _world_settled(w)
                 return encode_world(w)
         scratch = core.World.from_game_state(w.to_game_state(), w.schema)
+        scratch._parked_plugins = w.parked_plugins()
         _world_settled(scratch)
         return encode_world(scratch)
     if _settled is _as_is:
@@ -289,6 +306,8 @@ def _upgraded_world(
         version += 1
     try:
         return decode_world(data, tagged=True), version
+    except plugin_saves.PluginSaveRefused:
+        raise
     except index.SaveRefused as exc:
         raise index.SaveRefused(f"存档 {save_id} 的状态损坏：{exc}") from None
     except (KeyError, TypeError, AttributeError, ValueError):
@@ -375,6 +394,7 @@ def load(save_id: str) -> None:
     if world is None:
         saved_at = game_time.to_game_time(index.head(save_id)["game_time"])
         world = _empty_world(game_time.minutes(saved_at))
+    plugin_saves.validate_world_for_load(world, save_id=save_id)
     why: dict[str, core.JSON] = {
         "cause": "load",
         "save": save_id,

@@ -11,7 +11,7 @@ import importlib
 from collections.abc import Callable, Sequence
 from types import ModuleType
 
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.plugins.catalog import MANIFESTS, ManifestCatalog
 from Script.Modules.plugins.extensions import ManifestExtensionEntry
 from Script.Modules.plugins.registry import (
@@ -110,6 +110,34 @@ class PluginSession:
             }
             self._active_selection = PluginSelection(enabled=synced_enabled)
 
+    def _resolve_contract_plugins(
+        self,
+        active_ids: tuple[str, ...],
+        importer: Callable[[str], ModuleType],
+    ) -> tuple[contract.Plugin, ...]:
+        found: list[contract.Plugin] = []
+        for pid in active_ids:
+            manifest = self._catalog.get(pid)
+            if (
+                manifest is None
+                or manifest.python is None
+                or manifest.python.entry is None
+            ):
+                continue
+            mod_name, attr_name = manifest.python.entry.split(":", 1)
+            mod = importer(mod_name)
+            obj = getattr(mod, attr_name, None)
+            if not isinstance(obj, contract.Plugin):
+                raise TypeError(
+                    f"plugin {pid!r} entry {manifest.python.entry!r} is not a contract.Plugin"
+                )
+            if obj.id != pid:
+                raise ValueError(
+                    f"plugin {pid!r} entry declared mismatched id {obj.id!r}"
+                )
+            found.append(obj)
+        return tuple(found)
+
     def enter_session(
         self,
         base_order: Sequence[ModuleType],
@@ -126,10 +154,18 @@ class PluginSession:
             outer_order=outer_order,
             importer=importer,
         )
+        contract_plugins = self._resolve_contract_plugins(active_ids, importer)
+        prev_contract = contract.active_plugins()
         self._active_selection = effective
         try:
             core.load(modules)
+            if contract_plugins or prev_contract:
+                contract.mount_plugins(contract_plugins)
         except BaseException:
+            if prev_contract:
+                contract.mount_plugins(prev_contract)
+            else:
+                contract.unmount_plugins()
             self._sync_from_kernel(base_order)
             raise
         self._session_active = True
@@ -150,6 +186,7 @@ class PluginSession:
     def leave_session(self, base_order: Sequence[ModuleType]) -> None:
         """在空闲态切回基础模块集合以卸载离开的可选插件，并同步会话标记"""
         try:
+            contract.unmount_plugins()
             core.load(base_order)
         finally:
             self._sync_from_kernel(base_order)

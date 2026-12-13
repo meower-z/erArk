@@ -62,6 +62,31 @@ class ManifestCatalog:
         """按目录登记顺序返回全部已缓存插件清单元组。"""
         return tuple(self._manifests.values())
 
+    def premise_off_value(
+        self,
+        plugin_id: str,
+        premise_name: str,
+        default: object = None,
+    ) -> object:
+        """从清单目录读取禁用插件的 [premises] 声明默认值，零模块导入。"""
+        manifest = self._manifests.get(plugin_id)
+        if manifest is None:
+            return default
+        found = manifest.premise_off_value(premise_name)
+        return default if found is None else found
+
+    def owner_for_action(self, action_id: str) -> PluginManifest | None:
+        """按声明 actions 列表或 '<plugin_id>.' 前缀反查行动归属清单，零模块导入。"""
+        for manifest in self._manifests.values():
+            if action_id in manifest.actions:
+                return manifest
+        best: PluginManifest | None = None
+        for manifest in self._manifests.values():
+            if action_id.startswith(f"{manifest.id}."):
+                if best is None or len(manifest.id) > len(best.id):
+                    best = manifest
+        return best
+
     def resolve_activations(
         self, selection: PluginSelection | None = None
     ) -> Mapping[str, PluginActivation]:

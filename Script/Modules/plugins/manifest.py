@@ -10,14 +10,26 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-import heapq
-import os
 from pathlib import Path
 import re
 import tomllib
 from typing import cast
 
 from Script.Core import game_path_config
+from Script.Modules.plugins._discovery import (
+    collect_manifests as _collect_manifests_with,
+    sort_by_dependencies as _sort_by_dependencies,
+)
+from Script.Modules.plugins.contract_fields import (
+    EMPTY_PREMISES,
+    PremiseMap,
+    PremiseOffValue,
+    parse_contract_key_list,
+    parse_entry,
+    parse_premises,
+    parse_schema_version,
+    parse_top_default_enabled,
+)
 from Script.Modules.plugins.extensions import (
     EMPTY_EXTENSIONS,
     PLUGIN_ID_RE,
@@ -48,7 +60,6 @@ def default_plugins_dir() -> Path:
 _ID_RE = PLUGIN_ID_RE
 _CRATE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
-_SKIP_DIRS = frozenset(("__pycache__", "target", "node_modules"))
 _TOP_KEYS = frozenset(
     (
         "id",
@@ -57,13 +68,18 @@ _TOP_KEYS = frozenset(
         "display_name",
         "description",
         "dependencies",
+        "default_enabled",
+        "schema_version",
+        "premises",
+        "legacy_reads",
+        "actions",
         "rust",
         "python",
         "extensions",
     )
 )
 _RUST_KEYS = frozenset(("crate",))
-_PYTHON_KEYS = frozenset(("package", "optional"))
+_PYTHON_KEYS = frozenset(("package", "entry", "optional"))
 _OPTIONAL_KEYS = frozenset(("modules", "default_enabled"))
 
 
@@ -84,10 +100,11 @@ class OptionalPluginConfig:
 
 @dataclass(frozen=True, slots=True)
 class PythonComponent:
-    """插件声明的 Python 包段，可按需附带可选对局插件挂载配置。"""
+    """插件声明的 Python 包段，可按需附带契约入口与可选对局挂载配置。"""
 
     package: str
     optional: OptionalPluginConfig | None = None
+    entry: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,26 +121,57 @@ class PluginManifest:
     rust: RustComponent | None = None
     python: PythonComponent | None = None
     extensions: ExtensionMap = field(default_factory=lambda: EMPTY_EXTENSIONS)
+    schema_version: int = 1
+    premises: PremiseMap = field(default_factory=lambda: EMPTY_PREMISES)
+    legacy_reads: tuple[str, ...] = ()
+    actions: tuple[str, ...] = ()
+    default_enabled: bool | None = None
 
     def __post_init__(self) -> None:
-        """校验类别并冻结自定义扩展段，保证清单对象深层不可变。"""
+        """校验类别与契约字段并冻结扩展段与前提表，保证清单对象深层不可变。"""
         if self.kind not in PLUGIN_KINDS:
             raise PluginManifestError(f"字段 kind 非法: {self.kind!r}")
+        if type(self.schema_version) is not int or self.schema_version < 1:
+            raise PluginManifestError(
+                f"字段 schema_version 非法: {self.schema_version!r}"
+            )
         object.__setattr__(
             self, "extensions", parse_extensions(self.extensions)
         )
+        object.__setattr__(self, "premises", parse_premises(self.premises))
 
     def extension(self, target_plugin_id: str) -> ExtensionSection | None:
         """按目标插件 id 查询本清单声明的只读扩展表，未声明时返回 None。"""
         valid_target = validate_plugin_id(target_plugin_id, field="目标插件 id")
         return self.extensions.get(valid_target)
 
+    def premise_off_value(
+        self, name: str, default: PremiseOffValue | None = None
+    ) -> PremiseOffValue | None:
+        """查询插件关闭时指定前提的声明默认值，未声明时返回 default。"""
+        if name in self.premises:
+            return self.premises[name]
+        prefix = f"{self.id}."
+        if name.startswith(prefix):
+            short = name[len(prefix) :]
+            if short in self.premises:
+                return self.premises[short]
+        return default
+
     @property
     def optional(self) -> OptionalPluginConfig | None:
         """返回插件声明的可选对局挂载配置；非可选插件返回 None。"""
         if self.python is None:
             return None
-        return self.python.optional
+        if self.python.optional is not None:
+            return self.python.optional
+        if self.python.entry is not None and self.default_enabled is not None:
+            entry_mod = self.python.entry.split(":", 1)[0]
+            return OptionalPluginConfig(
+                modules=(entry_mod,),
+                default_enabled=self.default_enabled,
+            )
+        return None
 
     def to_optional_spec(self) -> OptionalPluginSpec | None:
         """将带可选配置的清单转换为注册表所需的 OptionalPluginSpec。"""
@@ -251,14 +299,18 @@ def _parse_python(raw: object, source: Path) -> PythonComponent:
     if not isinstance(raw, dict):
         raise PluginManifestError(f"{source}: [python] 段必须为表")
     _reject_unknown_keys(raw, _PYTHON_KEYS, "[python]", source)
-    package = _require_str(raw, "package", source)
-    if not _MODULE_RE.match(package):
-        raise PluginManifestError(
-            f"{source}: [python].package 格式非法: {package!r}"
-        )
+    entry = parse_entry(raw.get("entry"), source)
+    if "package" in raw or entry is None:
+        package = _require_str(raw, "package", source)
+        if not _MODULE_RE.match(package):
+            raise PluginManifestError(
+                f"{source}: [python].package 格式非法: {package!r}"
+            )
+    else:
+        package = entry.split(":", 1)[0]
     raw_opt = raw.get("optional")
     optional = None if raw_opt is None else _parse_optional(raw_opt, source)
-    return PythonComponent(package=package, optional=optional)
+    return PythonComponent(package=package, optional=optional, entry=entry)
 
 
 def load_manifest(path: Path | str) -> PluginManifest:
@@ -313,6 +365,24 @@ def load_manifest(path: Path | str) -> PluginManifest:
         if "extensions" not in data
         else parse_extensions(data["extensions"], manifest_file)
     )
+    schema_version = parse_schema_version(
+        data.get("schema_version"), manifest_file
+    )
+    premises = parse_premises(data.get("premises"), manifest_file)
+    legacy_reads = parse_contract_key_list(data, "legacy_reads", manifest_file)
+    actions = parse_contract_key_list(data, "actions", manifest_file)
+    top_default = parse_top_default_enabled(
+        data.get("default_enabled"), manifest_file
+    )
+    if (
+        top_default is not None
+        and python is not None
+        and python.optional is not None
+        and python.optional.default_enabled != top_default
+    ):
+        raise PluginManifestError(
+            f"{manifest_file}: 顶层 default_enabled 与 [python.optional].default_enabled 冲突"
+        )
 
     manifest = PluginManifest(
         id=plugin_id,
@@ -325,6 +395,11 @@ def load_manifest(path: Path | str) -> PluginManifest:
         rust=rust,
         python=python,
         extensions=extensions,
+        schema_version=schema_version,
+        premises=premises,
+        legacy_reads=legacy_reads,
+        actions=actions,
+        default_enabled=top_default,
     )
     if manifest.optional is not None:
         try:
@@ -334,109 +409,12 @@ def load_manifest(path: Path | str) -> PluginManifest:
     return manifest
 
 
-def _scan_manifest_files(root: Path) -> list[Path]:
-    found: list[Path] = []
-    for current, dirs, files in os.walk(root):
-        dirs[:] = sorted(
-            d for d in dirs if not d.startswith(".") and d not in _SKIP_DIRS
-        )
-        if MANIFEST_FILENAME in files:
-            found.append(Path(current) / MANIFEST_FILENAME)
-            dirs.clear()
-    return found
-
-
-def _dep_violation(
-    manifest: PluginManifest,
-    dep: str,
-    active: Mapping[str, PluginManifest],
-) -> str | None:
-    target = active.get(dep)
-    if target is None:
-        return f"插件 {manifest.id!r} 依赖的插件 {dep!r} 未在插件目录中发现"
-    if manifest.optional is None and target.optional is not None:
-        return f"非可选插件 {manifest.id!r} 不能硬依赖可选插件 {dep!r}"
-    if manifest.kind == "infra" and target.kind != "infra":
-        return f"基础插件 {manifest.id!r} 不能依赖非基础插件 {dep!r}"
-    return None
-
-
-def _sort_by_dependencies(
-    manifests: Mapping[str, PluginManifest], *, strict: bool
-) -> tuple[PluginManifest, ...]:
-    active: dict[str, PluginManifest] = dict(manifests)
-    if strict:
-        for manifest in active.values():
-            for dep in manifest.dependencies:
-                reason = _dep_violation(manifest, dep, active)
-                if reason is not None:
-                    raise PluginManifestError(reason)
-    else:
-        while True:
-            drop = [
-                pid
-                for pid, m in active.items()
-                if any(
-                    _dep_violation(m, dep, active) is not None
-                    for dep in m.dependencies
-                )
-            ]
-            if not drop:
-                break
-            for pid in drop:
-                del active[pid]
-
-    in_degree: dict[str, int] = {
-        pid: len(m.dependencies) for pid, m in active.items()
-    }
-    dependents: dict[str, list[str]] = {pid: [] for pid in active}
-    for pid, manifest in active.items():
-        for dep in manifest.dependencies:
-            dependents[dep].append(pid)
-
-    ready = [pid for pid, deg in in_degree.items() if deg == 0]
-    heapq.heapify(ready)
-    ordered: list[PluginManifest] = []
-    while ready:
-        pid = heapq.heappop(ready)
-        ordered.append(active[pid])
-        for child in dependents[pid]:
-            in_degree[child] -= 1
-            if in_degree[child] == 0:
-                heapq.heappush(ready, child)
-
-    if strict and len(ordered) != len(active):
-        cycle_nodes = sorted(pid for pid, deg in in_degree.items() if deg > 0)
-        raise PluginManifestError(f"插件依赖存在环路: {', '.join(cycle_nodes)}")
-    return tuple(ordered)
-
-
 def _collect_manifests(
     root: Path, *, strict: bool
 ) -> dict[str, PluginManifest]:
-    by_id: dict[str, PluginManifest] = {}
-    conflicted: set[str] = set()
-    for manifest_file in _scan_manifest_files(root):
-        try:
-            manifest = load_manifest(manifest_file)
-        except PluginManifestError:
-            if strict:
-                raise
-            continue
-        if manifest.id in conflicted:
-            continue
-        existing = by_id.get(manifest.id)
-        if existing is not None:
-            if strict:
-                raise PluginManifestError(
-                    f"重复插件 id {manifest.id!r}: "
-                    f"{existing.root} 与 {manifest.root}"
-                )
-            del by_id[manifest.id]
-            conflicted.add(manifest.id)
-            continue
-        by_id[manifest.id] = manifest
-    return by_id
+    return _collect_manifests_with(
+        root, MANIFEST_FILENAME, load_manifest, strict=strict
+    )
 
 
 def discover_plugins(
