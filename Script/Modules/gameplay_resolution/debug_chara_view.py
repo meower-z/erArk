@@ -13,16 +13,10 @@ from Script.Config import game_config
 from Script.Core import num
 from Script.Design import handle_premise
 from Script.Modules.domains import abilities, action_info, activity, chara_life
-from Script.Modules.domains import (
-    dirty,
-    flags,
-    h_meters,
-    h_state,
-    hunger,
-    hypnosis,
-)
+from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
 from Script.Modules.domains import identity, needs, physical_exam, pregnancy
 from Script.Modules.domains import relations, status
+from Script.Modules.gameplay_resolution.debug_world_service import hunger_line
 
 type ScreenKind = Literal["list", "gap", "block", "strict"]
 """ list逐行换行，gap加尾空行，block单块两换行单输入，strict同block须含逗号 """
@@ -138,7 +132,7 @@ def header(cid: int) -> str:
 
 def _base(cid: int) -> list[str]:
     """构造角色基础属性子页（000）的 20 条展示行。"""
-    return [
+    rows = [
         f"[000]:当前HP：{num.shown(needs.of(cid)['hit'])}",
         f"[001]:最大HP：{needs.of(cid)['hit_max']}",
         f"[002]:当前MP：{num.shown(needs.of(cid)['mana'])}",
@@ -149,7 +143,7 @@ def _base(cid: int) -> list[str]:
         f"{num.shown(needs.of(cid)['tired'])}",
         "[012]:尿意值 1m=1点，4h=240点(max)："
         f"{num.shown(needs.of(cid)['urine'])}",
-        "[013]:饥饿值 1m=1点，4h=240点(max)：" f"{num.shown(hunger.get(cid))}",
+        hunger_line(cid, 13),
         "[014]:熟睡值 1m=10点，10min=100点(max)："
         f"{num.shown(needs.of(cid)['sleep'])}",
         f"[015]:愤怒槽：{needs.of(cid)['angry']}",
@@ -163,6 +157,7 @@ def _base(cid: int) -> list[str]:
         f"[023]:精液值上限：{h_meters.of(cid)['semen_max']}",
         f"[024]:醉酒值 0~100点(max)：{num.shown(needs.of(cid)['drunk'])}",
     ]
+    return [row for row in rows if row]
 
 
 def _second(cid: int) -> list[str]:

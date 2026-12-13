@@ -13,9 +13,10 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
+from Script.Kernel import contract, core, schema
 from Script.Modules.domains import abilities, action_info, chara_life, dirty
 from Script.Modules.domains import entertainment, flags, h_meters, h_state
-from Script.Modules.domains import hunger, hypnosis, needs, pregnancy, recruit
+from Script.Modules.domains import _store, hypnosis, needs, pregnancy, recruit
 from Script.Modules.domains import relations, roster, status, warehouse
 from Script.Modules.gameplay_resolution import debug_chara_edit as edit_svc
 from Script.Modules.gameplay_resolution import debug_chara_view as view_svc
@@ -210,7 +211,11 @@ class WorldEditTest(DebugCase):
         for key, value in ((0, 50), (3, 80), (4, 6), (7, 9)):
             self.assertEqual(world.edit_player(key, value), "")
         self.assertEqual(
-            [needs.of(0)["hit"], needs.of(0)["mana_max"], hunger.get(0)],
+            [
+                needs.of(0)["hit"],
+                needs.of(0)["mana_max"],
+                _store.get("0", "hunger.level"),
+            ],
             [num.from_int(50), 80, num.from_int(9)],
         )
         self.assertEqual(h_meters.of(0)["eja"], num.from_int(6))
@@ -244,8 +249,51 @@ class WorldEditTest(DebugCase):
         self.assertEqual(world.parse_index("4"), 4)
 
 
+class DisabledHungerTest(FastTestCase):
+    def test_hidden_rows_ignore_edits_and_keep_player_commands(self) -> None:
+        from Script.UI.Panel.debug_panel import Debug_Panel
+
+        self.addCleanup(self.world.reset)
+        contract.mount_plugins(
+            tuple(p for p in contract.active_plugins() if p.id != "hunger")
+        )
+        core.reset_world(
+            core.World(schema.default_schema(), clock=core.world().clock)
+        )
+        self.world.chara(0)
+        self.world.chara(NPC)
+        draft = core.begin_pick_draft()
+        try:
+            self.assertEqual(world.player_info(7), "")
+            self.assertNotIn("饥饿值", "".join(world.player_lines()))
+            self.assertNotIn("饥饿值", "".join(view_svc.SCREENS[0][1](NPC)))
+            commands: list[str] = []
+            Debug_Panel(100)._tab_items(commands)
+            self.assertEqual(commands, [f"\n{i}" for i in range(18) if i != 7])
+            self.assertEqual(world.edit_player(7, 40), "")
+            self.assertTrue(edit_svc.edit(0, NPC, 13, 30))
+        finally:
+            changes = core.end_pick_draft(draft)
+        self.assertEqual(changes, ((), ()))
+
+
 class CharaEditTest(DebugCase):
     """验证 debug_chara_view 与 debug_chara_edit 的展示与写入。"""
+
+    def test_hunger_rows_and_edits(self) -> None:
+        label = "饥饿值 1m=1点，4h=240点(max)："
+        self.assertEqual(world.player_info(7), f"[007]:{label}240")
+        self.assertEqual(world.edit_player(7, -5), "")
+        self.assertTrue(edit_svc.edit(0, NPC, 13, 271))
+        self.assertEqual(world.player_lines()[7], f"[007]:{label}-5")
+        self.assertEqual(world.player_info(7), world.player_lines()[7])
+        self.assertEqual(view_svc.SCREENS[0][1](NPC)[8], f"[013]:{label}271")
+        self.assertEqual(_store.get("1", "hunger.level"), num.from_int(271))
+        roster.remove(NPC)
+        self.assertTrue(edit_svc.edit(0, NPC, 13, 0))
+        self.assertEqual(view_svc.SCREENS[0][1](NPC)[8], f"[013]:{label}0")
+        roster.add(NPC)
+        self.assertEqual(_store.get("1", "hunger.level"), num.from_int(0))
 
     def test_screens_show_state(self) -> None:
         """验证角色页眉、基础属性与特殊 flag 展示及子页键集合一致。"""
