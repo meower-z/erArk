@@ -82,9 +82,10 @@ class BeatRegistry:
 
     def rebuild(self, active_owners: tuple[str, ...]) -> None:
         """按当前会话活跃归属顺序就地重建激活节拍表"""
-        self._active_owners = active_owners
+        deduped = tuple(dict.fromkeys(active_owners))
+        self._active_owners = deduped
         self._active.clear()
-        for owner in active_owners:
+        for owner in deduped:
             bucket = self._by_owner.get(owner)
             if bucket is None:
                 continue

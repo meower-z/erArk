@@ -22,9 +22,7 @@ from Script.Kernel import contract, core
 from Script.Modules import backend_load_order
 from Script.Modules.domains import activity, modes
 from Script.Modules.gameplay_resolution import (
-    actions,
     intent,
-    starts,
     time_hooks,
 )
 from Script.Modules.plugins import (
@@ -424,4 +422,52 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
             self.assertEqual(
                 core.world().get_table("0", "beat_probe.minutes"), 12
             )
-        _ = (actions, starts)
+
+    def test_session_activation_consistency_and_dedup(self) -> None:
+        reg = clock_beat.BeatRegistry()
+        reg.register("beat_a", lambda _v, _b: (), owner="mod_a")
+        reg.rebuild(("mod_a", "mod_a", "mod_b"))
+        self.assertEqual(reg.beat_names(), ("beat_a",))
+
+        seen: list[tuple[str, ...]] = []
+        contract.on_activate(seen.append)
+        try:
+            self.assertEqual(seen[-1], contract.active_owners())
+            self.assertNotIn("Script.Kernel.core", seen[-1])
+            dup_mod = types.ModuleType("clock_beat_dup_mod")
+            core.load((dup_mod, dup_mod))
+            self.assertEqual(seen[-1], contract.active_owners())
+            self.assertEqual(seen[-1].count("clock_beat_dup_mod"), 1)
+            self.assertNotIn("Script.Kernel.core", seen[-1])
+            probe = contract.Plugin("activation_probe", schema_version=1)
+            contract.mount_plugins((probe,))
+            self.assertEqual(seen[-1], contract.active_owners())
+            self.assertNotIn("Script.Kernel.core", seen[-1])
+            contract.unmount_plugins()
+            self.assertEqual(seen[-1], contract.active_owners())
+            self.assertNotIn("Script.Kernel.core", seen[-1])
+        finally:
+            contract._SESSION_ACTIVATION._listeners.remove(seen.append)
+
+    def test_contract_view_flushes_idle_writes_and_marks_trigger_untracked(
+        self,
+    ) -> None:
+        from Script.Kernel.world_views import UNTRACKED, Slot
+
+        probe = contract.Plugin("view_flush_probe", schema_version=1)
+        counter = probe.global_field("count", contract.ValueKind.INT, 0)
+        contract.mount_plugins((probe,))
+        self.addCleanup(contract.unmount_plugins)
+        core.reset_state(core.GameState(100, Map(), Map()))
+        contract.submit((counter.set(7),))
+        self.assertEqual(contract.view(probe.id).get(counter), 7)
+
+        reads: set[Slot] = set()
+        raw_view = core.world().read_only_view(reads=reads)
+        prev = core._world_rt._active_world_view
+        core._world_rt._active_world_view = raw_view
+        try:
+            _ = contract.view(probe.id).get(counter)
+        finally:
+            core._world_rt._active_world_view = prev
+        self.assertIn(UNTRACKED, reads)

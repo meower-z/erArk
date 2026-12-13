@@ -27,22 +27,20 @@ class SessionActivation:
         self._hooked = True
 
     def _combine(self, loaded: tuple[str, ...]) -> tuple[str, ...]:
-        if not self._mounted:
-            return loaded
-        owners = list(loaded)
-        seen = set(owners)
-        for plugin_id in self._mounted:
-            if plugin_id not in seen:
-                seen.add(plugin_id)
-                owners.append(plugin_id)
+        owners: list[str] = []
+        seen: set[str] = set()
+        for owner in (*loaded, *self._mounted):
+            if owner not in seen:
+                seen.add(owner)
+                owners.append(owner)
         return tuple(owners)
 
     def _notify(self, owners: tuple[str, ...]) -> None:
         for listener in tuple(self._listeners):
             listener(owners)
 
-    def _on_core_activate(self, loaded: tuple[str, ...]) -> None:
-        self._notify(self._combine(loaded))
+    def _on_core_activate(self, _loaded: tuple[str, ...]) -> None:
+        self._notify(self.active_owners())
 
     def active_owners(self) -> tuple[str, ...]:
         """返回当前会话全部活跃归属标识（已载入模块在前、挂载插件按拓扑序在后）"""

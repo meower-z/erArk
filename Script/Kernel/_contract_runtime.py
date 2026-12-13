@@ -125,6 +125,10 @@ class ContractRuntime:
         """构造当前步 pre-write 边界只读视图，供契约插件与基础设施钩子读取"""
         from Script.Kernel import core
 
+        if (active := core._world_rt.active_world_view()) is not None:
+            active.mark_untracked()
+        else:
+            core._world_rt.flush_if_idle(core._context, core._ends)
         ctx = core._context
         w = core._world_rt.ensure_world(ctx.state, sub=ctx.sub)
         return View(w, ctx.boundary, sub=ctx.sub, plugin_id=plugin_id)
