@@ -13,7 +13,7 @@ import threading
 
 from Script.Core import input_cache
 from Script.Kernel import core
-from Script.Modules.gameplay_resolution import actions
+from Script.Modules.gameplay_resolution import actions, player_reactions
 from plugins.game_state_invariant_check import check_log
 from plugins.game_state_invariant_check.worker import (
     CheckTask,
@@ -99,12 +99,14 @@ def after_reset(game: core.GameState) -> core.GameState:
 
 @core.input_hook(core.pick_next_action)
 def before_pick(who: str) -> tuple[str]:
-    """在轮到玩家选择行动前提交当前不可变状态快照，始终原样放行参数。"""
+    """在轮到玩家选择行动前提交当前不可变状态快照，待续强制行动期间跳过。"""
     try:
         if who == actions.PLAYER:
             worker = active_worker()
             if worker is not None:
                 snap = core.state()
+                if player_reactions.action_for(snap) is not None:
+                    return (who,)
                 recent = tuple(input_cache.input_cache[-10:])
                 worker.submit(
                     CheckTask(

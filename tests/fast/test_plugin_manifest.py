@@ -1,8 +1,8 @@
 """
 插件清单解析、目录自动发现与依赖校验快速测试
 ==========================================
-覆盖纯 Python、纯 Rust 与混合插件的 plugin.toml 解析、未知字段与非法标识拒绝、
-平铺/嵌套目录与逻辑 id 解耦发现、依赖拓扑排序与缺口/环路报错，以及零导入自动登记。
+覆盖纯 Python、纯 Rust 与混合插件的 plugin.toml 解析、kind 必填与层级校验、
+未知与旧版字段拒绝、平铺/嵌套目录与逻辑 id 解耦发现、依赖拓扑排序与缺口/环路报错及零导入自动登记。
 """
 
 from __future__ import annotations
@@ -42,13 +42,14 @@ class PluginManifestTest(FastTestCase):
     """验证 plugin.toml 清单解析、目录发现与可选插件零导入自动登记。"""
 
     def test_parse_hybrid_rust_only_and_python_only_manifests(self) -> None:
-        """验证纯 Python、纯 Rust 与混合三种插件形态均可正确解析。"""
+        """验证纯 Python、纯 Rust 与混合三种插件形态及 kind 字段均可正确解析。"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             hybrid = _write_manifest(
                 root / "expr",
                 (
                     'id = "expr"\n'
+                    'kind = "infra"\n'
                     'version = "0.1.0"\n'
                     'display_name = "表达式与符号"\n'
                     'description = "纯只读表达式求值"\n'
@@ -65,6 +66,7 @@ class PluginManifestTest(FastTestCase):
                 root / "native_only",
                 (
                     'id = "native_only"\n'
+                    'kind = "infra"\n'
                     'version = "0.2.0"\n'
                     'display_name = "纯原生插件"\n'
                     "\n"
@@ -76,6 +78,7 @@ class PluginManifestTest(FastTestCase):
                 root / "checker",
                 (
                     'id = "demo.checker"\n'
+                    'kind = "tool"\n'
                     'version = "1.0.0"\n'
                     'display_name = "示例检查器"\n'
                     "\n"
@@ -85,13 +88,12 @@ class PluginManifestTest(FastTestCase):
                     "[python.optional]\n"
                     'modules = ["plugins.checker.plugin"]\n'
                     "default_enabled = false\n"
-                    'slot = "before_outer"\n'
-                    'before = ["Script.Modules.gameplay_resolution.player_reactions"]\n'
                 ),
             )
 
             m_hybrid = load_manifest(hybrid.parent)
             self.assertEqual(m_hybrid.id, "expr")
+            self.assertEqual(m_hybrid.kind, "infra")
             self.assertEqual(m_hybrid.dependencies, ("condition_filter",))
             self.assertEqual(m_hybrid.rust, RustComponent(crate="expr"))
             self.assertEqual(
@@ -101,55 +103,75 @@ class PluginManifestTest(FastTestCase):
             self.assertIsNone(m_hybrid.to_optional_spec())
 
             m_rust = load_manifest(rust_only)
+            self.assertEqual(m_rust.kind, "infra")
             self.assertEqual(m_rust.rust, RustComponent(crate="native_only"))
             self.assertIsNone(m_rust.python)
 
             m_py = load_manifest(py_only)
+            self.assertEqual(m_py.kind, "tool")
             self.assertIsNone(m_py.rust)
             self.assertEqual(
                 m_py.optional,
                 OptionalPluginConfig(
                     modules=("plugins.checker.plugin",),
                     default_enabled=False,
-                    slot="before_outer",
-                    before=(
-                        "Script.Modules.gameplay_resolution.player_reactions",
-                    ),
                 ),
             )
             spec = m_py.to_optional_spec()
             self.assertIsNotNone(spec)
             assert spec is not None
             self.assertEqual(spec.plugin_id, "demo.checker")
-            self.assertEqual(spec.slot, "before_outer")
+            self.assertEqual(spec.kind, "tool")
 
     def test_invalid_manifests_are_rejected(self) -> None:
-        """验证非法 id、缺少实现段、未知字段、自依赖与非法插槽均被拒绝。"""
+        """验证非法 id、缺失或非法 kind、缺少实现段、未知字段、自依赖与旧版 slot/before/after 均被拒绝。"""
         cases = (
             (
                 "upper_id",
-                'id = "ConditionFilter"\nversion = "0.1.0"\n'
+                'id = "ConditionFilter"\nkind = "infra"\nversion = "0.1.0"\n'
+                'display_name = "X"\n[python]\npackage = "p"\n',
+            ),
+            (
+                "missing_kind",
+                'id = "no_kind"\nversion = "0.1.0"\n'
+                'display_name = "X"\n[python]\npackage = "p"\n',
+            ),
+            (
+                "bad_kind",
+                'id = "bad_kind"\nkind = "mod"\nversion = "0.1.0"\n'
                 'display_name = "X"\n[python]\npackage = "p"\n',
             ),
             (
                 "no_components",
-                'id = "empty_plugin"\nversion = "0.1.0"\ndisplay_name = "X"\n',
+                'id = "empty_plugin"\nkind = "infra"\nversion = "0.1.0"\ndisplay_name = "X"\n',
             ),
             (
                 "unknown_key",
-                'id = "extra_key"\nversion = "0.1.0"\ndisplay_name = "X"\n'
+                'id = "extra_key"\nkind = "infra"\nversion = "0.1.0"\ndisplay_name = "X"\n'
                 'bogus = 1\n[python]\npackage = "p"\n',
             ),
             (
                 "self_dep",
-                'id = "self_dep"\nversion = "0.1.0"\ndisplay_name = "X"\n'
+                'id = "self_dep"\nkind = "infra"\nversion = "0.1.0"\ndisplay_name = "X"\n'
                 'dependencies = ["self_dep"]\n[python]\npackage = "p"\n',
             ),
             (
-                "bad_slot",
-                'id = "bad_slot"\nversion = "0.1.0"\ndisplay_name = "X"\n'
+                "legacy_slot",
+                'id = "legacy_slot"\nkind = "tool"\nversion = "0.1.0"\ndisplay_name = "X"\n'
                 '[python]\npackage = "p"\n[python.optional]\n'
-                'modules = ["p.mod"]\nslot = "invalid"\n',
+                'modules = ["p.mod"]\nslot = "outermost"\n',
+            ),
+            (
+                "legacy_before",
+                'id = "legacy_before"\nkind = "tool"\nversion = "0.1.0"\ndisplay_name = "X"\n'
+                '[python]\npackage = "p"\n[python.optional]\n'
+                'modules = ["p.mod"]\nbefore = ["other"]\n',
+            ),
+            (
+                "legacy_after",
+                'id = "legacy_after"\nkind = "tool"\nversion = "0.1.0"\ndisplay_name = "X"\n'
+                '[python]\npackage = "p"\n[python.optional]\n'
+                'modules = ["p.mod"]\nafter = ["other"]\n',
             ),
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -170,6 +192,7 @@ class PluginManifestTest(FastTestCase):
                 root / "nested" / "tier2" / "folder_name_differs",
                 (
                     'id = "beta_plugin"\n'
+                    'kind = "gameplay"\n'
                     'version = "0.1.0"\n'
                     'display_name = "Beta"\n'
                     'dependencies = ["alpha_plugin"]\n'
@@ -181,6 +204,7 @@ class PluginManifestTest(FastTestCase):
                 root / "flat_alpha",
                 (
                     'id = "alpha_plugin"\n'
+                    'kind = "infra"\n'
                     'version = "0.1.0"\n'
                     'display_name = "Alpha"\n'
                     "[rust]\n"
@@ -189,12 +213,12 @@ class PluginManifestTest(FastTestCase):
             )
             _write_manifest(
                 root / ".hidden" / "ignored",
-                'id = "hidden"\nversion = "0.1.0"\ndisplay_name = "H"\n'
+                'id = "hidden"\nkind = "infra"\nversion = "0.1.0"\ndisplay_name = "H"\n'
                 '[python]\npackage = "h"\n',
             )
             _write_manifest(
                 root / "target" / "ignored",
-                'id = "in_target"\nversion = "0.1.0"\ndisplay_name = "T"\n'
+                'id = "in_target"\nkind = "infra"\nversion = "0.1.0"\ndisplay_name = "T"\n'
                 '[python]\npackage = "t"\n',
             )
 
@@ -208,14 +232,16 @@ class PluginManifestTest(FastTestCase):
                 (root / "nested" / "tier2" / "folder_name_differs").resolve(),
             )
 
-    def test_discovery_rejects_duplicate_missing_and_cyclic_deps(self) -> None:
-        """验证重复插件 id、缺失依赖与循环依赖均触发 PluginManifestError。"""
+    def test_discovery_rejects_duplicate_missing_cyclic_and_infra_to_gameplay(
+        self,
+    ) -> None:
+        """验证重复插件 id、缺失依赖、循环依赖及非法 infra->gameplay 依赖均触发 PluginManifestError。"""
         with tempfile.TemporaryDirectory() as tmp:
             dup_root = Path(tmp) / "dup"
             for folder in ("a", "b"):
                 _write_manifest(
                     dup_root / folder,
-                    'id = "same_id"\nversion = "0.1.0"\ndisplay_name = "D"\n'
+                    'id = "same_id"\nkind = "infra"\nversion = "0.1.0"\ndisplay_name = "D"\n'
                     '[python]\npackage = "p"\n',
                 )
             with self.assertRaises(PluginManifestError):
@@ -224,7 +250,7 @@ class PluginManifestTest(FastTestCase):
             missing_root = Path(tmp) / "missing"
             _write_manifest(
                 missing_root / "a",
-                'id = "a"\nversion = "0.1.0"\ndisplay_name = "A"\n'
+                'id = "a"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "A"\n'
                 'dependencies = ["nope"]\n[python]\npackage = "a"\n',
             )
             with self.assertRaises(PluginManifestError):
@@ -233,16 +259,31 @@ class PluginManifestTest(FastTestCase):
             cycle_root = Path(tmp) / "cycle"
             _write_manifest(
                 cycle_root / "a",
-                'id = "a"\nversion = "0.1.0"\ndisplay_name = "A"\n'
+                'id = "a"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "A"\n'
                 'dependencies = ["b"]\n[python]\npackage = "a"\n',
             )
             _write_manifest(
                 cycle_root / "b",
-                'id = "b"\nversion = "0.1.0"\ndisplay_name = "B"\n'
+                'id = "b"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "B"\n'
                 'dependencies = ["a"]\n[python]\npackage = "b"\n',
             )
             with self.assertRaises(PluginManifestError):
                 discover_plugins(cycle_root)
+
+            bad_kind_root = Path(tmp) / "infra_to_gameplay"
+            _write_manifest(
+                bad_kind_root / "gp",
+                'id = "gp"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "GP"\n'
+                '[python]\npackage = "gp"\n[python.optional]\nmodules = ["gp.plugin"]\n',
+            )
+            _write_manifest(
+                bad_kind_root / "inf",
+                'id = "inf"\nkind = "infra"\nversion = "0.1.0"\ndisplay_name = "INF"\n'
+                'dependencies = ["gp"]\n[python]\npackage = "inf"\n'
+                '[python.optional]\nmodules = ["inf.plugin"]\n',
+            )
+            with self.assertRaises(PluginManifestError):
+                discover_plugins(bad_kind_root)
 
     def test_register_discovered_optional_without_importing_module(
         self,
@@ -256,13 +297,13 @@ class PluginManifestTest(FastTestCase):
                 root / "opt_demo",
                 (
                     'id = "opt_demo"\n'
+                    'kind = "gameplay"\n'
                     'version = "0.1.0"\n'
                     'display_name = "演示可选插件"\n'
                     "[python]\n"
                     'package = "plugins._never_imported_manifest_test"\n'
                     "[python.optional]\n"
                     f'modules = ["{fake_mod}"]\n'
-                    'slot = "before_reset"\n'
                 ),
             )
             reg = PluginRegistry()
@@ -279,13 +320,13 @@ class PluginManifestTest(FastTestCase):
             root = Path(tmp)
             _write_manifest(
                 root / "good_a",
-                'id = "good_a"\nversion = "0.1.0"\ndisplay_name = "A"\n'
+                'id = "good_a"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "A"\n'
                 '[python]\npackage = "p.a"\n[python.optional]\n'
                 'modules = ["p.a.plugin"]\n',
             )
             _write_manifest(
                 root / "overlap_b",
-                'id = "overlap_b"\nversion = "0.1.0"\ndisplay_name = "B"\n'
+                'id = "overlap_b"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "B"\n'
                 '[python]\npackage = "p.b"\n[python.optional]\n'
                 'modules = ["p.a.plugin"]\n',
             )
@@ -298,7 +339,7 @@ class PluginManifestTest(FastTestCase):
             root = Path(tmp)
             _write_manifest(
                 root / "clash",
-                'id = "existing_id"\nversion = "0.1.0"\ndisplay_name = "新"\n'
+                'id = "existing_id"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "新"\n'
                 '[python]\npackage = "p.new"\n[python.optional]\n'
                 'modules = ["p.new.plugin"]\n',
             )
@@ -321,7 +362,7 @@ class PluginManifestTest(FastTestCase):
             _write_manifest(root / "broken", "not valid toml = [")
             _write_manifest(
                 root / "healthy",
-                'id = "healthy"\nversion = "0.1.0"\ndisplay_name = "健康"\n'
+                'id = "healthy"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "健康"\n'
                 '[python]\npackage = "p.ok"\n[python.optional]\n'
                 'modules = ["p.ok.plugin"]\n',
             )
@@ -353,6 +394,7 @@ class PluginManifestTest(FastTestCase):
             "sampling",
         ):
             manifest = by_id[plugin_id]
+            self.assertEqual(manifest.kind, "infra")
             self.assertEqual(manifest.rust, RustComponent(crate=plugin_id))
             self.assertEqual(
                 manifest.python,
@@ -360,13 +402,12 @@ class PluginManifestTest(FastTestCase):
             )
         self.assertEqual(by_id["sampling"].dependencies, ())
         invariant_manifest = by_id["game_state_invariant_check"]
+        self.assertEqual(invariant_manifest.kind, "tool")
         self.assertEqual(invariant_manifest.dependencies, ())
         self.assertIsNone(invariant_manifest.rust)
         expected_optional = OptionalPluginConfig(
             modules=("plugins.game_state_invariant_check.plugin",),
             default_enabled=False,
-            slot="before_outer",
-            before=("Script.Modules.gameplay_resolution.player_reactions",),
         )
         self.assertEqual(
             invariant_manifest.python,

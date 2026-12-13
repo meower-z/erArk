@@ -52,7 +52,7 @@ __all__ = [
 
 ## 可选插件接入与异步工作线程
 
-本包通过 `plugins/game_state_invariant_check/plugin.toml` 自动发现并以纯字符串模块名注册为可选插件 `game_state_invariant_check`（`modules=("plugins.game_state_invariant_check.plugin",)`、`default_enabled=False`、`slot="before_outer"`、`before=("Script.Modules.gameplay_resolution.player_reactions",)`）。未启用时仅存在静态清单，`plugins.game_state_invariant_check` 严格零导入。
+本包通过 `plugins/game_state_invariant_check/plugin.toml` 自动发现并以纯字符串模块名注册为可选工具插件 `game_state_invariant_check`（`kind="tool"`、`modules=("plugins.game_state_invariant_check.plugin",)`、`default_enabled=False`）。未启用时仅存在静态清单，`plugins.game_state_invariant_check` 严格零导入。
 
 玩家在主菜单“插件管理”启用该插件并进入对局时，`PluginSession` 将 `plugins.game_state_invariant_check.plugin` 组装进内核加载顺序（位于 `player_reactions` 内侧与 `tk_ui.player_hook` 外侧，因此待续强制转换在 `player_reactions` 截断，仅在真实玩家决策边界与状态重置后触发检查）：
 

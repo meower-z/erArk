@@ -2,8 +2,8 @@
 主菜单可选插件管理面板与标题/读档接线快速测试
 ============================================
 经真实 draw 绘制与 ScriptedUiPort 协议端口驱动 PluginManagePanel、title_panel 与
-SeeSaveListPanel 读档回调，验证空态、切换开关、上下重排（含幽灵旧 id）、恢复默认、
-顺序冲突警告、严格不导入未启用插件，以及读档前挂载与失败回退卸载。
+SeeSaveListPanel 读档回调，验证空态、三态激活（已启用/自动启用/未启用）、传递前置依赖自动启用、
+级联禁用确认（取消与确认）、恢复默认、依赖冲突警告、零导入未启用插件及读档挂载回退。
 """
 
 from __future__ import annotations
@@ -119,8 +119,10 @@ class PluginPanelTest(FastTestCase):
         self.assertIn("当前没有已登记的可选插件", text)
         self.assertEqual([b.command_id for b in buttons], ["back"])
 
-    def test_toggle_reorder_with_ghosts_reset_and_never_imports(self) -> None:
-        """验证面板展示名称/描述/插槽/徽章、即时持久化开关、含幽灵 id 单击重排、恢复默认与零导入"""
+    def test_three_state_auto_enable_cascade_disable_confirm_and_never_imports(
+        self,
+    ) -> None:
+        """验证三态徽章、传递依赖自动启用、级联禁用取消与确认、恢复默认、无排序按钮与零导入"""
         tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         sentinel = "_panel_never_import_sentinel"
         marker = tmpdir / "should_not_exist.flag"
@@ -134,34 +136,56 @@ class PluginPanelTest(FastTestCase):
 
         store_path = tmpdir / "plugins.json"
         store = PluginStore(store_path)
-        store.save(
-            PluginSelection(
-                enabled={"p1": False},
-                order=("ghost_top", "p1", "ghost_mid", "p2"),
-            )
-        )
         reg = PluginRegistry()
         reg.register(
             OptionalPluginSpec(
-                plugin_id="p1",
-                display_name="诊断插件",
-                description="检查运行期状态异常",
+                plugin_id="clock_beat",
+                display_name="节拍基础",
+                description="定时推进基础层",
+                kind="infra",
                 modules=(sentinel,),
-                slot="before_reset",
             )
         )
         reg.register(
             OptionalPluginSpec(
-                plugin_id="p2",
-                display_name="遥测插件",
-                description="统计对局步数",
-                modules=("nonexistent.telemetry.mod",),
+                plugin_id="hunger",
+                display_name="饥饿系统",
+                description="角色饥饿增长与进食",
+                kind="gameplay",
+                modules=("nonexistent.hunger.mod",),
+                dependencies=("clock_beat",),
+            )
+        )
+        reg.register(
+            OptionalPluginSpec(
+                plugin_id="canteen",
+                display_name="食堂购餐",
+                description="在食堂购买餐食",
+                kind="gameplay",
+                modules=("nonexistent.canteen.mod",),
+                dependencies=("hunger",),
+            )
+        )
+        reg.register(
+            OptionalPluginSpec(
+                plugin_id="checker",
+                display_name="状态检查",
+                description="只读诊断工具",
+                kind="tool",
+                modules=("nonexistent.checker.mod",),
                 default_enabled=True,
-                slot="outermost",
             )
         )
 
-        self.answers = ["toggle:0", "up:1", "down:0", "reset", "back"]
+        self.answers = [
+            "toggle:2",
+            "toggle:0",
+            "cancel_disable",
+            "toggle:0",
+            "confirm_disable",
+            "reset",
+            "back",
+        ]
         plugin_panel.PluginManagePanel(WIDTH, registry=reg, store=store).draw()
 
         self.assertEqual(self.answers, [])
@@ -170,32 +194,46 @@ class PluginPanelTest(FastTestCase):
         self.assertNotIn(sentinel, sys.modules)
 
         text0, buttons0 = self.frames[0]
-        self.assertIn("1. 诊断插件 [复位前]", text0)
-        self.assertIn("检查运行期状态异常", text0)
-        self.assertIn("2. 遥测插件 [最外层]", text0)
-        self.assertIn("统计对局步数", text0)
-        btn0_by_val = {b.command_id: b for b in buttons0}
-        self.assertIn("[未启用]", btn0_by_val["toggle:0"].label)
-        self.assertEqual(btn0_by_val["toggle:0"].normal_style, ("standard",))
-        self.assertIn("[已启用]", btn0_by_val["toggle:1"].label)
-        self.assertEqual(btn0_by_val["toggle:1"].normal_style, ("gold_enrod",))
-        self.assertNotIn("up:0", btn0_by_val)
-        self.assertIn("down:0", btn0_by_val)
-        self.assertIn("up:1", btn0_by_val)
-        self.assertNotIn("down:1", btn0_by_val)
+        btn0 = {b.command_id: b for b in buttons0}
+        self.assertIn("1. 节拍基础", text0)
+        self.assertIn("2. 饥饿系统", text0)
+        self.assertIn("前置依赖：节拍基础", text0)
+        self.assertIn("[未启用]", btn0["toggle:0"].label)
+        self.assertIn("[未启用]", btn0["toggle:1"].label)
+        self.assertIn("[未启用]", btn0["toggle:2"].label)
+        self.assertIn("[已启用]", btn0["toggle:3"].label)
+        self.assertFalse(any(cid.startswith(("up:", "down:")) for cid in btn0))
 
-        _, buttons1 = self.frames[1]
-        btn1_by_val = {b.command_id: b for b in buttons1}
-        self.assertIn("[已启用]", btn1_by_val["toggle:0"].label)
-        self.assertEqual(btn1_by_val["toggle:0"].normal_style, ("gold_enrod",))
+        text1, buttons1 = self.frames[1]
+        btn1 = {b.command_id: b for b in buttons1}
+        self.assertIn("[自动启用]", btn1["toggle:0"].label)
+        self.assertIn("[自动启用]", btn1["toggle:1"].label)
+        self.assertIn("[已启用]", btn1["toggle:2"].label)
+        self.assertEqual(btn1["toggle:0"].normal_style, ("gold_enrod",))
+        self.assertIn("被以下插件依赖：食堂购餐、饥饿系统", text1)
+        self.assertIn("被以下插件依赖：食堂购餐", text1)
 
-        text2, _ = self.frames[2]
-        self.assertIn("1. 遥测插件 [最外层]", text2)
-        self.assertIn("2. 诊断插件 [复位前]", text2)
+        confirm_text, confirm_btns = self.frames[2]
+        self.assertIn("确认禁用插件", confirm_text)
+        self.assertIn("节拍基础", confirm_text)
+        self.assertIn("饥饿系统", confirm_text)
+        self.assertIn("食堂购餐", confirm_text)
+        self.assertEqual(
+            [b.command_id for b in confirm_btns],
+            ["confirm_disable", "cancel_disable"],
+        )
 
-        text3, _ = self.frames[3]
-        self.assertIn("1. 诊断插件 [复位前]", text3)
-        self.assertIn("2. 遥测插件 [最外层]", text3)
+        _, buttons3 = self.frames[3]
+        btn3 = {b.command_id: b for b in buttons3}
+        self.assertIn("[已启用]", btn3["toggle:2"].label)
+        self.assertIn("[自动启用]", btn3["toggle:0"].label)
+
+        _, buttons5 = self.frames[5]
+        btn5 = {b.command_id: b for b in buttons5}
+        self.assertIn("[未启用]", btn5["toggle:0"].label)
+        self.assertIn("[未启用]", btn5["toggle:1"].label)
+        self.assertIn("[未启用]", btn5["toggle:2"].label)
+        self.assertIn("[已启用]", btn5["toggle:3"].label)
 
         reloaded = PluginStore(store_path).load()
         self.assertEqual(reloaded, PluginSelection())
@@ -214,8 +252,8 @@ class PluginPanelTest(FastTestCase):
         self.addCleanup(sys.modules.pop, "Script.UI.Flow.title_flow", None)
         return mod
 
-    def test_order_conflict_banner_and_title_panel_entry(self) -> None:
-        """顺序约束存在环路时面板展示警告；标题菜单包含插件管理入口并可打开后返回"""
+    def test_dependency_cycle_banner_and_title_panel_entry(self) -> None:
+        """依赖存在环路时面板展示警告；标题菜单包含插件管理入口并可打开后返回"""
         title_flow = self._load_title_flow()
         tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         store = PluginStore(tmpdir / "plugins.json")
@@ -226,7 +264,7 @@ class PluginPanelTest(FastTestCase):
                 plugin_id="c1",
                 display_name="环一",
                 modules=("opt.c1",),
-                before=("c2",),
+                dependencies=("c2",),
             )
         )
         reg.register(
@@ -234,7 +272,7 @@ class PluginPanelTest(FastTestCase):
                 plugin_id="c2",
                 display_name="环二",
                 modules=("opt.c2",),
-                before=("c1",),
+                dependencies=("c1",),
             )
         )
 
@@ -249,7 +287,7 @@ class PluginPanelTest(FastTestCase):
         self.assertTrue(any("插件管理" in b.label for b in title_buttons))
         plugin_text, _ = self.frames[1]
         self.assertIn("插件管理", plugin_text)
-        self.assertIn("顺序约束警告", plugin_text)
+        self.assertIn("插件依赖警告", plugin_text)
 
     def test_title_load_entry_mounts_before_save_list_and_cleans_up_on_cancel(
         self,
@@ -326,7 +364,7 @@ class PluginPanelTest(FastTestCase):
     def test_enter_session_or_abort_handles_order_load_and_on_load_errors(
         self,
     ) -> None:
-        """enter_session_or_abort 在顺序冲突、导入失败与 on_load 异常时均回退基础插件并切回标题"""
+        """enter_session_or_abort 在依赖错误、导入失败与 on_load 异常时均回退基础插件并切回标题"""
         waits: list[str] = []
         self.enterContext(
             mock.patch.object(

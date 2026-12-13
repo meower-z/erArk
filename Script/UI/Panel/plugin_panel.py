@@ -1,23 +1,24 @@
 """
 主菜单可选插件管理面板
 ====================
-在标题界面提供可选插件的启用开关、由内到外顺序调整与恢复默认操作。
+在标题界面提供可选插件的三态启用管理（已启用 / 自动启用 / 未启用）、依赖级联禁用确认与恢复默认操作。
 所有改动立即写入 PluginStore，不触发任何未启用插件的模块导入。
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from types import FunctionType
 
 from Script.Core import constant, flow_handle, get_text, py_cmd
 from Script.Modules import plugins
 from Script.Modules.plugins import (
+    ActivationState,
     OptionalPluginSpec,
+    PluginActivation,
     PluginOrderError,
     PluginRegistry,
     PluginSelection,
-    PluginSlot,
     PluginStore,
 )
 from Script.UI.Moudle import draw, view
@@ -34,7 +35,7 @@ def enter_session_for_load() -> str | None:
         plugins.SESSION.enter_session(load_order.LOAD_ORDER)
     except plugins.PluginOrderError as exc:
         plugins.SESSION.leave_session(load_order.LOAD_ORDER)
-        return _("插件加载顺序冲突：{reason}").format(reason=exc)
+        return _("插件依赖或加载顺序异常：{reason}").format(reason=exc)
     except plugins.PluginLoadError as exc:
         plugins.SESSION.leave_session(load_order.LOAD_ORDER)
         return _("可选插件 {plugin_id} 加载失败（{module_name}）").format(
@@ -67,16 +68,6 @@ def enter_session_or_abort(width: int) -> bool:
     return False
 
 
-def _slot_label(slot: PluginSlot) -> str:
-    labels: dict[PluginSlot, str] = {
-        "after_inner": _("内层后"),
-        "before_outer": _("外层前"),
-        "before_reset": _("复位前"),
-        "outermost": _("最外层"),
-    }
-    return labels[slot]
-
-
 def _print_newline() -> None:
     line_feed = draw.NormalDraw()
     line_feed.text = "\n"
@@ -93,14 +84,37 @@ def _parse_indexed_command(answer: str, prefix: str) -> int | None:
     return int(raw)
 
 
-def _format_detail_line(spec: OptionalPluginSpec) -> str:
+def _status_badge(state: ActivationState) -> tuple[str, str]:
+    if state == "explicit_on":
+        return _("[已启用]"), "gold_enrod"
+    if state == "auto_on":
+        return _("[自动启用]"), "gold_enrod"
+    return _("[未启用]"), "standard"
+
+
+def _plugin_label(registry: PluginRegistry, plugin_id: str) -> str:
+    spec = registry.get(plugin_id)
+    return spec.display_name if spec is not None else plugin_id
+
+
+def _format_detail_line(
+    registry: PluginRegistry,
+    spec: OptionalPluginSpec,
+    activation: PluginActivation | None,
+) -> str:
     parts: list[str] = []
     if spec.description:
         parts.append(spec.description)
-    if spec.before:
-        parts.append(_("早于: {0}").format(", ".join(spec.before)))
-    if spec.after:
-        parts.append(_("晚于: {0}").format(", ".join(spec.after)))
+    if spec.dependencies:
+        dep_names = "、".join(
+            _plugin_label(registry, dep) for dep in spec.dependencies
+        )
+        parts.append(_("前置依赖：{0}").format(dep_names))
+    if activation is not None and activation.required_by:
+        req_names = "、".join(
+            _plugin_label(registry, pid) for pid in activation.required_by
+        )
+        parts.append(_("被以下插件依赖：{0}").format(req_names))
     if not parts:
         return ""
     return "    " + " | ".join(parts) + "\n"
@@ -131,19 +145,25 @@ class PluginManagePanel:
     def _draw_plugin_row(
         self,
         idx: int,
-        total: int,
         spec: OptionalPluginSpec,
         selection: PluginSelection,
+        activations: Mapping[str, PluginActivation] | None,
         return_list: list[str],
     ) -> None:
-        enabled = selection.is_enabled(spec)
+        activation = (
+            None if activations is None else activations.get(spec.plugin_id)
+        )
+        state: ActivationState = (
+            activation.state
+            if activation is not None
+            else ("explicit_on" if selection.is_enabled(spec) else "off")
+        )
         toggle_id = f"toggle:{idx}"
-        status_text = _("[已启用]") if enabled else _("[未启用]")
-        status_style = "gold_enrod" if enabled else "standard"
+        status_text, status_style = _status_badge(state)
         toggle_btn = draw.LeftButton(
             status_text,
             toggle_id,
-            10,
+            12,
             normal_style=status_style,
             tooltip=spec.description,
         )
@@ -151,23 +171,12 @@ class PluginManagePanel:
         return_list.append(toggle_id)
 
         title_draw = draw.FullDraw()
-        title_draw.text = (
-            f" {idx + 1}. {spec.display_name} [{_slot_label(spec.slot)}] "
-        )
+        title_draw.text = f" {idx + 1}. {spec.display_name} "
         title_draw.width = self.width
         title_draw.draw()
-
-        if idx > 0:
-            up_id = f"up:{idx}"
-            draw.CenterButton(_("[上移]"), up_id, 8).draw()
-            return_list.append(up_id)
-        if idx < total - 1:
-            down_id = f"down:{idx}"
-            draw.CenterButton(_("[下移]"), down_id, 8).draw()
-            return_list.append(down_id)
         _print_newline()
 
-        detail_text = _format_detail_line(spec)
+        detail_text = _format_detail_line(self.registry, spec, activation)
         if detail_text:
             detail_draw = draw.NormalDraw()
             detail_draw.text = detail_text
@@ -206,12 +215,61 @@ class PluginManagePanel:
             btn.draw()
         _print_newline()
 
+    def _confirm_cascade_disable(
+        self, spec: OptionalPluginSpec, dependents: tuple[str, ...]
+    ) -> bool:
+        py_cmd.clr_cmd()
+        draw.TitleLineDraw(_("确认禁用插件"), self.width).draw()
+        dep_lines = "\n".join(
+            f"  - {_plugin_label(self.registry, pid)}" for pid in dependents
+        )
+        warn_draw = draw.NormalDraw()
+        warn_draw.text = _(
+            "禁用「{target}」将同时禁用以下依赖它的插件：\n{deps}\n\n是否继续？\n"
+        ).format(target=spec.display_name, deps=dep_lines)
+        warn_draw.width = self.width
+        warn_draw.style = "warning"
+        warn_draw.draw()
+        _print_newline()
+        draw.LineDraw("=", self.width).draw()
+        btn_width = max(12, self.width // 4)
+        draw.CenterButton(_("[确认禁用]"), "confirm_disable", btn_width).draw()
+        draw.CenterButton(_("[取消]"), "cancel_disable", btn_width).draw()
+        _print_newline()
+        ans = flow_handle.askfor_all(["confirm_disable", "cancel_disable"])
+        return ans == "confirm_disable"
+
+    def _handle_toggle(
+        self,
+        spec: OptionalPluginSpec,
+        selection: PluginSelection,
+        activations: Mapping[str, PluginActivation] | None,
+    ) -> None:
+        if activations is None:
+            self.store.save(
+                selection.with_enabled(
+                    spec.plugin_id, not selection.is_enabled(spec)
+                )
+            )
+            return
+        activation = activations[spec.plugin_id]
+        if not activation.is_active:
+            self.store.save(selection.with_enabled(spec.plugin_id, True))
+            return
+        if not activation.required_by:
+            self.store.save(selection.with_enabled(spec.plugin_id, False))
+            return
+        if self._confirm_cascade_disable(spec, activation.required_by):
+            self.store.save(
+                self.registry.disable_with_dependents(selection, spec.plugin_id)
+            )
+
     def draw(self) -> None:
-        """进入插件管理模态循环，即时持久化每次开关、排序与重置操作"""
+        """进入插件管理模态循环，即时持久化每次开关、级联禁用与重置操作"""
         while True:
             py_cmd.clr_cmd()
             selection = self.store.load()
-            specs = self.registry.ordered_specs(selection)
+            specs = self.registry.specs()
             total_pages = max(
                 1, (len(specs) + self.page_size - 1) // self.page_size
             )
@@ -221,20 +279,22 @@ class PluginManagePanel:
 
             hint_draw = draw.NormalDraw()
             hint_draw.text = _(
-                "○此处管理随对局动态挂载的可选插件，未启用的插件不会被导入。\n"
-                "○顺序自上而下表示由内到外，改动会立即保存并在进入新游戏或读档时生效。\n"
+                "○此处管理开局前启用的可选插件，未启用的插件不会被加载。\n"
+                "○启用插件时会自动开启其前置依赖，改动会立即保存并在进入新游戏或读档时生效。\n"
             )
             hint_draw.width = self.width
             hint_draw.draw()
 
-            order_error: str | None = None
+            activations: Mapping[str, PluginActivation] | None = None
+            dep_error: str | None = None
             try:
+                activations = self.registry.resolve_activations(selection)
                 self.registry.plan_order(self.base_modules, selection)
             except PluginOrderError as exc:
-                order_error = str(exc)
-            if order_error is not None:
+                dep_error = str(exc)
+            if dep_error is not None:
                 warn_draw = draw.NormalDraw()
-                warn_draw.text = _("⚠顺序约束警告：{0}\n").format(order_error)
+                warn_draw.text = _("⚠插件依赖警告：{0}\n").format(dep_error)
                 warn_draw.width = self.width
                 warn_draw.style = "warning"
                 warn_draw.draw()
@@ -255,9 +315,9 @@ class PluginManagePanel:
                 for offset, spec in enumerate(specs[start_idx:end_idx]):
                     self._draw_plugin_row(
                         start_idx + offset,
-                        len(specs),
                         spec,
                         selection,
+                        activations,
                         return_list,
                     )
                 if total_pages > 1:
@@ -286,25 +346,4 @@ class PluginManagePanel:
 
             toggle_idx = _parse_indexed_command(ans, "toggle:")
             if toggle_idx is not None and 0 <= toggle_idx < len(specs):
-                spec = specs[toggle_idx]
-                self.store.save(
-                    selection.with_enabled(
-                        spec.plugin_id, not selection.is_enabled(spec)
-                    )
-                )
-                continue
-
-            up_idx = _parse_indexed_command(ans, "up:")
-            if up_idx is not None and 0 < up_idx < len(specs):
-                spec = specs[up_idx]
-                self.store.save(
-                    self.registry.move(selection, spec.plugin_id, -1)
-                )
-                continue
-
-            down_idx = _parse_indexed_command(ans, "down:")
-            if down_idx is not None and 0 <= down_idx < len(specs) - 1:
-                spec = specs[down_idx]
-                self.store.save(
-                    self.registry.move(selection, spec.plugin_id, 1)
-                )
+                self._handle_toggle(specs[toggle_idx], selection, activations)

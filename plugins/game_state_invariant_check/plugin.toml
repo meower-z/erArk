@@ -1,4 +1,5 @@
 id = "game_state_invariant_check"
+kind = "tool"
 version = "0.1.0"
 display_name = "游戏状态不变量检查"
 description = "后台增量校验游戏状态不变量与逻辑契约，发现异常写入日志，只读不阻断游戏逻辑"
@@ -10,5 +11,3 @@ package = "plugins.game_state_invariant_check"
 [python.optional]
 modules = ["plugins.game_state_invariant_check.plugin"]
 default_enabled = false
-slot = "before_outer"
-before = ["Script.Modules.gameplay_resolution.player_reactions"]

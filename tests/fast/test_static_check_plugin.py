@@ -45,8 +45,7 @@ from Script.Modules import plugins
 
 spec = plugins.REGISTRY.get("game_state_invariant_check")
 assert spec is not None and not spec.default_enabled
-assert spec.slot == "before_outer"
-assert spec.before == ("Script.Modules.gameplay_resolution.player_reactions",)
+assert spec.kind == "tool"
 assert spec.modules == ("plugins.game_state_invariant_check.plugin",)
 base = (ModuleType("fake.base.unselected"),)
 with tempfile.TemporaryDirectory() as tmp:
@@ -119,23 +118,21 @@ class StaticCheckPluginSubprocessTest(FastTestCase):
     def test_autodiscovered_registration_and_unselected_zero_import(
         self,
     ) -> None:
-        """自动发现清单默认关闭且排在 player_reactions 内侧；未启用时绝不导入插件包。"""
+        """自动发现清单默认关闭且标记为 tool；未启用时绝不导入插件包。"""
         spec = plugins.REGISTRY.get(PLUGIN_ID)
         self.assertIsNotNone(spec)
         assert spec is not None
         self.assertEqual(
             (
                 spec.plugin_id,
+                spec.kind,
                 spec.default_enabled,
-                spec.slot,
-                spec.before,
                 spec.modules,
             ),
             (
                 PLUGIN_ID,
+                "tool",
                 False,
-                "before_outer",
-                (PLAYER_REACTIONS_MODULE,),
                 (PLUGIN_MODULE,),
             ),
         )
@@ -143,21 +140,11 @@ class StaticCheckPluginSubprocessTest(FastTestCase):
         full_names = plugins.REGISTRY.plan_order(
             [m.__name__ for m in load_order.LOAD_ORDER], sel
         )
-        self.assertLess(
-            full_names.index("Script.Modules.tk_ui.player_hook"),
-            full_names.index(PLUGIN_MODULE),
-        )
-        self.assertLess(
-            full_names.index(PLUGIN_MODULE),
-            full_names.index(PLAYER_REACTIONS_MODULE),
-        )
+        self.assertEqual(full_names[-1], PLUGIN_MODULE)
         backend_names = plugins.REGISTRY.plan_order(
             [m.__name__ for m in backend_load_order.BACKEND_LOAD_ORDER], sel
         )
-        self.assertLess(
-            backend_names.index(PLUGIN_MODULE),
-            backend_names.index(PLAYER_REACTIONS_MODULE),
-        )
+        self.assertEqual(backend_names[-1], PLUGIN_MODULE)
         child = run_ui_free(
             UNSELECTED_SCRIPT, blocked=frozenset({PLUGIN_PACKAGE})
         )

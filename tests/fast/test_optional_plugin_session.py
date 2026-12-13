@@ -1,7 +1,7 @@
 """
 可选插件对局空闲态生命周期与主循环集成快速测试
 ==============================================
-验证 PluginSession 挂载/重排/卸载、生命周期回调异常时与内核状态同步，
+验证 PluginSession 按依赖 DAG 挂载/自动启用/卸载、生命周期回调异常时与内核状态同步，
 以及 start_flow.start_frame 在进局、LeftGame 与退出时的挂载与卸载语义。
 """
 
@@ -19,6 +19,7 @@ from Script.Modules.plugins import (
     MANIFEST_FILENAME,
     ManifestCatalog,
     OptionalPluginSpec,
+    PluginKind,
     PluginRegistry,
     PluginSelection,
     PluginSession,
@@ -31,19 +32,27 @@ from Script.UI.Moudle import view
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
-def _spec(pid: str, mod_name: str) -> OptionalPluginSpec:
+def _spec(
+    pid: str,
+    mod_name: str,
+    *,
+    kind: PluginKind = "gameplay",
+    dependencies: tuple[str, ...] = (),
+) -> OptionalPluginSpec:
     return OptionalPluginSpec(
         plugin_id=pid,
         display_name=pid.upper(),
+        kind=kind,
         modules=(mod_name,),
+        dependencies=dependencies,
     )
 
 
 class OptionalPluginSessionLifecycleTest(KernelTestCase):
-    """基于内核玩具插件验证对局空闲态挂载、重排、异常同步与 start_flow 集成"""
+    """基于内核玩具插件验证对局空闲态 DAG 挂载、异常同步与 start_flow 集成"""
 
-    def test_session_enter_leave_reorder_and_disable(self) -> None:
-        """进入对局触发 on_load/钩子/事件，离开触发 on_unload 并停用；局间重排与禁用按新配置生效"""
+    def test_session_enter_leave_dag_auto_enable_and_disable(self) -> None:
+        """进入对局按依赖拓扑序触发 on_load/钩子/事件，离开反序触发 on_unload 并停用"""
         base, opt_a, opt_b = Toy(), Toy(), Toy()
         log: list[str] = []
         ping = core.export(base.name("Ping"))(base.own(lambda val: val))
@@ -72,8 +81,8 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         store = PluginStore(tmpdir / "plugins.json")
         reg = PluginRegistry()
+        reg.register(_spec("b", opt_b.module.__name__, dependencies=("a",)))
         reg.register(_spec("a", opt_a.module.__name__))
-        reg.register(_spec("b", opt_b.module.__name__))
         session = PluginSession(registry=reg, store=store)
         base_order = (base.module,)
         init = core.with_value(game(0, {"0": 1}), None, "go", True)
@@ -98,30 +107,19 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         self.assertEqual(log, ["load_a", "ev_a", "unload_a"])
 
         log.clear()
-        store.save(
-            PluginSelection(enabled={"a": True, "b": True}, order=("a", "b"))
-        )
-        session.enter_session(base_order)
+        store.save(PluginSelection(enabled={"b": True}))
+        self.assertEqual(session.enter_session(base_order), ("a", "b"))
         self.assertEqual(log, ["load_a", "load_b"])
         self.assertEqual(ping("x"), "B(A(x))")
         session.leave_session(base_order)
         self.assertEqual(log, ["load_a", "load_b", "unload_b", "unload_a"])
 
         log.clear()
-        store.save(
-            PluginSelection(enabled={"a": True, "b": True}, order=("b", "a"))
-        )
-        session.enter_session(base_order)
-        self.assertEqual(ping("x"), "A(B(x))")
+        store.save(PluginSelection(enabled={"a": False, "b": False}))
+        self.assertEqual(session.enter_session(base_order), ())
+        self.assertEqual(log, [])
+        self.assertEqual(ping("x"), "x")
         session.leave_session(base_order)
-
-        log.clear()
-        store.save(PluginSelection(enabled={"a": False, "b": True}))
-        session.enter_session(base_order)
-        self.assertEqual(log, ["load_b"])
-        self.assertEqual(ping("x"), "B(x)")
-        session.leave_session(base_order)
-        self.assertEqual(log, ["load_b", "unload_b"])
 
     def test_lifecycle_callback_error_keeps_session_synced_with_kernel(
         self,
@@ -221,16 +219,15 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
             log, ["opt_load", "opt_unload", "opt_load", "opt_unload"]
         )
 
-    def test_session_on_load_cascade_disable_and_partial_rollback_sync(
+    def test_session_on_load_auto_enable_and_partial_rollback_sync(
         self,
     ) -> None:
-        """验证禁用依赖阻止桥接导入、on_load 查询准确、切换失败回滚后扩展查询与内核一致"""
+        """验证未启用组零导入、依赖自动启用与 on_load 扩展查询一致、切换失败回滚后与内核一致"""
         base, opt_keep, opt_drop, opt_boom = Toy(), Toy(), Toy(), Toy()
+        opt_hunger, opt_canteen = Toy(), Toy()
         observed: list[tuple[tuple[str, bool], ...]] = []
-        never_hunger = "plugins._never_imported_session_hunger.plugin"
-        never_bridge = "plugins._never_imported_session_bridge.plugin"
-        for mod in (never_hunger, never_bridge):
-            self.assertNotIn(mod, sys.modules)
+        never_off = "plugins._never_imported_session_off.plugin"
+        self.assertNotIn(never_off, sys.modules)
 
         def boom_load() -> None:
             raise RuntimeError("arriving boom")
@@ -254,7 +251,8 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
             dep_line = f"dependencies = [{deps}]\n" if deps else ""
             flag = "true" if default_enabled else "false"
             (folder / MANIFEST_FILENAME).write_text(
-                f'id = "{pid}"\nversion = "0.1.0"\ndisplay_name = "{pid}"\n'
+                f'id = "{pid}"\nkind = "gameplay"\nversion = "0.1.0"\n'
+                f'display_name = "{pid}"\n'
                 f'{dep_line}[python]\npackage = "{pkg or pid}"\n'
                 f'[python.optional]\nmodules = ["{mod}"]\n'
                 f"default_enabled = {flag}\n{ext}",
@@ -278,17 +276,20 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
         )
         write_opt(
             "hunger",
-            never_hunger,
+            opt_hunger.module.__name__,
             "[extensions.expr]\nh = false\n",
-            pkg="plugins._never_imported_session_hunger",
         )
         write_opt(
-            "hunger_bridge",
-            never_bridge,
-            "[extensions.expr]\nhb = false\n",
-            pkg="plugins._never_imported_session_bridge",
+            "canteen",
+            opt_canteen.module.__name__,
+            "[extensions.expr]\nc = false\n",
             deps='"hunger"',
-            default_enabled=True,
+        )
+        write_opt(
+            "off_opt",
+            never_off,
+            "[extensions.expr]\no = false\n",
+            pkg="plugins._never_imported_session_off",
         )
         store = PluginStore(tmpdir / "plugins.json")
         reg = PluginRegistry()
@@ -309,26 +310,32 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
                 "keep_opt": True,
                 "drop_opt": True,
                 "hunger": False,
-                "hunger_bridge": True,
+                "canteen": True,
             }
         )
         active = session.enter_session((base.module,), selection=sel1)
-        self.assertEqual(set(active), {"keep_opt", "drop_opt"})
+        self.assertEqual(active, ("drop_opt", "hunger", "canteen", "keep_opt"))
         self.assertEqual(
             dict(observed[-1]),
             {
                 "keep_opt": True,
                 "drop_opt": True,
                 "boom_opt": False,
-                "hunger": False,
-                "hunger_bridge": False,
+                "hunger": True,
+                "canteen": True,
+                "off_opt": False,
             },
         )
-        for mod in (never_hunger, never_bridge):
-            self.assertNotIn(mod, sys.modules)
+        self.assertNotIn(never_off, sys.modules)
 
         sel2 = PluginSelection(
-            enabled={"keep_opt": True, "drop_opt": False, "boom_opt": True}
+            enabled={
+                "keep_opt": True,
+                "drop_opt": False,
+                "boom_opt": True,
+                "hunger": False,
+                "canteen": False,
+            }
         )
         with self.assertRaises(RuntimeError):
             session.enter_session((base.module,), selection=sel2)
@@ -341,7 +348,8 @@ class OptionalPluginSessionLifecycleTest(KernelTestCase):
                 "drop_opt": False,
                 "boom_opt": False,
                 "hunger": False,
-                "hunger_bridge": False,
+                "canteen": False,
+                "off_opt": False,
             },
         )
         session.leave_session((base.module,))

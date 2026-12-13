@@ -33,15 +33,20 @@ from Script.Modules.plugins.manifest import (
     load_manifest,
 )
 from Script.Modules.plugins.registry import (
+    PLUGIN_KINDS,
     REGISTRY,
-    SLOT_RANK,
+    ActivationState,
+    AlwaysOnSpec,
+    DagNode,
     OptionalPluginSpec,
+    PluginActivation,
+    PluginKind,
     PluginLoadError,
     PluginOrderError,
     PluginRegistry,
     PluginSelection,
-    PluginSlot,
     register,
+    resolve_dag,
 )
 from Script.Modules.plugins.session import SESSION, PluginSession
 from Script.Modules.plugins.store import (
@@ -56,8 +61,11 @@ from Script.Modules.plugins.store import (
 register_discovered_plugins(strict=False)
 
 __all__ = [
+    "ActivationState",
+    "AlwaysOnSpec",
     "DEFAULT_FILENAME",
     "DEFAULT_PLUGINS_DIRNAME",
+    "DagNode",
     "EMPTY_EXTENSIONS",
     "ExtensionMap",
     "ExtensionSection",
@@ -70,6 +78,9 @@ __all__ = [
     "OptionalPluginConfig",
     "OptionalPluginSpec",
     "PLUGIN_ID_RE",
+    "PLUGIN_KINDS",
+    "PluginActivation",
+    "PluginKind",
     "PluginLoadError",
     "PluginManifest",
     "PluginManifestError",
@@ -77,14 +88,12 @@ __all__ = [
     "PluginRegistry",
     "PluginSelection",
     "PluginSession",
-    "PluginSlot",
     "PluginStore",
     "PythonComponent",
     "REGISTRY",
     "RustComponent",
     "SCHEMA_VERSION",
     "SESSION",
-    "SLOT_RANK",
     "STORE",
     "default_plugins_dir",
     "discover_plugins",
@@ -94,4 +103,5 @@ __all__ = [
     "query_manifest_extensions",
     "register",
     "register_discovered_plugins",
+    "resolve_dag",
 ]

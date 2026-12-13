@@ -2,7 +2,7 @@
 插件清单自定义扩展段与只读查询快速测试
 ======================================
 覆盖 [extensions.<target_plugin_id>] 的嵌套不可变可哈希解析、非法扩展段拒绝、
-启用与禁用混合插件零导入零磁盘只读查询、硬依赖级联与加载器一致、会话 on_load 与回滚同步及既有插件回归。
+启用与禁用混合插件零导入零磁盘只读查询、传递前置依赖自动启用与注册表一致及既有插件回归。
 """
 
 from __future__ import annotations
@@ -22,8 +22,11 @@ from Script.Modules.plugins import (
     FrozenMapping,
     ManifestCatalog,
     ManifestExtensionEntry,
+    PluginActivation,
+    PluginKind,
     PluginManifest,
     PluginManifestError,
+    PluginOrderError,
     PluginRegistry,
     PluginSelection,
     PythonComponent,
@@ -43,13 +46,19 @@ def _write_manifest(plugin_dir: Path, content: str) -> Path:
     return path
 
 
-def _py_header(pid: str, package: str | None = None, deps: str = "") -> str:
+def _py_header(
+    pid: str,
+    package: str | None = None,
+    deps: str = "",
+    *,
+    kind: PluginKind = "infra",
+) -> str:
     """构造最小纯 Python 插件清单头部文本。"""
     pkg = package or f"plugins.{pid}"
     dep_line = f"dependencies = [{deps}]\n" if deps else ""
     return (
-        f'id = "{pid}"\nversion = "0.1.0"\ndisplay_name = "{pid}"\n'
-        f'{dep_line}[python]\npackage = "{pkg}"\n'
+        f'id = "{pid}"\nkind = "{kind}"\nversion = "0.1.0"\n'
+        f'display_name = "{pid}"\n{dep_line}[python]\npackage = "{pkg}"\n'
     )
 
 
@@ -62,12 +71,13 @@ def _write_opt(
     pkg: str | None = None,
     deps: str = "",
     default_enabled: bool = False,
+    kind: PluginKind = "gameplay",
 ) -> Path:
     """写入带可选配置与扩展段的纯 Python 插件清单。"""
     flag = "true" if default_enabled else "false"
     return _write_manifest(
         plugin_dir,
-        _py_header(pid, pkg, deps=deps)
+        _py_header(pid, pkg, deps=deps, kind=kind)
         + f'[python.optional]\nmodules = ["{mod}"]\ndefault_enabled = {flag}\n'
         + ext_body,
     )
@@ -85,6 +95,7 @@ def _manifest_with_extensions(pid: str, raw_ext: Any) -> PluginManifest:
         version="0.1.0",
         display_name=pid,
         root=Path("."),
+        kind="infra",
         python=PythonComponent(package=f"plugins.{pid}"),
         extensions=raw_ext,
     )
@@ -98,7 +109,7 @@ class PluginManifestExtensionsTest(FastTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = _write_manifest(
                 Path(tmp) / "hunger",
-                _py_header("hunger")
+                _py_header("hunger", kind="gameplay")
                 + "[extensions.expr]\n"
                 + "version = 1\nratio = 0.25\n"
                 + 'tags = ["need", "food"]\nupdated = 2026-12-08\n'
@@ -182,12 +193,12 @@ class PluginManifestExtensionsTest(FastTestCase):
             dep_root = root / "non_opt_dep_opt"
             _write_manifest(
                 dep_root / "opt_base",
-                _py_header("opt_base")
+                _py_header("opt_base", kind="infra")
                 + '[python.optional]\nmodules = ["plugins.opt_base.plugin"]\n',
             )
             _write_manifest(
                 dep_root / "always_on",
-                _py_header("always_on", deps='"opt_base"'),
+                _py_header("always_on", deps='"opt_base"', kind="infra"),
             )
             with self.assertRaises(PluginManifestError):
                 discover_plugins(dep_root)
@@ -209,14 +220,14 @@ class PluginManifestExtensionsTest(FastTestCase):
                 with self.assertRaises(PluginManifestError):
                     cat.query_extensions(bad_target)
 
-    def test_query_mixed_enabled_disabled_never_imports_or_reads_disk(
+    def test_query_mixed_enabled_disabled_auto_enables_deps_without_import(
         self,
     ) -> None:
-        """验证混合启用/禁用与依赖级联查询与注册表一致，删目录后零磁盘零导入查询。"""
+        """验证传递前置依赖自动启用在目录与注册表中完全一致，删目录后零磁盘零导入查询。"""
         never_hunger = "plugins._never_imported_hunger_ext.plugin"
-        never_bridge = "plugins._never_imported_bridge_ext.plugin"
+        never_canteen = "plugins._never_imported_canteen_ext.plugin"
         never_sleep = "plugins._never_imported_sleep_ext.plugin"
-        for mod in (never_hunger, never_bridge, never_sleep):
+        for mod in (never_hunger, never_canteen, never_sleep):
             self.assertNotIn(mod, sys.modules)
 
         reg = PluginRegistry()
@@ -225,12 +236,12 @@ class PluginManifestExtensionsTest(FastTestCase):
             root = Path(tmp)
             _write_manifest(
                 root / "expr",
-                'id = "expr"\nversion = "0.1.0"\n'
+                'id = "expr"\nkind = "infra"\nversion = "0.1.0"\n'
                 'display_name = "表达式与符号"\n[rust]\ncrate = "expr"\n',
             )
             _write_manifest(
                 root / "core_stats",
-                _py_header("core_stats")
+                _py_header("core_stats", kind="infra")
                 + "[extensions.expr.absent_values]\nstamina = 0\n",
             )
             _write_opt(
@@ -242,11 +253,11 @@ class PluginManifestExtensionsTest(FastTestCase):
                 pkg="plugins._never_imported_hunger_ext",
             )
             _write_opt(
-                root / "hunger_bridge",
-                "hunger_bridge",
-                never_bridge,
+                root / "canteen",
+                "canteen",
+                never_canteen,
                 "[extensions.expr.absent_values]\nstarving = false\n",
-                pkg="plugins._never_imported_bridge_ext",
+                pkg="plugins._never_imported_canteen_ext",
                 deps='"hunger", "expr"',
                 default_enabled=True,
             )
@@ -272,48 +283,65 @@ class PluginManifestExtensionsTest(FastTestCase):
             [(e.plugin_id, e.enabled) for e in default_entries],
             [
                 ("core_stats", True),
-                ("hunger", False),
-                ("hunger_bridge", False),
+                ("hunger", True),
+                ("canteen", True),
                 ("sleep", True),
             ],
         )
         self.assertEqual(
+            cat.resolve_activations()["hunger"],
+            PluginActivation("hunger", "auto_on", ("canteen",)),
+        )
+        self.assertEqual(
             [s.plugin_id for s in reg.enabled_specs(PluginSelection())],
-            ["sleep"],
+            ["hunger", "canteen", "sleep"],
         )
 
-        sel_enable_hunger = PluginSelection(
-            enabled={"hunger": True, "sleep": False}
+        sel_off_canteen = PluginSelection(
+            enabled={"canteen": False, "sleep": False}
         )
         toggled = query_manifest_extensions(
-            "expr", sel_enable_hunger, catalog=cat
+            "expr", sel_off_canteen, catalog=cat
         )
         self.assertEqual(
             [(e.plugin_id, e.enabled) for e in toggled],
             [
                 ("core_stats", True),
-                ("hunger", True),
-                ("hunger_bridge", True),
+                ("hunger", False),
+                ("canteen", False),
                 ("sleep", False),
             ],
         )
-        self.assertEqual(
-            [s.plugin_id for s in reg.enabled_specs(sel_enable_hunger)],
-            ["hunger", "hunger_bridge"],
-        )
+        self.assertEqual(reg.enabled_specs(sel_off_canteen), ())
 
-        sel_forced_bridge = PluginSelection(
-            enabled={"hunger": False, "hunger_bridge": True}
+        sel_forced_canteen = PluginSelection(
+            enabled={"hunger": False, "canteen": True}
         )
-        self.assertFalse(cat.is_enabled("hunger_bridge", sel_forced_bridge))
+        self.assertTrue(cat.is_enabled("hunger", sel_forced_canteen))
+        self.assertTrue(cat.is_enabled("canteen", sel_forced_canteen))
         self.assertEqual(
-            [s.plugin_id for s in reg.enabled_specs(sel_forced_bridge)],
-            ["sleep"],
+            [s.plugin_id for s in reg.enabled_specs(sel_forced_canteen)],
+            ["hunger", "canteen", "sleep"],
         )
         self.assertFalse(
-            cat.is_enabled("nonexistent_plugin", sel_forced_bridge)
+            cat.is_enabled("nonexistent_plugin", sel_forced_canteen)
         )
-        other_entries = cat.query_extensions("demo.other", sel_enable_hunger)
+        broken_cat = ManifestCatalog(
+            (
+                PluginManifest(
+                    id="broken_dep",
+                    version="0.1.0",
+                    display_name="broken_dep",
+                    root=Path("."),
+                    kind="gameplay",
+                    dependencies=("missing_dep",),
+                    python=PythonComponent(package="plugins.broken_dep"),
+                ),
+            )
+        )
+        with self.assertRaises(PluginOrderError):
+            broken_cat.resolve_activations()
+        other_entries = cat.query_extensions("demo.other", sel_off_canteen)
         self.assertEqual(
             other_entries,
             (
@@ -326,7 +354,7 @@ class PluginManifestExtensionsTest(FastTestCase):
         )
         self.assertIn(other_entries[0], {other_entries[0]})
         self.assertEqual(cat.query_extensions("unused_target"), ())
-        for mod in (never_hunger, never_bridge, never_sleep):
+        for mod in (never_hunger, never_canteen, never_sleep):
             self.assertNotIn(mod, sys.modules)
 
     def test_register_atomic_on_catalog_conflict_and_tolerant_skips_bad_ext(
@@ -337,12 +365,12 @@ class PluginManifestExtensionsTest(FastTestCase):
             root = Path(tmp)
             _write_manifest(
                 root / "alpha",
-                _py_header("alpha", "p.a")
+                _py_header("alpha", "p.a", kind="gameplay")
                 + '[python.optional]\nmodules = ["p.a.plugin"]\n',
             )
             _write_manifest(
                 root / "conflict",
-                'id = "conflict"\nversion = "0.2.0"\ndisplay_name = "New"\n'
+                'id = "conflict"\nkind = "infra"\nversion = "0.2.0"\ndisplay_name = "New"\n'
                 '[python]\npackage = "p.c"\n',
             )
             reg = PluginRegistry()
