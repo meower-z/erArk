@@ -938,13 +938,14 @@ def step() -> None:
     _require_idle("step")
     _world_rt.flush_if_idle(_context, _ends)
     before, mark = _world_rt.begin_step(_context)
+    before_sub = _context.sub
     w = before.world
     committed = False
     try:
         _step()
         _world_rt.flush_direct_writes(_context, _ends, "direct")
         moved = _context.state.clock != before.clock
-        _context.sub = 0 if moved else _context.sub + 1
+        _context.sub = 0 if moved else before_sub + 1
         _world_rt.commit_step(w, mark, _context.state, _context.sub)
         committed = True
     except _PickAborted:
@@ -952,7 +953,8 @@ def step() -> None:
     except BaseException:
         _wd.discard_active_draft(_world_rt)
         _context.state = _context.boundary = before
-        _world_rt.rollback_step(w, mark, before)
+        _context.sub = before_sub
+        _world_rt.rollback_step(w, mark, before, before_sub)
         _context.scheduler.invalidate()
         _context.triggers.invalidate()
         _loop_calls(step_failed)

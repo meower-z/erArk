@@ -8,7 +8,7 @@
 - 同样的起点跑两遍，顺序一样。
 """
 
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 type Log = list[tuple[str, str, tuple[int, int]]]
@@ -67,7 +67,7 @@ class SameMinuteOrderTest(KernelTestCase):
                 ("start", "A", (10, 0)),
                 ("pick", "B", (10, 1)),
                 ("start", "B", (10, 1)),
-                ("elapse", "", (11, 2)),
+                ("elapse", "", (11, 0)),
                 ("pick", "A", (11, 0)),
                 ("start", "A", (11, 0)),
             ],
@@ -89,3 +89,206 @@ class SameMinuteOrderTest(KernelTestCase):
         """同样的起点跑两遍，记录一样"""
         first = self.run_steps({"A": 10, "B": 10}, 5)
         self.assertEqual(self.run_steps({"A": 10, "B": 10}, 5), first)
+
+
+class AdvanceClockSubStepTest(KernelTestCase):
+    """验证 advance_clock 在时钟推进、零分钟流逝与失败回滚时的子步一致性"""
+
+    def tearDown(self) -> None:
+        contract.unmount_plugins()
+        super().tearDown()
+
+    def test_advance_clock_resets_sub_for_time_elapse_view_and_index(
+        self,
+    ) -> None:
+        """时钟推进后 time_elapse、契约 View 与监听时钟的派生索引都看到 (new_clock, 0)"""
+        toy = Toy()
+        clamp_seen: list[tuple[tuple[int, int], int]] = []
+        elapse_seen: list[tuple[tuple[int, int], int, int, int, int]] = []
+        index_seen: list[tuple[int, int]] = []
+
+        plugin = contract.Plugin("clock_sub_probe")
+
+        def build_clock_snap(view: contract.BaseView) -> tuple[int, int]:
+            index_seen.append((view.clock, view.sub))
+            return (view.clock, view.sub)
+
+        plugin.index(
+            "clock_snap",
+            sources=(contract.CLOCK,),
+            build=build_clock_snap,
+        )
+
+        @plugin.on_time_elapse
+        def on_elapse(
+            view: contract.View, start: int, end: int
+        ) -> contract.Changes:
+            elapse_seen.append(
+                (
+                    core.instant(),
+                    core.world().sub,
+                    core.read_only_world().sub,
+                    view.clock,
+                    view.sub,
+                )
+            )
+            return ()
+
+        @toy.input_hook(core.clamp_time_elapse)
+        def spy_clamp(start: int, end: int) -> tuple[int, int]:
+            clamp_seen.append((core.instant(), core.world().sub))
+            return (start, end)
+
+        self.start(game(10, {"A": 10, "B": 10}), toy)
+        contract.mount_plugins((plugin,))
+        core.step()
+        core.step()
+        self.assertEqual(core.instant(), (10, 2))
+        self.assertEqual(core.world().sub, 2)
+        index_seen.clear()
+
+        core.step()
+        self.assertEqual(clamp_seen, [((10, 2), 2)])
+        self.assertEqual(index_seen, [(11, 0)])
+        self.assertEqual(elapse_seen, [((11, 0), 0, 0, 11, 0)])
+        self.assertEqual(core.instant(), (11, 0))
+        self.assertEqual(core.world().sub, 0)
+
+    def test_time_elapse_keyed_rng_isolated_from_prior_minute_substeps(
+        self,
+    ) -> None:
+        """上一分钟内的额外角色行动或无关插件事件不改变下一时间流逝步的 view.sub 与键控随机数"""
+
+        def run_case(
+            ends: dict[str, int], *, with_extra_event: bool
+        ) -> tuple[int, tuple[int, int, int]]:
+            toy = Toy()
+            pre_sub: list[int] = []
+            rolls: list[tuple[int, int, int]] = []
+
+            roller = contract.Plugin("rng_probe")
+
+            @roller.on_time_elapse
+            def on_elapse(
+                view: contract.View, start: int, end: int
+            ) -> contract.Changes:
+                val = view.rng("jitter", "A").randint(0, 100000)
+                rolls.append((view.clock, view.sub, val))
+                return ()
+
+            plugins: list[contract.Plugin] = [roller]
+            if with_extra_event:
+                extra = contract.Plugin("unrelated_event_probe")
+                fired = extra.global_field(
+                    "fired", contract.ValueKind.BOOL, False
+                )
+
+                def on_ping(
+                    view: contract.View, data: object
+                ) -> contract.Changes:
+                    return (fired.set(True),)
+
+                extra.event(
+                    "ping",
+                    watch=(fired,),
+                    trigger=lambda v: None if v.get(fired) else True,
+                    handler=on_ping,
+                )
+
+                plugins.append(extra)
+
+            @toy.input_hook(core.clamp_time_elapse)
+            def spy_clamp(start: int, end: int) -> tuple[int, int]:
+                pre_sub.append(core.instant()[1])
+                return (start, end)
+
+            seed_state = core.with_value(
+                game(100, ends), None, contract.SAVE_SEED_KEY, 7777
+            )
+            self.start(seed_state, toy)
+            contract.mount_plugins(tuple(plugins))
+            while not rolls:
+                core.step()
+            contract.unmount_plugins()
+            self.assertEqual(len(pre_sub), 1)
+            self.assertEqual(len(rolls), 1)
+            return pre_sub[0], rolls[0]
+
+        sub_base, roll_base = run_case({"A": 100}, with_extra_event=False)
+        sub_npc, roll_npc = run_case(
+            {"A": 100, "B": 100}, with_extra_event=False
+        )
+        sub_evt, roll_evt = run_case({"A": 100}, with_extra_event=True)
+
+        self.assertEqual((sub_base, sub_npc, sub_evt), (1, 2, 2))
+        self.assertEqual(roll_base[:2], (101, 0))
+        self.assertEqual(roll_npc, roll_base)
+        self.assertEqual(roll_evt, roll_base)
+
+    def test_zero_minute_time_elapse_preserves_sub_and_increments_on_commit(
+        self,
+    ) -> None:
+        """clamp_time_elapse 返回 start 时时钟未动，time_elapse 保留原 sub 并在提交后递增"""
+        toy = Toy()
+        seen: list[tuple[tuple[int, int], int, int]] = []
+        plugin = contract.Plugin("zero_elapse_sub")
+
+        @plugin.on_time_elapse
+        def on_elapse(
+            view: contract.View, start: int, end: int
+        ) -> contract.Changes:
+            seen.append((core.instant(), core.world().sub, view.sub))
+            return ()
+
+        @toy.input_hook(core.clamp_time_elapse)
+        def clamp_zero(start: int, end: int) -> core.Intercept[int]:
+            return core.Intercept(start)
+
+        self.start(game(10, {"A": 10, "B": 10}), toy)
+        contract.mount_plugins((plugin,))
+        core.step()
+        core.step()
+        self.assertEqual(core.instant(), (10, 2))
+
+        core.step()
+        self.assertEqual(seen, [((10, 2), 2, 2)])
+        self.assertEqual(core.instant(), (10, 3))
+        self.assertEqual(core.world().sub, 3)
+
+    def test_failed_time_elapse_rolls_back_clock_and_sub(self) -> None:
+        """advance_clock 之后 time_elapse 抛错时，回滚完整恢复时钟与子步计数"""
+        toy = Toy()
+        should_fail = [True]
+        failed_seen: list[tuple[tuple[int, int], int]] = []
+        elapse_seen: list[tuple[tuple[int, int], int]] = []
+
+        @toy.input_hook(core.time_elapse)
+        def flaky_elapse(start: int, end: int) -> tuple[int, int]:
+            elapse_seen.append((core.instant(), core.world().sub))
+            if should_fail[0]:
+                raise RuntimeError("elapse_boom")
+            return (start, end)
+
+        @toy.input_hook(core.step_failed)
+        def on_fail() -> tuple[()]:
+            failed_seen.append((core.instant(), core.world().sub))
+            return ()
+
+        self.start(game(10, {"A": 10, "B": 10}), toy)
+        core.step()
+        core.step()
+        self.assertEqual(core.instant(), (10, 2))
+        self.assertEqual(core.world().sub, 2)
+
+        with self.assertRaisesRegex(RuntimeError, "elapse_boom"):
+            core.step()
+        self.assertEqual(elapse_seen, [((11, 0), 0)])
+        self.assertEqual(failed_seen, [((10, 2), 2)])
+        self.assertEqual(core.instant(), (10, 2))
+        self.assertEqual(core.world().sub, 2)
+
+        should_fail[0] = False
+        core.step()
+        self.assertEqual(elapse_seen, [((11, 0), 0), ((11, 0), 0)])
+        self.assertEqual(core.instant(), (11, 0))
+        self.assertEqual(core.world().sub, 0)
