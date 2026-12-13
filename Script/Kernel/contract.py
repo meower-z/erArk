@@ -65,6 +65,10 @@ from Script.Kernel._contract_runtime import (
     RUNTIME as _RUNTIME,
     ContractRuntime as ContractRuntime,
 )
+from Script.Kernel._contract_session import (
+    SESSION_ACTIVATION as _SESSION_ACTIVATION,
+    SessionActivation as SessionActivation,
+)
 from Script.Kernel._contract_synthetic import (
     SyntheticTriggerView as SyntheticTriggerView,
     SyntheticView as SyntheticView,
@@ -81,6 +85,9 @@ mount_plugins = _RUNTIME.mount_plugins
 unmount_plugins = _RUNTIME.unmount_plugins
 active_plugins = _RUNTIME.active_plugins
 active_plugin = _RUNTIME.plugin
+active_owners = _SESSION_ACTIVATION.active_owners
+on_activate = _SESSION_ACTIVATION.on_activate
+view = _RUNTIME.view
 submit = _RUNTIME.submit
 run_command = _RUNTIME.run_command
 set_strict_watch = _RUNTIME.set_strict_watch
@@ -119,6 +126,7 @@ __all__ = (
     "ROSTER",
     "ReadOnlyViolationError",
     "SAVE_SEED_KEY",
+    "SessionActivation",
     "StaleReadError",
     "StaleViewError",
     "SyntheticTriggerView",
@@ -130,6 +138,7 @@ __all__ = (
     "WatchSet",
     "WatchTarget",
     "Xoshiro256StarStar",
+    "active_owners",
     "active_plugin",
     "active_plugins",
     "commit_changes",
@@ -138,6 +147,7 @@ __all__ = (
     "interrupt",
     "is_change",
     "mount_plugins",
+    "on_activate",
     "refresh_indexes",
     "run_claim_and_adopt",
     "run_command",
@@ -148,4 +158,5 @@ __all__ = (
     "submit",
     "unmount_plugins",
     "verify_index_parity",
+    "view",
 )
