@@ -27,8 +27,8 @@ from Script.Modules.domains import (
     _store,
     abilities,
     activity,
+    food_record,
     inventory,
-    kitchen,
     player_collection,
     wardrobe,
 )
@@ -330,7 +330,7 @@ class DomainViewTest(FastTestCase):
                 inventory.put_food(0, food)
         panel = food_bag_panel.FoodBagPanel(100)
         with mock.patch.object(
-            kitchen, "food_view", wraps=kitchen.food_view
+            food_record, "food_view", wraps=food_record.food_view
         ) as made:
             normal, special = panel.get_food_group()
             handle_premise.handle_have_food(0)

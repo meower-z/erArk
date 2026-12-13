@@ -4,7 +4,7 @@
 activity.behavior 与 activity.event 只存与默认不同的字段。record 把写入的字段并进存下的记录。
 Behavior 与 Event 把存下的记录读成只读对象，属性名与类型同 game_type.Behavior 与 Chara_Event。
 开始时间存内核时钟的分钟数，不在整游戏分钟上的开始时间报 ValueError。
-目标食物存食物记录（kitchen.record）与它的 uid 字符串。没存目标食物时读出 uid 为 0 的空食物，读的时候不取随机 uuid。
+目标食物存食物记录（food_record.record）与它的 uid 字符串。没存目标食物时读出 uid 为 0 的空食物，读的时候不取随机 uuid。
 """
 
 import datetime
@@ -15,14 +15,14 @@ from typing import Any, ClassVar, cast
 from Script.Core import game_type
 from Script.Design import game_time
 from Script.Kernel import core, schema
-from Script.Modules.domains import _store, kitchen
+from Script.Modules.domains import _store, food_record
 
 BEHAVIOR = "activity.behavior"
 
 NO_START = datetime.datetime(1, 1, 1)
 """ Behavior() 的开始时间，不存 """
 _NO_FOOD = uuid.UUID(int=0)
-_EMPTY_FOOD = kitchen.record(game_type.Food(_NO_FOOD))
+_EMPTY_FOOD = food_record.record(game_type.Food(_NO_FOOD))
 _LISTS = frozenset({"move_target", "move_src", "move_final_target"})
 BEHAVIOR_DEFAULT: Mapping[str, core.JSON] = {
     "duration": 0,
@@ -143,9 +143,9 @@ def _start(stored: core.JSON) -> datetime.datetime:
 
 def _food(stored: core.JSON) -> game_type.Food:
     if stored is None:
-        return kitchen.food(str(_NO_FOOD), _EMPTY_FOOD)
+        return food_record.food(str(_NO_FOOD), _EMPTY_FOOD)
     record = cast(Mapping[str, core.JSON], stored)
-    return kitchen.food(str(record["uid"]), record)
+    return food_record.food(str(record["uid"]), record)
 
 
 def _encode(name: str, value: object) -> core.JSON:
@@ -159,7 +159,11 @@ def _encode(name: str, value: object) -> core.JSON:
         return minutes
     if name == "target_food":
         food = cast(game_type.Food, value)
-        return {**_EMPTY_FOOD, **kitchen.record(food), "uid": str(food.uid)}
+        return {
+            **_EMPTY_FOOD,
+            **food_record.record(food),
+            "uid": str(food.uid),
+        }
     if name in _LISTS:
         return tuple(cast(Iterable[str], value))
     return cast(core.JSON, value)

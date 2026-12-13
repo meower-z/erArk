@@ -61,7 +61,6 @@
   "Script/Design/talk_image.py": 3,
   "Script/Kernel/core.py": 3,
   "Script/Modules/domains/dirty.py": 1,
-  "Script/Modules/domains/kitchen.py": 1,
   "Script/Modules/domains/recruit.py": 1,
   "Script/Modules/domains/scene_state.py": 3,
   "Script/Modules/gameplay_resolution/intent.py": 1,

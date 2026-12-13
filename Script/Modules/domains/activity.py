@@ -5,7 +5,7 @@
 - activity.state：当前状态，int 或 str，默认 0。
 - activity.last_behaviors：之前的行为列表，默认 [0]。
 - activity.behavior：当前行为，只存与 game_type.Behavior() 不同的字段。start_time 存内核时钟的分钟数，
-  默认的 datetime(1, 1, 1) 不存。target_food 存食物记录（kitchen.record）加 uid 的字符串。
+  默认的 datetime(1, 1, 1) 不存。target_food 存食物记录（food_record.record）与 uid 串。
 - activity.second_behavior：二段行为，只存不为 0 的 {二段行为id: 值}。second_order 里的id按它的顺序排，
   配置里没有的id排在后面。
 - activity.must_settle、activity.must_show：必须结算、必须显示的二段行为id列表，默认空。

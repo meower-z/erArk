@@ -20,7 +20,7 @@ from tests.fast.base import FastTestCase
 from Script.UI.Moudle import view
 from tests import chara_abilities as ca
 from tests.chara_activity import aim
-from Script.Modules.domains import activity, kitchen
+from Script.Modules.domains import activity, food_record
 
 NPC = 1
 """ 交互对象 """
@@ -74,6 +74,6 @@ class EatSeasonedFoodTest(FastTestCase):
         self.assertEqual(chosen["behavior_id"], constant.Behavior.EAT)
         after = activity.behavior(self.player.cid).target_food
         self.assertEqual(
-            (after.uid, kitchen.record(after)),
-            (before.uid, kitchen.record(before)),
+            (after.uid, food_record.record(after)),
+            (before.uid, food_record.record(before)),
         )

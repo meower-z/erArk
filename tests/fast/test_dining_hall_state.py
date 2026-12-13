@@ -14,7 +14,13 @@ from types import SimpleNamespace
 
 from Script.Core import game_type
 from Script.Kernel import core
-from Script.Modules.domains import activity, inventory, kitchen, roster
+from Script.Modules.domains import (
+    activity,
+    food_record,
+    inventory,
+    kitchen,
+    roster,
+)
 from Script.Modules.gameplay_resolution import intent, npc_starters
 from tests import kernel_data
 from Script.System.Cooking_System import cooking
@@ -72,10 +78,14 @@ class DiningHallStateTest(FastTestCase):
         data: intent.Intent = {"behavior_id": "buy", "minutes": 1, "args": args}
         npc_starters.buy_food(1, data)
         bag = inventory.foods(1)
-        self.assertEqual(kitchen.record(bag[food.uid]), kitchen.record(food))
+        self.assertEqual(
+            food_record.record(bag[food.uid]), food_record.record(food)
+        )
         target = activity.behavior(1).target_food
         self.assertEqual(target.uid, food.uid)
-        self.assertEqual(kitchen.record(target), kitchen.record(bag[food.uid]))
+        self.assertEqual(
+            food_record.record(target), food_record.record(bag[food.uid])
+        )
         self.assertEqual(kitchen.shelves(), {"7": {}})
 
     def test_sold_out_shelf_keeps_place(self) -> None:

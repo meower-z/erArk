@@ -9,7 +9,13 @@ from Script.Core import game_type, get_text
 from Script.Config import game_config
 from Script.Design import handle_premise
 from Script.Modules.domains import abilities, achievement, economy, flags
-from Script.Modules.domains import inventory, kitchen, roster, identity
+from Script.Modules.domains import (
+    food_record,
+    identity,
+    inventory,
+    kitchen,
+    roster,
+)
 from Script.Modules.save_load import reset
 from Script.Modules.domains import relations
 
@@ -542,7 +548,7 @@ def get_filtered_sorted_cook_data(
 
 
 def judge_accept_special_seasoning_food(
-    character_id: int, food: kitchen.FoodView
+    character_id: int, food: food_record.FoodView
 ) -> int:
     """
     是否接受玩家给的特殊调味的食物（玩家的行动开始时判定，食物由调用方传入）
