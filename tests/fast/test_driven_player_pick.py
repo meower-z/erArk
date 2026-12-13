@@ -69,6 +69,9 @@ class DrivenPlayerPick(FastTestCase):
                 load_order, "LOAD_ORDER", (player_pick, player_hook)
             )
         )
+        self.enterContext(
+            mock.patch.object(load_order, "OUTER_BACKEND_ORDER", ())
+        )
         self.enterContext(mock.patch.object(py_cmd, "clr_cmd"))
         _started.clear()
 

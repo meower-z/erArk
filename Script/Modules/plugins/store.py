@@ -1,8 +1,8 @@
 """
 可选插件选择的本地持久化存储
 ============================
-把主菜单中的插件开关与由内到外排序偏好以 JSON 存放在游戏根目录的 plugins.json。
-解析阶段对缺损或类型异常的字段做边界容错，写入采用同目录临时文件落盘再原子替换。
+把主菜单中的插件显式开关偏好以 JSON 存放在游戏根目录的 plugins.json。
+解析阶段对缺损、旧版冗余键或类型异常的字段做边界容错，写入采用同目录临时文件落盘再原子替换。
 """
 
 from __future__ import annotations
@@ -34,18 +34,7 @@ def parse_selection(raw: object) -> PluginSelection:
             if isinstance(key, str) and key.strip() and isinstance(value, bool):
                 enabled[key.strip()] = value
 
-    raw_order = raw.get("order")
-    order: list[str] = []
-    seen: set[str] = set()
-    if isinstance(raw_order, list):
-        for item in raw_order:
-            if isinstance(item, str):
-                cleaned = item.strip()
-                if cleaned and cleaned not in seen:
-                    seen.add(cleaned)
-                    order.append(cleaned)
-
-    return PluginSelection(enabled=enabled, order=tuple(order))
+    return PluginSelection(enabled=enabled)
 
 
 def dump_selection(selection: PluginSelection) -> dict[str, object]:
@@ -53,7 +42,6 @@ def dump_selection(selection: PluginSelection) -> dict[str, object]:
     return {
         "version": SCHEMA_VERSION,
         "enabled": dict(selection.enabled),
-        "order": list(selection.order),
     }
 
 
@@ -154,7 +142,7 @@ class PluginStore:
         return selection
 
     def reset(self) -> PluginSelection:
-        """清空用户覆盖与排序偏好并立即落盘"""
+        """清空用户覆盖偏好并立即落盘"""
         return self.save(PluginSelection())
 
 

@@ -54,11 +54,11 @@ print("PLUGIN_PROBE_OK")
 """
 
 _TOML_TMPL = (
-    'id = "{pid}"\nversion = "0.1.0"\ndisplay_name = "{name}"\n'
+    'id = "{pid}"\nkind = "tool"\nversion = "0.1.0"\ndisplay_name = "{name}"\n'
     'description = "Temporary verification plugin"\n\n'
     '[python]\npackage = "plugins.{pkg}"\n\n'
     '[python.optional]\nmodules = ["plugins.{pkg}.plugin"]\n'
-    'default_enabled = false\nslot = "outermost"\n'
+    "default_enabled = false\n"
 )
 _PY_BODY = (
     "from Script.Kernel import core\nEVENTS: list[str] = []\n"

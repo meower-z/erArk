@@ -3,7 +3,7 @@
 ==========================
 纯标准库实现，通过递归扫描目录中的 plugin.toml 发现自包含插件。
 插件的逻辑标识（id）与物理目录路径彻底解耦，支持纯 Python、纯 Rust 及混合形态，
-并在发现阶段校验字段合法性、唯一性、依赖完整性与无环拓扑顺序，绝不导入任何插件模块。
+并在发现阶段校验字段合法性、类别层级、唯一性、依赖完整性与无环拓扑顺序，绝不导入任何插件模块。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import tomllib
+from typing import cast
 
 from Script.Core import game_path_config
 from Script.Modules.plugins.extensions import (
@@ -27,9 +28,9 @@ from Script.Modules.plugins.extensions import (
     validate_plugin_id,
 )
 from Script.Modules.plugins.registry import (
-    SLOT_RANK,
+    PLUGIN_KINDS,
     OptionalPluginSpec,
-    PluginSlot,
+    PluginKind,
 )
 
 MANIFEST_FILENAME = "plugin.toml"
@@ -51,6 +52,7 @@ _SKIP_DIRS = frozenset(("__pycache__", "target", "node_modules"))
 _TOP_KEYS = frozenset(
     (
         "id",
+        "kind",
         "version",
         "display_name",
         "description",
@@ -62,9 +64,7 @@ _TOP_KEYS = frozenset(
 )
 _RUST_KEYS = frozenset(("crate",))
 _PYTHON_KEYS = frozenset(("package", "optional"))
-_OPTIONAL_KEYS = frozenset(
-    ("modules", "default_enabled", "slot", "before", "after")
-)
+_OPTIONAL_KEYS = frozenset(("modules", "default_enabled"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,13 +76,10 @@ class RustComponent:
 
 @dataclass(frozen=True, slots=True)
 class OptionalPluginConfig:
-    """可选插件挂入对局内核加载顺序时的锚点与约束声明。"""
+    """可选插件挂入对局内核加载顺序时的模块与默认开关声明。"""
 
     modules: tuple[str, ...]
     default_enabled: bool = False
-    slot: PluginSlot = "outermost"
-    before: tuple[str, ...] = ()
-    after: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +98,7 @@ class PluginManifest:
     version: str
     display_name: str
     root: Path
+    kind: PluginKind = "infra"
     description: str = ""
     dependencies: tuple[str, ...] = ()
     rust: RustComponent | None = None
@@ -108,7 +106,9 @@ class PluginManifest:
     extensions: ExtensionMap = field(default_factory=lambda: EMPTY_EXTENSIONS)
 
     def __post_init__(self) -> None:
-        """冻结并校验自定义扩展段，保证清单对象深层不可变。"""
+        """校验类别并冻结自定义扩展段，保证清单对象深层不可变。"""
+        if self.kind not in PLUGIN_KINDS:
+            raise PluginManifestError(f"字段 kind 非法: {self.kind!r}")
         object.__setattr__(
             self, "extensions", parse_extensions(self.extensions)
         )
@@ -134,11 +134,9 @@ class PluginManifest:
             plugin_id=self.id,
             display_name=self.display_name,
             description=self.description,
+            kind=self.kind,
             modules=opt.modules,
             default_enabled=opt.default_enabled,
-            slot=opt.slot,
-            before=opt.before,
-            after=opt.after,
             dependencies=self.dependencies,
         )
 
@@ -170,6 +168,16 @@ def _require_str(
             f"{source}: 字段 {key} 必须为不含首尾空白的非空字符串"
         )
     return value
+
+
+def _require_kind(table: Mapping[str, object], source: Path) -> PluginKind:
+    raw_kind = _require_str(table, "kind", source)
+    if raw_kind not in PLUGIN_KINDS:
+        allowed = ", ".join(sorted(PLUGIN_KINDS))
+        raise PluginManifestError(
+            f"{source}: 字段 kind 必须为 {allowed} 之一，实际为 {raw_kind!r}"
+        )
+    return cast(PluginKind, raw_kind)
 
 
 def _parse_str_list(
@@ -233,19 +241,9 @@ def _parse_optional(raw: object, source: Path) -> OptionalPluginConfig:
         raise PluginManifestError(
             f"{source}: [python.optional].default_enabled 必须为布尔值"
         )
-    raw_slot = raw.get("slot", "outermost")
-    if not isinstance(raw_slot, str) or raw_slot not in SLOT_RANK:
-        raise PluginManifestError(
-            f"{source}: [python.optional].slot 非法: {raw_slot!r}"
-        )
-    before = _parse_str_list(raw, "before", source, allow_empty=True)
-    after = _parse_str_list(raw, "after", source, allow_empty=True)
     return OptionalPluginConfig(
         modules=modules,
         default_enabled=default_enabled,
-        slot=raw_slot,
-        before=before,
-        after=after,
     )
 
 
@@ -264,13 +262,7 @@ def _parse_python(raw: object, source: Path) -> PythonComponent:
 
 
 def load_manifest(path: Path | str) -> PluginManifest:
-    """
-    读取并严格校验单个 plugin.toml（或包含它的插件目录）。
-    Keyword arguments:
-    path -- plugin.toml 文件路径或其所在插件目录路径
-    Return arguments:
-    PluginManifest -- 校验通过的不可变插件清单对象
-    """
+    """读取并严格校验单个 plugin.toml（或包含它的插件目录），返回不可变清单对象。"""
     target = Path(path)
     manifest_file = target / MANIFEST_FILENAME if target.is_dir() else target
     if not manifest_file.is_file():
@@ -290,6 +282,7 @@ def load_manifest(path: Path | str) -> PluginManifest:
             f"{manifest_file}: id 必须为小写下划线标识（可含点号命名空间），"
             f"实际为 {plugin_id!r}"
         )
+    kind = _require_kind(data, manifest_file)
     version = _require_str(data, "version", manifest_file)
     display_name = _require_str(data, "display_name", manifest_file)
     raw_desc = data.get("description", "")
@@ -326,6 +319,7 @@ def load_manifest(path: Path | str) -> PluginManifest:
         version=version,
         display_name=display_name,
         root=manifest_file.parent.resolve(),
+        kind=kind,
         description=raw_desc.strip(),
         dependencies=dependencies,
         rust=rust,
@@ -352,32 +346,38 @@ def _scan_manifest_files(root: Path) -> list[Path]:
     return found
 
 
+def _dep_violation(
+    manifest: PluginManifest,
+    dep: str,
+    active: Mapping[str, PluginManifest],
+) -> str | None:
+    target = active.get(dep)
+    if target is None:
+        return f"插件 {manifest.id!r} 依赖的插件 {dep!r} 未在插件目录中发现"
+    if manifest.optional is None and target.optional is not None:
+        return f"非可选插件 {manifest.id!r} 不能硬依赖可选插件 {dep!r}"
+    if manifest.kind == "infra" and target.kind != "infra":
+        return f"基础插件 {manifest.id!r} 不能依赖非基础插件 {dep!r}"
+    return None
+
+
 def _sort_by_dependencies(
     manifests: Mapping[str, PluginManifest], *, strict: bool
 ) -> tuple[PluginManifest, ...]:
     active: dict[str, PluginManifest] = dict(manifests)
     if strict:
-        for pid, manifest in active.items():
+        for manifest in active.values():
             for dep in manifest.dependencies:
-                if dep not in active:
-                    raise PluginManifestError(
-                        f"插件 {pid!r} 依赖的插件 {dep!r} 未在插件目录中发现"
-                    )
-                if (
-                    manifest.optional is None
-                    and active[dep].optional is not None
-                ):
-                    raise PluginManifestError(
-                        f"非可选插件 {pid!r} 不能硬依赖可选插件 {dep!r}"
-                    )
+                reason = _dep_violation(manifest, dep, active)
+                if reason is not None:
+                    raise PluginManifestError(reason)
     else:
         while True:
             drop = [
                 pid
                 for pid, m in active.items()
                 if any(
-                    dep not in active
-                    or (m.optional is None and active[dep].optional is not None)
+                    _dep_violation(m, dep, active) is not None
                     for dep in m.dependencies
                 )
             ]
@@ -444,14 +444,7 @@ def discover_plugins(
     *,
     validate_deps: bool = True,
 ) -> tuple[PluginManifest, ...]:
-    """
-    递归扫描插件根目录下的全部 plugin.toml，校验唯一性与依赖关系并返回有序清单。
-    Keyword arguments:
-    root -- 待扫描的顶层插件目录路径，缺省指向游戏根目录下的 plugins/
-    validate_deps -- 为真时校验依赖完整性与无环性并按依赖拓扑序返回
-    Return arguments:
-    tuple[PluginManifest, ...] -- 发现并校验通过的插件清单元组
-    """
+    """递归扫描插件根目录下的全部 plugin.toml，校验唯一性与依赖关系并返回有序清单。"""
     base = default_plugins_dir() if root is None else Path(root)
     if not base.is_dir():
         return ()

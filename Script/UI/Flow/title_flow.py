@@ -24,6 +24,13 @@ def _base_module_names() -> tuple[str, ...]:
     return tuple(mod.__name__ for mod in load_order.LOAD_ORDER)
 
 
+def _outer_module_names() -> tuple[str, ...]:
+    """返回必须保持在可选插件外侧的外层后端模块全名元组"""
+    from Script.Modules import load_order
+
+    return tuple(mod.__name__ for mod in load_order.OUTER_BACKEND_ORDER)
+
+
 @handle_panel.add_panel(constant.Panel.TITLE)
 def title_panel() -> None:
     """绘制游戏标题菜单"""
@@ -81,7 +88,9 @@ def title_panel() -> None:
         system_setting.Game_Basic_Settings_Panel(width).draw()
     elif now_key == now_list[3]:
         plugin_panel.PluginManagePanel(
-            width, base_modules=_base_module_names()
+            width,
+            base_modules=_base_module_names(),
+            outer_modules=_outer_module_names(),
         ).draw()
     elif now_key == now_list[4]:
         mod_panel.ModManagePanel(width).draw()

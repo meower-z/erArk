@@ -349,6 +349,7 @@ class PortableReleaseTest(FastTestCase):
                 drop_dir / "plugin.toml",
                 (
                     'id = "erark_staged_fast_probe"\n'
+                    'kind = "tool"\n'
                     'version = "0.1.0"\n'
                     'display_name = "Staged Fast Probe"\n'
                     'description = "Fast test drop-in plugin"\n\n'
@@ -357,7 +358,6 @@ class PortableReleaseTest(FastTestCase):
                     "[python.optional]\n"
                     f'modules = ["{mod_full}"]\n'
                     "default_enabled = false\n"
-                    'slot = "outermost"\n'
                 ),
             )
             _write_file(drop_dir / "__init__.py", "")

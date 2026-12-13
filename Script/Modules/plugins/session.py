@@ -46,7 +46,7 @@ class PluginSession:
 
     @property
     def active_plugin_ids(self) -> tuple[str, ...]:
-        """返回本次对局已启用的可选插件 id 元组"""
+        """返回本次对局按依赖拓扑序已启用的可选插件 id 元组"""
         return self._active_optional_ids
 
     @property
@@ -73,23 +73,22 @@ class PluginSession:
         base_order: Sequence[ModuleType],
         selection: PluginSelection | None = None,
         *,
+        outer_order: Sequence[ModuleType] = (),
         importer: Callable[[str], ModuleType] = importlib.import_module,
     ) -> tuple[tuple[ModuleType, ...], tuple[str, ...]]:
-        """按当前选择惰性解析并返回合并后的模块序列及已启用可选插件 id"""
+        """按当前选择惰性解析并返回合并后的模块序列及拓扑序已启用可选插件 id"""
         effective = self._store.load() if selection is None else selection
+        active_specs = self._registry.enabled_specs(effective)
         modules = self._registry.resolve_modules(
-            base_order, effective, importer=importer
+            base_order,
+            effective,
+            outer_order=outer_order,
+            importer=importer,
         )
-        active_ids = tuple(
-            spec.plugin_id for spec in self._registry.enabled_specs(effective)
-        )
+        active_ids = tuple(spec.plugin_id for spec in active_specs)
         return modules, active_ids
 
-    def _sync_from_kernel(
-        self,
-        base_order: Sequence[ModuleType],
-        base_selection: PluginSelection | None = None,
-    ) -> None:
+    def _sync_from_kernel(self, base_order: Sequence[ModuleType]) -> None:
         loaded = set(core.loaded_plugins())
         base_names = {mod.__name__ for mod in base_order}
         remaining = tuple(
@@ -109,50 +108,51 @@ class PluginSession:
                 spec.plugin_id: (spec.plugin_id in remaining_set)
                 for spec in self._registry.specs()
             }
-            order = () if base_selection is None else base_selection.order
-            self._active_selection = PluginSelection(
-                enabled=synced_enabled, order=order
-            )
+            self._active_selection = PluginSelection(enabled=synced_enabled)
 
     def enter_session(
         self,
         base_order: Sequence[ModuleType],
         selection: PluginSelection | None = None,
         *,
+        outer_order: Sequence[ModuleType] = (),
         importer: Callable[[str], ModuleType] = importlib.import_module,
     ) -> tuple[str, ...]:
         """组装并经 core.load 挂载当前启用的可选插件，成功后标记对局已激活"""
         effective = self._store.load() if selection is None else selection
         modules, active_ids = self.assemble(
-            base_order, effective, importer=importer
+            base_order,
+            effective,
+            outer_order=outer_order,
+            importer=importer,
         )
-        previous_selection = self._active_selection
         self._active_selection = effective
         try:
             core.load(modules)
         except BaseException:
-            self._sync_from_kernel(base_order, previous_selection)
+            self._sync_from_kernel(base_order)
             raise
         self._session_active = True
         self._active_optional_ids = active_ids
         return active_ids
 
     def ensure_session_loaded(
-        self, base_order: Sequence[ModuleType]
+        self,
+        base_order: Sequence[ModuleType],
+        *,
+        outer_order: Sequence[ModuleType] = (),
     ) -> tuple[str, ...]:
         """若尚未进入对局则执行 enter_session，否则直接返回已激活的可选插件 id"""
         if not self._session_active:
-            return self.enter_session(base_order)
+            return self.enter_session(base_order, outer_order=outer_order)
         return self._active_optional_ids
 
     def leave_session(self, base_order: Sequence[ModuleType]) -> None:
-        """在空闲态切回基础模块集合以卸载离开的可选插件，并重置会话标记"""
+        """在空闲态切回基础模块集合以卸载离开的可选插件，并同步会话标记"""
         try:
             core.load(base_order)
         finally:
-            self._session_active = False
-            self._active_optional_ids = ()
-            self._active_selection = None
+            self._sync_from_kernel(base_order)
 
 
 SESSION = PluginSession()
