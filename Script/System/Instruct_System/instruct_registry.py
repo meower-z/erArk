@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import partial, wraps
-from typing import ParamSpec, TypeVar, cast
+from typing import Any, ParamSpec, TypeVar, cast
 
 from plugins import instruct_registry as _instruct_registry
 from Script.Config import game_config
@@ -39,42 +40,14 @@ INSTRUCT_TYPE_MAP: dict[str, int] = {
 
 SUB_TYPE_MAP: dict[str, int] = {
     "0": 0,
-    "BASE": (
-        constant.SexInstructSubType.BASE
-        if hasattr(constant, "SexInstructSubType")
-        else 0
-    ),
-    "FOREPLAY": (
-        constant.SexInstructSubType.FOREPLAY
-        if hasattr(constant, "SexInstructSubType")
-        else 1
-    ),
-    "WAIT_UPON": (
-        constant.SexInstructSubType.WAIT_UPON
-        if hasattr(constant, "SexInstructSubType")
-        else 2
-    ),
-    "DRUG": (
-        constant.SexInstructSubType.DRUG
-        if hasattr(constant, "SexInstructSubType")
-        else 3
-    ),
-    "ITEM": (
-        constant.SexInstructSubType.ITEM
-        if hasattr(constant, "SexInstructSubType")
-        else 4
-    ),
-    "INSERT": (
-        constant.SexInstructSubType.INSERT
-        if hasattr(constant, "SexInstructSubType")
-        else 5
-    ),
-    "SM": (
-        constant.SexInstructSubType.SM
-        if hasattr(constant, "SexInstructSubType")
-        else 6
-    ),
-    "ARTS": 7,
+    "BASE": constant.SexInstructSubType.BASE,
+    "FOREPLAY": constant.SexInstructSubType.FOREPLAY,
+    "WAIT_UPON": constant.SexInstructSubType.WAIT_UPON,
+    "DRUG": constant.SexInstructSubType.DRUG,
+    "ITEM": constant.SexInstructSubType.ITEM,
+    "INSERT": constant.SexInstructSubType.INSERT,
+    "SM": constant.SexInstructSubType.SM,
+    "ARTS": constant.SexInstructSubType.ARTS,
 }
 """ CSV 性爱指令子类名称到 SexInstructSubType 数值的映射 """
 
@@ -113,6 +86,72 @@ class _LegacyInstructAdapter:
         return result if type(result) is int else None
 
 
+def _as_json(value: object) -> core.JSON:
+    if value is None or isinstance(value, (bool, int, float, Fraction, str)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return tuple(_as_json(item) for item in value)
+    if isinstance(value, Mapping):
+        return _json_dict(value)
+    raise TypeError(f"unsupported Intent JSON value: {value!r}")
+
+
+def _json_dict(mapping: Mapping[Any, Any]) -> dict[str, core.JSON]:
+    out: dict[str, core.JSON] = {}
+    for key, value in mapping.items():
+        if not isinstance(key, str):
+            raise TypeError(f"Intent mapping keys must be str, got {key!r}")
+        out[key] = _as_json(value)
+    return out
+
+
+def _context_to_intent(
+    ctx: _instruct_registry.InstructStartContext,
+) -> intent.Intent:
+    chosen = intent.Intent(
+        behavior_id=ctx.behavior_id,
+        minutes=ctx.minutes,
+        args=_json_dict(ctx.args),
+    )
+    if ctx.target is not None:
+        chosen["target"] = int(ctx.target)
+    payload = ctx.payload
+    if not isinstance(payload, Mapping):
+        return chosen
+    if "target" not in chosen and type(payload.get("target")) is int:
+        chosen["target"] = payload["target"]
+    if not chosen["args"] and isinstance(payload.get("args"), Mapping):
+        chosen["args"] = _json_dict(payload["args"])
+    if type(state := payload.get("state")) is int or isinstance(state, str):
+        chosen["state"] = state
+    if isinstance(fields := payload.get("fields"), Mapping):
+        chosen["fields"] = _json_dict(fields)
+    if (
+        isinstance(move := payload.get("move"), Mapping)
+        and isinstance(move_to := move.get("to"), (list, tuple))
+        and all(isinstance(step, str) for step in move_to)
+        and type(move_show := move.get("show")) is bool
+    ):
+        chosen["move"] = intent.Move(to=list(move_to), show=move_show)
+    if isinstance(say := payload.get("say"), str):
+        chosen["say"] = say
+    if isinstance(judge := payload.get("judge"), str):
+        chosen["judge"] = judge
+    if type(deferred := payload.get("deferred")) is bool:
+        chosen["deferred"] = deferred
+    if isinstance(premises := payload.get("premises"), (list, tuple)) and all(
+        isinstance(item, str) for item in premises
+    ):
+        chosen["premises"] = list(premises)
+    if isinstance(
+        interrupts := payload.get("interrupts"), (list, tuple)
+    ) and all(isinstance(item, str) for item in interrupts):
+        chosen["interrupts"] = list(interrupts)
+    if isinstance(effects := payload.get("effects"), (list, tuple)):
+        chosen["effects"] = [_as_json(item) for item in effects]
+    return chosen
+
+
 class _LegacyStartPartAdapter:
     """包装旧版行动开始阶段钩子以便统一登记至 plugins.instruct_registry 并保留原始函数"""
 
@@ -127,16 +166,7 @@ class _LegacyStartPartAdapter:
         _handle: contract.WriteHandle,
         ctx: _instruct_registry.InstructStartContext,
     ) -> None:
-        chosen = ctx.payload
-        if not isinstance(chosen, Mapping):
-            chosen = {
-                "behavior_id": ctx.behavior_id,
-                "minutes": ctx.minutes,
-                "args": dict(ctx.args),
-            }
-            if ctx.target is not None:
-                chosen["target"] = int(ctx.target)
-        self.func(int(ctx.who), cast(intent.Intent, chosen))
+        self.func(int(ctx.who), _context_to_intent(ctx))
 
 
 def _current_target(who: int) -> str | None:
