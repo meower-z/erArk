@@ -35,9 +35,13 @@ test("wire values are plain JSON that survives a round trip", () => {
 
 test("defineView returns a frozen key carrying its id", () => {
   const key = defineView<number>("favorability.values");
+  const broad = defineView<Json>("world.scene");
   assert.equal(key.id, "favorability.values");
   assert.ok(Object.isFrozen(key));
-  // @ts-expect-error view keys are invariant in their value type
-  const widened: ViewKey<string> = key;
+  // @ts-expect-error ViewKey is invariant: subtype cannot widen to supertype
+  const widened: ViewKey<Json> = key;
+  // @ts-expect-error ViewKey is invariant: supertype cannot narrow to subtype
+  const narrowed: ViewKey<number> = broad;
   assert.equal(widened.id, key.id);
+  assert.equal(narrowed.id, broad.id);
 });
