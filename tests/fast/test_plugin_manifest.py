@@ -393,6 +393,7 @@ class PluginManifestTest(FastTestCase):
                 "sampling",
                 "game_state_invariant_check",
                 "hunger",
+                "canteen",
             },
         )
         by_id = {m.id: m for m in discovered}

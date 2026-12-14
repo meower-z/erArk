@@ -2,8 +2,8 @@
 """
 高频领域账本的局部持久化读写测试
 ================================
-验证 relations、library、history、maintenance、kitchen 与 economy 的单键局部读写、
-空写跳过、稀疏借阅清理及嵌套映射结构共享。
+验证 relations、library、history、maintenance、economy 的单键局部读写与嵌套映射结构共享，
+以及 kitchen 在 canteen 扁平映射下的单条局部更新与空写跳过。
 """
 
 from collections.abc import Mapping
@@ -28,6 +28,9 @@ from Script.Modules.domains import _store
 from tests import kernel_data
 from Script.Modules.save_load import upgrade
 from tests.fast.base import FastTestCase
+
+ITEMS = "canteen.items"
+SOLD_OUT = "canteen.sold_out"
 
 
 def _make_food(name: str, recipe: int, quality: int = 4) -> game_type.Food:
@@ -236,42 +239,33 @@ class DomainLocalOpsTest(FastTestCase):
         self.assertIsNone(maintenance.place_of(5))
         self.assertIsNone(maintenance.repair_of(7))
 
-    def test_kitchen_nested_structural_sharing(self) -> None:
-        """食堂上架与取餐仅更新目标食谱分支，未改动食谱货架保持同一 Map 对象"""
+    def test_kitchen_flat_item_entries(self) -> None:
         first = _make_food("甲餐", 1)
         second = _make_food("乙餐", 2)
         kitchen.stock("1", first)
         kitchen.stock("2", second)
-        before = cast(
-            Mapping[str, Mapping[str, object]], _store.get(None, kitchen.KEY)
-        )
-        self.assertTrue(kernel_state.is_persistent_map(before))
-        self.assertTrue(kernel_state.is_persistent_map(before["1"]))
-        self.assertTrue(kernel_state.is_persistent_map(before["2"]))
+        items = cast(Mapping[str, tuple[object, ...]], _store.get(None, ITEMS))
+        self.assertEqual(set(items), {str(first.uid), str(second.uid)})
+        self.assertEqual(items[str(first.uid)][:2], ("1", ""))
 
         third = _make_food("甲餐二号", 1)
         kitchen.stock("1", third)
-        after_stock = cast(
-            Mapping[str, Mapping[str, object]], _store.get(None, kitchen.KEY)
-        )
-        self.assertTrue(kernel_state.same_map(after_stock["2"], before["2"]))
-
         taken = kitchen.take("1", str(first.uid))
         self.assertEqual(taken.uid, first.uid)
-        after_take = cast(
-            Mapping[str, Mapping[str, object]], _store.get(None, kitchen.KEY)
-        )
-        self.assertTrue(kernel_state.same_map(after_take["2"], before["2"]))
-        self.assertNotIn(str(first.uid), after_take["1"])
-        self.assertIn(str(third.uid), after_take["1"])
+        after_take = cast(Mapping[str, object], _store.get(None, ITEMS))
+        self.assertNotIn(str(first.uid), after_take)
+        self.assertIn(str(third.uid), after_take)
+        self.assertFalse(_store.get(None, SOLD_OUT))
 
         kitchen.take("1", str(third.uid))
-        empty_shelf = cast(
-            Mapping[str, Mapping[str, object]], _store.get(None, kitchen.KEY)
+        self.assertEqual(
+            dict(cast(Mapping[str, bool], _store.get(None, SOLD_OUT))),
+            {"1": True},
         )
-        self.assertTrue(kernel_state.is_persistent_map(empty_shelf["1"]))
-        self.assertEqual(empty_shelf["1"], Map())
-        self.assertTrue(kernel_state.same_map(empty_shelf["2"], before["2"]))
+        self.assertEqual(list(kitchen.shelves()), ["1", "2"])
+        self.assertEqual(kitchen.shelves()["1"], {})
+        kitchen.stock("1", _make_food("甲餐三号", 1))
+        self.assertFalse(_store.get(None, SOLD_OUT))
 
     def test_economy_shelves_three_level_structural_sharing(self) -> None:
         """商店货架 take 仅更新目标商店与目标食谱两层，未改动商店与未改动食谱保持同一 Map 对象"""

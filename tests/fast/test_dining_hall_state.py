@@ -1,7 +1,7 @@
 # -*- coding: UTF-8 -*-
 """
-食堂货架的状态（base.dining_hall）
-==================================
+食堂货架的状态（canteen.items / canteen.sold_out）
+==================================================
 - 新的一天刷新食堂：每名干员三份预制食物，前一天的食物不留。
 - 干员买食堂的食物：食物从货架进背包，成为行为的目标食物，货架作为空表留下。
 - 卖空的货架留在原位，之后放上的同种食物回到这个货架。
@@ -25,6 +25,7 @@ from Script.Modules.domains import (
     roster,
 )
 from Script.Modules.gameplay_resolution import intent, npc_starters
+from Script.Modules.save_load import plugin_migrations
 from plugins import new_day_registry
 from tests import kernel_data
 from Script.System.Cooking_System import cooking
@@ -279,5 +280,6 @@ class DiningHallStateTest(FastTestCase):
         missing = kitchen.adopt_old_save({"rhodes_island": island}, 0)
         self.assertEqual(missing, 0)
         self.assertEqual(vars(island), {})
+        plugin_migrations.run_claim_and_adopt(core.world())
         self.assertEqual(list(kitchen.shelves()), ["7", "8"])
         self.assertEqual(vars(kitchen.take("7", str(key))), vars(food))

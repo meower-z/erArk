@@ -16,9 +16,12 @@ from Script.Modules import plugins
 
 phase = sys.argv[1]
 if phase == "off":
-    spec = plugins.REGISTRY.get("hunger")
-    plugins.REGISTRY.unregister("hunger")
-    plugins.REGISTRY.register(dataclasses.replace(spec, default_enabled=False))
+    for plugin_id in ("canteen", "hunger"):
+        spec = plugins.REGISTRY.get(plugin_id)
+        plugins.REGISTRY.unregister(plugin_id)
+        plugins.REGISTRY.register(
+            dataclasses.replace(spec, default_enabled=False)
+        )
 from tests.world import FullWorld
 
 world = FullWorld.load()

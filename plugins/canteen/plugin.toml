@@ -1,0 +1,19 @@
+id = "canteen"
+kind = "gameplay"
+version = "0.1.0"
+schema_version = 1
+display_name = "食堂"
+description = "食堂货架存储、有序货架索引、开关前提与旧档迁移"
+default_enabled = true
+dependencies = [
+    "action_effect_registry",
+    "hunger",
+    "premise_registry",
+]
+
+[premises]
+enabled = 0
+
+[python]
+package = "plugins.canteen"
+entry = "plugins.canteen:PLUGIN"
