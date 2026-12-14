@@ -2,10 +2,10 @@
 """
 收藏地点、debug 模式与输入记录
 ==============================
-- 收藏地点（map.bookmarks）与 debug 模式（mode.debug）随 kernel_state 编解码往返。
+- 收藏地点（map_bookmarks.places）与 debug 模式（mode.debug）随 kernel_state 编解码往返。
 - 「当前地点在收藏列表中」的前提随收藏与取消收藏变化。建玩家时收藏四个地点。
 - 读版本 26 的旧存档时，文件 "1" 里的 debug 模式、收藏地点与输入记录（input_cache）写进 GameState
-  （对应 mode.debug、map.bookmarks 与 log.inputs）。进程输入历史（Script.Core.input_cache.input_cache）不随读档改变。
+  （对应 mode.debug、map_bookmarks.places 与 log.inputs）。进程输入历史（Script.Core.input_cache.input_cache）不随读档改变。
 - 医疗部初始化后的日结算照常完成。
 - 静态检查日志的最近输入文本读取进程输入历史（input_cache.input_cache）的末尾十条。
 存档写在临时目录里（index.SAVE_DIR 换成它）。
@@ -17,12 +17,12 @@ from unittest import mock
 from Script.Core import constant_promise, input_cache, save_handle
 from Script.Design import character, handle_premise
 from Script.Kernel import core
-from Script.Modules.domains import activity, bookmarks, country, history, modes
-from Script.Modules.save_load import index, kernel_state
+from Script.Modules.domains import activity, country, history, modes
+from Script.Modules.save_load import index, kernel_state, plugin_migrations
 from Script.System.Medical_System import medical_service
 from plugins.game_state_invariant_check import check_log
 from Script.UI.Moudle import draw
-from tests import kernel_data, legacy_save, npc_templates
+from tests import bookmarks, kernel_data, legacy_save, npc_templates
 from tests.fast.base import FastTestCase
 
 SLOT = "bookmarks_debug"
@@ -125,6 +125,7 @@ class BookmarksDebugStateTest(FastTestCase):
             kernel_data.writing(),
         ):
             save_handle.install_save(SLOT, 26)
+            plugin_migrations.run_claim_and_adopt(core.world())
             self.assertTrue(modes.debug())
             self.assertEqual(bookmarks.places(), [["中枢", "博士办公室"]])
             self.assertEqual(history.inputs(), ["9"])

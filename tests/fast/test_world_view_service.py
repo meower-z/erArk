@@ -13,11 +13,12 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, flow_handle
 from Script.Design import map_handle
-from Script.Modules.domains import bookmarks, scene_state
+from Script.Kernel import contract
+from Script.Modules.domains import scene_state
 from Script.Modules.gameplay_resolution import world_view_service as svc
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import see_map_panel
-from tests import kernel_data
+from tests import bookmarks, kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, run_ui_free
 
@@ -297,6 +298,30 @@ class PanelTest(WorldViewCase):
         kernel_data.written(button.cmd_func, *button.args)
         self.assertEqual(bookmarks.places(), [BLOCK])
 
+    def test_bookmark_tab_follows_plugin(self) -> None:
+        """地图面板的收藏地点页签随 map_bookmarks 插件开关显示或隐藏"""
+        real = see_map_panel.MoveMenuPanel
+        menus: list = []
+
+        def spy(width: int, type_ids: tuple[int, ...]) -> Any:
+            """记录实际构造的 MoveMenuPanel 实例以便检查可见页签"""
+            menus.append(real(width, type_ids))
+            return menus[-1]
+
+        view.now_panel_id = constant.Panel.IN_SCENE
+        off = mock.patch.object(contract, "active_plugin", return_value=None)
+        with mock.patch.object(see_map_panel, "MoveMenuPanel", spy):
+            see_map_panel.SeeMapPanel(129).draw()
+            with off:
+                see_map_panel.SeeMapPanel(129).draw()
+        names = game_config.config_move_menu_type
+        for menu in menus:
+            menu.update()
+        self.assertEqual(
+            [menu.return_list for menu in menus],
+            [[names[0].name, names[1].name], [names[0].name]],
+        )
+
 
 UI_FREE_RUN = """
 from types import MappingProxyType
@@ -305,7 +330,9 @@ map_config.init_map_data(edges=False)
 from Script.Core import constant
 from Script.Design import map_handle
 from Script.Kernel import core
+from Script.Kernel import contract
 from Script.Modules.domains import activity, bookmarks, chara_life, identity
+from plugins import map_bookmarks
 from Script.Modules.domains import roster, scene_state
 from Script.Modules.gameplay_resolution import world_view_service as svc
 dorm = ["宿舍", "1区"]
@@ -315,6 +342,7 @@ facility = next(s for s in sorted(constant.scene_data, key=str)
     if constant.scene_data[s].scene_name in game_config.config_facility_open_name_set)
 facility_path = map_handle.get_map_system_path_for_str(facility)
 facility_map = map_handle.get_map_for_path(facility_path)
+contract.mount_plugins((map_bookmarks.PLUGIN,))
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
 with core.world().speculate():
     for cid, name in ((0, "doctor"), (1, "npc")):
@@ -324,7 +352,7 @@ with core.world().speculate():
     activity.set_position(0, start)
     activity.set_position(1, dorm + ["103"])
     scene_state.set_close_flag(key(dorm + ["102"]), 1)
-    bookmarks.add(["中枢", "0"])
+    map_bookmarks.add(contract.WriteHandle(core.world()), ["中枢", "0"])
     view = svc.map_view(dorm, 129)
     kinds = {c.text: [c.kind.value, c.style] for row in view.rows for c in row
         if c.text in ("101", "102", "103", "104")}

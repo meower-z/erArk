@@ -167,7 +167,6 @@ def project_world_misc(state: dict[str, object]) -> None:
     from Script.Core import game_type
     from Script.Modules.domains import (
         achievement,
-        bookmarks,
         country,
         growth,
         h_meters,
@@ -179,7 +178,7 @@ def project_world_misc(state: dict[str, object]) -> None:
         pregnancy,
         roster,
     )
-    from tests import chara_data
+    from tests import bookmarks, chara_data
     from tests.snapshot import CACHE_AREAS, flatten
 
     world_country = game_type.Country()

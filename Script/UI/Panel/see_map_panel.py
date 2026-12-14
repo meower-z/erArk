@@ -14,7 +14,7 @@ from Script.Core import (
 from Script.Design import character_move
 from Script.Config import game_config
 from Script.Modules.tk_ui import player_pick
-from Script.Modules.domains import activity
+from Script.Modules.domains import activity, bookmarks
 from Script.Modules.gameplay_resolution import world_view_service as svc
 
 _: FunctionType = get_text._
@@ -86,6 +86,7 @@ class SeeMapPanel:
     用于查看当前地图界面面板对象
     Keyword arguments:
     width -- 绘制宽度
+    type_ids -- 展示的快捷移动页签配表 id 列表
     """
 
     def __init__(self, width: int) -> None:
@@ -99,11 +100,12 @@ class SeeMapPanel:
         """绘制对象"""
         move_menu_panel_data: dict[
             int, MapSceneNameDraw | CollectionSceneNamePanel
-        ] = {
-            0: MapSceneNameDraw(self.now_map, self.width),
-            1: CollectionSceneNamePanel(self.now_map, self.width),
-        }
-        move_menu_panel = MoveMenuPanel(self.width)
+        ] = {0: MapSceneNameDraw(self.now_map, self.width)}
+        if bookmarks.is_open():
+            move_menu_panel_data[1] = CollectionSceneNamePanel(
+                self.now_map, self.width
+            )
+        move_menu_panel = MoveMenuPanel(self.width, tuple(move_menu_panel_data))
         first_position = activity.position(0)
         while 1:
             line_feed.draw()
@@ -257,9 +259,10 @@ class MoveMenuPanel:
     快捷移动菜单面板
     Keyword arguments:
     width -- 绘制宽度
+    type_ids -- 展示的快捷移动页签配表 id 列表
     """
 
-    def __init__(self, width: int) -> None:
+    def __init__(self, width: int, type_ids: tuple[int, ...]) -> None:
         """初始化绘制对象"""
         self.width: int = width
         """ 最大绘制宽度 """
@@ -269,9 +272,10 @@ class MoveMenuPanel:
         """ 当前的移动菜单类型 """
         self.draw_list: list[draw.Drawable] = []
         """ 绘制的对象列表 """
+        self.type_ids: tuple[int, ...] = type_ids
+        """ 展示的快捷移动页签配表 id 列表 """
         self.move_type_id_data: dict[str, int] = {
-            game_config.config_move_menu_type[i].name: i
-            for i in game_config.config_move_menu_type
+            game_config.config_move_menu_type[i].name: i for i in type_ids
         }
         """ 移动类型名字对应配表id """
 
@@ -283,16 +287,15 @@ class MoveMenuPanel:
         self.draw_list.append(line)
         menu_draw = panel.CenterDrawButtonListPanel()
         move_name_list = [
-            game_config.config_move_menu_type[i].name
-            for i in game_config.config_move_menu_type
+            game_config.config_move_menu_type[i].name for i in self.type_ids
         ]
         move_name_draw_list = [f"[{name}]" for name in move_name_list]
         menu_draw.set(
             move_name_draw_list,
             move_name_list,
             self.width,
-            len(game_config.config_move_menu_type),
-            move_name_draw_list[self.now_type],
+            len(move_name_list),
+            move_name_draw_list[self.type_ids.index(self.now_type)],
             self.change_type,
         )
         self.draw_list.append(menu_draw)

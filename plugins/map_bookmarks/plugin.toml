@@ -1,0 +1,12 @@
+id = "map_bookmarks"
+kind = "gameplay"
+version = "0.1.0"
+schema_version = 1
+display_name = "地图收藏"
+description = "管理地图收藏地点列表，提供收藏的增删、重置与旧存档迁移"
+default_enabled = true
+dependencies = ["action_effect_registry"]
+
+[python]
+package = "plugins.map_bookmarks"
+entry = "plugins.map_bookmarks:PLUGIN"
