@@ -11,7 +11,8 @@
     "format": "biome check --write",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p e2e/tsconfig.json",
     "test": "node --test",
-    "test:e2e": "node --test e2e/*.spec.ts",
+    "test:e2e": "pnpm build && node --test e2e/*.spec.ts",
+    "test:e2e:install": "playwright-core install chromium",
     "build": "pnpm -r --if-present build",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },

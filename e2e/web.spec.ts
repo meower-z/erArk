@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
@@ -42,7 +43,7 @@ async function startServer(
     }
     if (req.method === "GET" && path.startsWith(`${prefix}/`)) {
       const filePath = resolve(distDir, path.slice(`${prefix}/`.length) || "index.html");
-      if (!filePath.startsWith(distDir)) {
+      if (filePath !== distDir && !filePath.startsWith(`${distDir}${sep}`)) {
         res.writeHead(403);
         res.end();
         return;
@@ -71,7 +72,7 @@ async function startServer(
 async function buildPanelHarness(): Promise<{ readonly dir: string; readonly distDir: string }> {
   const dir = await mkdtemp(join(tmpdir(), "erark-web-e2e-"));
   const distDir = join(dir, "dist");
-  const preactRoot = resolve(REPO_ROOT, "apps/web/node_modules/preact");
+  const webRequire = createRequire(resolve(REPO_ROOT, "apps/web/package.json"));
 
   await writeFile(
     join(dir, "index.html"),
@@ -110,9 +111,9 @@ render(<GameProvider send={createRpcTransport("./rpc")} plugins={[sample]}><Game
       "@erark/base": ${JSON.stringify(resolve(REPO_ROOT, "packages/base/src/index.ts"))},
       "@erark/protocol": ${JSON.stringify(resolve(REPO_ROOT, "packages/protocol/src/index.ts"))},
       "@erark/web-kit": ${JSON.stringify(resolve(REPO_ROOT, "packages/web-kit/src/index.tsx"))},
-      "preact/hooks": ${JSON.stringify(resolve(preactRoot, "hooks/dist/hooks.module.js"))},
-      "preact/jsx-runtime": ${JSON.stringify(resolve(preactRoot, "jsx-runtime/dist/jsxRuntime.module.js"))},
-      "preact": ${JSON.stringify(resolve(preactRoot, "dist/preact.module.js"))},
+      "preact/hooks": ${JSON.stringify(webRequire.resolve("preact/hooks"))},
+      "preact/jsx-runtime": ${JSON.stringify(webRequire.resolve("preact/jsx-runtime"))},
+      "preact": ${JSON.stringify(webRequire.resolve("preact"))},
     },
   },
   build: { outDir: ${JSON.stringify(distDir)}, emptyOutDir: true },
@@ -120,8 +121,8 @@ render(<GameProvider send={createRpcTransport("./rpc")} plugins={[sample]}><Game
 `,
   );
   await execFileAsync(
-    resolve(REPO_ROOT, "apps/web/node_modules/.bin/vite"),
-    ["build", "--config", join(dir, "vite.config.mjs")],
+    "pnpm",
+    ["--filter", "@erark/web", "exec", "vite", "build", "--config", join(dir, "vite.config.mjs")],
     {
       cwd: REPO_ROOT,
     },
@@ -129,7 +130,7 @@ render(<GameProvider send={createRpcTransport("./rpc")} plugins={[sample]}><Game
   return { dir, distDir };
 }
 
-test("apps/web dist renders behind path prefix, handles choices, 409 resync, reload replay, and crash banner", async () => {
+test("apps/web dist renders behind path prefix, handles choices, 409 resync, reload replay, and crash banner", async (t) => {
   const history: TurnPacket[] = [];
   let rev = 0;
   let now = 0;
@@ -185,51 +186,47 @@ test("apps/web dist renders behind path prefix, handles choices, 409 resync, rel
       body: { enabledPlugins: [], snapshot: { rev, now, views: {}, choices }, packets: history, offset: 0 },
     };
   });
+  t.after(() => server.close());
 
   const browser = await launchBrowser();
+  t.after(() => browser.close());
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
-  try {
-    const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
-    page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
-    page.on("pageerror", (e) => pageErrors.push(String(e)));
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
 
-    await page.goto(server.url, { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "执行记录" }).waitFor();
-    assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:00");
+  await page.goto(server.url, { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "执行记录" }).waitFor();
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:00");
 
-    await page.getByRole("button", { name: "执行记录" }).click();
-    await page.locator('.er-packet[data-packet="summary"]').waitFor();
-    assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
-    assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /向导：「系统运行正常。」/);
-    assert.deepEqual(consoleErrors, []);
+  await page.getByRole("button", { name: "执行记录" }).click();
+  await page.locator('.er-packet[data-packet="summary"]').waitFor();
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
+  assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /向导：「系统运行正常。」/);
+  assert.deepEqual(consoleErrors, []);
 
-    await page.getByRole("button", { name: "触发同步" }).click();
-    await page.getByRole("button", { name: "断开连接" }).waitFor();
-    assert.equal(await page.locator(".er-packet").count(), 3);
+  await page.getByRole("button", { name: "触发同步" }).click();
+  await page.getByRole("button", { name: "断开连接" }).waitFor();
+  assert.equal(await page.locator(".er-packet").count(), 3);
 
-    consoleErrors.length = 0;
-    await page.reload({ waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "断开连接" }).waitFor();
-    assert.equal(await page.locator(".er-packet").count(), 3);
-    assert.deepEqual(consoleErrors, []);
+  consoleErrors.length = 0;
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "断开连接" }).waitFor();
+  assert.equal(await page.locator(".er-packet").count(), 3);
+  assert.deepEqual(consoleErrors, []);
 
-    failNext = true;
-    await page.getByRole("button", { name: "断开连接" }).click();
-    await page.getByRole("alert").waitFor();
-    assert.equal(await page.getByRole("alert").textContent(), "后端已停止运行");
-    assert.equal(await page.locator(".er-packet").count(), 3);
-    assert.deepEqual(pageErrors, []);
-  } finally {
-    await browser.close();
-    await server.close();
-  }
+  failNext = true;
+  await page.getByRole("button", { name: "断开连接" }).click();
+  await page.getByRole("alert").waitFor();
+  assert.equal(await page.getByRole("alert").textContent(), "后端已停止运行");
+  assert.equal(await page.locator(".er-packet").count(), 3);
+  assert.deepEqual(pageErrors, []);
 });
 
-test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabledPlugins toggle-off", async () => {
+test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabledPlugins toggle-off", async (t) => {
   const harness = await buildPanelHarness();
-  const shotsDir = process.env.SAVE_SHOTS === "1" ? "/tmp/erark-pr5-shots" : null;
-  if (shotsDir) await mkdir(shotsDir, { recursive: true });
+  t.after(() => rm(harness.dir, { recursive: true, force: true }));
 
   let stage: 0 | 1 = 0;
   let enabledPlugins: readonly string[] = ["sample"];
@@ -306,7 +303,10 @@ test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabled
     };
   });
 
+  t.after(() => server.close());
+
   const browser = await launchBrowser();
+  t.after(() => browser.close());
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const checkLayout = async (page: import("playwright-core").Page) => {
@@ -328,48 +328,40 @@ test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabled
     assert.ok(m.minBtn >= 44);
   };
 
-  try {
-    const page = await (
-      await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light" })
-    ).newPage();
-    page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
-    page.on("pageerror", (e) => pageErrors.push(String(e)));
+  const page = await (
+    await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light" })
+  ).newPage();
+  page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
 
-    await page.goto(server.url, { waitUntil: "networkidle" });
-    assert.match((await page.getByTestId("sample-panel").textContent()) ?? "", /阶段甲/);
-    await page.getByRole("button", { name: "进入下一阶段" }).click();
-    await page.locator('.er-packet[data-packet="summary"]').waitFor();
+  await page.goto(server.url, { waitUntil: "networkidle" });
+  assert.match((await page.getByTestId("sample-panel").textContent()) ?? "", /阶段甲/);
+  await page.getByRole("button", { name: "进入下一阶段" }).click();
+  await page.locator('.er-packet[data-packet="summary"]').waitFor();
 
-    assert.equal(await page.locator(".er-tail").count(), 1);
-    assert.equal(await page.locator(".er-panel-slot").count(), 1);
-    assert.equal(await page.locator(".er-scrollback button").count(), 0);
-    const panelText = (await page.getByTestId("sample-panel").textContent()) ?? "";
-    assert.match(panelText, /阶段乙/);
-    assert.doesNotMatch(panelText, /阶段甲/);
-    await checkLayout(page);
-    if (shotsDir) await page.screenshot({ path: join(shotsDir, "desktop-light.png"), fullPage: true });
+  assert.equal(await page.locator(".er-tail").count(), 1);
+  assert.equal(await page.locator(".er-panel-slot").count(), 1);
+  assert.equal(await page.locator(".er-scrollback button").count(), 0);
+  const panelText = (await page.getByTestId("sample-panel").textContent()) ?? "";
+  assert.match(panelText, /阶段乙/);
+  assert.doesNotMatch(panelText, /阶段甲/);
+  await checkLayout(page);
 
-    enabledPlugins = [];
-    await page.reload({ waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "查看下一条记录" }).waitFor();
-    assert.equal(await page.getByTestId("sample-panel").count(), 0);
+  enabledPlugins = [];
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "查看下一条记录" }).waitFor();
+  assert.equal(await page.getByTestId("sample-panel").count(), 0);
 
-    enabledPlugins = ["sample"];
-    const mPage = await (
-      await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "dark" })
-    ).newPage();
-    mPage.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
-    mPage.on("pageerror", (e) => pageErrors.push(String(e)));
-    await mPage.goto(server.url, { waitUntil: "networkidle" });
-    await mPage.getByTestId("sample-panel").waitFor();
-    await checkLayout(mPage);
-    if (shotsDir) await mPage.screenshot({ path: join(shotsDir, "mobile-dark.png"), fullPage: true });
+  enabledPlugins = ["sample"];
+  const mPage = await (
+    await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "dark" })
+  ).newPage();
+  mPage.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+  mPage.on("pageerror", (e) => pageErrors.push(String(e)));
+  await mPage.goto(server.url, { waitUntil: "networkidle" });
+  await mPage.getByTestId("sample-panel").waitFor();
+  await checkLayout(mPage);
 
-    assert.deepEqual(consoleErrors, []);
-    assert.deepEqual(pageErrors, []);
-  } finally {
-    await browser.close();
-    await server.close();
-    await rm(harness.dir, { recursive: true, force: true });
-  }
+  assert.deepEqual(consoleErrors, []);
+  assert.deepEqual(pageErrors, []);
 });

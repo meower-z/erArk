@@ -35,10 +35,10 @@ export interface GameProviderProps {
 
 const GameContext = createContext<Game | null>(null);
 
-export function CrashBanner() {
+export function CrashBanner({ message = "后端已停止运行" }: { readonly message?: string }) {
   return (
     <div class="er-crash" role="alert">
-      后端已停止运行
+      {message}
     </div>
   );
 }
@@ -51,7 +51,7 @@ class CrashBoundary extends Component<{ readonly children: ComponentChildren }, 
   render() {
     return this.state.crashed ? (
       <main class="er-app">
-        <CrashBanner />
+        <CrashBanner message="界面发生错误" />
       </main>
     ) : (
       this.props.children
@@ -74,19 +74,23 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
     readonly waiting: boolean;
     readonly crashed: boolean;
   }>({ frame: null, packets: [], waiting: true, crashed: false });
-  const activeRef = useRef(true);
+  const sessionRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
 
   useEffect(() => {
-    activeRef.current = true;
+    const session = ++sessionRef.current;
+    const init = { frame: null, packets: [], waiting: true, crashed: false };
+    stateRef.current = init;
+    setState(init);
     send({ t: "hello" }).then(
       (frame) =>
-        activeRef.current && setState({ frame, packets: applyFrame([], frame), waiting: false, crashed: false }),
-      () => activeRef.current && setState((s) => ({ ...s, waiting: false, crashed: true })),
+        sessionRef.current === session &&
+        setState({ frame, packets: applyFrame([], frame), waiting: false, crashed: false }),
+      () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
     );
     return () => {
-      activeRef.current = false;
+      sessionRef.current += 1;
     };
   }, [send]);
 
@@ -94,13 +98,14 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
     (choiceId: string) => {
       const cur = stateRef.current;
       if (cur.frame === null || cur.waiting || cur.crashed) return;
+      const session = sessionRef.current;
       stateRef.current = { ...cur, waiting: true };
       setState((s) => ({ ...s, waiting: true }));
       send({ t: "act", rev: cur.frame.snapshot.rev, choice: choiceId }).then(
         (frame) =>
-          activeRef.current &&
+          sessionRef.current === session &&
           setState((s) => ({ frame, packets: applyFrame(s.packets, frame), waiting: false, crashed: false })),
-        () => activeRef.current && setState((s) => ({ ...s, waiting: false, crashed: true })),
+        () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
       );
     },
     [send],

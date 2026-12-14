@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@erark/base": "workspace:*",
-    "@erark/protocol": "workspace:*",
     "@erark/web-kit": "workspace:*",
     "preact": "10.29.8"
   },
