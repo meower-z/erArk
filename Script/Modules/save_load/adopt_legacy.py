@@ -155,10 +155,16 @@ def adopt_v0(loaded_dict: dict[str, Any]) -> None:
             continue
         preg = getattr(character, "pregnancy", None)
         values: dict[str, num.Num] = {
-            stat: num.exact(getattr(character, name))
-            for name, stat in V0_NEEDS.items()
-        } | {"milk": num.exact(getattr(preg, V0_MILK, 0))}
+            "tired": num.exact(getattr(character, "tired_point")),
+            "urine": num.exact(getattr(character, "urinate_point")),
+            "milk": num.exact(getattr(preg, V0_MILK, 0)),
+        }
         needs.set(cid, **cast(needs.NeedsUpdate, values))
+        _store.put(
+            str(cid),
+            needs.LEGACY_KEY,
+            {"hunger": num.exact(getattr(character, "hunger_point"))},
+        )
         for name in V0_NEEDS:
             delattr(character, name)
         if hasattr(preg, V0_MILK):

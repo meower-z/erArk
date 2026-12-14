@@ -30,33 +30,63 @@ class PluginProjection:
 
 OFFSTAGE_KEY = "roster.offstage"
 
+_NEEDS_FALLBACK: Mapping[str, int] = {
+    "tired": 0,
+    "hunger": 2_400_000,
+    "urine": 0,
+    "milk": 0,
+    "hit": 0,
+    "hit_max": 0,
+    "mana": 0,
+    "mana_max": 0,
+    "sanity": 0,
+    "sanity_max": 0,
+    "angry": 0,
+    "sleep": 0,
+    "desire": 0,
+    "drunk": 0,
+}
+
+_BODY_NEEDS_NAMES: tuple[str, ...] = (
+    "tired",
+    "urine",
+    "milk",
+    "hit",
+    "hit_max",
+    "mana",
+    "mana_max",
+    "sanity",
+    "sanity_max",
+    "angry",
+    "sleep",
+    "desire",
+    "drunk",
+)
+
 _HUNGER_FIELDS = (
     StructFieldProjection(
         source_key="hunger.level",
         struct_key="body.needs",
         field_name="hunger",
         default_value=2_400_000,
-        fallback_struct={
-            "tired": 0,
-            "hunger": 2_400_000,
-            "urine": 0,
-            "milk": 0,
-            "hit": 0,
-            "hit_max": 0,
-            "mana": 0,
-            "mana_max": 0,
-            "sanity": 0,
-            "sanity_max": 0,
-            "angry": 0,
-            "sleep": 0,
-            "desire": 0,
-            "drunk": 0,
-        },
+        fallback_struct=_NEEDS_FALLBACK,
     ),
+)
+
+_BODY_NEEDS_FIELDS = tuple(
+    StructFieldProjection(
+        source_key=f"body_needs.{name}",
+        struct_key="body.needs",
+        field_name=name,
+        default_value=0,
+        fallback_struct=_NEEDS_FALLBACK,
+    )
+    for name in _BODY_NEEDS_NAMES
 )
 
 PLUGIN_PROJECTIONS = {
     "hunger": PluginProjection(characters=_HUNGER_FIELDS),
+    "body_needs": PluginProjection(characters=_BODY_NEEDS_FIELDS),
 }
 
 CHARACTER_PROJECTIONS = tuple(
@@ -66,51 +96,75 @@ CHARACTER_PROJECTIONS = tuple(
 )
 
 
-def _apply_struct_projection(
-    data: dict[Any, Any], rule: StructFieldProjection
+def _group_by_struct(
+    rules: tuple[StructFieldProjection, ...],
+) -> tuple[tuple[str, tuple[StructFieldProjection, ...]], ...]:
+    grouped: dict[str, list[StructFieldProjection]] = {}
+    for rule in rules:
+        grouped.setdefault(rule.struct_key, []).append(rule)
+    return tuple((k, tuple(v)) for k, v in grouped.items())
+
+
+_STRUCT_GROUPS = _group_by_struct(CHARACTER_PROJECTIONS)
+
+
+def _apply_struct_group(
+    data: dict[Any, Any],
+    struct_key: str,
+    rules: tuple[StructFieldProjection, ...],
 ) -> bool:
-    """将单条迁移投影应用到可变角色映射，混合态不丢弃源键以避免遮盖不一致"""
-    has_source = rule.source_key in data
-    raw_struct = data.get(rule.struct_key)
+    raw_struct = data.get(struct_key)
     struct_is_map = isinstance(raw_struct, Mapping)
-    struct_has_field = struct_is_map and rule.field_name in raw_struct
-    if has_source and struct_has_field:
-        return False
-    if struct_is_map and not struct_has_field:
+    if struct_is_map:
         assert isinstance(raw_struct, Mapping)
-        val = data.pop(rule.source_key) if has_source else rule.default_value
-        projected = dict(raw_struct)
-        projected[rule.field_name] = val
-        data[rule.struct_key] = projected
-        return True
-    if rule.struct_key not in data and has_source:
-        val = data.pop(rule.source_key)
-        if val != rule.default_value:
-            projected = dict(rule.fallback_struct)
-            projected[rule.field_name] = val
-            data[rule.struct_key] = projected
+        projected: dict[str, Any] | None = None
+        for rule in rules:
+            has_source = rule.source_key in data
+            if rule.field_name in raw_struct:
+                continue
+            if projected is None:
+                projected = dict(raw_struct)
+            projected[rule.field_name] = (
+                data.pop(rule.source_key) if has_source else rule.default_value
+            )
+        if projected is not None:
+            data[struct_key] = projected
+            return True
+        return False
+    if struct_key not in data and any(
+        rule.source_key in data for rule in rules
+    ):
+        projected = dict(rules[0].fallback_struct)
+        for rule in rules:
+            if rule.source_key in data:
+                projected[rule.field_name] = data.pop(rule.source_key)
+        if projected != rules[0].fallback_struct:
+            data[struct_key] = projected
         return True
     return False
 
 
 def project_char_mapping(data: Mapping[Any, Any]) -> Mapping[Any, Any]:
     """按声明的迁移投影表规整角色映射，保持迁移前后摘要与差分一致"""
-    if not CHARACTER_PROJECTIONS:
+    if not _STRUCT_GROUPS:
         return data
     out: dict[Any, Any] | None = None
-    for rule in CHARACTER_PROJECTIONS:
+    for struct_key, rules in _STRUCT_GROUPS:
         target = data if out is None else out
-        has_source = rule.source_key in target
-        raw_struct = target.get(rule.struct_key)
-        needs_proj = (
-            isinstance(raw_struct, Mapping)
-            and rule.field_name not in raw_struct
-        ) or (has_source and rule.struct_key not in target)
+        raw_struct = target.get(struct_key)
+        if isinstance(raw_struct, Mapping):
+            needs_proj = any(
+                rule.field_name not in raw_struct for rule in rules
+            )
+        else:
+            needs_proj = struct_key not in target and any(
+                rule.source_key in target for rule in rules
+            )
         if not needs_proj:
             continue
         if out is None:
             out = dict(data)
-        _apply_struct_projection(out, rule)
+        _apply_struct_group(out, struct_key, rules)
     return data if out is None else out
 
 

@@ -4,7 +4,6 @@ from Script.Kernel._contract_errors import (
     ContractError as ContractError,
     ReadOnlyViolationError as ReadOnlyViolationError,
     StaleViewError as StaleViewError,
-    UndeclaredLegacyReadError as UndeclaredLegacyReadError,
     UndeclaredWatchError as UndeclaredWatchError,
 )
 from Script.Kernel._contract_fields import (
@@ -52,7 +51,6 @@ from Script.Kernel._contract_write import WriteHandle as WriteHandle
 mount_plugins = _RUNTIME.mount_plugins
 active_plugins = _RUNTIME.active_plugins
 active_plugin = _RUNTIME.plugin
-legacy_reads_of = _RUNTIME.legacy_reads_of
 run_command = _RUNTIME.run_command
 set_strict_watch = _RUNTIME.set_strict_watch
 refresh_indexes = _RUNTIME.refresh_indexes
@@ -83,7 +81,6 @@ __all__ = (
     "SyntheticTriggerView",
     "SyntheticView",
     "TriggerView",
-    "UndeclaredLegacyReadError",
     "UndeclaredWatchError",
     "ValueKind",
     "ReadView",
@@ -94,7 +91,6 @@ __all__ = (
     "active_plugin",
     "active_plugins",
     "compile_watch",
-    "legacy_reads_of",
     "mount_plugins",
     "refresh_indexes",
     "run_command",

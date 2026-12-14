@@ -1135,7 +1135,7 @@ def _check_milk_bounds_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 _BODY_26_DEPS = reg.CheckDeps(
     scope=_PER,
     universe=_ALL,
-    char_keys=frozenset({needs.KEY, pregnancy.KEY}),
+    char_keys=frozenset({needs.KEYS["milk"], pregnancy.KEY}),
     reads_identity_fields=True,
 )
 

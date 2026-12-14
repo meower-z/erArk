@@ -71,7 +71,6 @@ _TOP_KEYS = frozenset(
         "default_enabled",
         "schema_version",
         "premises",
-        "legacy_reads",
         "actions",
         "rust",
         "python",
@@ -123,7 +122,6 @@ class PluginManifest:
     extensions: ExtensionMap = field(default_factory=lambda: EMPTY_EXTENSIONS)
     schema_version: int = 1
     premises: PremiseMap = field(default_factory=lambda: EMPTY_PREMISES)
-    legacy_reads: tuple[str, ...] = ()
     actions: tuple[str, ...] = ()
     default_enabled: bool | None = None
 
@@ -376,7 +374,6 @@ def load_manifest(path: Path | str) -> PluginManifest:
         data.get("schema_version"), manifest_file
     )
     premises = parse_premises(data.get("premises"), manifest_file)
-    legacy_reads = parse_contract_key_list(data, "legacy_reads", manifest_file)
     actions = parse_contract_key_list(data, "actions", manifest_file)
     top_default = parse_top_default_enabled(
         data.get("default_enabled"), manifest_file
@@ -410,7 +407,6 @@ def load_manifest(path: Path | str) -> PluginManifest:
         extensions=extensions,
         schema_version=schema_version,
         premises=premises,
-        legacy_reads=legacy_reads,
         actions=actions,
         default_enabled=top_default,
     )

@@ -1,0 +1,11 @@
+id = "body_needs"
+kind = "gameplay"
+version = "0.1.0"
+schema_version = 1
+display_name = "生理需求"
+description = "角色体力、气力、理智、疲劳、尿意、乳汁、愤怒、熟睡、欲望与醉酒的平铺状态字段与旧档迁移"
+dependencies = []
+
+[python]
+package = "plugins.body_needs"
+entry = "plugins.body_needs:PLUGIN"

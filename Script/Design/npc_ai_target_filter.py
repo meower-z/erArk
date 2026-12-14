@@ -107,7 +107,9 @@ _NEED_CHECKS: dict[str, tuple[str, Callable[[int], bool]]] = {
 
 _TARGET_COLUMNS: dict[str, tuple[str, str | None]] = {
     **{name: (flags.KEY, key) for name, (key, _) in _FLAG_CHECKS.items()},
-    **{name: (needs.KEY, key) for name, (key, _) in _NEED_CHECKS.items()},
+    **{
+        name: (needs.KEYS[key], None) for name, (key, _) in _NEED_CHECKS.items()
+    },
     "hunger_ge_80": (hunger.KEY, None),
     "work_type": (chara_life.work_type.key, None),
     "dormitory_admin_phase": (chara_life.dormitory_admin_phase.key, None),

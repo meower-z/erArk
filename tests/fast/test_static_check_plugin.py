@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     player = core.Character(
         done,
-        core.frozen_data({needs.KEY: {**needs.DEFAULT, "sanity": 100, "hit": 100}}),
+        core.frozen_data({needs.KEYS["sanity"]: 100, needs.KEYS["hit"]: 100}),
     )
     core.reset_state(core.GameState(clock, Map({"0": player}), core.EMPTY_DATA))
     core.step()

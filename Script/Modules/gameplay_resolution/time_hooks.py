@@ -183,7 +183,7 @@ def settle_time_stop_action() -> None:
         and duration > 0
     ):
         clock_beat_registry.run_character_beat(
-            contract.WriteHandle(game, core.state()),
+            contract.WriteHandle(game),
             clock_beat_registry.CharacterBeat(
                 who="0",
                 since=game.clock,
@@ -216,7 +216,7 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     from Script.System.Field_Commission_System import field_commission_function
 
     stops: list[core.Effect] = []
-    handle = contract.WriteHandle(world, core.state())
+    handle = contract.WriteHandle(world)
     for key in sorted(world.character_keys(), key=int):
         character_id = int(key)
         character_data = identity.get(character_id)
@@ -350,7 +350,7 @@ def arts_settled(game: _store.StateView) -> bool:
     "gameplay_resolution.time_hooks.ArtsBreak",
     _arts_break_due,
     read_tables=(
-        needs.KEY,
+        needs.KEYS["sanity"],
         activity.BEHAVIOR,
         player_ability.KEY,
         activity.TARGET,

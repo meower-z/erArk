@@ -225,7 +225,7 @@ class DT2BNumStructDomainsTest(FastTestCase):
             self.assertEqual(view_spy.call_count, 0)
 
         for slot in (
-            ("cf", "1", needs.KEY, "tired"),
+            ("c", "1", needs.KEYS["tired"]),
             ("cf", "1", h_meters.KEY, "eja"),
             ("gf", country.KEY, country.LAST_WEEK),
             ("cf", "1", dirty.KEY, "a_clean"),
@@ -267,7 +267,7 @@ class DT2BNumStructDomainsTest(FastTestCase):
             self.assertEqual(implicit_spy.call_count, 0)
 
         for slot in (
-            ("cf", "1", needs.KEY, "hit"),
+            ("c", "1", needs.KEYS["hit"]),
             ("cf", "1", h_meters.KEY, "semen"),
             ("gf", country.KEY, country.REPUTATION),
             ("cf", "1", dirty.KEY, "cloth_semen"),

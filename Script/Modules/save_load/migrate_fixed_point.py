@@ -68,7 +68,7 @@ def _to_int_json(raw: Any) -> Any:
 
 
 def _migrate_character_fixed_point(cdata: dict[str, Any]) -> None:
-    raw_needs = cdata.get(needs.KEY)
+    raw_needs = cdata.get(needs.LEGACY_KEY)
     if isinstance(raw_needs, dict):
         for key in _FP_NEEDS_KEYS:
             if key in raw_needs:

@@ -128,7 +128,7 @@ class DynamicSchemaAndManifestContractTest(FastTestCase):
     def test_manifest_parses_contract_fields_and_premises_without_import(
         self,
     ) -> None:
-        """解析 schema_version、entry、[premises]、legacy_reads、actions 并零导入读取关闭默认值"""
+        """解析 schema_version、entry、[premises]、actions 并零导入读取关闭默认值"""
         mod_name = f"plugins._never_imported_contract_{next(_serial)}"
         self.assertNotIn(mod_name, sys.modules)
         with tempfile.TemporaryDirectory() as tmp:
@@ -142,7 +142,6 @@ class DynamicSchemaAndManifestContractTest(FastTestCase):
                     'display_name = "饥饿示例"\n'
                     "default_enabled = false\n"
                     "schema_version = 2\n"
-                    'legacy_reads = ["body.needs", "sp_flag.eat_food"]\n'
                     'actions = ["hunger_mock.eat", "legacy_eat"]\n'
                     "\n"
                     "[python]\n"
@@ -166,7 +165,6 @@ class DynamicSchemaAndManifestContractTest(FastTestCase):
             assert m.python is not None
             self.assertEqual(m.python.package, mod_name)
             self.assertEqual(m.python.entry, f"{mod_name}:PLUGIN")
-            self.assertEqual(m.legacy_reads, ("body.needs", "sp_flag.eat_food"))
             self.assertEqual(m.actions, ("hunger_mock.eat", "legacy_eat"))
             self.assertIs(cat.premise_off_value("hunger_mock", "le_79"), True)
             self.assertIs(
@@ -206,6 +204,11 @@ class DynamicSchemaAndManifestContractTest(FastTestCase):
                 'id = "a"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "A"\n'
                 'default_enabled = true\n[python]\npackage = "p"\n'
                 '[python.optional]\nmodules = ["p.mod"]\ndefault_enabled = false\n',
+            ),
+            (
+                "removed_legacy_reads",
+                'id = "a"\nkind = "gameplay"\nversion = "0.1.0"\ndisplay_name = "A"\n'
+                'legacy_reads = ["body.needs"]\n[python]\npackage = "p"\n',
             ),
         )
         with tempfile.TemporaryDirectory() as tmp:

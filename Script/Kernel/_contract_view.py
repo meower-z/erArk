@@ -7,8 +7,6 @@ from Script.Kernel._contract_errors import (
     ReadOnlyViolationError,
     StaleViewError,
     UndeclaredWatchError,
-    normalize_legacy_reads,
-    validate_legacy_read,
 )
 from Script.Kernel._contract_fields import (
     WATCH_ACTIONS,
@@ -22,11 +20,6 @@ from Script.Kernel._contract_fields import (
     WatchTarget,
 )
 from Script.Kernel._contract_rng import SAVE_SEED_KEY, KeyedRng
-from Script.Kernel._world_boundary import (
-    Boundary,
-    State,
-    read_table,
-)
 from Script.Kernel.state import EMPTY_DATA, JSON, Action, frozen
 from Script.Kernel.world import World
 from Script.Kernel.world_views import CLOCK, ROSTER, Slot, column_slot
@@ -123,15 +116,6 @@ class BaseView:
     def lookup(self, index: IndexDef | str, key: object = _UNSET) -> JSON:
         raise NotImplementedError
 
-    def read_legacy(
-        self,
-        key: str,
-        who: str | None = None,
-        *,
-        default: JSON = None,
-    ) -> JSON:
-        raise NotImplementedError
-
 
 def check_scope(
     field: CharacterField | GlobalField | CharacterMap | GlobalMap,
@@ -147,30 +131,22 @@ def check_scope(
 class _KernelViewBase(BaseView):
     __slots__ = (
         "_world",
-        "_boundary",
         "_epoch",
         "_sub",
         "_plugin_id",
-        "_legacy_reads",
     )
 
     def __init__(
         self,
         world: World,
-        boundary: State | None = None,
         *,
         sub: int | None = None,
         plugin_id: str = "",
-        legacy_reads: Iterable[str] | None = None,
     ) -> None:
         object.__setattr__(self, "_world", world)
-        object.__setattr__(self, "_boundary", boundary)
         object.__setattr__(self, "_epoch", world.epoch)
         object.__setattr__(self, "_sub", world.sub if sub is None else sub)
         object.__setattr__(self, "_plugin_id", plugin_id)
-        object.__setattr__(
-            self, "_legacy_reads", normalize_legacy_reads(legacy_reads)
-        )
 
     def _fresh_world(self) -> World:
         w: World = self._world
@@ -233,31 +209,15 @@ class _KernelViewBase(BaseView):
             return raw.get(key)
         return None
 
-    def read_legacy(
-        self,
-        key: str,
-        who: str | None = None,
-        *,
-        default: JSON = None,
-    ) -> JSON:
-        self._fresh_world()
-        validate_legacy_read(self._plugin_id, self._legacy_reads, key, who)
-        boundary = self._boundary or Boundary(self._world)
-        return read_table(boundary, who, key, default)
-
 
 class ReadView(_KernelViewBase):
     __slots__ = ()
 
     def read_for_plugin(self, plugin_id: str) -> ReadView:
-        from Script.Kernel._contract_runtime import RUNTIME
-
         return ReadView(
             self._fresh_world(),
-            self._boundary,
             sub=self._sub,
             plugin_id=plugin_id,
-            legacy_reads=RUNTIME.legacy_reads_of(plugin_id),
         )
 
     def rng(self, tag: str, who: str | None = None) -> KeyedRng:
@@ -278,21 +238,17 @@ class TriggerView(_KernelViewBase):
     def __init__(
         self,
         world: World,
-        boundary: State,
         *,
         sub: int = 0,
         reads: set[Slot] | None = None,
         watch: WatchSet | None = None,
         strict_watch: bool = False,
         plugin_id: str = "",
-        legacy_reads: Iterable[str] | None = None,
     ) -> None:
         super().__init__(
             world,
-            boundary,
             sub=sub,
             plugin_id=plugin_id,
-            legacy_reads=legacy_reads,
         )
         object.__setattr__(self, "_reads", reads)
         object.__setattr__(self, "_watch", watch)
@@ -383,22 +339,4 @@ class TriggerView(_KernelViewBase):
             else:
                 self._reads.add(("ip", idx_key))
                 self._reads.add(("is", idx_key, key))
-        return val
-
-    def read_legacy(
-        self,
-        key: str,
-        who: str | None = None,
-        *,
-        default: JSON = None,
-    ) -> JSON:
-        val = super().read_legacy(key, who, default=default)
-        w = self._watch
-        self._require_watch(
-            w is not None and key in w.tables, f"legacy {key!r}"
-        )
-        if self._reads is not None:
-            if who is not None:
-                self._reads.add(("e", who))
-            self._reads.add(("g", key) if who is None else ("c", who, key))
         return val

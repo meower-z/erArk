@@ -84,17 +84,20 @@ class LoadResetRepairsTest(FastTestCase):
         with kernel_data.scratch():
             return run()
 
-    def test_load_migrates_hunger_after_repairs(self) -> None:
-        def repair() -> None:
+    def test_load_migrates_legacy_body_needs_before_repairs(self) -> None:
+        with kernel_data.writing():
             core.world().set_table(
-                "1", needs.KEY, {"hunger": 520_000, "tired": 31_000}
+                "1",
+                needs.LEGACY_KEY,
+                {"hunger": 520_000, "tired": num.from_int(180), "angry": -4},
             )
-
-        with mock.patch.object(reset, "_repairs", [repair]):
-            loaded = self.run_load_reset()
+            core.world().delete_table("1", needs.KEYS["tired"])
+            core.world().delete_table("1", needs.KEYS["angry"])
+        loaded = self.run_load_reset()
         self.assertEqual(hunger.get(1, loaded), 520_000)
-        self.assertEqual(needs.of(1, loaded)["tired"], 31_000)
-        self.assertNotIn("hunger", needs.of(1, loaded))
+        self.assertEqual(needs.of(1, loaded)["tired"], num.from_int(160))
+        self.assertEqual(needs.of(1, loaded)["angry"], 0)
+        self.assertNotIn(needs.LEGACY_KEY, loaded.characters["1"].data)
 
     def test_needs_bounds_and_angry_repair_via_load_reset(self) -> None:
         """NUM-27 与 SUPP-05：读档复位钳制越界需求与负愤怒，保留合法分数，幂等且 debug 豁免"""

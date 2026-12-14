@@ -86,9 +86,9 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
             self.assertIs(
                 _store.get_field("1", flags.KEY, "be_bound", True), False
             )
-            _store.set_field("2", needs.KEY, "hit_max", 1200)
+            _store.put("2", needs.KEYS["hit_max"], 1200)
             self.assertEqual(
-                _store.get_field("2", needs.KEY, "hit_max", 0), 1200
+                _store.get("2", needs.KEYS["hit_max"], default=0), 1200
             )
 
             _store.unpark_character(w, "1")
@@ -111,9 +111,11 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
             self.assertIsInstance(off, kernel_state_mod.PersistentMap)
             self.assertNotIn("2", cast(Any, off))
 
-            _store.set_field("3", needs.KEY, "hit_max", 500)
+            _store.put("3", needs.KEYS["hit_max"], 500)
             _store.forget_offstage(w, "3")
-            self.assertEqual(_store.get_field("3", needs.KEY, "hit_max", 0), 0)
+            self.assertEqual(
+                _store.get("3", needs.KEYS["hit_max"], default=0), 0
+            )
 
             w.set_table(
                 None,
@@ -154,8 +156,8 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
                 False,
             ),
         )
-        w.set_struct_field("0", needs.KEY, "tired", 12_345)
-        w.set_struct_field("0", needs.KEY, "hit_max", 1500)
+        w.set_table("0", needs.KEYS["tired"], 12_345)
+        w.set_table("0", needs.KEYS["hit_max"], 1500)
         w.set_table("0", activity.POSITION, ("base", "room_a"))
         w.set_table("1", activity.POSITION, ("base", "room_a"))
         w.set_table(None, "custom.note", {"k": (1, Fraction(3, 4))})
@@ -194,12 +196,8 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
         self.assertEqual(version, upgrade.CURRENT)
         assert loaded_w is not None
         self.assertEqual(loaded_w.get_table(None, "settled.mark"), 99)
-        self.assertEqual(
-            loaded_w.get_struct_field("0", needs.KEY, "tired"), 12_345
-        )
-        self.assertEqual(
-            loaded_w.get_struct_field("0", needs.KEY, "hit_max"), 1500
-        )
+        self.assertEqual(loaded_w.get_table("0", needs.KEYS["tired"]), 12_345)
+        self.assertEqual(loaded_w.get_table("0", needs.KEYS["hit_max"]), 1500)
 
     def test_issue_1628_v35_migration_converts_hit_max_and_mana_max_frac(
         self,
@@ -220,7 +218,7 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
                         "end_settled": True,
                     },
                     "data": {
-                        needs.KEY: {
+                        needs.LEGACY_KEY: {
                             "hit": {"$frac": "1500/1"},
                             "hit_max": {"$frac": "1500/1"},
                             "mana": {"$frac": "301/2"},
@@ -233,7 +231,7 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
             "data": {
                 _store.OFFSTAGE: {
                     "7": {
-                        needs.KEY: {
+                        needs.LEGACY_KEY: {
                             "hit": 100,
                             "hit_max": 1200.5,
                             "mana": 50.25,
@@ -241,7 +239,7 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
                         }
                     },
                     "8": {
-                        needs.KEY: {
+                        needs.LEGACY_KEY: {
                             "hit_max": 900,
                             "mana_max": 450,
                         }
@@ -259,10 +257,11 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
         loaded_w, version = kernel_state.read_world(SAVE_ID)
         self.assertEqual(version, upgrade.CURRENT)
         assert loaded_w is not None
-        hit_max = loaded_w.get_struct_field("0", needs.KEY, "hit_max")
-        mana_max = loaded_w.get_struct_field("0", needs.KEY, "mana_max")
-        hit = loaded_w.get_struct_field("0", needs.KEY, "hit")
-        mana = loaded_w.get_struct_field("0", needs.KEY, "mana")
+        loaded_needs = cast(Any, loaded_w.get_table("0", needs.LEGACY_KEY))
+        hit_max = loaded_needs["hit_max"]
+        mana_max = loaded_needs["mana_max"]
+        hit = loaded_needs["hit"]
+        mana = loaded_needs["mana"]
         self.assertIs(type(hit_max), int)
         self.assertIs(type(mana_max), int)
         self.assertEqual(hit_max, 1500)
@@ -271,7 +270,7 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
         self.assertEqual(mana, 1_505_000)
 
         offstage = cast(Any, loaded_w.get_table(None, _store.OFFSTAGE))
-        off7 = offstage["7"][needs.KEY]
+        off7 = offstage["7"][needs.LEGACY_KEY]
         self.assertIs(type(off7["hit_max"]), int)
         self.assertIs(type(off7["mana_max"]), int)
         self.assertEqual(off7["hit_max"], 1200)
@@ -279,7 +278,7 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
         self.assertEqual(off7["hit"], 1_000_000)
         self.assertEqual(off7["mana"], 502_500)
 
-        off8 = offstage["8"][needs.KEY]
+        off8 = offstage["8"][needs.LEGACY_KEY]
         self.assertEqual(off8["hit_max"], 900)
         self.assertEqual(off8["mana_max"], 450)
 
@@ -289,7 +288,7 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
                 "characters": {
                     "0": {
                         "data": {
-                            needs.KEY: {
+                            needs.LEGACY_KEY: {
                                 "hit_max": True,
                                 "mana_max": float("inf"),
                             }
@@ -297,7 +296,7 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
                     },
                     "1": {
                         "data": {
-                            needs.KEY: {
+                            needs.LEGACY_KEY: {
                                 "hit_max": {"$frac": "bad"},
                             }
                         }
@@ -306,11 +305,11 @@ class Dt3StoreSaveAndIssue1628Test(FastTestCase):
                 "data": {},
             }
         )
-        c0 = direct["characters"]["0"]["data"][needs.KEY]
+        c0 = direct["characters"]["0"]["data"][needs.LEGACY_KEY]
         self.assertIs(c0["hit_max"], True)
         self.assertEqual(c0["mana_max"], float("inf"))
         self.assertEqual(
-            direct["characters"]["1"]["data"][needs.KEY]["hit_max"],
+            direct["characters"]["1"]["data"][needs.LEGACY_KEY]["hit_max"],
             {kernel_state.FRAC: "bad"},
         )
 

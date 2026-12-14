@@ -711,7 +711,9 @@ def _check_num_18_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 @register_check(
     "NUM-18",
     "体力/气力上限为正整数",
-    deps=_pc(frozenset({needs.KEY}), _DEBUG),
+    deps=_pc(
+        frozenset({needs.KEYS["hit_max"], needs.KEYS["mana_max"]}), _DEBUG
+    ),
     per_char=_check_num_18_char,
 )
 def check_num_18_hp_mp_max_positive(
@@ -748,7 +750,9 @@ def _check_num_19_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     "NUM-19",
     "玩家专属槽位上限为正整数",
     deps=_pc(
-        frozenset({needs.KEY, h_meters.KEY}),
+        frozenset(
+            {needs.KEYS["sanity_max"], needs.KEYS["sanity"], h_meters.KEY}
+        ),
         _DEBUG,
         universe=_PLAYER,
         reads_identity=False,
@@ -787,7 +791,17 @@ def _check_num_20_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 @register_check(
     "NUM-20",
     "当前体力在[1,上限]",
-    deps=_pc(frozenset({activity.DEAD, needs.KEY, activity.BEHAVIOR}), _DEBUG),
+    deps=_pc(
+        frozenset(
+            {
+                activity.DEAD,
+                needs.KEYS["hit"],
+                needs.KEYS["hit_max"],
+                activity.BEHAVIOR,
+            }
+        ),
+        _DEBUG,
+    ),
     per_char=_check_num_20_char,
 )
 def check_num_20_hit_point_range(
@@ -822,7 +836,17 @@ def _check_num_21_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 @register_check(
     "NUM-21",
     "当前气力在[0,上限]",
-    deps=_pc(frozenset({needs.KEY, activity.BEHAVIOR}), _DEBUG),
+    deps=_pc(
+        frozenset(
+            {
+                needs.KEYS["mana"],
+                needs.KEYS["mana_max"],
+                needs.KEYS["hit"],
+                activity.BEHAVIOR,
+            }
+        ),
+        _DEBUG,
+    ),
     per_char=_check_num_21_char,
 )
 def check_num_21_mana_point_range(
@@ -861,7 +885,16 @@ def _check_num_22_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 @register_check(
     "NUM-22",
     "当前理智在[0,上限]",
-    deps=_pc(frozenset({needs.KEY, player_ability.KEY}), _DEBUG),
+    deps=_pc(
+        frozenset(
+            {
+                needs.KEYS["sanity"],
+                needs.KEYS["sanity_max"],
+                player_ability.KEY,
+            }
+        ),
+        _DEBUG,
+    ),
     per_char=_check_num_22_char,
 )
 def check_num_22_sanity_point_range(
@@ -1066,7 +1099,9 @@ def _check_num_27_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     deps=_pc(
         frozenset(
             {
-                needs.KEY,
+                needs.KEYS["tired"],
+                needs.KEYS["sleep"],
+                needs.KEYS["drunk"],
                 _HUNGER_KEY,
                 activity.BEHAVIOR,
                 activity.STATE,
@@ -1105,7 +1140,12 @@ def _check_num_28_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
 @register_check(
     "NUM-28",
     "尿意值非负且为整数",
-    deps=_pc(frozenset({needs.KEY, activity.BEHAVIOR}), _DEBUG),
+    deps=_pc(
+        frozenset(
+            {needs.KEYS["urine"], needs.KEYS["drunk"], activity.BEHAVIOR}
+        ),
+        _DEBUG,
+    ),
     per_char=_check_num_28_char,
 )
 def check_num_28_urinate_point_non_negative(
@@ -1139,7 +1179,7 @@ def _check_num_29_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     "NUM-29",
     "角色尿意值不超过300",
     deps=_pc(
-        frozenset({needs.KEY, activity.BEHAVIOR}),
+        frozenset({needs.KEYS["urine"], activity.BEHAVIOR}),
         frozenset({modes.DEBUG, playthrough.SETTINGS}),
     ),
     per_char=_check_num_29_char,
@@ -1172,7 +1212,9 @@ def _check_num_30_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     "NUM-30",
     "欲望值为非负整数且不设上限",
     deps=_pc(
-        frozenset({needs.KEY, abilities.ABILITY}), _DEBUG, reads_clock=True
+        frozenset({needs.KEYS["desire"], abilities.ABILITY}),
+        _DEBUG,
+        reads_clock=True,
     ),
     per_char=_check_num_30_char,
 )

@@ -380,6 +380,7 @@ class PluginManifestTest(FastTestCase):
             set(ids),
             {
                 "action_effect_registry",
+                "body_needs",
                 "character_lifecycle_registry",
                 "clock_beat_registry",
                 "condition_filter",
@@ -431,13 +432,24 @@ class PluginManifestTest(FastTestCase):
         self.assertEqual(by_id["sampling"].dependencies, ())
         invariant_manifest = by_id["game_state_invariant_check"]
         self.assertEqual(invariant_manifest.kind, "tool")
+        body_needs_manifest = by_id["body_needs"]
+        self.assertEqual(body_needs_manifest.kind, "gameplay")
+        self.assertEqual(body_needs_manifest.dependencies, ())
+        self.assertIsNone(body_needs_manifest.optional)
+        self.assertEqual(
+            body_needs_manifest.python,
+            PythonComponent(
+                package="plugins.body_needs",
+                optional=None,
+                entry="plugins.body_needs:PLUGIN",
+            ),
+        )
         hunger_manifest = by_id["hunger"]
         self.assertEqual(hunger_manifest.kind, "gameplay")
         self.assertEqual(
             hunger_manifest.dependencies,
-            ("action_effect_registry", "clock_beat_registry"),
+            ("action_effect_registry", "body_needs", "clock_beat_registry"),
         )
-        self.assertEqual(hunger_manifest.legacy_reads, ("body.needs",))
         self.assertIsNone(hunger_manifest.optional)
         self.assertEqual(
             hunger_manifest.python,

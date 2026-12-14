@@ -16,7 +16,6 @@
 """
 
 from fractions import Fraction
-from typing import Any, cast
 
 import datetime
 
@@ -215,8 +214,10 @@ class OldSaveIntsTest(FastTestCase):
         loaded = {"character_data": {1: npc}, "rhodes_island": island}
         with kernel_data.scratch():
             upgrade.adopt_v0(loaded)
-            raw_needs = cast(dict[str, Any], needs.of(1))
-            self.assertEqual(raw_needs["hunger"], 2_400_000)
+            self.assertEqual(
+                _store.stored_value("1", needs.LEGACY_KEY),
+                core.frozen_data({"hunger": 2_400_000}),
+            )
             plugin_migrations.run_claim_and_adopt(core.world())
             got = needs.of(1)
             got_hunger = hunger.get(1)
@@ -251,8 +252,10 @@ class OldSaveIntsTest(FastTestCase):
         vars(npc)["pregnancy"] = rebuilt
         with kernel_data.scratch():
             upgrade.adopt_v0(loaded)
-            raw_needs = cast(dict[str, Any], needs.of(1))
-            self.assertEqual(raw_needs["hunger"], 0)
+            self.assertEqual(
+                _store.stored_value("1", needs.LEGACY_KEY),
+                core.frozen_data({"hunger": 0}),
+            )
             plugin_migrations.run_claim_and_adopt(core.world())
             got = needs.of(1)
             got_hunger = hunger.get(1)

@@ -175,7 +175,7 @@ def check_hgroup_01(ctx: CheckContext | None = None) -> list[CheckFailure]:
     deps=_deps(
         S.CROSS_CHARACTER,
         U.LIVE,
-        (_FLG, _POS, _BEH, needs.KEY, _HS),
+        (_FLG, _POS, _BEH, needs.KEYS["hit"], _HS),
         (_GS, _TS, modes.SEX_CLASS, _LOG, _ID),
         roster=True,
         ident=True,
@@ -1369,7 +1369,7 @@ def _check_hgroup_28_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     deps=_deps(
         S.PER_CHARACTER,
         U.LIVE,
-        (_HS, _FLG, _BEH, needs.KEY),
+        (_HS, _FLG, _BEH, needs.KEYS["sleep"]),
         (_TS,),
         ident=True,
     ),

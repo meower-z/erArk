@@ -61,7 +61,6 @@ class SchemaCompletenessTest(SlowTestCase):
 
         expected_shapes = {
             "chara.flags": "struct",
-            "body.needs": "struct",
             "activity.behavior": "struct",
             "activity.event": "struct",
             "chara.action_info": "struct",
@@ -96,7 +95,22 @@ class SchemaCompletenessTest(SlowTestCase):
             )
 
         self.assertEqual(len(reg.table("chara.flags").fields), 40)
-        self.assertEqual(len(reg.table("body.needs").fields), 13)
+        for stat in (
+            "tired",
+            "urine",
+            "milk",
+            "hit",
+            "hit_max",
+            "mana",
+            "mana_max",
+            "sanity",
+            "sanity_max",
+            "angry",
+            "sleep",
+            "desire",
+            "drunk",
+        ):
+            self.assertEqual(reg.table(f"body_needs.{stat}").shape, "scalar")
         self.assertEqual(reg.table("hunger.level").shape, "scalar")
         self.assertEqual(len(reg.table("chara.action_info").fields), 30)
         self.assertEqual(len(reg.table("activity.behavior").fields), 21)

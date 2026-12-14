@@ -61,8 +61,8 @@ class WorldRoundtripTest(SlowTestCase):
         flag_val = True if flag_spec.kind is schema.ColumnKind.BOOL else 999
         with w_after.speculate():
             w_after.clock = after_game.clock + 123
-            w_after.set_struct_field(
-                keep_who, "body.needs", "tired", Fraction(1, 18_226_196_000)
+            w_after.set_table(
+                keep_who, "body_needs.tired", Fraction(1, 18_226_196_000)
             )
             w_after.set_struct_field(
                 keep_who, "chara.flags", flag_field, flag_val

@@ -965,7 +965,7 @@ def check_unconscious_h_range(
     "MIND-23",
     "睡眠行为与角色状态ID对齐",
     _LIVE,
-    (activity.BEHAVIOR, activity.STATE, needs.KEY),
+    (activity.BEHAVIOR, activity.STATE, needs.KEYS["sleep"]),
     identity_fields=True,
 )
 def check_sleep_behavior_state_alignment(
@@ -997,7 +997,7 @@ def check_sleep_behavior_state_alignment(
     "MIND-24",
     "熟睡值值域",
     _LIVE,
-    (needs.KEY, activity.BEHAVIOR, flags.KEY),
+    (needs.KEYS["sleep"], needs.KEYS["tired"], activity.BEHAVIOR, flags.KEY),
     (modes.DEBUG,),
     identity_fields=True,
 )
@@ -1031,7 +1031,7 @@ def check_sleep_point_bound(ctx: CheckContext, cid: int) -> list[CheckFailure]:
         flags.KEY,
         activity.BEHAVIOR,
         h_state_domain.KEY,
-        needs.KEY,
+        needs.KEYS["sleep"],
         activity.STATE,
     ),
     identity_fields=True,

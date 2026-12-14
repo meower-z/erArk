@@ -7,11 +7,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
 from Script.Kernel._contract_fields import IndexDef
 from Script.Kernel._contract_view import ReadView, WatchSet, compile_watch
-from Script.Kernel._world_boundary import Boundary
 from Script.Kernel._world_draft_replay import same_json
 from Script.Kernel.state import frozen
 from Script.Kernel.world import World
@@ -84,7 +83,6 @@ def refresh_index_list(
     changed_slots: frozenset[Slot] | None = None,
     *,
     force_rebuild: bool = False,
-    legacy_reads: Mapping[str, frozenset[str]] | None = None,
 ) -> None:
     """按拓扑序刷新派生索引列表，并向依赖索引的下游传递索引变更槽"""
     if not indexes:
@@ -100,13 +98,10 @@ def refresh_index_list(
             and not slots_match_watch(active_slots, watch)
         ):
             continue
-        allowed = None if legacy_reads is None else legacy_reads.get(idx.owner)
         view = ReadView(
             world,
-            Boundary(world),
             sub=world.sub,
             plugin_id=idx.owner,
-            legacy_reads=allowed,
         )
         if (
             not force_rebuild
@@ -128,18 +123,13 @@ def refresh_index_list(
 def verify_index_list(
     indexes: Sequence[tuple[IndexDef, WatchSet]],
     world: World,
-    *,
-    legacy_reads: Mapping[str, frozenset[str]] | None = None,
 ) -> None:
     """校验每个派生索引当前值与 build(view) 规范全量结果一致"""
     for idx, _ in indexes:
-        allowed = None if legacy_reads is None else legacy_reads.get(idx.owner)
         view = ReadView(
             world,
-            Boundary(world),
             sub=world.sub,
             plugin_id=idx.owner,
-            legacy_reads=allowed,
         )
         expected = frozen(idx.build(view))
         actual = world.get_index(idx.key)

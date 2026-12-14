@@ -1,6 +1,6 @@
 from Script.Core import num
 from Script.Kernel import core
-from Script.Modules.domains import location, needs
+from Script.Modules.domains import h_meters, location, needs
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
@@ -25,11 +25,11 @@ class WorldTriggerFieldsTest(KernelTestCase):
                 toy.name(f"LowHit{i}"),
                 check,
                 scope="per-protagonist",
-                read_tables=(needs.KEY,),
+                read_tables=(needs.KEYS["hit"],),
             )(toy.own(restore))
 
         def whole(view: core.ReadOnlyWorldView) -> None:
-            tables.append(view.get_table("1", needs.KEY))
+            tables.append(view.get_table("1", needs.KEYS["tired"]))
 
         @core.event(toy.name("Whole"), whole)
         @toy.own
@@ -44,7 +44,10 @@ class WorldTriggerFieldsTest(KernelTestCase):
         toy.input_hook(core.pick_next_action)(
             lambda who: core.Intercept(core.new_action(eat, who, 0))
         )
-        stats = {needs.KEY: {"hit": num.from_int(5), "tired": num.from_int(1)}}
+        stats = {
+            needs.KEYS["hit"]: num.from_int(5),
+            needs.KEYS["tired"]: num.from_int(1),
+        }
         self.start(game(0, {"1": 0, "2": 5}, {"1": stats, "2": stats}), toy)
         core.step()
         self.assertCountEqual(hits, ["1", "2"] * 32)
@@ -53,7 +56,7 @@ class WorldTriggerFieldsTest(KernelTestCase):
         self.assertEqual(hits, [])
         self.assertEqual(len(tables), 2)
         self.assertNotEqual(tables[0], tables[1])
-        core.world().delete_struct_field("1", needs.KEY, "hit")
+        core.world().delete_table("1", needs.KEYS["hit"])
         core.step()
         self.assertEqual(fired, ["1"])
         self.assertEqual(needs.get(1, "hit"), num.from_int(5))
@@ -67,7 +70,7 @@ class WorldTriggerFieldsTest(KernelTestCase):
         def watch(view: core.ReadOnlyWorldView) -> None:
             observed.append(
                 (
-                    view.get_col(view.row_of("1"), hit),
+                    view.get_col(view.row_of("1"), eja),
                     view.get_global_col(country),
                 )
             )
@@ -77,25 +80,25 @@ class WorldTriggerFieldsTest(KernelTestCase):
         def on_watch(_data: object) -> core.Effects:
             return ()
 
-        @toy.on_world_commit(tables=(needs.KEY,))
+        @toy.on_world_commit(tables=(h_meters.KEY,))
         def maintain(
             w: core.World,
             _feed: tuple[tuple[int, int, int], ...],
             _roster: frozenset[str],
             _cause: core.CommitCause,
         ) -> None:
-            if w.get_struct_field("1", needs.KEY, "tired") == 2:
-                w.set_table("1", needs.KEY, {"hit": 4})
+            if w.get_struct_field("1", h_meters.KEY, "semen") == 2:
+                w.set_table("1", h_meters.KEY, {"eja": 4})
 
         @toy.action("Change")
         def change(_act: core.Action) -> core.Effects:
             w = core.world()
             match next(changes):
                 case "other":
-                    needs.set(1, tired=num.Num(1))
+                    h_meters.set(1, semen=num.Num(1))
                     w.set_struct_field(None, location.KEY, "move", None)
                 case "maintainer":
-                    w.set_struct_field("1", needs.KEY, "tired", 2)
+                    w.set_struct_field("1", h_meters.KEY, "semen", 2)
                 case "effect":
                     old = w.get_table(None, location.KEY)
                     return (
@@ -112,7 +115,7 @@ class WorldTriggerFieldsTest(KernelTestCase):
         )
         self.start(game(0, {"1": 0}), toy)
         layout = core.world().layout
-        hit = layout.character.column_index[(needs.KEY, "hit")]
+        eja = layout.character.column_index[(h_meters.KEY, "eja")]
         country = layout.global_.column_index[(location.KEY, "country")]
         for _ in range(5):
             core.step()

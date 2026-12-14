@@ -289,7 +289,7 @@ class StateViewsCacheTest(FastTestCase):
         with mock.patch.object(
             scene_state, "occupants_view", side_effect=count_occ
         ):
-            world.set_struct_field("2", needs.KEY, "tired", num.from_int(50))
+            world.set_table("2", needs.KEYS["tired"], num.from_int(50))
             self.assertEqual(
                 set(state_views.room_conscious_awake_npcs(ROOM_PATH)), {1, 2}
             )

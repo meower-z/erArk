@@ -20,14 +20,10 @@ class WriteHandle(ReadView):
     __slots__ = ()
 
     def for_plugin(self, plugin_id: str) -> WriteHandle:
-        from Script.Kernel._contract_runtime import RUNTIME
-
         return WriteHandle(
             self._fresh_world(),
-            self._boundary,
             sub=self._sub,
             plugin_id=plugin_id,
-            legacy_reads=RUNTIME.legacy_reads_of(plugin_id),
         )
 
     def set(self, field: AnyField, value: JSON, who: str | None = None) -> None:

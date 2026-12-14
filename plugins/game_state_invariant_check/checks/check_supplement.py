@@ -203,7 +203,7 @@ def _check_supp_05_char(ctx: CheckContext, cid: int) -> list[CheckFailure]:
     deps=CheckDeps(
         scope=CheckScope.PER_CHARACTER,
         universe=CharacterUniverse.ALL,
-        char_keys=frozenset({needs.KEY}),
+        char_keys=frozenset({needs.KEYS["angry"]}),
         reads_identity_fields=True,
     ),
     per_char=_check_supp_05_char,

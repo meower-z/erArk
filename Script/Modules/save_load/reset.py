@@ -141,6 +141,7 @@ def _settle_player_target(
 
 
 STEPS: tuple[ResetStep, ...] = (
+    ResetStep("plugin_claim_pre", frozenset({"load"}), _plugin_claim_adopt),
     ResetStep("install_save", frozenset({"load"}), _install_save),
     ResetStep("exact_stats", frozenset({"load"}), _exact_stats),
     ResetStep("new_round", frozenset({"new_round"}), _new_round),
@@ -150,12 +151,12 @@ STEPS: tuple[ResetStep, ...] = (
     ResetStep(
         "reconcile_projected", frozenset({"load"}), _reconcile_roster_data
     ),
-    ResetStep("repairs", frozenset({"load"}), _repairs_registered),
     ResetStep(
         "plugin_claim_adopt",
         frozenset({"load", "new_round", "new_game"}),
         _plugin_claim_adopt,
     ),
+    ResetStep("repairs", frozenset({"load"}), _repairs_registered),
     ResetStep(
         "reconcile_roster_data",
         frozenset({"load", "new_round", "new_game"}),

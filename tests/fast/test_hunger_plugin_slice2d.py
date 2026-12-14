@@ -11,6 +11,7 @@ from immutables import Map
 
 from plugins import (
     action_effect_registry,
+    body_needs as body_needs_plugin,
     clock_beat_registry,
     hunger as hunger_plugin,
 )
@@ -39,18 +40,13 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         self.world.chara(1, "干员")
         self.world.chara(2, "干员")
         with kernel_data.scratch() as world:
-            world.set_table(
-                "1",
-                needs.KEY,
-                {
-                    "hit": num.from_int(50),
-                    "hit_max": 100,
-                    "mana": num.from_int(80),
-                    "mana_max": 100,
-                },
-            )
-            world.delete_table("2", needs.KEY)
             handle = contract.WriteHandle(world).for_plugin("hunger")
+            body_needs_plugin.set_hit(handle, "1", num.from_int(50))
+            body_needs_plugin.set_hit_max(handle, "1", 100)
+            body_needs_plugin.set_mana(handle, "1", num.from_int(80))
+            body_needs_plugin.set_mana_max(handle, "1", 100)
+            for stat in ("hit", "hit_max", "mana", "mana_max"):
+                world.delete_table("2", needs.KEYS[stat])
             self.assertEqual(
                 hunger_plugin.level(handle, "2"), hunger_plugin.DEFAULT_LEVEL
             )
@@ -61,9 +57,6 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             self.assertEqual(hunger.get(1), num.from_int(50))
 
             beat = clock_beat_registry.CharacterBeat("1", 600, 605, 5)
-            with self.assertRaises(contract.UndeclaredLegacyReadError):
-                hunger_plugin.growth_beat(contract.WriteHandle(world), beat)
-
             with mock.patch.object(
                 contract.KeyedRng, "randint", return_value=100
             ):
@@ -163,12 +156,12 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             kernel_data.put(hunger.set, cid, num.from_int(100))
         return base
 
-    def test_session_wires_legacy_reads_and_active_beat_order(self) -> None:
-        """默认会话通过 manifest 自动为 hunger 挂载 legacy_reads 并按序激活 growth 节拍"""
-        self.assertEqual(
-            contract.legacy_reads_of(hunger_plugin.PLUGIN.id),
-            frozenset({hunger_plugin.NEEDS_LEGACY_KEY}),
+    def test_session_wires_body_needs_and_active_beat_order(self) -> None:
+        """默认会话挂载 body_needs 与 hunger 并按序激活 growth 节拍"""
+        self.assertIs(
+            contract.active_plugin("body_needs"), body_needs_plugin.PLUGIN
         )
+        self.assertIs(contract.active_plugin("hunger"), hunger_plugin.PLUGIN)
         names = clock_beat_registry.beat_names()
         legacy = names.index(time_hooks.LEGACY_REALTIME_SETTLE_BEAT)
         growth = names.index(hunger_plugin.GROWTH_BEAT_NAME)
@@ -507,15 +500,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
 
     def test_post_beat_absorbs_when_hunger_disabled(self) -> None:
         prev = contract.active_plugins()
-        prev_reads = {
-            p.id: contract.legacy_reads_of(p.id)
-            for p in prev
-            if contract.legacy_reads_of(p.id)
-        }
         without_hunger = tuple(p for p in prev if p.id != "hunger")
-        without_reads = {
-            pid: keys for pid, keys in prev_reads.items() if pid != "hunger"
-        }
 
         def _restore() -> None:
             if (
@@ -536,7 +521,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
                     owner=hunger_plugin.PLUGIN.id,
                 )
             if prev:
-                contract.mount_plugins(prev, legacy_reads=prev_reads)
+                contract.mount_plugins(prev)
             else:
                 contract.mount_plugins(())
             self.world.reset()
@@ -560,7 +545,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         )
         clock_beat_registry.unregister_beat(hunger_plugin.GROWTH_BEAT_NAME)
         action_effect_registry.unregister_effect(hunger_plugin.FEED_EFFECT_ID)
-        contract.mount_plugins(without_hunger, legacy_reads=without_reads)
+        contract.mount_plugins(without_hunger)
         core.reset_state(core.GameState(snap.clock, stripped, snap.data))
         self.assertIsNone(contract.active_plugin("hunger"))
         self.assertNotIn(

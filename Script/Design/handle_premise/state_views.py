@@ -32,7 +32,12 @@ _ROOM_BASE = (activity.POSITION,)
 _DEPS_ROOM_FLAGS = (*_ROOM_BASE, flags.KEY)
 _DEPS_ROOM_BEHAVIOR = (*_ROOM_BASE, activity.BEHAVIOR)
 _DEPS_ROOM_CONSCIOUS = (*_ROOM_BASE, flags.KEY, activity.BEHAVIOR)
-_DEPS_ROOM_EXHAUSTED = (*_ROOM_BASE, needs.KEY, flags.KEY)
+_DEPS_ROOM_EXHAUSTED = (
+    *_ROOM_BASE,
+    needs.KEYS["hit"],
+    needs.KEYS["tired"],
+    flags.KEY,
+)
 _DEPS_ROOM_TALENT = (*_ROOM_BASE, abilities.TALENT)
 _DEPS_ROOM_WORK = (*_ROOM_BASE, chara_life.work_type.key)
 _DEPS_ROOM_WARDROBE = (*_ROOM_BASE, wardrobe.KEY)
