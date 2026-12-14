@@ -1,0 +1,8 @@
+id = "instruct_registry"
+kind = "infra"
+version = "0.1.0"
+display_name = "指令登记"
+description = "提供启动期登记的指令处理与开始阶段钩子登记表，供旧版指令系统与玩法插件统一登记与派发"
+
+[python]
+package = "plugins.instruct_registry"

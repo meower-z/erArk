@@ -13,7 +13,11 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
-from plugins import clock_beat_registry, npc_decision_registry
+from plugins import (
+    clock_beat_registry,
+    instruct_registry,
+    npc_decision_registry,
+)
 from Script.Kernel import contract, core
 from Script.Modules.plugins import (
     MANIFESTS,
@@ -72,14 +76,26 @@ class BaseSessionFallbackTest(KernelTestCase):
                 npc_decision_registry.register_rule(
                     f"stale_rule_{i}", 0, f"stale_{i}", owner=owner
                 )
+                instruct_registry.register_instruct(
+                    f"stale_instruct_{i}", lambda _h, _c: None, owner=owner
+                )
+                instruct_registry.register_start_part(
+                    f"stale_start_{i}", lambda _h, _c: None, owner=owner
+                )
             return sys.modules[name]
 
         def cleanup() -> None:
             for i in range(len(stale_owners)):
                 clock_beat_registry.unregister_beat(f"stale_beat_{i}")
                 npc_decision_registry.unregister_rule(f"stale_rule_{i}")
+                instruct_registry.unregister_instruct(f"stale_instruct_{i}")
+                instruct_registry.unregister_start_part(f"stale_start_{i}")
             clock_beat_registry.unregister_beat("keep_beat")
             clock_beat_registry.unregister_beat("keep_dotted_id")
+            instruct_registry.unregister_instruct("keep_instruct")
+            instruct_registry.unregister_instruct("keep_dotted_instruct")
+            instruct_registry.unregister_start_part("keep_start")
+            instruct_registry.unregister_start_part("keep_dotted_start")
 
         self.addCleanup(cleanup)
         clock_beat_registry.register_beat(
@@ -88,9 +104,29 @@ class BaseSessionFallbackTest(KernelTestCase):
         clock_beat_registry.register_beat(
             "keep_dotted_id", lambda _h, _b: None, owner="broken.always_on"
         )
+        instruct_registry.register_instruct(
+            "keep_instruct", lambda _h, _c: None, owner="broken_keeper"
+        )
+        instruct_registry.register_instruct(
+            "keep_dotted_instruct",
+            lambda _h, _c: None,
+            owner="broken.always_on",
+        )
+        instruct_registry.register_start_part(
+            "keep_start", lambda _h, _c: None, owner="broken_keeper"
+        )
+        instruct_registry.register_start_part(
+            "keep_dotted_start",
+            lambda _h, _c: None,
+            owner="broken.always_on",
+        )
         broken.on_load(boom)
         tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        infra = ("clock_beat_registry", "npc_decision_registry")
+        infra = (
+            "clock_beat_registry",
+            "instruct_registry",
+            "npc_decision_registry",
+        )
         reg = PluginRegistry()
         reg.register(_spec("broken", broken.module.__name__))
         for pid in infra:
@@ -122,15 +158,25 @@ class BaseSessionFallbackTest(KernelTestCase):
                 importer=importer,
             )
         self.assertIn("stale_beat_0", clock_beat_registry.beat_names())
+        self.assertIn("stale_instruct_0", instruct_registry.instruct_ids())
+        self.assertIn("stale_start_0", instruct_registry.start_part_names())
 
         self.assertEqual(session.enter_base_session((base.module,)), ())
         beats = clock_beat_registry.beat_names()
         rules = npc_decision_registry.rule_ids()
+        instructs = instruct_registry.instruct_ids()
+        starts = instruct_registry.start_part_names()
         for i in range(len(stale_owners)):
             self.assertNotIn(f"stale_beat_{i}", beats)
             self.assertNotIn(f"stale_rule_{i}", rules)
+            self.assertNotIn(f"stale_instruct_{i}", instructs)
+            self.assertNotIn(f"stale_start_{i}", starts)
         self.assertIn("keep_beat", beats)
         self.assertIn("keep_dotted_id", beats)
+        self.assertIn("keep_instruct", instructs)
+        self.assertIn("keep_dotted_instruct", instructs)
+        self.assertIn("keep_start", starts)
+        self.assertIn("keep_dotted_start", starts)
         self.assertEqual(core.loaded_plugins(), (base.module.__name__,))
 
     def test_enter_base_session_ignores_broken_optional_dag(self) -> None:

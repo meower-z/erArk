@@ -1,13 +1,11 @@
 """指令处理：执行入口 handle_instruct、指令注册装饰器 add_instruct，以及用 add_instruct 注册的各指令处理函数"""
 
 import datetime
-from functools import wraps
 from collections.abc import Callable, Mapping
-from typing import Any, NoReturn, ParamSpec, TypeVar
+from typing import Any, NoReturn
 from types import FunctionType
 from Script.Core import (
     constant,
-    constant_promise,
     game_type,
     get_text,
     num,
@@ -33,13 +31,12 @@ from Script.Modules.domains import (
 from Script.Modules.domains import h_state, needs, player_collection, roster
 from Script.Modules.domains import relations, scene_state
 from Script.Modules.domains import identity, modes, npc_constraints
+from Script.System.Instruct_System import (
+    instruct_registry as _instruct_registry_bridge,
+)
 
 _: FunctionType = get_text._
 """ 翻译api """
-InstructParams = ParamSpec("InstructParams")
-""" 指令处理函数的参数 """
-InstructReturn = TypeVar("InstructReturn")
-""" 指令处理函数的返回值 """
 
 
 def handle_instruct(instruct: str) -> int | None:
@@ -59,205 +56,10 @@ def handle_instruct(instruct: str) -> int | None:
     return None
 
 
-# ========== 指令类型映射 ==========
-INSTRUCT_TYPE_MAP = {
-    "SYSTEM": constant.InstructType.SYSTEM,
-    "DAILY": constant.InstructType.DAILY,
-    "PLAY": constant.InstructType.PLAY,
-    "WORK": constant.InstructType.WORK,
-    "ARTS": constant.InstructType.ARTS,
-    "OBSCENITY": constant.InstructType.OBSCENITY,
-    "SEX": constant.InstructType.SEX,
-    "STUDY": 7,  # 如果存在
-}
-
-# ========== 子类型映射 ==========
-SUB_TYPE_MAP = {
-    "0": 0,
-    "BASE": (
-        constant.SexInstructSubType.BASE
-        if hasattr(constant, "SexInstructSubType")
-        else 0
-    ),
-    "FOREPLAY": (
-        constant.SexInstructSubType.FOREPLAY
-        if hasattr(constant, "SexInstructSubType")
-        else 1
-    ),
-    "WAIT_UPON": (
-        constant.SexInstructSubType.WAIT_UPON
-        if hasattr(constant, "SexInstructSubType")
-        else 2
-    ),
-    "DRUG": (
-        constant.SexInstructSubType.DRUG
-        if hasattr(constant, "SexInstructSubType")
-        else 3
-    ),
-    "ITEM": (
-        constant.SexInstructSubType.ITEM
-        if hasattr(constant, "SexInstructSubType")
-        else 4
-    ),
-    "INSERT": (
-        constant.SexInstructSubType.INSERT
-        if hasattr(constant, "SexInstructSubType")
-        else 5
-    ),
-    "SM": (
-        constant.SexInstructSubType.SM
-        if hasattr(constant, "SexInstructSubType")
-        else 6
-    ),
-    "ARTS": 7,
-}
-
-
-def add_instruct(
-    instruct_id: str,
-    instruct_type: int | None = None,
-    name: str | None = None,
-    premise_set: set | None = None,
-    behavior_id: str | None = None,
-    sub_type: int | None = None,
-) -> Callable[
-    [Callable[InstructParams, InstructReturn]],
-    Callable[InstructParams, InstructReturn],
-]:
-    """
-    添加指令处理
-
-    新版本：所有参数都可以从CSV配置中读取，装饰器参数优先级高于CSV配置
-
-    Keyword arguments:
-    instruct_id -- 指令id（字符串，如 "move", "chat"）
-    instruct_type -- 指令类型（可选，不传则从CSV读取）
-    name -- 指令绘制文本（可选，不传则从CSV读取）
-    premise_set -- 指令所需前提集合（可选，不传则从CSV读取）
-    behavior_id -- 行为id（可选，不传则从CSV读取）
-    sub_type -- 指令子类型（可选，不传则从CSV读取）
-    """
-
-    def decorator(
-        func: Callable[InstructParams, InstructReturn],
-    ) -> Callable[InstructParams, InstructReturn]:
-        @wraps(func)
-        def return_wrapper(
-            *args: InstructParams.args, **kwargs: InstructParams.kwargs
-        ) -> InstructReturn:
-            return func(*args, **kwargs)
-
-        # 从CSV配置读取参数（如果未在装饰器中指定）
-        csv_config_cid = game_config.config_instruct_by_id.get(instruct_id)
-        csv_config = (
-            game_config.config_instruct.get(csv_config_cid)
-            if csv_config_cid is not None
-            else None
-        )
-
-        # 解析指令类型
-        actual_instruct_type = instruct_type
-        if actual_instruct_type is None and csv_config:
-            type_str = getattr(csv_config, "instruct_type", None)
-            if type_str:
-                actual_instruct_type = INSTRUCT_TYPE_MAP.get(
-                    type_str, constant.InstructType.DAILY
-                )
-        if actual_instruct_type is None:
-            actual_instruct_type = constant.InstructType.DAILY
-
-        # 解析显示名称
-        actual_name = name
-        if actual_name is None and csv_config:
-            actual_name = getattr(csv_config, "name", None) or instruct_id
-        if actual_name is None:
-            actual_name = instruct_id
-
-        # 解析前提条件集
-        actual_premise_set = premise_set
-        if actual_premise_set is None and csv_config:
-            actual_premise_set = set()
-            premise_str = getattr(csv_config, "premise_set", None)
-            if premise_str:
-                for raw_premise_name in premise_str.split("|"):
-                    premise_name = raw_premise_name.strip()
-                    if premise_name and hasattr(
-                        constant_promise.Premise, premise_name
-                    ):
-                        actual_premise_set.add(
-                            getattr(constant_promise.Premise, premise_name)
-                        )
-            # 根据H模式显示类型、疲劳类型增加前提
-            h_mode_show_type = getattr(csv_config, "h_mode_show_type", None)
-            # 非H显示
-            if h_mode_show_type == 1:
-                actual_premise_set.add(constant_promise.Premise.NOT_H)
-                actual_premise_set.add(
-                    constant_promise.Premise.NOT_SHOW_NON_H_IN_HIDDEN_SEX
-                )
-            # H显示
-            elif h_mode_show_type == 2:
-                actual_premise_set.add(constant_promise.Premise.TARGET_IS_H)
-            tired_type = getattr(csv_config, "tired_type", None)
-            # 轻度疲劳
-            if tired_type == 1:
-                actual_premise_set.add(constant_promise.Premise.TIRED_LE_84)
-                actual_premise_set.add(constant_promise.Premise.HP_G_1)
-                actual_premise_set.add(
-                    constant_promise.Premise.DRUNK_LEVEL_NOT_3
-                )
-            # 重度疲劳
-            elif tired_type == 2:
-                actual_premise_set.add(constant_promise.Premise.TIRED_LE_74)
-                actual_premise_set.add(constant_promise.Premise.HP_G_1)
-                actual_premise_set.add(
-                    constant_promise.Premise.DRUNK_LEVEL_NOT_3
-                )
-        if actual_premise_set is None:
-            actual_premise_set = set()
-
-        # 解析行为ID
-        actual_behavior_id = behavior_id
-        if actual_behavior_id is None and csv_config:
-            behavior_str = getattr(csv_config, "behavior_id", None)
-            if behavior_str and hasattr(constant.Behavior, behavior_str):
-                actual_behavior_id = getattr(constant.Behavior, behavior_str)
-            elif behavior_str:
-                actual_behavior_id = behavior_str
-        if actual_behavior_id is None:
-            actual_behavior_id = "share_blankly"
-
-        # 解析子类型
-        actual_sub_type = sub_type
-        if actual_sub_type is None and csv_config:
-            sub_type_val = getattr(csv_config, "instruct_sub_type", None)
-            sub_type_str = (
-                str(sub_type_val) if sub_type_val is not None else "0"
-            )
-            actual_sub_type = SUB_TYPE_MAP.get(sub_type_str, 0)
-        if actual_sub_type is None:
-            actual_sub_type = 0
-
-        # 注册指令处理函数
-        constant.handle_instruct_data[instruct_id] = return_wrapper
-        constant.instruct_premise_data[instruct_id] = actual_premise_set
-        constant.instruct_type_data.setdefault(actual_instruct_type, set())
-        constant.instruct_type_data[actual_instruct_type].add(instruct_id)
-        constant.behavior_id_to_instruct_id[actual_behavior_id] = instruct_id
-        constant.instruct_sub_type_data[instruct_id] = actual_sub_type
-        constant.handle_instruct_name_data[instruct_id] = actual_name
-
-        # 注册ID映射（从 CSV 中读取 cid）
-        if csv_config:
-            cid = getattr(csv_config, "cid", None)
-            if cid is not None:
-                constant.instruct_id_to_cid[instruct_id] = cid
-                constant.cid_to_instruct_id[cid] = instruct_id
-
-        # print(f"debug 添加指令处理 instruct_id:{instruct_id} name:{actual_name}")
-        return return_wrapper
-
-    return decorator
+INSTRUCT_TYPE_MAP = _instruct_registry_bridge.INSTRUCT_TYPE_MAP
+SUB_TYPE_MAP = _instruct_registry_bridge.SUB_TYPE_MAP
+add_instruct = _instruct_registry_bridge.add_instruct
+unregister_instruct = _instruct_registry_bridge.unregister_instruct
 
 
 def _open_panel(panel_id: int) -> Callable[[], int]:
@@ -351,29 +153,12 @@ START = "start"
 CLOSE_DOOR = "close_door"
 """ Intent.args 的键：关门面板问过玩家时的回答，开始时记下问过，为真时关门 """
 
-type StartPart = Callable[[int, intent.Intent], None]
+StartPart = _instruct_registry_bridge.StartPart
 """ 一个指令在行动开始时自己的代码：角色id、意图 """
-_start_parts: dict[str, StartPart] = {}
+_start_parts = _instruct_registry_bridge.start_parts
 """ 名字到指令自己的开始代码 """
-
-
-def start_part(name: str) -> Callable[[StartPart], StartPart]:
-    """
-    登记一个指令在行动开始时自己的代码，choose_instruct(start=name) 选出的行动开始时调用它。
-    名字是失败的行为id时，开始门判定没过、换成这个行为的行动开始时调用它
-    Keyword arguments:
-    name -- 名字
-    Return arguments:
-    Callable -- 装饰器，原样交回被装饰的 fn(who, intent)
-    """
-
-    def register(fn: StartPart) -> StartPart:
-        if name in _start_parts:
-            raise RuntimeError(f"start part {name} is registered twice")
-        _start_parts[name] = fn
-        return fn
-
-    return register
+start_part = _instruct_registry_bridge.start_part
+unregister_start_part = _instruct_registry_bridge.unregister_start_part
 
 
 def choose_instruct(
