@@ -21,6 +21,7 @@ from Script.Modules.domains._store_read import (
     character_keys as character_keys,
     get_field as get_field,
     has_character as has_character,
+    has_table as has_table,
     stored_value as stored_value,
 )
 
@@ -179,16 +180,15 @@ def put(
         default_for(key) if default is _UNSET else cast(core.JSON, default)
     )
     if who is None or w.has_character(who):
-        raw = w.get_table(who, key) if w.has_table(who, key) else None
-        if same(frozen_new, fallback if raw is None else raw):
+        cur = w.get_table(who, key) if w.has_table(who, key) else fallback
+        if same(frozen_new, cur):
             return
         if _reverts_absent_default(who, key, frozen_new, fallback):
             w.delete_table(who, key)
             return
         w.set_table(who, key, frozen_new)
         return
-    raw = _offstage_get(w, who, key)
-    if same(frozen_new, fallback if raw is None else raw):
+    if same(frozen_new, _offstage_get(w, who, key, fallback)):
         return
     if _reverts_absent_default(who, key, frozen_new, fallback):
         _offstage_delete_key(w, who, key)

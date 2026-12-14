@@ -35,14 +35,41 @@ def _offstage_table(view: core.WorldReader) -> Mapping[str, Any] | None:
     return raw if isinstance(raw, Mapping) else None
 
 
-def _offstage_get(view: core.WorldReader, who: str, key: str) -> core.JSON:
+def _offstage_entry(
+    view: core.WorldReader, who: str
+) -> Mapping[str, Any] | None:
     offstage = _offstage_table(view)
-    if offstage is None:
-        return None
-    entry = offstage.get(who)
+    entry = offstage.get(who) if offstage is not None else None
+    return entry if isinstance(entry, Mapping) else None
+
+
+def _offstage_get(
+    view: core.WorldReader, who: str, key: str, default: core.JSON = None
+) -> core.JSON:
+    entry = _offstage_entry(view, who)
     return (
-        cast(core.JSON, entry.get(key)) if isinstance(entry, Mapping) else None
+        cast(core.JSON, entry.get(key, default))
+        if entry is not None
+        else default
     )
+
+
+def has_table(who: str | None, key: str, game: StateView | None = None) -> bool:
+    """判断全局、活跃角色或离场停放表是否显式存有指定表键"""
+    view = reader(game)
+    if isinstance(view, core.WorldReader):
+        w = cast(Any, view)
+        if who is None or w.has_character(who):
+            return bool(w.has_table(who, key))
+        entry = _offstage_entry(view, who)
+        return entry is not None and key in entry
+    if who is None:
+        return key in view.data
+    if (char := view.characters.get(who)) is not None:
+        return key in char.data
+    raw_off = view.data.get(OFFSTAGE)
+    entry = raw_off.get(who) if isinstance(raw_off, Mapping) else None
+    return isinstance(entry, Mapping) and key in entry
 
 
 def stored_value(

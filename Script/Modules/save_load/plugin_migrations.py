@@ -80,12 +80,8 @@ class ClaimContext:
         return _store.stored_value(who, key, self._world)
 
     def has_field(self, field: FieldDescriptor, who: str | None = None) -> bool:
-        is_global, target = _check_field_scope(field, who)
-        if is_global or self._world.has_character(target or ""):
-            return self._world.has_table(target, field.key)
-        assert target is not None
-        entry = self._offstage().get(target)
-        return isinstance(entry, Mapping) and field.key in entry
+        _is_global, target = _check_field_scope(field, who)
+        return _store.has_table(target, field.key, self._world)
 
     def get_field(self, field: FieldDescriptor, who: str | None = None) -> JSON:
         _is_global, target = _check_field_scope(field, who)
