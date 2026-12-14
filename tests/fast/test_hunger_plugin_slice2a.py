@@ -74,7 +74,7 @@ class HungerPluginSlice2aTest(FastTestCase):
         for who in ("3", "4", "5"):
             row = off[who]
             assert isinstance(row, Mapping)
-            self.assertEqual(row, Map({hunger.KEY: 0}))
+            self.assertEqual(row, Map({hunger.KEY: hunger.DEFAULT}))
             self.assertIs(type(row[hunger.KEY]), int)
         self.assertEqual(off["6"], Map({needs.KEYS["mana"]: 30_000}))
         before = w.to_game_state()
@@ -140,7 +140,7 @@ class HungerPluginSlice2aTest(FastTestCase):
         self.assertEqual(off["7"][needs.KEYS["tired"]], 50_000)
         self.assertEqual(off["8"][hunger.KEY], 450_000)
         self.assertNotIn(needs.LEGACY_KEY, off["8"])
-        self.assertEqual(off["9"], Map({hunger.KEY: 0}))
+        self.assertEqual(off["9"], Map({hunger.KEY: hunger.DEFAULT}))
         self.assertEqual(off["10"][hunger.KEY], hunger_plugin.HUNGER_MAX)
 
         before_second = w.to_game_state()

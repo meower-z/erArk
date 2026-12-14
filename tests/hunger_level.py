@@ -8,11 +8,11 @@ from plugins import hunger as _hunger
 from Script.Core.num import Num
 from Script.Modules.domains import _store
 
-KEY: str = _hunger.KEY
+KEY: str = "hunger.level"
 """ 饥饿度状态表键名 """
 DEFAULT: Num = Num(_hunger.DEFAULT_LEVEL)
 """ 缺失饥饿度时的默认定点值 """
-EAT_PHASE_KEY: str = _hunger.EAT_PHASE_KEY
+EAT_PHASE_KEY: str = "hunger.eat_phase"
 """ 进食阶段状态表键名 """
 
 
