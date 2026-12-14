@@ -192,6 +192,12 @@ class StatusTagRegistry:
                 collected.append(tag)
         return collected
 
+    def discard_owners(self, stale: Callable[[str], bool]) -> None:
+        """注销全部满足 stale(owner) 的状态标签登记项"""
+        for entry in self.active_tags():
+            if stale(entry.owner):
+                self.unregister(entry.name)
+
 
 _REGISTRY = StatusTagRegistry()
 
@@ -200,6 +206,7 @@ unregister_tag = _REGISTRY.unregister
 active_tags = _REGISTRY.active_tags
 tag_names = _REGISTRY.tag_names
 collect_tags = _REGISTRY.collect_tags
+discard_owners = _REGISTRY.discard_owners
 
 __all__ = (
     "StatusTag",
@@ -208,6 +215,7 @@ __all__ = (
     "StatusTagRegistry",
     "active_tags",
     "collect_tags",
+    "discard_owners",
     "register_tag",
     "tag_names",
     "unregister_tag",

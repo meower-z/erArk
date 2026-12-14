@@ -158,6 +158,12 @@ class CharacterLifecycleRegistry:
         for entry in entries:
             entry.handler(handle.for_plugin(entry.owner), checked_context)
 
+    def discard_owners(self, stale: Callable[[str], bool]) -> None:
+        """注销全部满足 stale(owner) 的角色生命周期钩子"""
+        for entry in self.active_hooks():
+            if stale(entry.owner):
+                self.unregister(entry.name)
+
 
 _REGISTRY = CharacterLifecycleRegistry()
 
@@ -166,6 +172,7 @@ unregister_hook = _REGISTRY.unregister
 active_hooks = _REGISTRY.active_hooks
 hook_names = _REGISTRY.hook_names
 run_phase = _REGISTRY.run_phase
+discard_owners = _REGISTRY.discard_owners
 
 __all__ = (
     "CharacterLifecycleContext",
@@ -173,6 +180,7 @@ __all__ = (
     "CharacterLifecycleHandler",
     "CharacterLifecycleRegistry",
     "active_hooks",
+    "discard_owners",
     "hook_names",
     "register_hook",
     "run_phase",

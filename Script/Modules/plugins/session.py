@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import importlib
+import sys
 from collections.abc import Callable, Sequence
 from types import ModuleType
 
@@ -26,10 +27,18 @@ _mounted_catalog: _Mount | None = None
 
 
 def mounted_catalog() -> ManifestCatalog:
-    if _mounted_catalog is not None:
-        plugins, catalog = _mounted_catalog
-        if plugins == contract.active_plugins():
-            return catalog
+    """返回当前已挂载会话的清单目录；无活跃契约插件或未匹配时回退至全局 MANIFESTS"""
+    global _mounted_catalog
+    if _mounted_catalog is None:
+        return MANIFESTS
+    active = contract.active_plugins()
+    if not active:
+        _mounted_catalog = None
+        return MANIFESTS
+    plugins, catalog = _mounted_catalog
+    if plugins == active:
+        return catalog
+    _mounted_catalog = None
     return MANIFESTS
 
 
@@ -79,26 +88,6 @@ class PluginSession:
             effective = self._store.load()
         return self._catalog.query_extensions(target_plugin_id, effective)
 
-    def assemble(
-        self,
-        base_order: Sequence[ModuleType],
-        selection: PluginSelection | None = None,
-        *,
-        outer_order: Sequence[ModuleType] = (),
-        importer: Callable[[str], ModuleType] = importlib.import_module,
-    ) -> tuple[tuple[ModuleType, ...], tuple[str, ...]]:
-        """按当前选择惰性解析并返回合并后的模块序列及拓扑序已启用可选插件 id"""
-        effective = self._store.load() if selection is None else selection
-        active_specs = self._registry.enabled_specs(effective)
-        modules = self._registry.resolve_modules(
-            base_order,
-            effective,
-            outer_order=outer_order,
-            importer=importer,
-        )
-        active_ids = tuple(spec.plugin_id for spec in active_specs)
-        return modules, active_ids
-
     def _resolve_contract_plugins(
         self,
         active_ids: tuple[str, ...],
@@ -136,15 +125,46 @@ class PluginSession:
         importer: Callable[[str], ModuleType] = importlib.import_module,
     ) -> tuple[str, ...]:
         """组装并经 core.load 与 contract.mount_plugins 挂载当前启用的插件"""
-        global _mounted_catalog
         effective = self._store.load() if selection is None else selection
-        modules, active_ids = self.assemble(
-            base_order,
-            effective,
-            outer_order=outer_order,
-            importer=importer,
+        return self._enter(
+            self._registry, base_order, effective, outer_order, importer
         )
-        active_all = self._registry.active_plugin_ids(effective)
+
+    def enter_base_session(
+        self,
+        base_order: Sequence[ModuleType],
+        *,
+        outer_order: Sequence[ModuleType] = (),
+    ) -> tuple[str, ...]:
+        """清理可选插件留在公共登记表中的登记项，关闭全部可选插件并仅挂载基础模块与常驻插件"""
+        disabled = PluginSelection(
+            enabled={spec.plugin_id: False for spec in self._registry.specs()}
+        )
+        self._discard_optional_registrations()
+        return self._enter(
+            self._registry.base(),
+            base_order,
+            disabled,
+            outer_order,
+            importlib.import_module,
+        )
+
+    def _enter(
+        self,
+        registry: PluginRegistry,
+        base_order: Sequence[ModuleType],
+        effective: PluginSelection,
+        outer_order: Sequence[ModuleType],
+        importer: Callable[[str], ModuleType],
+    ) -> tuple[str, ...]:
+        global _mounted_catalog
+        active_all = registry.active_plugin_ids(effective)
+        modules = registry.resolve_modules(
+            base_order, effective, outer_order=outer_order, importer=importer
+        )
+        active_ids = tuple(
+            pid for pid in active_all if registry.get(pid) is not None
+        )
         contract_plugins = self._resolve_contract_plugins(active_all, importer)
         prev_selection = self._active_selection
         self._active_selection = effective
@@ -154,25 +174,42 @@ class PluginSession:
                 contract.mount_plugins(contract_plugins)
         except BaseException:
             self._active_selection = prev_selection
+            if not contract.active_plugins():
+                _mounted_catalog = None
             raise
-        _mounted_catalog = contract_plugins, self._catalog
+        active = contract.active_plugins()
+        _mounted_catalog = (
+            (active, self._catalog)
+            if active and self._catalog is not MANIFESTS
+            else None
+        )
         self._session_active = True
         self._active_optional_ids = active_ids
         return active_ids
 
-    def enter_base_session(
-        self,
-        base_order: Sequence[ModuleType],
-        *,
-        outer_order: Sequence[ModuleType] = (),
-    ) -> tuple[str, ...]:
-        """关闭全部可选插件，仅挂载基础模块与常驻插件"""
-        disabled = PluginSelection(
-            enabled={spec.plugin_id: False for spec in self._registry.specs()}
-        )
-        return self.enter_session(
-            base_order, selection=disabled, outer_order=outer_order
-        )
+    def _discard_optional_registrations(self) -> None:
+        exact_ids: set[str] = set()
+        prefixes: set[str] = set()
+        for spec in self._registry.specs():
+            exact_ids.add(spec.plugin_id)
+            prefixes.update(spec.modules)
+            manifest = self._catalog.get(spec.plugin_id)
+            if manifest is not None and manifest.python is not None:
+                prefixes.add(manifest.python.package)
+
+        def stale(owner: str) -> bool:
+            return owner in exact_ids or any(
+                owner == root or owner.startswith(f"{root}.")
+                for root in prefixes
+            )
+
+        for manifest in self._catalog.manifests():
+            if manifest.python is None or manifest.optional is not None:
+                continue
+            module = sys.modules.get(manifest.python.package)
+            discard = getattr(module, "discard_owners", None)
+            if callable(discard):
+                discard(stale)
 
     def ensure_session_loaded(
         self,

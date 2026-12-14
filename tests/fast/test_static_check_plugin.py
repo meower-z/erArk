@@ -53,9 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
         registry=plugins.REGISTRY,
         store=plugins.PluginStore(Path(tmp) / "plugins.json"),
     )
-    mods, ids = sess.assemble(base, plugins.PluginSelection())
-    assert mods[: len(base)] == base and ids == ("hunger",)
-    assert sess.enter_session(base, plugins.PluginSelection()) == ids
+    assert sess.enter_session(base, plugins.PluginSelection()) == ("hunger",)
 payload["plugin_mods"] = [
     n
     for n in sys.modules

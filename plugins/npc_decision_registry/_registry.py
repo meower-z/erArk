@@ -239,3 +239,12 @@ class NpcDecisionRegistry:
             entry.builder(view.read_for_plugin(entry.owner), checked_who),
             decision_id,
         )
+
+    def discard_owners(self, stale: Callable[[str], bool]) -> None:
+        """注销全部满足 stale(owner) 的决策规则与构建器"""
+        for rule in self.active_rules():
+            if stale(rule.owner):
+                self.unregister_rule(rule.rule_id)
+        for builder in self.active_builders():
+            if stale(builder.owner):
+                self.unregister_builder(builder.decision_id)

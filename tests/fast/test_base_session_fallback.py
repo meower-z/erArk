@@ -1,0 +1,169 @@
+"""
+基础模式回退清理与挂载目录生命周期快速测试
+==========================================
+验证 enter_base_session 清理失败可选插件留在公共登记表中的登记项、
+隔离损坏的可选插件依赖图与同名点前缀常驻插件，以及 mounted_catalog 不在空挂载时泄露。
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+from types import ModuleType
+
+from plugins import clock_beat_registry, npc_decision_registry
+from Script.Kernel import contract, core
+from Script.Modules.plugins import (
+    MANIFESTS,
+    ManifestCatalog,
+    OptionalPluginConfig,
+    OptionalPluginSpec,
+    PluginKind,
+    PluginManifest,
+    PluginOrderError,
+    PluginRegistry,
+    PluginSelection,
+    PluginSession,
+    PluginStore,
+    PythonComponent,
+)
+from Script.Modules.plugins.session import mounted_catalog
+from tests.fast.kernel_toys import KernelTestCase, Toy
+
+
+def _spec(
+    pid: str,
+    mod_name: str,
+    *,
+    kind: PluginKind = "gameplay",
+    dependencies: tuple[str, ...] = (),
+) -> OptionalPluginSpec:
+    return OptionalPluginSpec(
+        plugin_id=pid,
+        display_name=pid.upper(),
+        kind=kind,
+        modules=(mod_name,),
+        dependencies=dependencies,
+    )
+
+
+class BaseSessionFallbackTest(KernelTestCase):
+    """验证基础模式回退的登记表清理、坏依赖隔离与 mounted_catalog 回收"""
+
+    def test_enter_base_session_discards_failed_optional_registrations(
+        self,
+    ) -> None:
+        """可选插件启动失败后切回基础会话时，清理其登记项并保留同名点前缀常驻插件项"""
+        base, broken = Toy(), Toy()
+        pkg = "tests.fast._broken_optional_pkg"
+        stale_owners = ("broken", broken.name("sub"), f"{pkg}.impl")
+
+        def boom() -> None:
+            raise RuntimeError("broken on_load")
+
+        def importer(name: str) -> ModuleType:
+            for i, owner in enumerate(stale_owners):
+                clock_beat_registry.register_beat(
+                    f"stale_beat_{i}", lambda _h, _b: None, owner=owner
+                )
+                npc_decision_registry.register_rule(
+                    f"stale_rule_{i}", 0, f"stale_{i}", owner=owner
+                )
+            return sys.modules[name]
+
+        def cleanup() -> None:
+            for i in range(len(stale_owners)):
+                clock_beat_registry.unregister_beat(f"stale_beat_{i}")
+                npc_decision_registry.unregister_rule(f"stale_rule_{i}")
+            clock_beat_registry.unregister_beat("keep_beat")
+            clock_beat_registry.unregister_beat("keep_dotted_id")
+
+        self.addCleanup(cleanup)
+        clock_beat_registry.register_beat(
+            "keep_beat", lambda _h, _b: None, owner="broken_keeper"
+        )
+        clock_beat_registry.register_beat(
+            "keep_dotted_id", lambda _h, _b: None, owner="broken.always_on"
+        )
+        broken.on_load(boom)
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        infra = ("clock_beat_registry", "npc_decision_registry")
+        reg = PluginRegistry()
+        reg.register(_spec("broken", broken.module.__name__))
+        for pid in infra:
+            reg.register_always_on(pid)
+        optional = PythonComponent(
+            package=pkg,
+            optional=OptionalPluginConfig((broken.module.__name__,)),
+        )
+        cat = ManifestCatalog(
+            (
+                *(m for m in MANIFESTS.manifests() if m.id in infra),
+                PluginManifest(
+                    "broken",
+                    "0.1.0",
+                    "broken",
+                    tmpdir,
+                    kind="gameplay",
+                    python=optional,
+                ),
+            )
+        )
+        session = PluginSession(
+            registry=reg, store=PluginStore(tmpdir / "p.json"), catalog=cat
+        )
+        with self.assertRaisesRegex(RuntimeError, "broken on_load"):
+            session.enter_session(
+                (base.module,),
+                PluginSelection(enabled={"broken": True}),
+                importer=importer,
+            )
+        self.assertIn("stale_beat_0", clock_beat_registry.beat_names())
+
+        self.assertEqual(session.enter_base_session((base.module,)), ())
+        beats = clock_beat_registry.beat_names()
+        rules = npc_decision_registry.rule_ids()
+        for i in range(len(stale_owners)):
+            self.assertNotIn(f"stale_beat_{i}", beats)
+            self.assertNotIn(f"stale_rule_{i}", rules)
+        self.assertIn("keep_beat", beats)
+        self.assertIn("keep_dotted_id", beats)
+        self.assertEqual(core.loaded_plugins(), (base.module.__name__,))
+
+    def test_enter_base_session_ignores_broken_optional_dag(self) -> None:
+        """可选插件存在坏依赖时，enter_base_session 仍仅按常驻插件完成回退且将可选插件记为关闭"""
+        base = Toy()
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        reg = PluginRegistry()
+        reg.register(
+            _spec("orphan", "tests.fast._orphan_mod", dependencies=("ghost",))
+        )
+        session = PluginSession(
+            registry=reg, store=PluginStore(tmpdir / "p.json")
+        )
+        with self.assertRaises(PluginOrderError):
+            session.enter_session((base.module,), PluginSelection())
+        self.assertEqual(session.enter_base_session((base.module,)), ())
+        self.assertEqual(
+            session.active_selection,
+            PluginSelection(enabled={"orphan": False}),
+        )
+        self.assertEqual(core.loaded_plugins(), (base.module.__name__,))
+
+    def test_mounted_catalog_never_leaks_on_empty_or_unmounted_session(
+        self,
+    ) -> None:
+        """自定义目录会话未挂载契约插件或卸载后，mounted_catalog 回退至全局 MANIFESTS"""
+        base = Toy()
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        custom_cat = ManifestCatalog(())
+        session = PluginSession(
+            registry=PluginRegistry(),
+            store=PluginStore(tmpdir / "p.json"),
+            catalog=custom_cat,
+        )
+        self.addCleanup(contract.mount_plugins, ())
+        session.enter_session((base.module,), PluginSelection())
+        self.assertEqual(contract.active_plugins(), ())
+        self.assertIs(mounted_catalog(), MANIFESTS)

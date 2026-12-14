@@ -164,6 +164,12 @@ class ActionEffectRegistry:
         entry = self._active[effect_id]
         entry.handler(handle.for_plugin(entry.owner), context)
 
+    def discard_owners(self, stale: Callable[[str], bool]) -> None:
+        """注销全部满足 stale(owner) 的动作效果登记项"""
+        for entry in self.active_effects():
+            if stale(entry.owner):
+                self.unregister(entry.effect_id)
+
 
 _REGISTRY = ActionEffectRegistry()
 
@@ -175,6 +181,7 @@ active_effects = _REGISTRY.active_effects
 effect_ids = _REGISTRY.effect_ids
 run_effect = _REGISTRY.run_effect
 on_change = _REGISTRY.on_change
+discard_owners = _REGISTRY.discard_owners
 
 __all__ = (
     "ActionEffectContext",
@@ -183,6 +190,7 @@ __all__ = (
     "EffectHandler",
     "EffectId",
     "active_effects",
+    "discard_owners",
     "effect_ids",
     "get_effect",
     "has_effect",
