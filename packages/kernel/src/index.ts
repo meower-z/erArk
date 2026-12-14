@@ -1,4 +1,20 @@
 export type {
+  ActionCall,
+  ActionDef,
+  ActorActivity,
+  ClampTime,
+  CommandDef,
+  DecideNpc,
+  InitHook,
+  Kernel,
+  KernelSpec,
+  TimeHook,
+  TurnReport,
+} from "./engine.ts";
+export { createKernel } from "./engine.ts";
+export type { ActorEvent, EventDef, GlobalEvent } from "./events.ts";
+export { EVENT_LIMIT } from "./events.ts";
+export type {
   AnyEntityField,
   AnyEntityMap,
   AnyField,

@@ -23,20 +23,25 @@ function ofKinds<T extends { readonly kind: string }>(
   return [...items];
 }
 
+export function openWorld(spec: StoreSpec): readonly [World, IndexPlan] {
+  const fields = ofKinds(spec.fields ?? [], ["globalField", "entityField"], "fields");
+  const maps = ofKinds(spec.maps ?? [], ["globalMap", "entityMap"], "maps");
+  const indexes = ofKinds(spec.indexes ?? [], ["index"], "indexes");
+  for (const index of indexes) checkPluginId(index.owner);
+  const world = new World(spec.playerId, [...fields, ...maps, ...indexes]);
+  world.seed = checkSeed(spec.seed ?? 0n);
+  const plan = new IndexPlan(world, indexes);
+  plan.rebuildAll();
+  return [world, plan];
+}
+
 export class Store {
   readonly #world: World;
   readonly #indexes: IndexPlan;
   #busy = false;
 
   constructor(spec: StoreSpec) {
-    const fields = ofKinds(spec.fields ?? [], ["globalField", "entityField"], "fields");
-    const maps = ofKinds(spec.maps ?? [], ["globalMap", "entityMap"], "maps");
-    const indexes = ofKinds(spec.indexes ?? [], ["index"], "indexes");
-    for (const index of indexes) checkPluginId(index.owner);
-    this.#world = new World(spec.playerId, [...fields, ...maps, ...indexes]);
-    this.#world.seed = checkSeed(spec.seed ?? 0n);
-    this.#indexes = new IndexPlan(this.#world, indexes);
-    this.#indexes.rebuildAll();
+    [this.#world, this.#indexes] = openWorld(spec);
   }
 
   #idle(): World {
