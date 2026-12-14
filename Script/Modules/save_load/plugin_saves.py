@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from Script.Kernel import contract, core
-from Script.Kernel.state import map_delete, map_set
+from Script.Kernel.state import map_set
 from Script.Modules.domains import _store
 from Script.Modules.plugins.catalog import ManifestCatalog
 from Script.Modules.plugins.session import mounted_catalog
@@ -55,45 +55,6 @@ def parked_plugins(
     else:
         raw = source.data.get(PARKED_PLUGINS_KEY)
     return raw if isinstance(raw, Mapping) else core.EMPTY_DATA
-
-
-def replace_parked_character(old_who: str, new_who: str) -> None:
-    """角色换号时迁移已停放禁用插件数据中的角色条目并清理新编号残留"""
-    if old_who == new_who:
-        return
-    w = _store.writable_world()
-    raw_parked = parked_plugins(w)
-    if not raw_parked:
-        return
-    updated = raw_parked
-    for pid, block in raw_parked.items():
-        if not isinstance(block, Mapping):
-            continue
-        data = block.get("data")
-        if not isinstance(data, Mapping):
-            continue
-        new_data = data
-        for scope in ("characters", "offstage"):
-            sec = new_data.get(scope)
-            if not isinstance(sec, Mapping):
-                continue
-            if old_who in sec:
-                new_sec = map_set(
-                    map_delete(sec, old_who), new_who, sec[old_who]
-                )
-            elif new_who in sec:
-                new_sec = map_delete(sec, new_who)
-            else:
-                continue
-            new_data = (
-                map_delete(new_data, scope)
-                if scope == "offstage" and not new_sec
-                else map_set(new_data, scope, new_sec)
-            )
-        if new_data is not data:
-            updated = map_set(updated, pid, map_set(block, "data", new_data))
-    if updated is not raw_parked:
-        w.set_table(None, PARKED_PLUGINS_KEY, updated)
 
 
 def owned_global_keys() -> frozenset[str]:

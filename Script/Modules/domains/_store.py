@@ -150,7 +150,7 @@ def absent_at_boundary(who: str | None, key: str) -> bool:
         return core.boundary_missing(who, key)
     offstage = core.boundary_value(None, OFFSTAGE)
     entry = offstage.get(who) if isinstance(offstage, Mapping) else None
-    return not isinstance(entry, Mapping) or key not in entry
+    return not isinstance(entry, Mapping) or entry.get(key) is None
 
 
 def _reverts_absent_default(
