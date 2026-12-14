@@ -3,7 +3,7 @@ plugins/body_needs 平铺字段、旧档迁移与 save_load 迁移注册/校验�
 ===================================================================
 验证：
 - plugins/body_needs 声明 13 项平铺角色标量表且描述符全部模块私有；
-- 公开读写接口（分项读写函数）行为与类型校验正确；
+- 公开只读接口（hit/hit_max/mana/mana_max）与统一键映射（needs.KEYS is body_needs.KEYS）行为正确；
 - 一次性 body.needs 拆平迁移覆盖在编与离场角色、支持与 hunger 共存或独立运行且幂等；
 - #1860：plugin_migrations 无硬编码业务插件，通过显式映射与清单发现分发迁移；
 - #1863：ClaimContext 对角色与全局字段执行完整描述符类型、作用域与数值上下界校验；
@@ -13,7 +13,7 @@ plugins/body_needs 平铺字段、旧档迁移与 save_load 迁移注册/校验�
 from __future__ import annotations
 
 import pathlib
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 from immutables import Map
 
@@ -50,20 +50,44 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
         self.addCleanup(contract.mount_plugins, ())
 
     def test_body_needs_schema_and_public_api(self) -> None:
-        """body_needs 声明 13 项平铺标量表并通过公开读写函数操作角色数值"""
+        """body_needs 声明 13 项平铺标量表、与 domains.needs 共享键映射且只导出实际在用接口"""
         contract.mount_plugins((body_needs.PLUGIN,))
         reg = schema.default_schema()
-        self.assertEqual(len(body_needs.STAT_NAMES), 13)
-        self.assertEqual(set(body_needs.KEYS), set(body_needs.STAT_NAMES))
+        num_stats = set(get_args(needs.NumField))
+        self.assertIs(needs.KEYS, body_needs.KEYS)
+        self.assertEqual(needs.LEGACY_KEY, body_needs.LEGACY_TABLE_KEY)
+        self.assertEqual(len(body_needs.KEYS), 13)
+        self.assertEqual(set(body_needs.KEYS), set(needs.DEFAULT))
         self.assertFalse(reg.has(needs.LEGACY_KEY))
-        for stat in body_needs.STAT_NAMES:
-            table_key = body_needs.KEYS[stat]
+        self.assertEqual(
+            set(body_needs.__all__),
+            {
+                "KEYS",
+                "LEGACY_TABLE_KEY",
+                "PLUGIN",
+                "hit",
+                "hit_max",
+                "mana",
+                "mana_max",
+                "migrate_legacy_save",
+            },
+        )
+        for removed in (
+            "STAT_NAMES",
+            "NUM_STATS",
+            "INT_STATS",
+            "tired",
+            "set_hit",
+            "set_tired",
+        ):
+            self.assertFalse(hasattr(body_needs, removed))
+        for stat, table_key in body_needs.KEYS.items():
             spec = reg.table(table_key)
             self.assertEqual(spec.scope, "character")
             self.assertEqual(spec.shape, "scalar")
             expected_kind = (
                 schema.ColumnKind.NUM
-                if stat in body_needs.NUM_STATS
+                if stat in num_stats
                 else schema.ColumnKind.INT
             )
             assert spec.column is not None
@@ -71,37 +95,21 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
 
         world = _make_world({"0": {}, "1": {}})
         handle = contract.WriteHandle(world)
-        self.assertEqual(body_needs.tired(handle, "1"), 0)
+        self.assertEqual(body_needs.hit(handle, "1"), 0)
         self.assertEqual(body_needs.hit_max(handle, "1"), 0)
+        self.assertEqual(body_needs.mana(handle, "1"), 0)
+        self.assertEqual(body_needs.mana_max(handle, "1"), 0)
 
-        body_needs.set_tired(handle, "1", num.from_int(30))
-        body_needs.set_hit_max(handle, "1", 1500)
-        body_needs.set_hit(handle, "1", num.from_int(900))
-        body_needs.set_mana_max(handle, "1", 800)
-        body_needs.set_mana(handle, "1", num.from_int(400))
-        body_needs.set_sanity_max(handle, "1", 100)
-        body_needs.set_sanity(handle, "1", num.from_int(65))
-        body_needs.set_urine(handle, "1", num.from_int(12))
-        body_needs.set_milk(handle, "1", num.from_int(5))
-        body_needs.set_angry(handle, "1", 3)
-        body_needs.set_sleep(handle, "1", num.from_int(40))
-        body_needs.set_desire(handle, "1", 7)
-        body_needs.set_drunk(handle, "1", num.from_int(25))
+        world.set_table("1", body_needs.KEYS["hit"], num.from_int(900))
+        world.set_table("1", body_needs.KEYS["hit_max"], 1500)
+        world.set_table("1", body_needs.KEYS["mana"], num.from_int(400))
+        world.set_table("1", body_needs.KEYS["mana_max"], 800)
 
         view = contract.ReadView(world)
-        self.assertEqual(body_needs.tired(view, "1"), num.from_int(30))
-        self.assertEqual(body_needs.hit_max(view, "1"), 1500)
         self.assertEqual(body_needs.hit(view, "1"), num.from_int(900))
-        self.assertEqual(body_needs.mana_max(view, "1"), 800)
+        self.assertEqual(body_needs.hit_max(view, "1"), 1500)
         self.assertEqual(body_needs.mana(view, "1"), num.from_int(400))
-        self.assertEqual(body_needs.sanity_max(view, "1"), 100)
-        self.assertEqual(body_needs.sanity(view, "1"), num.from_int(65))
-        self.assertEqual(body_needs.urine(view, "1"), num.from_int(12))
-        self.assertEqual(body_needs.milk(view, "1"), num.from_int(5))
-        self.assertEqual(body_needs.angry(view, "1"), 3)
-        self.assertEqual(body_needs.sleep(view, "1"), num.from_int(40))
-        self.assertEqual(body_needs.desire(view, "1"), 7)
-        self.assertEqual(body_needs.drunk(view, "1"), num.from_int(25))
+        self.assertEqual(body_needs.mana_max(view, "1"), 800)
 
     def test_one_shot_body_needs_flattening_with_and_without_hunger(
         self,

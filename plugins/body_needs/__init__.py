@@ -68,19 +68,6 @@ _FIELD_MAP: dict[str, contract.CharacterField] = {
     "drunk": _NEED_DRUNK,
 }
 
-STAT_NAMES: tuple[str, ...] = tuple(_FIELD_MAP)
-""" 本插件声明的全部 13 项生理需求字段名 """
-
-NUM_STATS: frozenset[str] = frozenset(
-    ("tired", "urine", "milk", "hit", "mana", "sanity", "sleep", "drunk")
-)
-""" 按四位定点整数缩放存储的连续字段名集合 """
-
-INT_STATS: frozenset[str] = frozenset(
-    ("hit_max", "mana_max", "sanity_max", "angry", "desire")
-)
-""" 未缩放整数字段名集合 """
-
 KEYS: Mapping[str, str] = MappingProxyType(
     {name: fld.key for name, fld in _FIELD_MAP.items()}
 )
@@ -92,18 +79,6 @@ def _read(
 ) -> int:
     raw = view.get(field, who)
     return raw if type(raw) is int else 0
-
-
-def tired(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_TIRED, who)
-
-
-def urine(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_URINE, who)
-
-
-def milk(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_MILK, who)
 
 
 def hit(view: contract.BaseView, who: str) -> int:
@@ -122,82 +97,6 @@ def mana_max(view: contract.BaseView, who: str) -> int:
     return _read(view, _NEED_MANA_MAX, who)
 
 
-def sanity(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_SANITY, who)
-
-
-def sanity_max(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_SANITY_MAX, who)
-
-
-def angry(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_ANGRY, who)
-
-
-def sleep(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_SLEEP, who)
-
-
-def desire(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_DESIRE, who)
-
-
-def drunk(view: contract.BaseView, who: str) -> int:
-    return _read(view, _NEED_DRUNK, who)
-
-
-def set_tired(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_TIRED, value, who)
-
-
-def set_urine(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_URINE, value, who)
-
-
-def set_milk(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_MILK, value, who)
-
-
-def set_hit(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_HIT, value, who)
-
-
-def set_hit_max(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_HIT_MAX, value, who)
-
-
-def set_mana(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_MANA, value, who)
-
-
-def set_mana_max(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_MANA_MAX, value, who)
-
-
-def set_sanity(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_SANITY, value, who)
-
-
-def set_sanity_max(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_SANITY_MAX, value, who)
-
-
-def set_angry(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_ANGRY, value, who)
-
-
-def set_sleep(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_SLEEP, value, who)
-
-
-def set_desire(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_DESIRE, value, who)
-
-
-def set_drunk(handle: contract.WriteHandle, who: str, value: int) -> None:
-    handle.set(_NEED_DRUNK, value, who)
-
-
 def migrate_legacy_save(ctx: Any) -> None:
     """将旧存档中打包的 body.needs 13 项生理需求一次性拆平写入对应独立字段并清理已认领子键"""
     for who in ctx.characters():
@@ -210,41 +109,16 @@ def migrate_legacy_save(ctx: Any) -> None:
             val = raw[stat]
             if type(val) is int and val != 0:
                 ctx.set_field(field, val, who)
-        ctx.delete_legacy_fields(LEGACY_TABLE_KEY, STAT_NAMES, who)
+        ctx.delete_legacy_fields(LEGACY_TABLE_KEY, _FIELD_MAP, who)
 
 
 __all__ = (
-    "INT_STATS",
     "KEYS",
     "LEGACY_TABLE_KEY",
-    "NUM_STATS",
     "PLUGIN",
-    "STAT_NAMES",
-    "angry",
-    "desire",
-    "drunk",
     "hit",
     "hit_max",
     "mana",
     "mana_max",
     "migrate_legacy_save",
-    "milk",
-    "sanity",
-    "sanity_max",
-    "set_angry",
-    "set_desire",
-    "set_drunk",
-    "set_hit",
-    "set_hit_max",
-    "set_mana",
-    "set_mana_max",
-    "set_milk",
-    "set_sanity",
-    "set_sanity_max",
-    "set_sleep",
-    "set_tired",
-    "set_urine",
-    "sleep",
-    "tired",
-    "urine",
 )
