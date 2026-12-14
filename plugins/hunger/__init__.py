@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 
 from plugins import (
     action_effect_registry,
@@ -322,7 +322,11 @@ def _set_eat_phase_effect(
     handle: contract.WriteHandle,
     context: action_effect_registry.ActionEffectContext,
 ) -> None:
-    set_eat_phase(handle, context.who, cast(Any, context.payload))
+    if type(context.payload) is not int:
+        raise TypeError(
+            f"hunger.eat_phase payload must be int, got {context.payload!r}"
+        )
+    set_eat_phase(handle, context.who, context.payload)
 
 
 def _make_eat_phase_effect(

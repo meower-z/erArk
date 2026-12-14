@@ -10,8 +10,10 @@ from unittest import mock
 
 from immutables import Map
 
-from plugins import hunger as hunger_plugin
+from plugins import action_effect_registry, hunger as hunger_plugin
 from plugins import premise_registry
+from plugins.game_state_invariant_check.checks import check_observable
+from plugins.game_state_invariant_check.context import CheckContext
 from Script.Config import game_config
 from Script.Core import (
     constant,
@@ -30,13 +32,17 @@ from Script.Kernel.state import Action, ActionStatus, Character, GameState
 from Script.Modules.domains import (
     _store,
     action_info,
+    activity,
     flags,
+    identity,
     kitchen,
+    relations,
     roster,
 )
 from Script.Modules.gameplay_resolution import (
     debug_chara_edit,
     debug_chara_view,
+    debug_world_service,
     npc_starters,
     roster_lifecycle_service,
 )
@@ -341,7 +347,7 @@ class HungerPluginSlice3bTest(FastTestCase):
             )
 
     def test_debug_flag_row_reads_writes_and_hides_when_inactive(self) -> None:
-        """调试面板 020 页 [010] 项读写 hunger.eat_phase，饥饿插件未启用时隐藏并忽略。"""
+        """调试面板 020 页 [010] 项读写在编/离场 hunger.eat_phase、拦截越界并随插件停用隐藏。"""
         roster.add_character("0")
         roster.add_character("1")
         self.assertTrue(debug_chara_edit.edit(20, 1, [10, 2], 0))
@@ -350,12 +356,96 @@ class HungerPluginSlice3bTest(FastTestCase):
             "[010]:吃饭状态，int [0无,1要取餐,2要吃饭]：2\n",
             debug_chara_view.SCREENS[20][1](1)[0],
         )
+        self.assertFalse(debug_chara_edit.edit(20, 1, [10, 5], 0))
+        self.assertEqual(hunger.get_eat_phase(1), 2)
+        self.assertTrue(debug_chara_edit.edit(20, 99, [10, 2], 0))
+        self.assertEqual(_store.get("99", hunger_plugin.EAT_PHASE_KEY), 2)
+        self.assertTrue(debug_chara_edit.edit(20, 99, [10, 0], 0))
+        self.assertEqual(_store.get("99", hunger_plugin.EAT_PHASE_KEY), 0)
         with mock.patch.object(contract, "active_plugins", return_value=()):
             self.assertNotIn(
                 "[010]:吃饭状态", debug_chara_view.SCREENS[20][1](1)[0]
             )
             self.assertTrue(debug_chara_edit.edit(20, 1, [10, 0], 0))
         self.assertEqual(hunger.get_eat_phase(1), 2)
+
+    def test_debug_reset_all_flags_also_resets_eat_phase(self) -> None:
+        """调试常用更改 [011] 重置全角色特殊 flag 时同步清零 hunger.eat_phase。"""
+        roster.add_character("0")
+        roster.add_character("1")
+        identity.update(1, adv=1, name="阿米娅")
+        flags.set(1, rest=True)
+        hunger.set_eat_phase(1, 2)
+        debug_world_service.edit_player(11, 0)
+        self.assertFalse(flags.get(1, "rest"))
+        self.assertEqual(hunger.get_eat_phase(1), 0)
+        hunger.set_eat_phase(1, 1)
+        with mock.patch.object(contract, "active_plugins", return_value=()):
+            debug_world_service.edit_player(11, 0)
+        self.assertEqual(hunger.get_eat_phase(1), 1)
+
+    def test_set_eat_phase_effect_rejects_non_int_payload(self) -> None:
+        """hunger.eat_phase 效果处理器拒绝 bool 与字符串等非严格 int 载荷。"""
+        roster.add_character("1")
+        handle = contract.WriteHandle(core.world())
+        for bad in (True, "1", None):
+            with self.assertRaises(TypeError):
+                action_effect_registry.run_effect(
+                    hunger_plugin.EAT_PHASE_KEY,
+                    handle,
+                    action_effect_registry.ActionEffectContext(
+                        who="1", payload=bad
+                    ),
+                )
+
+    def test_obs12_reads_hunger_eat_phase_without_eat_food_keyerror(
+        self,
+    ) -> None:
+        """OBS-12 不再读取已移除的 eat_food，按 hunger.eat_phase 判断助理进食豁免。"""
+        ids = {
+            "0": {"cid": 0, "name": "博士"},
+            "1": {"cid": 1, "name": "阿米娅"},
+        }
+
+        def _state(extra: dict[str, core.JSON]) -> GameState:
+            char1: dict[str, core.JSON] = {
+                relations.assistant_services.key: {"2": 1},
+                activity.BEHAVIOR: {
+                    "behavior_id": constant.Behavior.SHARE_BLANKLY
+                },
+                **extra,
+            }
+            return GameState(
+                clock=10,
+                characters=Map(
+                    {
+                        "0": Character(
+                            _idle_action("0", 10),
+                            core.frozen_data(
+                                {relations.assistant_character_id.key: 1}
+                            ),
+                        ),
+                        "1": Character(
+                            _idle_action("1", 10), core.frozen_data(char1)
+                        ),
+                    }
+                ),
+                data=core.frozen_data({identity.KEY: ids}),
+            )
+
+        with mock.patch.object(
+            check_observable, "_sleep_level", return_value=0
+        ):
+            warnings = check_observable.check_observable_12(
+                CheckContext(_state({}))
+            )
+            self.assertEqual([w.check_id for w in warnings], ["OBS-12"])
+            self.assertEqual(
+                check_observable.check_observable_12(
+                    CheckContext(_state({hunger_plugin.EAT_PHASE_KEY: 1}))
+                ),
+                [],
+            )
 
     def test_step_oracle_projection_matches_legacy_eat_food_and_action_fields(
         self,

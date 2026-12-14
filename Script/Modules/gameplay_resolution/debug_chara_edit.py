@@ -12,7 +12,13 @@ from typing import Any, cast
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core, schema
-from Script.Modules.domains import abilities, action_info, activity, chara_life
+from Script.Modules.domains import (
+    _store,
+    abilities,
+    action_info,
+    activity,
+    chara_life,
+)
 from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
 from Script.Modules.domains import needs, pregnancy, relations, status
 from Script.Modules.gameplay_resolution import intent
@@ -254,7 +260,14 @@ def _flags(cid: int, index: Any, value: int) -> bool:
                     and spec.column.kind is schema.ColumnKind.BOOL
                     else index[1]
                 )
-                intent.write_plugin_character_field(cid, key, raw)
+                if not _store.has_character(str(cid)):
+                    if intent.can_write_plugin_character_field(key):
+                        _store.put(str(cid), key, raw, default=spec.default)
+                    return True
+                try:
+                    intent.write_plugin_character_field(cid, key, raw)
+                except (ValueError, TypeError):
+                    return False
         else:
             flags.set(cid, **{key: index[1]})
     elif index[0] == 29:
