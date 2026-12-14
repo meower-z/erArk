@@ -12,17 +12,11 @@ from typing import Literal
 from Script.Config import game_config
 from Script.Core import num
 from Script.Design import handle_premise
-from Script.Kernel import contract
-from Script.Modules.domains import (
-    _store,
-    abilities,
-    action_info,
-    activity,
-    chara_life,
-)
+from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
 from Script.Modules.domains import identity, needs, physical_exam, pregnancy
 from Script.Modules.domains import relations, status
+from Script.Modules.gameplay_resolution import intent
 from Script.Modules.gameplay_resolution.debug_world_service import hunger_line
 
 type ScreenKind = Literal["list", "gap", "block", "strict"]
@@ -325,9 +319,11 @@ def _flags(cid: int) -> list[str]:
     text += "\n\n"
     for label, flag in FLAG_ROWS:
         if "." in flag:
-            if contract.active_plugin(flag.split(".", 1)[0]) is None:
+            found = intent.plugin_character_spec(flag)
+            if found is None:
                 continue
-            text += f"{label}{_store.get(str(cid), flag)}\n"
+            val = intent.read_plugin_character_field(cid, found[1])
+            text += f"{label}{val}\n"
         else:
             text += f"{label}{flags.get(cid, flag)}\n"
     text += (

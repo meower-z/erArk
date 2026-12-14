@@ -11,16 +11,11 @@ from typing import Any, cast
 
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
-from Script.Kernel import contract
-from Script.Modules.domains import (
-    _store,
-    abilities,
-    action_info,
-    activity,
-    chara_life,
-)
+from Script.Kernel import core, schema
+from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
 from Script.Modules.domains import needs, pregnancy, relations, status
+from Script.Modules.gameplay_resolution import intent
 from Script.Modules.gameplay_resolution.debug_chara_view import FLAG_ROWS
 from Script.Modules.gameplay_resolution.debug_world_service import set_hunger
 
@@ -250,8 +245,16 @@ def _flags(cid: int, index: Any, value: int) -> bool:
     if 0 <= index[0] < len(FLAG_ROWS):
         key = FLAG_ROWS[index[0]][1]
         if "." in key:
-            if contract.active_plugin(key.split(".", 1)[0]) is not None:
-                _store.put(str(cid), key, index[1])
+            found = intent.plugin_character_spec(key)
+            if found is not None:
+                spec = found[1]
+                raw: core.JSON = (
+                    bool(index[1])
+                    if spec.column is not None
+                    and spec.column.kind is schema.ColumnKind.BOOL
+                    else index[1]
+                )
+                intent.write_plugin_character_field(cid, key, raw)
         else:
             flags.set(cid, **{key: index[1]})
     elif index[0] == 29:

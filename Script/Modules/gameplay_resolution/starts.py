@@ -17,13 +17,7 @@ from typing import cast
 from Script.Core import constant
 from Script.Design import game_time
 from Script.Kernel import core
-from Script.Modules.domains import (
-    _store,
-    action_info,
-    activity,
-    chara_key,
-    flags,
-)
+from Script.Modules.domains import action_info, activity, chara_key, flags
 from Script.Modules.gameplay_resolution import (
     actions,
     behavior_effects,
@@ -168,8 +162,9 @@ def write_field(who: int, path: str, value: core.JSON) -> None:
     if not names:
         raise ValueError(f"Intent.fields 不能写 {path}")
     if root not in FIELD_ROOTS:
-        if intent.is_plugin_character_key(path):
-            _store.put(str(who), path, cast(core.JSON, plain(value)))
+        if intent.write_plugin_character_field(
+            who, path, cast(core.JSON, plain(value))
+        ):
             return
         raise ValueError(f"Intent.fields 不能写 {path}")
     if path in chara_key.BY_KEY:
