@@ -116,7 +116,8 @@ class HungerSlice2eTest(FastTestCase):
         hunger.set(1, num.Num(240 * 8000))
         self.assertEqual(
             hunger_plugin.hungry_status_tag(
-                view, status_tag_registry.StatusTagContext("1")
+                view,
+                status_tag_registry.StatusTagContext("1", action_start=12 * 60),
             ).text,
             "",
         )
