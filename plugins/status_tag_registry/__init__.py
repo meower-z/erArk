@@ -26,8 +26,34 @@ class StatusTag:
     tooltip: str = ""
 
 
-type StatusTagHandler = Callable[[contract.ReadView, str], StatusTag | None]
-""" 单个角色状态标识贡献函数签名：(view, who) -> StatusTag | None """
+@dataclass(frozen=True, slots=True)
+class StatusTagContext:
+    """单次角色状态标识收集的不可变上下文"""
+
+    who: str
+    is_player: bool = False
+    action_start: int | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.who, str) or not self.who:
+            raise ValueError(f"who must be non-empty str, got {self.who!r}")
+        if type(self.is_player) is not bool:
+            raise TypeError(f"is_player must be bool, got {self.is_player!r}")
+        if self.action_start is not None:
+            if type(self.action_start) is not int:
+                raise TypeError(
+                    f"action_start must be int | None, got {self.action_start!r}"
+                )
+            if self.action_start < 0:
+                raise ValueError(
+                    f"action_start must be non-negative int, got {self.action_start!r}"
+                )
+
+
+type StatusTagHandler = Callable[
+    [contract.ReadView, StatusTagContext], StatusTag | None
+]
+""" 单个角色状态标识贡献函数签名：(view, context) -> StatusTag | None """
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,10 +107,12 @@ def _check_hidden_groups(hidden_groups: object) -> frozenset[str]:
     return frozenset(checked)
 
 
-def _check_who(who: object) -> str:
-    if not isinstance(who, str) or not who:
-        raise ValueError(f"who must be non-empty str, got {who!r}")
-    return who
+def _check_context(context: object) -> StatusTagContext:
+    if not isinstance(context, StatusTagContext):
+        raise TypeError(
+            f"status tag context must be StatusTagContext, got {context!r}"
+        )
+    return context
 
 
 def _check_status_tag(result: object, name: str) -> StatusTag | None:
@@ -171,12 +199,12 @@ class StatusTagRegistry:
     def collect_tags(
         self,
         view: contract.ReadView,
-        who: str,
+        context: StatusTagContext,
         *,
         hidden_groups: Collection[str] | None = None,
     ) -> list[StatusTag]:
-        """使用指定只读视图纯函数式收集单个角色的全部可见状态标识"""
-        checked_who = _check_who(who)
+        """使用指定只读视图与角色上下文纯函数式收集单个角色的全部可见状态标识"""
+        checked_context = _check_context(context)
         hidden = _check_hidden_groups(hidden_groups)
         collected: list[StatusTag] = []
         views: dict[str, contract.ReadView] = {}
@@ -186,7 +214,7 @@ class StatusTagRegistry:
             if entry.owner not in views:
                 views[entry.owner] = view.read_for_plugin(entry.owner)
             tag = _check_status_tag(
-                entry.handler(views[entry.owner], checked_who), entry.name
+                entry.handler(views[entry.owner], checked_context), entry.name
             )
             if tag is not None:
                 collected.append(tag)
@@ -210,6 +238,7 @@ discard_owners = _REGISTRY.discard_owners
 
 __all__ = (
     "StatusTag",
+    "StatusTagContext",
     "StatusTagEntry",
     "StatusTagHandler",
     "StatusTagRegistry",

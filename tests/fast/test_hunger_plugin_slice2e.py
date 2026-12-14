@@ -82,24 +82,71 @@ class HungerSlice2eTest(FastTestCase):
         self.assertEqual(hunger_plugin.premise_is_ge_80(view, "999"), 1)
 
     def test_status_tag_entry_and_text(self) -> None:
-        """核对饥饿状态标识的分组排序与文本输出。"""
+        """核对饥饿状态标识的生理分组、排序、玩家常显与非玩家用餐时段文本输出。"""
         entries = {
             entry.name: entry for entry in status_tag_registry.active_tags()
         }
         entry = entries[hunger_plugin.STATUS_TAG_NAME]
         self.assertEqual(entry.owner, hunger_plugin.PLUGIN.id)
         self.assertEqual(entry.order, 40)
-        self.assertEqual(entry.display_group, "meal")
+        self.assertEqual(entry.display_group, "vitals")
         view = contract.ReadView(self.live)
+        hunger.set(0, num.from_int(240))
         hunger.set(1, num.from_int(240))
-        self.assertEqual(
-            hunger_plugin.hungry_status_tag(view, "1"),
-            status_tag_registry.StatusTag(
-                " <饿>", "beige", "肚子饿了，想要吃点东西"
-            ),
+        expected_shown = status_tag_registry.StatusTag(
+            " <饿>", "beige", "肚子饿了，想要吃点东西"
         )
+        expected_empty = status_tag_registry.StatusTag(
+            "", "beige", "肚子饿了，想要吃点东西"
+        )
+        self.assertEqual(
+            hunger_plugin.hungry_status_tag(
+                view,
+                status_tag_registry.StatusTagContext("1", action_start=12 * 60),
+            ),
+            expected_shown,
+        )
+        for hour in range(24):
+            with self.subTest(npc_hour=hour):
+                got = hunger_plugin.hungry_status_tag(
+                    view,
+                    status_tag_registry.StatusTagContext(
+                        "1", action_start=hour * 60
+                    ),
+                )
+                self.assertEqual(
+                    got,
+                    (
+                        expected_shown
+                        if hour in hunger_plugin.MEAL_HOURS
+                        else expected_empty
+                    ),
+                )
+        self.assertEqual(
+            hunger_plugin.hungry_status_tag(
+                view, status_tag_registry.StatusTagContext("1")
+            ),
+            expected_empty,
+        )
+        for start in (None, 10 * 60):
+            with self.subTest(player_start=start):
+                self.assertEqual(
+                    hunger_plugin.hungry_status_tag(
+                        view,
+                        status_tag_registry.StatusTagContext(
+                            "0", is_player=True, action_start=start
+                        ),
+                    ),
+                    expected_shown,
+                )
         hunger.set(1, num.Num(240 * 8000))
-        self.assertEqual(hunger_plugin.hungry_status_tag(view, "1").text, "")
+        self.assertEqual(
+            hunger_plugin.hungry_status_tag(
+                view,
+                status_tag_registry.StatusTagContext("1", action_start=12 * 60),
+            ),
+            expected_empty,
+        )
 
     def test_sate_effects_dispatch_through_legacy_table(self) -> None:
         """核对结算效果 34 与 35 经结算表派发并在时长大于零时清空饥饿度。"""

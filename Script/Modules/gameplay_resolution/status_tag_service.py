@@ -22,13 +22,8 @@ from Script.Modules.gameplay_resolution import hypnosis_service
 _: FunctionType = get_text._
 """ 翻译api """
 
-_MEAL_HOURS = frozenset({6, 7, 8, 11, 12, 13, 16, 17, 18})
 DISPLAY_GROUP_VITALS: str = "vitals"
-DISPLAY_GROUP_MEAL: str = "meal"
-_HIDDEN_PLAYER_VITALS: frozenset[str] = frozenset(
-    {DISPLAY_GROUP_VITALS, DISPLAY_GROUP_MEAL}
-)
-_HIDDEN_OFF_MEAL: frozenset[str] = frozenset({DISPLAY_GROUP_MEAL})
+_HIDDEN_PLAYER_VITALS: frozenset[str] = frozenset({DISPLAY_GROUP_VITALS})
 
 
 StatusTag = status_tag_registry.StatusTag
@@ -333,8 +328,11 @@ _LEGACY_DISPLAY_GROUPS: dict[str, str] = {
 def _legacy_contributor(
     rule: Callable[[int], StatusTag],
 ) -> status_tag_registry.StatusTagHandler:
-    def _run(_view: contract.ReadView, who: str) -> StatusTag:
-        return rule(int(who))
+    def _run(
+        _view: contract.ReadView,
+        context: status_tag_registry.StatusTagContext,
+    ) -> StatusTag:
+        return rule(int(context.who))
 
     return _run
 
@@ -350,12 +348,11 @@ for _tag_name, _tag_order, _tag_rule in _LEGACY_TAG_SPECS:
 
 
 def _hidden_display_groups(character_id: int) -> frozenset[str] | None:
-    if character_id == 0:
-        if normal_config.system_setting.draw_setting.get(17, 1) == 0:
-            return _HIDDEN_PLAYER_VITALS
-        return None
-    if activity.start_datetime(character_id).hour not in _MEAL_HOURS:
-        return _HIDDEN_OFF_MEAL
+    if (
+        character_id == 0
+        and normal_config.system_setting.draw_setting.get(17, 1) == 0
+    ):
+        return _HIDDEN_PLAYER_VITALS
     return None
 
 
@@ -368,10 +365,20 @@ def _localize_tag(tag: StatusTag) -> StatusTag:
 
 
 def status_tags(character_id: int) -> list[StatusTag]:
-    """按登记顺序收集角色可见状态标识，按玩家绘制设置与非玩家用餐时段过滤分组并本地化文本。"""
+    """按登记顺序收集角色可见状态标识，按玩家绘制设置过滤分组并本地化文本。"""
+    who = str(character_id)
+    raw_start = activity.start_datetime.field.get(who)
+    action_start = (
+        raw_start if type(raw_start) is int and raw_start >= 0 else None
+    )
+    context = status_tag_registry.StatusTagContext(
+        who=who,
+        is_player=character_id == 0,
+        action_start=action_start,
+    )
     tags = status_tag_registry.collect_tags(
         contract.ReadView(core.world()),
-        str(character_id),
+        context,
         hidden_groups=_hidden_display_groups(character_id),
     )
     return [_localize_tag(tag) for tag in tags]
