@@ -227,10 +227,10 @@ def premise_eat_active(view: contract.ReadView, who: str) -> int:
 
 
 def hungry_status_tag(
-    view: contract.ReadView, who: str
+    view: contract.ReadView, context: status_tag_registry.StatusTagContext
 ) -> status_tag_registry.StatusTag:
     """生成角色头部饥饿状态标识，饥饿达到阈值时附带 <饿> 文本。"""
-    text = _(" <饿>") if premise_ge_80(view, who) else ""
+    text = _(" <饿>") if premise_ge_80(view, context.who) else ""
     return status_tag_registry.StatusTag(
         text, "beige", _("肚子饿了，想要吃点东西")
     )

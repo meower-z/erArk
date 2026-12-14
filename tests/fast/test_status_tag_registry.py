@@ -6,7 +6,9 @@ from unittest import mock
 
 from plugins import status_tag_registry
 from Script.Config import normal_config
+from Script.Design import game_time
 from Script.Kernel import contract, core
+from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import status_tag_service
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -48,22 +50,46 @@ class StatusTagRegistryUnitTest(FastTestCase):
                 display_group="",
             )
 
+        with self.assertRaises(ValueError):
+            status_tag_registry.StatusTagContext("")
+        with self.assertRaises(TypeError):
+            status_tag_registry.StatusTagContext("0", is_player=cast(bool, 1))
+        with self.assertRaises(TypeError):
+            status_tag_registry.StatusTagContext(
+                "0", action_start=cast(int, True)
+            )
+        with self.assertRaises(TypeError):
+            status_tag_registry.StatusTagContext(
+                "0", action_start=cast(int, "12")
+            )
+        with self.assertRaises(ValueError):
+            status_tag_registry.StatusTagContext("0", action_start=-1)
+        self.assertEqual(
+            status_tag_registry.StatusTagContext("0", action_start=0),
+            status_tag_registry.StatusTagContext("0", False, 0),
+        )
+
         bad_handler = cast(
-            status_tag_registry.StatusTagHandler, lambda _v, _w: "not-a-tag"
+            status_tag_registry.StatusTagHandler, lambda _v, _c: "not-a-tag"
         )
         reg.register("alpha.wrong", bad_handler, owner="alpha")
         view = contract.ReadView(core.World(clock=10))
-        with self.assertRaises(ValueError):
-            reg.collect_tags(view, "")
+        ctx_zero = status_tag_registry.StatusTagContext("0", is_player=True)
         with self.assertRaises(TypeError):
-            reg.collect_tags(view, "0")
+            reg.collect_tags(
+                view, cast(status_tag_registry.StatusTagContext, "0")
+            )
+        with self.assertRaises(TypeError):
+            reg.collect_tags(view, ctx_zero)
         for bad_groups in ("vitals", b"vitals", 123, [17]):
             with self.assertRaises(TypeError):
                 reg.collect_tags(
-                    view, "0", hidden_groups=cast(tuple[str, ...], bad_groups)
+                    view,
+                    ctx_zero,
+                    hidden_groups=cast(tuple[str, ...], bad_groups),
                 )
         with self.assertRaises(ValueError):
-            reg.collect_tags(view, "0", hidden_groups=("",))
+            reg.collect_tags(view, ctx_zero, hidden_groups=("",))
 
     def test_orders_by_order_then_registration_and_reads_live_fields(
         self,
@@ -94,9 +120,9 @@ class StatusTagRegistryUnitTest(FastTestCase):
         )
         reg.register(
             "alpha.mid",
-            lambda v, w: (
+            lambda v, c: (
                 status_tag_registry.StatusTag(" <高>", "gold", "tip")
-                if cast(int, v.get(level_a, w)) >= 5
+                if cast(int, v.get(level_a, c.who)) >= 5
                 else None
             ),
             owner="alpha",
@@ -112,15 +138,16 @@ class StatusTagRegistryUnitTest(FastTestCase):
         world.add_character("1")
         handle = contract.WriteHandle(world)
         view = contract.ReadView(world)
+        ctx = status_tag_registry.StatusTagContext("1", action_start=12 * 60)
         handle.set(level_a, 2, "1")
         self.assertEqual(
-            [t.text for t in reg.collect_tags(view, "1")],
+            [t.text for t in reg.collect_tags(view, ctx)],
             [" <旧1>", " <乙>", " <旧3>"],
         )
 
         handle.set(level_a, 8, "1")
         self.assertEqual(
-            [t.text for t in reg.collect_tags(view, "1")],
+            [t.text for t in reg.collect_tags(view, ctx)],
             [" <旧1>", " <乙>", " <高>", " <旧3>"],
         )
 
@@ -136,15 +163,24 @@ class StatusTagRegistryUnitTest(FastTestCase):
         reg = status_tag_registry.StatusTagRegistry()
         world = core.World(clock=10)
         draws: list[int] = []
+        seen: list[status_tag_registry.StatusTagContext] = []
 
-        def record(view: contract.ReadView, who: str) -> None:
+        def record(
+            view: contract.ReadView,
+            context: status_tag_registry.StatusTagContext,
+        ) -> None:
             self.assertFalse(hasattr(view, "set"))
-            draws.append(view.rng("roll", who).next_u64())
+            seen.append(context)
+            draws.append(view.rng("roll", context.who).next_u64())
 
         owners = ("alpha", "beta", "alpha")
         for i, owner in enumerate(owners):
             reg.register(str(i), record, owner=owner)
-        reg.collect_tags(contract.ReadView(world, plugin_id="caller"), "1")
+        ctx = status_tag_registry.StatusTagContext(
+            "1", is_player=False, action_start=720
+        )
+        reg.collect_tags(contract.ReadView(world, plugin_id="caller"), ctx)
+        self.assertEqual(seen, [ctx, ctx, ctx])
         self.assertEqual(
             draws,
             [
@@ -163,19 +199,19 @@ class StatusTagRegistryUnitTest(FastTestCase):
         called: list[str] = []
 
         def _vital(
-            _v: contract.ReadView, _w: str
+            _v: contract.ReadView, _c: status_tag_registry.StatusTagContext
         ) -> status_tag_registry.StatusTag:
             called.append("vital")
             return status_tag_registry.StatusTag(" <生>", "beige", "vital")
 
         def _other(
-            _v: contract.ReadView, _w: str
+            _v: contract.ReadView, _c: status_tag_registry.StatusTagContext
         ) -> status_tag_registry.StatusTag:
             called.append("other")
             return status_tag_registry.StatusTag(" <他>", "coral", "other")
 
         def _plain(
-            _v: contract.ReadView, _w: str
+            _v: contract.ReadView, _c: status_tag_registry.StatusTagContext
         ) -> status_tag_registry.StatusTag:
             called.append("plain")
             return status_tag_registry.StatusTag(" <无>", "standard", "")
@@ -197,8 +233,9 @@ class StatusTagRegistryUnitTest(FastTestCase):
         reg.register("alpha.plain", _plain, owner="alpha", order=30)
 
         view = contract.ReadView(core.World(clock=10))
+        ctx = status_tag_registry.StatusTagContext("0", is_player=True)
         self.assertEqual(
-            [t.text for t in reg.collect_tags(view, "0")],
+            [t.text for t in reg.collect_tags(view, ctx)],
             [" <生>", " <他>", " <无>"],
         )
         self.assertEqual(called, ["vital", "other", "plain"])
@@ -207,7 +244,7 @@ class StatusTagRegistryUnitTest(FastTestCase):
         self.assertEqual(
             [
                 t.text
-                for t in reg.collect_tags(view, "0", hidden_groups=("vitals",))
+                for t in reg.collect_tags(view, ctx, hidden_groups=("vitals",))
             ],
             [" <他>", " <无>"],
         )
@@ -224,7 +261,7 @@ class StatusTagRegistryUnitTest(FastTestCase):
         self.assertEqual(
             [
                 t.text
-                for t in reg.collect_tags(view, "0", hidden_groups=("vitals",))
+                for t in reg.collect_tags(view, ctx, hidden_groups=("vitals",))
             ],
             [" <生>", " <他>", " <无>"],
         )
@@ -270,9 +307,9 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         )
         status_tag_registry.register_tag(
             "test_tag_plugin.marker",
-            lambda view, who: (
+            lambda view, ctx: (
                 status_tag_registry.StatusTag(" <标>", "coral", "测试标识")
-                if view.get(flag, who)
+                if view.get(flag, ctx.who)
                 else status_tag_registry.StatusTag(style="coral")
             ),
             owner="test_tag_plugin",
@@ -312,12 +349,21 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         self.world.chara(1, "甲")
         plugin = contract.Plugin("test_tag_plugin")
         vital_calls: list[str] = []
+        partial_contexts: list[status_tag_registry.StatusTagContext] = []
 
         def _vital_tag(
-            _view: contract.ReadView, who: str
+            _view: contract.ReadView,
+            context: status_tag_registry.StatusTagContext,
         ) -> status_tag_registry.StatusTag:
-            vital_calls.append(who)
+            vital_calls.append(context.who)
             return status_tag_registry.StatusTag(" <测生>", "beige", "生理提示")
+
+        def _partial_tag(
+            _view: contract.ReadView,
+            context: status_tag_registry.StatusTagContext,
+        ) -> status_tag_registry.StatusTag:
+            partial_contexts.append(context)
+            return status_tag_registry.StatusTag(" <测标>", "coral", "")
 
         status_tag_registry.register_tag(
             "test_tag_plugin.vital",
@@ -328,9 +374,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         )
         status_tag_registry.register_tag(
             "test_tag_plugin.partial",
-            lambda _v, _w: status_tag_registry.StatusTag(
-                " <测标>", "coral", ""
-            ),
+            _partial_tag,
             owner="test_tag_plugin",
             order=46,
         )
@@ -339,13 +383,16 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         with kernel_data.scratch() as world:
             reg_hidden = status_tag_registry.collect_tags(
                 contract.ReadView(world),
-                "0",
+                status_tag_registry.StatusTagContext("0", is_player=True),
                 hidden_groups=(status_tag_service.DISPLAY_GROUP_VITALS,),
             )
             self.assertNotIn(" <测生>", [t.text for t in reg_hidden])
             self.assertIn(" <测标>", [t.text for t in reg_hidden])
             self.assertEqual(vital_calls, [])
 
+            partial_contexts.clear()
+            start_dt = game_time.now().replace(hour=12, minute=30)
+            activity.update_behavior(0, start_time=start_dt)
             with mock.patch.dict(
                 normal_config.system_setting.draw_setting, {17: 0}
             ):
@@ -355,6 +402,23 @@ class StatusTagSessionIntegrationTest(FastTestCase):
             self.assertIn(" <测标>", [t.text for t in player_hidden])
             self.assertIn(" <测生>", [t.text for t in npc_visible])
             self.assertEqual(vital_calls, ["1"])
+            self.assertEqual(
+                partial_contexts,
+                [
+                    status_tag_registry.StatusTagContext(
+                        "0",
+                        is_player=True,
+                        action_start=game_time.minutes(start_dt),
+                    ),
+                    status_tag_registry.StatusTagContext(
+                        "1",
+                        is_player=False,
+                        action_start=game_time.minutes(
+                            activity.start_datetime(1)
+                        ),
+                    ),
+                ],
+            )
 
             translated_calls: list[str] = []
             translations = {
