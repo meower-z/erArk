@@ -326,7 +326,8 @@ clear_schedules()
 _orig_base_newday = basement.update_base_resouce_newday
 
 
-def _noop_base_newday(_handle: contract.WriteHandle) -> None:
+def _noop_base_newday(handle: contract.WriteHandle) -> None:
+    del handle
     return None
 
 
