@@ -68,4 +68,12 @@ class WriteHandle(ReadView):
         self._fresh_world().delete_family_entry(who, field.key, subkey)
 
     def interrupt(self, who: str) -> None:
-        interrupt_world(self._fresh_world(), who, None)
+        from Script.Kernel import core
+
+        world = self._fresh_world()
+        current = (
+            core._context.current_action
+            if core._world_rt._world is world
+            else None
+        )
+        interrupt_world(world, who, current)

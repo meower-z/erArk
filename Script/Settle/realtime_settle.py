@@ -26,7 +26,13 @@ from Script.Modules.domains import (
     flags,
     h_meters,
 )
-from Script.Modules.domains import h_state, modes, needs, player_ability
+from Script.Modules.domains import (
+    h_state,
+    hunger,
+    modes,
+    needs,
+    player_ability,
+)
 from Script.Modules.domains import playthrough, pregnancy, prison, identity
 from Script.Modules.domains import scene_state
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -348,16 +354,14 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
 
 
 def settle_post_beat(
-    handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
+    _handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
 ) -> None:
     cid = int(beat.who)
     if not cid or beat.active_minutes <= 0:
         return
     amount = sum(_absorb_semen(cid, beat.active_minutes, p) for p in (8, 15))
     if amount and contract.active_plugin("hunger") is not None:
-        from plugins import hunger
-
-        hunger.feed(handle.for_plugin(hunger.PLUGIN.id), beat.who, amount)
+        hunger.set(cid, num.Num(max(0, hunger.get(cid) - amount)))
 
 
 def _absorb_semen(
