@@ -1,0 +1,19 @@
+{
+  "name": "@erark/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@erark/base": "workspace:*",
+    "@erark/protocol": "workspace:*",
+    "@erark/web-kit": "workspace:*",
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "vite": "7.3.8"
+  }
+}

@@ -9,13 +9,16 @@
   "scripts": {
     "lint": "biome check",
     "format": "biome check --write",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p e2e/tsconfig.json",
     "test": "node --test",
-    "check": "pnpm lint && pnpm typecheck && pnpm test"
+    "test:e2e": "node --test e2e/*.spec.ts",
+    "build": "pnpm -r --if-present build",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@types/node": "24.19.5",
+    "playwright-core": "1.66.0",
     "typescript": "7.0.2"
   }
 }
