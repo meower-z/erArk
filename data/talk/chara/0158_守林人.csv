@@ -94,7 +94,7 @@ str,str,int,str,str
 90,chat,158,sys_0&t_is_assistant&love_0_or_le_2&tired_ge_50,“……嗯。”\n守林人小小地打了个哈欠，“……最近事情多了点。”\n“答应了当助理，多少得做点样子。”
 91,chat,158,sys_0&place_furniture_ge_1&in_din&t_not_follow&high_5,{TargetName}正坐在桌边，手里拿着干粮。\n“{PlayerNickName}，要吗？……普通的饼而已。”\n守林人咬了一口，“……以前出任务，靠这个活。”
 92,chat,158,sys_1&sys_4&love_4&t_virgin_0&t_desire_ge_7&place_10&high_10&instruct_judge_h&desire_point_ge_80,{TargetName}慢慢靠近{PlayerNickName}，在耳边低语。\n“……{PlayerNickName}，不打算……做些什么吗？”\n“猎物就在眼前”\n说完，守林人便拉开距离，若无其事地站好。
-93,chat,158,sys_1&sys_4&hunger_ge_80,“……咕唔。”\n不知道从哪里传来肚子空空的叫声。\n守林人别过脸，“……不是我。”
+93,chat,158,sys_1&sys_4&hunger.ge_80,“……咕唔。”\n不知道从哪里传来肚子空空的叫声。\n守林人别过脸，“……不是我。”
 94,chat,158,sys_1&instruct_judge_h&high_5&CVP_A1_G_GE_4&CVP_A1_A|34_G_5&sys_4&not_wear_bra,盯着{PlayerName}的{Name}走到对方面前。\n“……看什么。没有就是没有。”\n守林人拉紧衣领，“……想看我出丑，还早。”\n守林人将{PlayerName}的手掌拉到了自己胸前\n“也许触感不太好...”\n“但我允许你享用”
 95,chat,158,sys_1&high_5&sys_4&CVP_A1_A|34_GE_5&not_wear_bra&CVP_A1_G_GE_3,不知道为什么{Name}一直盯着{PlayerName}。\n“……{PlayerNickName}，你看够了没有。”\n守林人偏过头，“……再怎么看，也没有。”\n守林人咬牙切齿的俯下一些身子，能透过领口看到微微翘起的乳头\n守林人红着脸跑开了
 97,chat,158,sys_1&sys_4&tired_ge_75,“……累。”\n守林人打了个哈欠，“……今晚，值完班就睡。”
@@ -722,7 +722,7 @@ str,str,int,str,str
 733,first_meet,158,high_1&high_999,“……你就是……{PlayerName}博士。”\n守林人抬眼，把眼前的人打量了个来回。\n“我叫守林人。从今天起在罗德岛做事。话不多，但活儿不会少干。”
 734,face_seat_sex,158,love_0_or_le_2&love_ge_1,守林人面对面坐下，环住{PlayerName}。\n“……{PlayerName}，这样贴得好近。嗯……我喜欢你的气息。动吧，我受得住。”
 735,face_seat_sex,158,high_999&sys_0&CVP_A2_Flag|8_E_1,守林人贴着{PlayerName}的胸膛，轻轻起伏。\n“……嗯……{PlayerName}，你心跳好快。嗯……像在林子里追到猎物一样。呼……”
-736,refuse_eat,158,high_1&hunger_le_79&t_find_food_weird_flag_0&sys_0,守林人看着{PlayerName}递来的东西，没有接。\n“……这个，味道不对。”\n“我闻出来了。不了。{PlayerName}，你也少碰。”
+736,refuse_eat,158,high_1&hunger.le_79&t_find_food_weird_flag_0&sys_0,守林人看着{PlayerName}递来的东西，没有接。\n“……这个，味道不对。”\n“我闻出来了。不了。{PlayerName}，你也少碰。”
 737,back_seat_sex,158,love_0_or_le_2&love_ge_1,守林人背对着{PlayerName}，缓缓坐下。\n“……嗯……{PlayerName}，这样能进来好深。嗯……慢些，我适应一下。”
 738,back_seat_sex,158,high_999&sys_0&CVP_A2_Flag|8_E_1,守林人扶着{PlayerName}的腿，轻轻起伏。\n“……嗯……{PlayerName}，你看见我的后颈么。嗯……这儿也是我的要害。可只给你碰。”
 739,refuse_eat,158,high_1&t_find_food_weird_flag_0&sys_0,守林人摇头。\n“……不了。这东西我吃不惯。”\n“给我点清水就行。好意心领了。”

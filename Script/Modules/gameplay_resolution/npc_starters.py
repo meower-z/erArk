@@ -10,7 +10,7 @@ gameplay_resolution 的干员状态机选出的种类开始函数
 from collections.abc import Mapping
 from uuid import UUID
 
-from Script.Core import constant, game_type
+from Script.Core import constant, constant_effect, game_type
 from Script.Kernel import core
 from Script.Modules.domains import activity, economy, food_record, kitchen
 from Script.Modules.domains import maintenance as engineering
@@ -204,7 +204,9 @@ def hunger_zero(who: int, data: intent.Intent) -> None:
     from Script.Settle import default
 
     for settle in (
-        default.handle_hunger_point_zero,
+        constant.settle_behavior_effect_data[
+            constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
+        ],
         default.handle_eat_food_flag_to_0,
     ):
         settle(who, 1, game_type.CharacterStatusChange(), game_time.now())

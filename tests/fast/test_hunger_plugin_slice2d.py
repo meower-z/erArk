@@ -15,7 +15,7 @@ from plugins import (
     clock_beat_registry,
     hunger as hunger_plugin,
 )
-from Script.Core import constant, num
+from Script.Core import constant, constant_promise, num
 from Script.Design import character_behavior, game_time, handle_premise
 from Script.Kernel import contract, core
 from Script.Modules.domains import (
@@ -296,7 +296,9 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             seen.append(
                 (
                     int(hunger.get(1)),
-                    handle_premise.handle_target_hunger_ge_80(0),
+                    handle_premise.handle_premise(
+                        constant_promise.Premise.TARGET_HUNGER_GE_80, 0
+                    ),
                 )
             )
             return ()

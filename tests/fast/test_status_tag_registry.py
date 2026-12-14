@@ -242,7 +242,7 @@ class StatusTagRegistryUnitTest(FastTestCase):
 
 
 class StatusTagSessionIntegrationTest(FastTestCase):
-    """集成校验：旧版 18 项标识首位接入与契约插件挂载/卸载隔离"""
+    """核对旧版标识与饥饿插件标识的登记排序及插件挂载隔离。"""
 
     def tearDown(self) -> None:
         status_tag_registry.unregister_tag("test_tag_plugin.marker")
@@ -255,14 +255,14 @@ class StatusTagSessionIntegrationTest(FastTestCase):
     def test_legacy_tags_and_plugin_tag_order_and_evaluation(
         self,
     ) -> None:
-        """旧版 18 项标识顺序不变；登记的插件标识按 order 插槽定位并正确求值。"""
+        """核对内置标识与饥饿插件标识顺序不变，新登记插件标识按排序位插入并生效。"""
         self.world.chara(0, "博士")
         self.world.chara(1, "甲")
         self.assertIs(
             status_tag_service.StatusTag, status_tag_registry.StatusTag
         )
         self.assertEqual(len(status_tag_registry.tag_names()), 18)
-        self.assertEqual(status_tag_registry.tag_names()[3], "legacy.hunger")
+        self.assertEqual(status_tag_registry.tag_names()[3], "hunger.hungry")
 
         plugin = contract.Plugin("test_tag_plugin")
         flag = plugin.character_field(
@@ -286,14 +286,14 @@ class StatusTagSessionIntegrationTest(FastTestCase):
             names.index("legacy.angry") + 1,
         )
         self.assertEqual(
-            names.index("legacy.hunger"),
+            names.index("hunger.hungry"),
             names.index("test_tag_plugin.marker") + 1,
         )
 
         with kernel_data.scratch() as world:
             contract.WriteHandle(world).set(flag, True, "1")
             tags = status_tag_service.status_tags(1)
-            self.assertEqual(len(tags), 19)
+            self.assertEqual(len(tags), 18)
             self.assertEqual(
                 tags[names.index("test_tag_plugin.marker")],
                 status_tag_registry.StatusTag(" <标>", "coral", "测试标识"),
@@ -303,7 +303,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         self.assertNotIn(
             "test_tag_plugin.marker", status_tag_registry.tag_names()
         )
-        self.assertEqual(len(status_tag_service.status_tags(1)), 18)
+        self.assertEqual(len(status_tag_service.status_tags(1)), 17)
 
     def test_status_tags_filters_display_groups_and_localizes_safely(
         self,

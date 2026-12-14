@@ -4,7 +4,7 @@ from types import FunctionType
 from Script.Core import constant_promise, get_text, num
 from Script.Design import attr_calculation
 from Script.Design.handle_premise.premise_registry import add_premise
-from Script.Modules.domains import activity, hunger, identity, needs, pregnancy
+from Script.Modules.domains import activity, identity, needs, pregnancy
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -711,83 +711,6 @@ def handle_target_urinate_ge_80(character_id: int) -> int:
     int -- 权重
     """
     if needs.get(activity.target(character_id), "urine") > 240 * 7900:
-        return 1
-    else:
-        return 0
-
-
-@add_premise(constant_promise.Premise.HUNGER_LE_20)
-def handle_hunger_le_20(character_id: int) -> int:
-    """
-    饥饿值≤20%，很饱
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int -- 权重
-    """
-    if hunger.get(character_id) <= 240 * 2000:
-        return 1
-    else:
-        return 0
-
-
-@add_premise(constant_promise.Premise.HUNGER_LE_79)
-def handle_hunger_le_79(character_id: int) -> int:
-    """
-    饥饿值≤79%，不需要吃饭
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int -- 权重
-    """
-    if hunger.get(character_id) <= 240 * 7900:
-        return 1
-    else:
-        return 0
-
-
-@add_premise(constant_promise.Premise.HUNGER_GE_80)
-def handle_hunger_ge_80(character_id: int) -> float:
-    """
-    饥饿值≥80%，需要吃饭
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    float -- 权重
-    """
-    level = hunger.get(character_id)
-    if level > 240 * 7900:
-        extra_value = num.to_float(num.Num(level - 240 * 8000))
-        return extra_value * 5
-    else:
-        return 0
-
-
-@add_premise(constant_promise.Premise.TARGET_HUNGER_LE_79)
-def handle_target_hunger_le_79(character_id: int) -> int:
-    """
-    交互对象饥饿值≤79%，不需要吃饭
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int -- 权重
-    """
-    if hunger.get(activity.target(character_id)) <= 240 * 7900:
-        return 1
-    else:
-        return 0
-
-
-@add_premise(constant_promise.Premise.TARGET_HUNGER_GE_80)
-def handle_target_hunger_ge_80(character_id: int) -> int:
-    """
-    交互对象饥饿值≥80%，需要吃饭
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int -- 权重
-    """
-    if hunger.get(activity.target(character_id)) > 240 * 7900:
         return 1
     else:
         return 0

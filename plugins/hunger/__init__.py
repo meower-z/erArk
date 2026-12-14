@@ -3,7 +3,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from plugins import action_effect_registry, body_needs, clock_beat_registry
+from plugins import (
+    action_effect_registry,
+    body_needs,
+    clock_beat_registry,
+    premise_registry,
+    status_tag_registry,
+)
 from Script.Kernel import contract
 
 HUNGER_MIN: int = 0
@@ -24,6 +30,19 @@ GROWTH_BEAT_NAME: str = "hunger.growth"
 """ 饥饿增长在 clock_beat_registry 中的节拍名称 """
 FEED_EFFECT_ID: str = "hunger.feed"
 """ 饥饿减少在 action_effect_registry 中的效果标识 """
+SATE_EFFECT_ID: int = 34
+TARGET_SATE_EFFECT_ID: int = 35
+PREMISE_LE_20: str = "hunger.le_20"
+PREMISE_LE_79: str = "hunger.le_79"
+PREMISE_GE_80: str = "hunger.ge_80"
+PREMISE_IS_GE_80: str = "hunger.is_ge_80"
+LE_20_LIMIT: int = 240 * 2000
+LE_79_LIMIT: int = 240 * 7900
+GE_80_BASE: int = 240 * 8000
+GE_80_WEIGHT: int = 5
+STATUS_TAG_NAME: str = "hunger.hungry"
+STATUS_TAG_ORDER: int = 40
+STATUS_TAG_GROUP: str = "meal"
 
 PLUGIN = contract.Plugin("hunger")
 """ 饥饿插件契约声明对象 """
@@ -42,13 +61,20 @@ KEY: str = _LEVEL.key
 """ 角色饥饿度在 World 中的表键名（hunger.level） """
 
 
+def _(text: str) -> str:
+    """标记供翻译提取脚本收录的界面原文并原样返回，由展示层负责实际译文替换。"""
+    return text
+
+
 def _require_who(who: str) -> None:
     if type(who) is not str or not who:
         raise TypeError(f"who must be non-empty str, got {who!r}")
 
 
 def level(view: contract.BaseView, who: str) -> int:
-    """从只读契约视图读取角色饥饿度定点值（缺失时返回 DEFAULT_LEVEL）"""
+    """读取角色饥饿度定点值；角色不在场或未记录时返回默认值 DEFAULT_LEVEL。"""
+    if not view.has(who):
+        return DEFAULT_LEVEL
     raw = view.get(_LEVEL, who)
     return raw if type(raw) is int else DEFAULT_LEVEL
 
@@ -102,6 +128,39 @@ def growth_beat(
         handle.add(_LEVEL, delta, beat.who)
 
 
+def premise_le_20(view: contract.ReadView, who: str) -> int:
+    """判断角色饥饿度是否不超过 20%（满足返回 1，否则返回 0）。"""
+    return int(level(view, who) <= LE_20_LIMIT)
+
+
+def premise_le_79(view: contract.ReadView, who: str) -> int:
+    """判断角色饥饿度是否不超过 79%（满足返回 1，否则返回 0）。"""
+    return int(level(view, who) <= LE_79_LIMIT)
+
+
+def premise_ge_80(view: contract.ReadView, who: str) -> float:
+    """计算饥饿度超过 79% 时的线性进食权重，未超过则返回 0。"""
+    value = level(view, who)
+    if value <= LE_79_LIMIT:
+        return 0
+    return (value - GE_80_BASE) / contract.NUM_SCALE * GE_80_WEIGHT
+
+
+def premise_is_ge_80(view: contract.ReadView, who: str) -> int:
+    """判断角色饥饿度是否超过 79%（满足返回 1，否则返回 0）。"""
+    return int(level(view, who) > LE_79_LIMIT)
+
+
+def hungry_status_tag(
+    view: contract.ReadView, who: str
+) -> status_tag_registry.StatusTag:
+    """生成角色头部饥饿状态标识，饥饿达到阈值时附带 <饿> 文本。"""
+    text = _(" <饿>") if premise_ge_80(view, who) else ""
+    return status_tag_registry.StatusTag(
+        text, "beige", _("肚子饿了，想要吃点东西")
+    )
+
+
 def migrate_legacy_save(ctx: Any) -> None:
     """迁移旧存档 body.needs['hunger'] 至 hunger.level 并夹紧已有越界或非法值"""
     for who in ctx.characters():
@@ -136,6 +195,25 @@ def _feed_effect(
     feed(handle, context.who, context.payload)
 
 
+def _sate_effect(
+    handle: contract.WriteHandle,
+    context: action_effect_registry.ActionEffectContext,
+) -> None:
+    if context.add_time:
+        sate(handle, context.who)
+
+
+def _target_sate_effect(
+    handle: contract.WriteHandle,
+    context: action_effect_registry.ActionEffectContext,
+) -> None:
+    if not context.add_time:
+        return
+    if context.target is None:
+        raise ValueError("hunger target sate effect requires a target")
+    sate(handle, context.target)
+
+
 clock_beat_registry.register_beat(
     GROWTH_BEAT_NAME,
     growth_beat,
@@ -146,10 +224,40 @@ action_effect_registry.register_effect(
     _feed_effect,
     owner=PLUGIN.id,
 )
+action_effect_registry.register_effect(
+    SATE_EFFECT_ID,
+    _sate_effect,
+    owner=PLUGIN.id,
+)
+action_effect_registry.register_effect(
+    TARGET_SATE_EFFECT_ID,
+    _target_sate_effect,
+    owner=PLUGIN.id,
+)
+for _premise_name, _premise_handler in (
+    (PREMISE_LE_20, premise_le_20),
+    (PREMISE_LE_79, premise_le_79),
+    (PREMISE_GE_80, premise_ge_80),
+    (PREMISE_IS_GE_80, premise_is_ge_80),
+):
+    premise_registry.register_premise(
+        _premise_name,
+        _premise_handler,
+        owner=PLUGIN.id,
+    )
+status_tag_registry.register_tag(
+    STATUS_TAG_NAME,
+    hungry_status_tag,
+    owner=PLUGIN.id,
+    order=STATUS_TAG_ORDER,
+    display_group=STATUS_TAG_GROUP,
+)
 
 __all__ = (
     "DEFAULT_LEVEL",
     "FEED_EFFECT_ID",
+    "GE_80_BASE",
+    "GE_80_WEIGHT",
     "GROWTH_BEAT_NAME",
     "HUNGER_MAX",
     "HUNGER_MIN",
@@ -158,12 +266,28 @@ __all__ = (
     "JITTER_LOW",
     "JITTER_TAG",
     "KEY",
+    "LE_20_LIMIT",
+    "LE_79_LIMIT",
     "PLUGIN",
+    "PREMISE_GE_80",
+    "PREMISE_IS_GE_80",
+    "PREMISE_LE_20",
+    "PREMISE_LE_79",
+    "SATE_EFFECT_ID",
+    "STATUS_TAG_GROUP",
+    "STATUS_TAG_NAME",
+    "STATUS_TAG_ORDER",
+    "TARGET_SATE_EFFECT_ID",
     "feed",
     "growth_beat",
+    "hungry_status_tag",
     "jitter_growth",
     "level",
     "migrate_legacy_save",
+    "premise_ge_80",
+    "premise_is_ge_80",
+    "premise_le_20",
+    "premise_le_79",
     "sate",
     "set_level",
 )

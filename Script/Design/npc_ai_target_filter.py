@@ -158,7 +158,7 @@ def _init_target_premise_gates() -> dict[str, Condition]:
         "tired_ge_10": AttrEq("tired_ge_10", True),
         "urinate_ge_125": AttrEq("urinate_ge_125", True),
         "urinate_ge_80": AttrEq("urinate_ge_80", True),
-        "hunger_ge_80": AttrEq("hunger_ge_80", True),
+        "hunger.ge_80": AttrEq("hunger_ge_80", True),
         "milk_ge_80": AttrEq("has_milk", True),
         "mp_0": AttrEq("mana_is_0", True),
         "desire_point_ge_100": AttrEq("desire_ge_100", True),

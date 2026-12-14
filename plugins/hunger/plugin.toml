@@ -4,7 +4,19 @@ version = "0.1.0"
 schema_version = 1
 display_name = "饥饿"
 description = "角色饥饿度状态、时间流逝增长与旧档迁移"
-dependencies = ["action_effect_registry", "body_needs", "clock_beat_registry"]
+dependencies = [
+    "action_effect_registry",
+    "body_needs",
+    "clock_beat_registry",
+    "premise_registry",
+    "status_tag_registry",
+]
+
+[premises]
+le_20 = false
+le_79 = true
+ge_80 = 0
+is_ge_80 = false
 
 [python]
 package = "plugins.hunger"

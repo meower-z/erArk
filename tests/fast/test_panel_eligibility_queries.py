@@ -9,7 +9,7 @@ ScoreAnswerTest 验证烹饪答题评分的档位判定、品质上下限与缺�
 
 from Script.Config import game_config
 from Script.Core import num
-from Script.Modules.domains import abilities, hunger, modes
+from Script.Modules.domains import abilities, hunger, modes, roster
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import make_food_service
 from Script.Modules.gameplay_resolution.canteen_service import EatBlock
@@ -35,8 +35,10 @@ QUESTION = {
 }
 """ 评分测试使用的标准四选项烹饪题目字典。 """
 CHILD_RUN = """
+import plugins.hunger
 from Script.Core import num
-from Script.Modules.domains import hunger, identity
+from Script.Kernel import contract
+from Script.Modules.domains import hunger, identity, roster
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import make_food_service
 from Script.System.Item_System import condom_handle
@@ -44,9 +46,11 @@ from tests import chara_abilities, chara_data, kernel_data
 from tests.chara_activity import aim
 from tests.world import STANDARD_OUTFIT, start_time
 
+contract.mount_plugins((plugins.hunger.PLUGIN,))
 kernel_data.reset_clock(start_time(), {})
 for cid in (0, 1):
     kernel_data.put(identity.put, identity.Identity(cid, name=f"c{cid}", sex=1))
+    kernel_data.put(roster.add_character, str(cid))
     chara_abilities.zero_tables(cid)
     chara_data.seed(cid, STANDARD_OUTFIT)
 kernel_data.set_needs(0, urine=num.Num(0))
@@ -123,6 +127,7 @@ class EatBlockTest(FastTestCase):
         """初始化博士与干员角色，并将双方饥饿值设为 240、尿意值设为 0。"""
         super().setUp()
         self.world.chara(0, "博士")
+        kernel_data.put(roster.add_character, "0")
         self.world.chara(PARTNER, "干员")
         kernel_data.set_needs(0, urine=num.Num(0))
         kernel_data.put(hunger.set, 0, num.from_int(240))
@@ -200,6 +205,7 @@ class TargetPartsTest(FastTestCase):
         """初始化博士与默认着装的干员角色。"""
         super().setUp()
         self.world.chara(0, "博士")
+        kernel_data.put(roster.add_character, "0")
         self.world.chara(PARTNER, "干员")
 
     def test_hang_offers_hair_and_worn_clothes(self) -> None:

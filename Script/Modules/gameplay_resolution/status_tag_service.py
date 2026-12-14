@@ -1,9 +1,8 @@
 """
 角色状态标识服务（status_tag_service）
 ======================================
-本模块按固定顺序计算角色信息头部的 18 项状态标识数据。
-本模块公开数据类 StatusTag 与函数 status_tags。
-本模块不执行界面绘制，也不导入 Script.UI、Script.Settle 或 Tk 模块。
+汇总并过滤角色信息头部的状态标识（含旧版 17 项内置标识与插件登记标识）。
+本模块公开数据类 StatusTag 与函数 status_tags，不执行界面绘制。
 """
 
 from collections.abc import Callable
@@ -24,13 +23,12 @@ _: FunctionType = get_text._
 """ 翻译api """
 
 _MEAL_HOURS = frozenset({6, 7, 8, 11, 12, 13, 16, 17, 18})
-""" 非玩家角色显示饥饿标识 <饿> 所需的行为开始小时集合。 """
-
 DISPLAY_GROUP_VITALS: str = "vitals"
-""" 饥饿与尿意等生理需求标识所属的展示分组名。 """
-
-_HIDDEN_PLAYER_VITALS: frozenset[str] = frozenset({DISPLAY_GROUP_VITALS})
-""" 玩家关闭绘制设置 17 时隐藏的状态标识展示分组集合。 """
+DISPLAY_GROUP_MEAL: str = "meal"
+_HIDDEN_PLAYER_VITALS: frozenset[str] = frozenset(
+    {DISPLAY_GROUP_VITALS, DISPLAY_GROUP_MEAL}
+)
+_HIDDEN_OFF_MEAL: frozenset[str] = frozenset({DISPLAY_GROUP_MEAL})
 
 
 StatusTag = status_tag_registry.StatusTag
@@ -67,18 +65,6 @@ def _angry(character_id: int) -> StatusTag:
             angry_text, "coral", _("当前心情愉快，部分行为实行值提升")
         )
     return StatusTag(angry_text, "red", _("当前心情不佳，部分行为实行值下降"))
-
-
-def _hunger(character_id: int) -> StatusTag:
-    hungry = handle_premise.handle_hunger_ge_80
-    tooltip = _("肚子饿了，想要吃点东西")
-    hunger_text = _(" <饿>") if hungry(character_id) else ""
-    if (
-        character_id != 0
-        and activity.start_datetime(character_id).hour not in _MEAL_HOURS
-    ):
-        hunger_text = ""
-    return StatusTag(hunger_text, "beige", tooltip)
 
 
 def _urinate(character_id: int) -> StatusTag:
@@ -320,7 +306,6 @@ _LEGACY_TAG_SPECS: tuple[tuple[str, int, Callable[[int], StatusTag]], ...] = (
     ("legacy.follow", 10, _follow),
     ("legacy.class", 20, _class),
     ("legacy.angry", 30, _angry),
-    ("legacy.hunger", 40, _hunger),
     ("legacy.urinate", 50, _urinate),
     ("legacy.sleep", 60, _sleep),
     ("legacy.drunk", 70, _drunk),
@@ -336,11 +321,10 @@ _LEGACY_TAG_SPECS: tuple[tuple[str, int, Callable[[int], StatusTag]], ...] = (
     ("legacy.exhibitionism", 170, _exhibitionism),
     ("legacy.first_sex", 180, _first_sex),
 )
-""" 旧版 18 项状态标识在 status_tag_registry 中的注册名、排序位与规则函数。 """
+""" 旧版 17 项内置状态标识的注册名、排序位与计算函数。 """
 
 
 _LEGACY_DISPLAY_GROUPS: dict[str, str] = {
-    "legacy.hunger": DISPLAY_GROUP_VITALS,
     "legacy.urinate": DISPLAY_GROUP_VITALS,
 }
 """ 旧版状态标识与展示分组的映射；未列出的标识不属于任何可隐藏分组。 """
@@ -366,11 +350,12 @@ for _tag_name, _tag_order, _tag_rule in _LEGACY_TAG_SPECS:
 
 
 def _hidden_display_groups(character_id: int) -> frozenset[str] | None:
-    if (
-        character_id == 0
-        and normal_config.system_setting.draw_setting.get(17, 1) == 0
-    ):
-        return _HIDDEN_PLAYER_VITALS
+    if character_id == 0:
+        if normal_config.system_setting.draw_setting.get(17, 1) == 0:
+            return _HIDDEN_PLAYER_VITALS
+        return None
+    if activity.start_datetime(character_id).hour not in _MEAL_HOURS:
+        return _HIDDEN_OFF_MEAL
     return None
 
 
@@ -383,14 +368,7 @@ def _localize_tag(tag: StatusTag) -> StatusTag:
 
 
 def status_tags(character_id: int) -> list[StatusTag]:
-    """
-    经 status_tag_registry 按当前会话激活顺序计算角色的全部可见状态标识。
-    玩家关闭绘制设置 17 时按展示分组隐藏生理需求标识，并统一本地化非空文本与提示。
-    Keyword arguments:
-    character_id -- int，角色编号
-    Return arguments:
-    list[StatusTag] -- 按展示顺序排列的状态标识列表
-    """
+    """按登记顺序收集角色可见状态标识，按玩家绘制设置与非玩家用餐时段过滤分组并本地化文本。"""
     tags = status_tag_registry.collect_tags(
         contract.ReadView(core.world()),
         str(character_id),
