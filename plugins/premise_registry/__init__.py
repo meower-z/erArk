@@ -12,9 +12,6 @@ from dataclasses import dataclass
 
 from Script.Kernel import contract
 
-TARGET_PREFIX = "target:"
-""" 交互对象组合器前缀 """
-
 type PremiseHandler = Callable[[contract.ReadView, str], float]
 """ 单个前提判定处理函数签名：(view, who) -> float """
 
@@ -189,7 +186,6 @@ __all__ = (
     "PremiseEntry",
     "PremiseHandler",
     "PremiseRegistry",
-    "TARGET_PREFIX",
     "active_premises",
     "collect_premise",
     "discard_owners",
