@@ -328,3 +328,48 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
                     game_time.now(),
                 )
         self.assertEqual(hits, [1])
+
+    def test_run_behavior_effect_soft_dispatch_and_instruct_skip(self) -> None:
+        """run_behavior_effect 派发已登记效果并静默跳过未登记效果，指令结算同样跳过未登记效果。"""
+        self.world.chara(0, "博士")
+        self.world.chara(1, "甲")
+        hits: list[tuple[int, int]] = []
+
+        @settle_behavior.add_settle_behavior_effect(self.TEST_LEGACY_ID)
+        def _registered(
+            character_id: int,
+            add_time: int,
+            _change: game_type.CharacterStatusChange,
+            _now: object,
+        ) -> None:
+            hits.append((character_id, add_time))
+
+        now = game_time.now()
+        change = game_type.CharacterStatusChange()
+        with kernel_data.scratch():
+            behave(1, behavior_id="probe_soft")
+            self.assertFalse(
+                behavior_effect_registry.run_behavior_effect(
+                    998999, 1, 5, change, now
+                )
+            )
+            self.assertTrue(
+                behavior_effect_registry.run_behavior_effect(
+                    self.TEST_LEGACY_ID, 1, 5, change, now
+                )
+            )
+            with (
+                mock.patch.dict(
+                    game_config.config_behavior_effect_data,
+                    {"probe_soft": [998999, self.TEST_LEGACY_ID]},
+                ),
+                mock.patch.object(settle_behavior.talk, "handle_talk"),
+                mock.patch.object(
+                    settle_behavior.second_behavior, "check_second_effect"
+                ),
+                mock.patch.object(settle_behavior, "extra_exp_settle"),
+            ):
+                settle_behavior.handle_instruct_data(
+                    1, "probe_soft", now, 7, change
+                )
+        self.assertEqual(hits, [(1, 5), (1, 7)])

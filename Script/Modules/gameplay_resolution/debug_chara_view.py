@@ -12,7 +12,14 @@ from typing import Literal
 from Script.Config import game_config
 from Script.Core import num
 from Script.Design import handle_premise
-from Script.Modules.domains import abilities, action_info, activity, chara_life
+from Script.Kernel import contract
+from Script.Modules.domains import (
+    _store,
+    abilities,
+    action_info,
+    activity,
+    chara_life,
+)
 from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
 from Script.Modules.domains import identity, needs, physical_exam, pregnancy
 from Script.Modules.domains import relations, status
@@ -317,7 +324,12 @@ def _flags(cid: int) -> list[str]:
         text += f"    \n{label}{judge(cid)}"
     text += "\n\n"
     for label, flag in FLAG_ROWS:
-        text += f"{label}{flags.get(cid, flag)}\n"
+        if "." in flag:
+            if contract.active_plugin(flag.split(".", 1)[0]) is None:
+                continue
+            text += f"{label}{_store.get(str(cid), flag)}\n"
+        else:
+            text += f"{label}{flags.get(cid, flag)}\n"
     text += (
         "[028]:正在等待体检状态（仅查看，无法修改）："
         f"{physical_exam.has(physical_exam.WAITING, cid)}\n"

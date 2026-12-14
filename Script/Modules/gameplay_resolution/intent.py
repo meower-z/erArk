@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import NotRequired, TypedDict, cast
 
 from Script.Core import constant
-from Script.Kernel import core
+from Script.Kernel import contract, core
 
 KIND_PREFIX = "gameplay_resolution."
 """ 行动种类的 action_id 前缀 """
@@ -82,6 +82,14 @@ class Intent(TypedDict):
     """ 选择时排下打断的角色键，开始时在 begin 之前重新排上；判定没过时不排 """
     effects: NotRequired[list[core.JSON]]
     """ 选择时对 GameState 的写入（core.end_pick_draft 交回），开始时在 begin 前重放进本步；判定未过时不放 """
+
+
+def is_plugin_character_key(path: str) -> bool:
+    """判断路径是否为当前活跃契约插件声明的角色级表键"""
+    if "." not in path:
+        return False
+    plugin = contract.active_plugin(path.split(".", 1)[0])
+    return plugin is not None and path in plugin.character_keys()
 
 
 def default_kind(behavior_id: str) -> str:

@@ -128,3 +128,18 @@ def unregister_settle_behavior_effect(
 ) -> None:
     """移除已登记的行为结算效果并同步更新 constant.settle_behavior_effect_data"""
     action_effect_registry.unregister_effect(behavior_effect_id, owner=owner)
+
+
+def run_behavior_effect(
+    effect_id: action_effect_registry.EffectId,
+    character_id: int,
+    add_time: int,
+    change_data: game_type.CharacterStatusChange | game_type.TargetChange,
+    now_time: datetime.datetime,
+) -> bool:
+    """派发已登记的行为结算效果；未登记时静默跳过并返回 False"""
+    handler = constant.settle_behavior_effect_data.get(effect_id)
+    if handler is None:
+        return False
+    handler(character_id, add_time, change_data, now_time)
+    return True

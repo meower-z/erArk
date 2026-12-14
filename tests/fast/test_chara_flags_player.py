@@ -295,6 +295,36 @@ class CharaFlagsPlayerTest(FastTestCase):
         self.assertIs(flags.get(1, "sleep"), True)
         self.assertEqual(action_info.get(1, "talk_count"), 4)
 
+    def test_plan_and_starts_route_active_plugin_character_field(self) -> None:
+        """choice.Plan 与 starts.write_field 通用读写活跃契约插件声明的角色标量键"""
+        from Script.Kernel import contract
+        from Script.Modules.domains import _store
+
+        plugin = contract.Plugin("plan_probe")
+        stage = plugin.character_field(
+            "stage", contract.ValueKind.INT, 0, min_value=0, max_value=2
+        )
+        previous = contract.active_plugins()
+        before = core.state()
+        contract.mount_plugins((*previous, plugin))
+        self.addCleanup(contract.mount_plugins, previous)
+        core.reset_state(before)
+
+        plan = choice.Plan(1)
+        self.assertEqual(plan.get(stage.key), 0)
+        plan.set(stage.key, 2)
+        self.assertEqual(plan.get(stage.key), 2)
+        self.assertEqual(plan.intent["fields"][stage.key], 2)
+
+        kernel_data.put(starts.write_field, 1, stage.key, 1)
+        self.assertEqual(_store.get("1", stage.key), 1)
+        self.assertEqual(choice.Plan(1).get(stage.key), 1)
+
+        with self.assertRaises(ValueError):
+            plan.set("unknown_plugin.stage", 1)
+        with self.assertRaises(ValueError):
+            kernel_data.put(starts.write_field, 1, "unknown_plugin.stage", 1)
+
     def test_events_trigger_reads_passed_game_state(self) -> None:
         """events._becomes_tired 按传入的 GameState 读 tired 标记，flags.of 交回只读稀疏映射"""
         self.assertEqual(dict(flags.of(1, core.world())), {})

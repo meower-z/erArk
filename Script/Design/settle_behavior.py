@@ -609,11 +609,8 @@ def handle_instruct_data(
                     character_id, effect_all_value_list, change_data
                 )
             else:
-                if effect_id not in constant.settle_behavior_effect_data:
-                    print(f"error 不存在的结算 = {effect_id}")
-                    continue
-                constant.settle_behavior_effect_data[effect_id](
-                    character_id, add_time, change_data, now_time
+                behavior_effect_registry.run_behavior_effect(
+                    effect_id, character_id, add_time, change_data, now_time
                 )
         # 如果是对他人的行为，则将自己的id与行动结束时间记录到对方的数据中
         if activity.target(character_id) != character_id:
@@ -710,9 +707,9 @@ def handle_event_data(
                 effect_key: int | str = (
                     int(effect) if effect.isdigit() else effect
                 )
-                handler = constant.settle_behavior_effect_data.get(effect_key)
-                if handler is not None:
-                    handler(character_id, add_time, change_data, now_time)
+                behavior_effect_registry.run_behavior_effect(
+                    effect_key, character_id, add_time, change_data, now_time
+                )
     return change_data
 
 

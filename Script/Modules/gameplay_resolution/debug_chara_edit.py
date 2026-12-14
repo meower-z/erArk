@@ -11,7 +11,14 @@ from typing import Any, cast
 
 from Script.Core import num
 from Script.Design import attr_calculation, game_time
-from Script.Modules.domains import abilities, action_info, activity, chara_life
+from Script.Kernel import contract
+from Script.Modules.domains import (
+    _store,
+    abilities,
+    action_info,
+    activity,
+    chara_life,
+)
 from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
 from Script.Modules.domains import needs, pregnancy, relations, status
 from Script.Modules.gameplay_resolution.debug_chara_view import FLAG_ROWS
@@ -241,7 +248,12 @@ def _relations(cid: int, index: Any, value: int) -> bool:
 def _flags(cid: int, index: Any, value: int) -> bool:
     """按编号修改角色特殊 flag 或当日体检时间（子页 020）。"""
     if 0 <= index[0] < len(FLAG_ROWS):
-        flags.set(cid, **{FLAG_ROWS[index[0]][1]: index[1]})
+        key = FLAG_ROWS[index[0]][1]
+        if "." in key:
+            if contract.active_plugin(key.split(".", 1)[0]) is not None:
+                _store.put(str(cid), key, index[1])
+        else:
+            flags.set(cid, **{key: index[1]})
     elif index[0] == 29:
         action_info.set(cid, "health_check_today", index[1])
     return True

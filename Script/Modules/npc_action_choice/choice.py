@@ -13,7 +13,7 @@ from Script.Config import normal_config
 from Script.Core import constant, get_text
 from Script.Design import character_move, map_handle
 from Script.Kernel import core
-from Script.Modules.domains import action_info, flags, chara_key
+from Script.Modules.domains import _store, action_info, chara_key, flags
 from Script.Modules.gameplay_resolution import intent
 from Script.Modules.domains import identity
 
@@ -75,7 +75,10 @@ class Plan:
             self.intent["behavior_id"] = str(data)
         elif path == "behavior.duration":
             self.intent["minutes"] = int(cast(int, data))
-        elif path.split(".")[0] in FIELD_ROOTS and "." in path:
+        elif "." in path and (
+            path.split(".")[0] in FIELD_ROOTS
+            or intent.is_plugin_character_key(path)
+        ):
             self.intent.setdefault("fields", {})[path] = data
         else:
             raise ValueError(f"Plan.set 不能写 {path!r}")
@@ -141,6 +144,8 @@ class Plan:
             return self._shadow[path]
         if path in chara_key.BY_KEY:
             return chara_key.BY_KEY[path](self.character_id)
+        if intent.is_plugin_character_key(path):
+            return _store.get(str(self.character_id), path)
         root, *rest = path.split(".")
         if root == "sp_flag" and len(rest) == 1:
             return flags.get(self.character_id, rest[0])
