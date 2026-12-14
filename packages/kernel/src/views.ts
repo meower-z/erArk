@@ -47,10 +47,6 @@ export class TriggerView {
     return live(this).clock;
   }
 
-  get sub(): number {
-    return live(this).sub;
-  }
-
   get playerId(): EntityId {
     return live(this).playerId;
   }
@@ -106,6 +102,10 @@ export class ReadView extends TriggerView {
   constructor(world: World, scope: Scope, pluginId = "kernel") {
     super(world, scope, pluginId);
     BINDINGS.set(this, { world, scope, pluginId, level: 1 });
+  }
+
+  get sub(): number {
+    return live(this, 1).sub;
   }
 
   rng(tag: string, who?: EntityId): KeyedRng {

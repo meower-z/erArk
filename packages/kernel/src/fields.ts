@@ -8,48 +8,52 @@ export interface GlobalField<T extends Json> {
   readonly kind: "globalField";
   readonly id: string;
   readonly initial: T;
-  readonly [TYPE]?: (value: T) => T;
+  readonly [TYPE]: (value: T) => T;
 }
 
 export interface EntityField<T extends Json> {
   readonly kind: "entityField";
   readonly id: string;
   readonly initial: T;
-  readonly [TYPE]?: (value: T) => T;
+  readonly [TYPE]: (value: T) => T;
 }
 
 export interface GlobalMap<T extends Json> {
   readonly kind: "globalMap";
   readonly id: string;
-  readonly [TYPE]?: (value: T) => T;
+  readonly [TYPE]: (value: T) => T;
 }
 
 export interface EntityMap<T extends Json> {
   readonly kind: "entityMap";
   readonly id: string;
-  readonly [TYPE]?: (value: T) => T;
+  readonly [TYPE]: (value: T) => T;
 }
 
 export interface AnyGlobalField {
   readonly kind: "globalField";
   readonly id: string;
   readonly initial: Json;
+  readonly [TYPE]: (value: never) => Json;
 }
 
 export interface AnyEntityField {
   readonly kind: "entityField";
   readonly id: string;
   readonly initial: Json;
+  readonly [TYPE]: (value: never) => Json;
 }
 
 export interface AnyGlobalMap {
   readonly kind: "globalMap";
   readonly id: string;
+  readonly [TYPE]: (value: never) => Json;
 }
 
 export interface AnyEntityMap {
   readonly kind: "entityMap";
   readonly id: string;
+  readonly [TYPE]: (value: never) => Json;
 }
 
 export type AnyField = AnyGlobalField | AnyEntityField;
@@ -96,20 +100,20 @@ export function checkName(name: string, what: string): void {
 
 export function globalField<T extends Json>(id: string, initial: T): GlobalField<T> {
   checkId(id, "global field");
-  return Object.freeze({ kind: "globalField", id, initial: freezeJson(initial) });
+  return Object.freeze({ kind: "globalField", id, initial: freezeJson(initial) }) as GlobalField<T>;
 }
 
 export function entityField<T extends Json>(id: string, initial: T): EntityField<T> {
   checkId(id, "entity field");
-  return Object.freeze({ kind: "entityField", id, initial: freezeJson(initial) });
+  return Object.freeze({ kind: "entityField", id, initial: freezeJson(initial) }) as EntityField<T>;
 }
 
 export function globalMap<T extends Json>(id: string): GlobalMap<T> {
   checkId(id, "global map");
-  return Object.freeze({ kind: "globalMap", id });
+  return Object.freeze({ kind: "globalMap", id }) as GlobalMap<T>;
 }
 
 export function entityMap<T extends Json>(id: string): EntityMap<T> {
   checkId(id, "entity map");
-  return Object.freeze({ kind: "entityMap", id });
+  return Object.freeze({ kind: "entityMap", id }) as EntityMap<T>;
 }

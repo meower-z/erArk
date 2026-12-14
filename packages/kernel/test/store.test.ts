@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  type AnyEntityField,
+  type AnyEntityMap,
+  type AnyGlobalField,
+  type AnyGlobalMap,
   type DirtyChange,
   type EntityField,
+  type EntityMap,
   entityField,
+  entityMap,
   type GlobalField,
+  type GlobalMap,
   globalField,
+  globalMap,
   type Json,
   type ReadView,
   type WriteHandle,
@@ -163,14 +171,15 @@ test("views die with their scope and scopes cannot nest", () => {
     assert.ok(!(r instanceof WriteHandleClass));
     assert.equal((r as unknown as { setGlobal?: unknown }).setGlobal, undefined);
     assert.ok(Object.isFrozen(r));
+    assert.equal(r.sub, 0);
     assert.ok(r.forPlugin("talk") instanceof ReadViewClass);
     assert.throws(() => r.forPlugin("Bad Id"), TypeError);
   });
   store.trigger((v) => {
     assert.equal((v as unknown as { rng?: unknown }).rng, undefined);
+    assert.equal((v as unknown as { sub?: unknown }).sub, undefined);
     assert.equal(v.playerId, "doctor");
     assert.equal(v.clock, 0);
-    assert.equal(v.sub, 0);
   });
 });
 
@@ -230,6 +239,10 @@ test("runtime accessor checks distinguish entityField vs globalMap and block pro
   store.trigger((v) => {
     assert.throws(() => ReadViewClass.prototype.rng.call(v, "x"), /lacks capability/);
     assert.throws(() => ReadViewClass.prototype.forPlugin.call(v, "talk"), /lacks capability/);
+    assert.throws(
+      () => Object.getOwnPropertyDescriptor(ReadViewClass.prototype, "sub")?.get?.call(v),
+      /lacks capability/,
+    );
   });
 });
 
@@ -268,23 +281,45 @@ test("descriptors are frozen, validated and bound to their kernel by identity", 
   assert.throws(() => new Store({ playerId: "p", seed: -1n }), RangeError);
 });
 
-test("field and map types are invariant and writes reject inferred widening", () => {
+test("field and map types are invariant and writes reject inferred widening or registry aliasing", () => {
   const num = globalField<number>("t.num", 0);
   const json = globalField<Json>("t.json", null);
   const ent = entityField<string>("t.ent", "");
+  const gmap = globalMap<number>("t.gmap");
+  const emap = entityMap<number>("t.emap");
+  const anyGlobal: AnyGlobalField = num;
+  const anyEntity: AnyEntityField = ent;
+  const anyGmap: AnyGlobalMap = gmap;
+  const anyEmap: AnyEntityMap = emap;
   // @ts-expect-error GlobalField is invariant: number field cannot widen to Json
   const widened: GlobalField<Json> = num;
   // @ts-expect-error GlobalField is invariant: Json field cannot narrow to number
   const narrowed: GlobalField<number> = json;
   // @ts-expect-error EntityField and GlobalField are distinct kinds
   const crossed: GlobalField<string> = ent;
+  // @ts-expect-error AnyGlobalField cannot re-narrow to GlobalField<string>
+  const forgedGlobal: GlobalField<string> = anyGlobal;
+  // @ts-expect-error AnyEntityField cannot re-narrow to EntityField<number>
+  const forgedEntity: EntityField<number> = anyEntity;
+  // @ts-expect-error AnyGlobalMap cannot re-narrow to GlobalMap<string>
+  const forgedGmap: GlobalMap<string> = anyGmap;
+  // @ts-expect-error AnyEntityMap cannot re-narrow to EntityMap<string>
+  const forgedEmap: EntityMap<string> = anyEmap;
   const typed: EntityField<string> = ent;
   const typeOnly = (w: WriteHandle) => {
     // @ts-expect-error value type must match the field, not widen T
     w.setGlobal(num, "text");
     // @ts-expect-error entity fields need an entity id
     w.setEntity(ent, "x");
+    // @ts-expect-error AnyGlobalField cannot be written directly
+    w.setGlobal(anyGlobal, "bad");
+    // @ts-expect-error AnyEntityField cannot be written directly
+    w.setEntity(anyEntity, "p", "bad");
+    // @ts-expect-error AnyGlobalMap cannot be written directly
+    w.putGlobalMap(anyGmap, "k", "bad");
+    // @ts-expect-error AnyEntityMap cannot be written directly
+    w.putEntityMap(anyEmap, "p", "k", "bad");
   };
   assert.equal(typeof typeOnly, "function");
-  assert.ok(widened && narrowed && crossed && typed);
+  assert.ok(widened && narrowed && crossed && typed && forgedGlobal && forgedEntity && forgedGmap && forgedEmap);
 });
