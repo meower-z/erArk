@@ -13,7 +13,7 @@ from uuid import UUID
 
 from Script.Config import config_def, game_config
 from Script.Core import constant, flow_handle, num
-from Script.Modules.domains import hunger, inventory
+from Script.Modules.domains import hunger, inventory, roster
 from Script.Modules.tk_ui import player_pick
 from Script.System.Cooking_System import cooking
 from Script.UI.Moudle import draw, view
@@ -80,6 +80,7 @@ class FoodBagPanelTest(FastTestCase):
         super().setUp()
         self.addCleanup(flow_handle.cmd_map.clear)
         self.world.chara(0, "博士")
+        kernel_data.put(roster.add_character, "0")
         kernel_data.set_needs(0, urine=num.Num(0))
         kernel_data.put(hunger.set, 0, num.from_int(240))
         self.enterContext(

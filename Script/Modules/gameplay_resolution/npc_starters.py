@@ -203,12 +203,15 @@ def hunger_zero(who: int, data: intent.Intent) -> None:
     from Script.Design import game_time
     from Script.Settle import default
 
-    for settle in (
-        constant.settle_behavior_effect_data[
-            constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
-        ],
-        default.handle_eat_food_flag_to_0,
-    ):
+    sate = constant.settle_behavior_effect_data.get(
+        constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
+    )
+    settles = (
+        (sate, default.handle_eat_food_flag_to_0)
+        if sate is not None
+        else (default.handle_eat_food_flag_to_0,)
+    )
+    for settle in settles:
         settle(who, 1, game_type.CharacterStatusChange(), game_time.now())
 
 

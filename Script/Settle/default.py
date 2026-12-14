@@ -9276,9 +9276,11 @@ def handle_eat_add_just(
         )
         # 食物结算饥饿值，饮品结算尿意值
         if eat_flag:
-            constant.settle_behavior_effect_data[
+            sate = constant.settle_behavior_effect_data.get(
                 constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
-            ](chara_id, add_time, target_change, now_time)
+            )
+            if sate is not None:
+                sate(chara_id, add_time, target_change, now_time)
         else:
             handle_add_small_urinate_point(
                 chara_id,

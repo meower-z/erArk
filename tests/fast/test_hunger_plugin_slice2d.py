@@ -289,7 +289,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         toy = ModuleType(toy_name)
         sys.modules[toy_name] = toy
         act_name = "test.slice2d.sate_then_read"
-        seen: list[tuple[int, int]] = []
+        seen: list[tuple[int, float]] = []
 
         def _sate_and_read(_act: core.Action) -> core.Effects:
             hunger.sate(activity.target(0))

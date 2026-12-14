@@ -72,9 +72,7 @@ def _require_who(who: str) -> None:
 
 
 def level(view: contract.BaseView, who: str) -> int:
-    """读取角色饥饿度定点值；角色不在场或未记录时返回默认值 DEFAULT_LEVEL。"""
-    if not view.has(who):
-        return DEFAULT_LEVEL
+    """读取角色饥饿度定点值；未记录时返回默认值 DEFAULT_LEVEL。"""
     raw = view.get(_LEVEL, who)
     return raw if type(raw) is int else DEFAULT_LEVEL
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from unittest import mock
 
 from plugins import hunger as hunger_plugin
 from plugins import premise_registry, status_tag_registry
@@ -10,7 +11,8 @@ from Script.Core import constant, constant_effect, constant_promise
 from Script.Core import game_type, num
 from Script.Design import handle_premise
 from Script.Kernel import contract
-from Script.Modules.domains import hunger
+from Script.Modules.domains import hunger, roster
+from Script.Modules.gameplay_resolution import canteen_service, npc_starters
 from tests import kernel_data
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase
@@ -114,3 +116,38 @@ class HungerSlice2eTest(FastTestCase):
                 self.assertEqual(hunger.get(1), num.from_int(200))
                 handler(who, 5, game_type.CharacterStatusChange(), now)
                 self.assertEqual(hunger.get(1), num.Num(0))
+
+    def test_level_reads_strict_trigger_view_without_roster_watch(self) -> None:
+        """核对仅监听 hunger.level 的严格 TriggerView 调用 level 不要求 WATCH_ROSTER。"""
+        hunger.set(1, num.from_int(120))
+        view = contract.TriggerView(
+            self.live,
+            watch=contract.compile_watch((hunger_plugin.KEY,)),
+            strict_watch=True,
+        )
+        self.assertEqual(hunger_plugin.level(view, "1"), num.from_int(120))
+
+    def test_inactive_hunger_does_not_block_eat_or_crash_starters(self) -> None:
+        """核对饥饿前提或效果 34 未登记时，eat_block 不误判饱腹且 hunger_zero 不抛 KeyError。"""
+        roster.add_character("0")
+        aim(0, 0)
+        hunger.set(0, num.Num(0))
+        with mock.patch.object(
+            premise_registry, "has_premise", return_value=False
+        ):
+            self.assertIsNone(canteen_service.eat_block("eat", False))
+        without_sate = {
+            k: v
+            for k, v in constant.settle_behavior_effect_data.items()
+            if k != constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
+        }
+        with mock.patch.dict(
+            constant.settle_behavior_effect_data, without_sate, clear=True
+        ):
+            npc_starters.hunger_zero(
+                1,
+                {
+                    "behavior_id": constant.Behavior.SHARE_BLANKLY,
+                    "minutes": 0,
+                },
+            )
