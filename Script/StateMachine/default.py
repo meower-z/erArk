@@ -3056,10 +3056,18 @@ def _open_restaurant_ids() -> list[int]:
 
 
 def _give_up_shopping(plan: choice.Plan) -> None:
-    """无可用购餐去处时清除代购标记、重置餐厅目标并结束本轮寻食阶段。"""
+    """无可用购餐去处时清除代购标记与餐厅目标；取餐中转入进食，非进食态仍饥饿则归零防循环。"""
+    cid = plan.character_id
+    prem = constant_promise.Premise
     plan.set("sp_flag.help_buy_food", 0)
     plan.set("action_info.eat_food_restaurant", -1)
-    plan.set("hunger.eat_phase", 2)
+    if handle_premise.handle_premise(prem.EAT_FOOD_FLAG_1, cid):
+        plan.set("hunger.eat_phase", 2)
+    elif (
+        not handle_premise.handle_premise(prem.HUNGER_EAT_ACTIVE, cid)
+        and handle_premise.handle_premise(prem.HUNGER_GE_80, cid) > 0
+    ):
+        plan.kind("hunger_zero")
 
 
 def _reroute_from_canteen(plan: choice.Plan) -> bool:
