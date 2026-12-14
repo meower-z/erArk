@@ -41,10 +41,13 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         self.world.chara(2, "干员")
         with kernel_data.scratch() as world:
             handle = contract.WriteHandle(world).for_plugin("hunger")
-            body_needs_plugin.set_hit(handle, "1", num.from_int(50))
-            body_needs_plugin.set_hit_max(handle, "1", 100)
-            body_needs_plugin.set_mana(handle, "1", num.from_int(80))
-            body_needs_plugin.set_mana_max(handle, "1", 100)
+            needs.set(
+                1,
+                hit=num.from_int(50),
+                hit_max=100,
+                mana=num.from_int(80),
+                mana_max=100,
+            )
             for stat in ("hit", "hit_max", "mana", "mana_max"):
                 world.delete_table("2", needs.KEYS[stat])
             self.assertEqual(

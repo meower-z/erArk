@@ -7,16 +7,16 @@
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Any, Literal, TypedDict, Unpack, cast, overload
 
+from plugins import body_needs
 from Script.Core import num
 from Script.Core.num import Num
 from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import _store, identity, modes
 from Script.Modules.save_load import pickled, reset
 
-LEGACY_KEY = "body.needs"
+LEGACY_KEY = body_needs.LEGACY_TABLE_KEY
 """ 旧存档里打包生理需求映射表的遗留键名 """
 NOISE = "needs.sleep_noise"
 """ 睡中被吵醒、还没结算的角色的全局键 """
@@ -104,9 +104,7 @@ DEFAULT: Needs = {
 }
 """ 角色缺少平铺需求字段时读到的默认值 """
 
-KEYS: Mapping[str, str] = MappingProxyType(
-    {stat: f"body_needs.{stat}" for stat in DEFAULT}
-)
+KEYS: Mapping[str, str] = body_needs.KEYS
 """ 生理需求项名到平铺角色表键名（body_needs.<stat>）的只读映射 """
 
 ALL_KEYS: tuple[str, ...] = tuple(KEYS.values())
