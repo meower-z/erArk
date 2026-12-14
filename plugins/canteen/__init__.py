@@ -44,9 +44,6 @@ _SOLD_OUT: contract.GlobalMap = PLUGIN.global_map(
     "sold_out", contract.ValueKind.BOOL, False
 )
 
-ITEMS_KEY: str = _ITEMS.key
-SOLD_OUT_KEY: str = _SOLD_OUT.key
-
 
 def _recipe_order(shelf: str) -> tuple[int, int, str]:
     if shelf.isascii() and shelf.isdigit():
@@ -106,17 +103,27 @@ def shelves(view: contract.BaseView) -> Shelves:
     return cast(Shelves, raw) if isinstance(raw, tuple) else ()
 
 
+def _mark_sold_out_if_empty(handle: contract.WriteHandle, shelf: str) -> None:
+    if any(str(item[0]) == shelf for item in _items(handle).values()):
+        return
+    handle.put(_SOLD_OUT, shelf, True)
+
+
 def stock(
     handle: contract.WriteHandle, shelf: str, uid: str, record: Record
 ) -> None:
-    """将一份食物记录上架到指定食谱货架，并清除该货架的售罄标记。"""
+    """将一份食物记录上架到指定食谱货架，清除该货架售罄标记并维护迁出旧货架的售罄状态。"""
     if type(shelf) is not str or not shelf:
         raise TypeError(f"shelf must be non-empty str, got {shelf!r}")
     if len(record) != len(RECORD_FIELDS):
         raise ValueError(f"record must have {len(RECORD_FIELDS)} fields")
+    existing = _items(handle).get(uid)
+    old_shelf = str(existing[0]) if existing else None
     handle.put(_ITEMS, uid, (shelf, *record))
     if shelf in handle.map(_SOLD_OUT):
         handle.delete(_SOLD_OUT, shelf)
+    if old_shelf is not None and old_shelf != shelf:
+        _mark_sold_out_if_empty(handle, old_shelf)
 
 
 def take(handle: contract.WriteHandle, uid: str) -> None:
@@ -124,10 +131,7 @@ def take(handle: contract.WriteHandle, uid: str) -> None:
     items = _items(handle)
     shelf = str(items[uid][0])
     handle.delete(_ITEMS, uid)
-    for other, item in items.items():
-        if other != uid and item[0] == shelf:
-            return
-    handle.put(_SOLD_OUT, shelf, True)
+    _mark_sold_out_if_empty(handle, shelf)
 
 
 def clear(handle: contract.WriteHandle) -> None:
@@ -175,17 +179,25 @@ def premise_enabled(view: contract.ReadView, who: str) -> int:
 def migrate_legacy_save(ctx: Any) -> None:
     """幂等迁移旧全局键 base.dining_hall 到扁平货架与售罄映射后删除旧键。"""
     legacy = ctx.get_legacy(LEGACY_KEY)
-    if not isinstance(legacy, Mapping):
-        if legacy is not None:
-            ctx.delete_legacy(LEGACY_KEY)
+    if legacy is None:
         return
-    for shelf, foods in legacy.items():
-        if not isinstance(foods, Mapping) or not foods:
-            ctx.put_entry(_SOLD_OUT, str(shelf), True)
-            continue
-        for uid, stored in foods.items():
-            record = to_record(stored if isinstance(stored, Mapping) else {})
-            ctx.put_entry(_ITEMS, str(uid), (str(shelf), *record))
+    if (
+        isinstance(legacy, Mapping)
+        and not ctx.has_field(_ITEMS)
+        and not ctx.has_field(_SOLD_OUT)
+    ):
+        for shelf, foods in legacy.items():
+            if not isinstance(foods, Mapping):
+                continue
+            shelf_key = str(shelf)
+            if not foods:
+                ctx.put_entry(_SOLD_OUT, shelf_key, True)
+                continue
+            for uid, stored in foods.items():
+                record = to_record(
+                    stored if isinstance(stored, Mapping) else {}
+                )
+                ctx.put_entry(_ITEMS, str(uid), (shelf_key, *record))
     ctx.delete_legacy(LEGACY_KEY)
 
 
@@ -207,14 +219,12 @@ premise_registry.register_premise(
 
 __all__ = (
     "CLEAR_EFFECT_ID",
-    "ITEMS_KEY",
     "LEGACY_KEY",
     "PLUGIN",
     "PREMISE_ENABLED",
     "RECORD_DEFAULTS",
     "RECORD_FIELDS",
     "SHELVES",
-    "SOLD_OUT_KEY",
     "STOCK_EFFECT_ID",
     "TAKE_EFFECT_ID",
     "clear",

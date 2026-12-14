@@ -44,7 +44,11 @@ from Script.System.Cooking_System import cooking
 from Script.System.Instruct_System import handle_instruct
 from tests import hunger_level as hunger, kernel_data
 from tests.fast.base import FastTestCase
-from tests.step_oracle_projections import project_global_mapping
+from tests.step_oracle_projections import (
+    CANTEEN_ITEMS_KEY,
+    CANTEEN_SOLD_OUT_KEY,
+    project_global_mapping,
+)
 
 UID_A = "00000000-0000-0000-0000-00000000000a"
 UID_B = "00000000-0000-0000-0000-00000000000b"
@@ -213,6 +217,92 @@ class CanteenPluginTest(FastTestCase):
         self.assertEqual([s for s, _ in result], ["2", "10", "x"])
         self.assertEqual(result[1][1], ())
 
+    def test_stock_reassigning_uid_marks_emptied_prior_shelf_sold_out(
+        self,
+    ) -> None:
+        """同 uid 改架时：旧货架清空则标记售罄，仍有余货则不误标，同架覆盖不误标。"""
+        handle = contract.WriteHandle(_store.writable_world())
+        canteen.stock(handle, "1", UID_A, _record(2))
+        canteen.stock(handle, "2", UID_B, _record(3))
+        canteen.stock(handle, "2", UID_C, _record(4))
+        canteen.stock(handle, "3", UID_D, _record(1))
+        canteen.take(handle, UID_D)
+
+        canteen.stock(handle, "3", UID_A, _record(5))
+        result = dict(canteen.shelves(contract.ReadView(core.world())))
+        self.assertEqual(result["1"], ())
+        self.assertEqual([u for u, _ in result["3"]], [UID_A])
+        self.assertEqual(result["3"][0][1]["quality"], 5)
+
+        canteen.stock(handle, "3", UID_B, _record(4))
+        result = dict(canteen.shelves(contract.ReadView(core.world())))
+        self.assertEqual([u for u, _ in result["2"]], [UID_C])
+        self.assertEqual([u for u, _ in result["3"]], [UID_A, UID_B])
+        self.assertEqual(
+            dict(cast(Any, _store.stored_value(None, CANTEEN_SOLD_OUT_KEY))),
+            {"1": True},
+        )
+
+        canteen.stock(handle, "2", UID_C, _record(6))
+        result = dict(canteen.shelves(contract.ReadView(core.world())))
+        self.assertEqual(result["2"][0][1]["quality"], 6)
+        self.assertEqual(
+            dict(cast(Any, _store.stored_value(None, CANTEEN_SOLD_OUT_KEY))),
+            {"1": True},
+        )
+
+    def test_migration_preserves_existing_plugin_data_and_skips_corrupt_shelves(
+        self,
+    ) -> None:
+        """已有插件数据时迁移跳过写入但清理旧键；非 Mapping 损坏货架不误标售罄。"""
+        corrupt_hall = {
+            "1": "corrupt",
+            "2": None,
+            "3": 123,
+            "4": ["bad"],
+            "5": {},
+            "6": {UID_A: {"name": "饭", "quality": 4, "recipe": 6}},
+        }
+        _store.put(None, kitchen.KEY, cast(Any, corrupt_hall))
+        plugin_migrations.run_claim_and_adopt(core.world())
+        self.assertIsNone(_store.get(None, kitchen.KEY))
+        self.assertEqual(list(kitchen.shelves()), ["5", "6"])
+        self.assertEqual(kitchen.shelves()["5"], {})
+        food = kitchen.find("6", UID_A)
+        assert food is not None
+        self.assertEqual(food.quality, 4)
+
+        _store.put(
+            None,
+            kitchen.KEY,
+            {"9": {UID_B: {"name": "旧饭", "quality": 1, "recipe": 9}}},
+        )
+        plugin_migrations.run_claim_and_adopt(core.world())
+        self.assertIsNone(_store.get(None, kitchen.KEY))
+        self.assertEqual(list(kitchen.shelves()), ["5", "6"])
+        self.assertIsNone(kitchen.find("9", UID_B))
+
+        handle = contract.WriteHandle(_store.writable_world())
+        canteen.clear(handle)
+        canteen.stock(handle, "7", UID_C, _record(2))
+        canteen.take(handle, UID_C)
+        core.world().delete_table(None, CANTEEN_ITEMS_KEY)
+        _store.put(
+            None,
+            kitchen.KEY,
+            {"8": {UID_D: {"name": "旧菜", "quality": 3, "recipe": 8}}},
+        )
+        plugin_migrations.run_claim_and_adopt(core.world())
+        self.assertIsNone(_store.get(None, kitchen.KEY))
+        self.assertEqual(list(kitchen.shelves()), ["7"])
+        self.assertEqual(kitchen.shelves()["7"], {})
+
+    def test_plugin_does_not_export_raw_table_keys(self) -> None:
+        """plugins.canteen 不对外导出原始 World 表键常量。"""
+        for name in ("ITEMS_KEY", "SOLD_OUT_KEY"):
+            self.assertFalse(hasattr(canteen, name))
+            self.assertNotIn(name, canteen.__all__)
+
     def test_migration_moves_items_and_empty_shelves_idempotently(
         self,
     ) -> None:
@@ -342,17 +432,17 @@ class CanteenPluginTest(FastTestCase):
     def test_projection_rebuilds_legacy_dining_hall(self) -> None:
         """全局投影将 canteen.items 与 canteen.sold_out 还原为旧键 base.dining_hall。"""
         data = {
-            canteen.ITEMS_KEY: {UID_A: ("2", *_record(4))},
-            canteen.SOLD_OUT_KEY: {"10": True},
+            CANTEEN_ITEMS_KEY: {UID_A: ("2", *_record(4))},
+            CANTEEN_SOLD_OUT_KEY: {"10": True},
             "other": 1,
         }
         out = project_global_mapping(data)
         self.assertEqual(out["other"], 1)
-        self.assertNotIn(canteen.ITEMS_KEY, out)
+        self.assertNotIn(CANTEEN_ITEMS_KEY, out)
         self.assertEqual(out[kitchen.KEY]["10"], {})
         self.assertEqual(out[kitchen.KEY]["2"][UID_A]["quality"], 4)
         empty = project_global_mapping(
-            {canteen.ITEMS_KEY: {}, canteen.SOLD_OUT_KEY: {}}
+            {CANTEEN_ITEMS_KEY: {}, CANTEEN_SOLD_OUT_KEY: {}}
         )
         self.assertNotIn(kitchen.KEY, empty)
 
