@@ -11,8 +11,10 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import NotRequired, TypedDict, cast
 
+from plugins import action_effect_registry
 from Script.Core import constant
-from Script.Kernel import core
+from Script.Kernel import contract, core, schema
+from Script.Modules.domains import _store
 
 KIND_PREFIX = "gameplay_resolution."
 """ 行动种类的 action_id 前缀 """
@@ -82,6 +84,53 @@ class Intent(TypedDict):
     """ 选择时排下打断的角色键，开始时在 begin 之前重新排上；判定没过时不排 """
     effects: NotRequired[list[core.JSON]]
     """ 选择时对 GameState 的写入（core.end_pick_draft 交回），开始时在 begin 前重放进本步；判定未过时不放 """
+
+
+def plugin_character_spec(path: str) -> tuple[str, schema.TableSpec] | None:
+    """按完整路径查找当前活跃契约插件声明的角色标量表规格"""
+    if "." not in path:
+        return None
+    for plugin in contract.active_plugins():
+        for spec in plugin.table_specs():
+            if (
+                spec.key == path
+                and spec.scope == "character"
+                and spec.shape == "scalar"
+            ):
+                return plugin.id, spec
+    return None
+
+
+def can_write_plugin_character_field(path: str) -> bool:
+    """判断路径是否为当前活跃插件声明并已通过 action_effect_registry 开放写入的角色标量字段"""
+    found = plugin_character_spec(path)
+    if found is None:
+        return False
+    entry = action_effect_registry.get_effect(path)
+    return entry is not None and entry.owner == found[0]
+
+
+def read_plugin_character_field(who: int, spec: schema.TableSpec) -> core.JSON:
+    """按表规格语义读取角色标量值，保留显式写入的 None"""
+    who_key = str(who)
+    if _store.has_table(who_key, spec.key):
+        return _store.stored_value(who_key, spec.key)
+    return spec.default
+
+
+def write_plugin_character_field(who: int, path: str, value: core.JSON) -> bool:
+    """经所属插件在 action_effect_registry 登记的处理器写入角色标量字段，未开放时返回 False"""
+    if not can_write_plugin_character_field(path):
+        return False
+    action_effect_registry.run_effect(
+        path,
+        contract.WriteHandle(_store.writable_world()),
+        action_effect_registry.ActionEffectContext(
+            who=str(who),
+            payload=value,
+        ),
+    )
+    return True
 
 
 def default_kind(behavior_id: str) -> str:

@@ -295,6 +295,123 @@ class CharaFlagsPlayerTest(FastTestCase):
         self.assertIs(flags.get(1, "sleep"), True)
         self.assertEqual(action_info.get(1, "talk_count"), 4)
 
+    def test_plan_and_starts_route_active_plugin_character_field(self) -> None:
+        """choice.Plan、starts.write_field 与调试面板经插件登记处理器读写角色标量字段"""
+        from typing import cast
+        from unittest import mock
+
+        from plugins import action_effect_registry
+        from Script.Kernel import contract
+        from Script.Modules.domains import _store
+        from Script.Modules.gameplay_resolution import (
+            debug_chara_edit,
+            debug_chara_view,
+        )
+
+        plugin = contract.Plugin("ns.plan_probe")
+        stage = plugin.character_field(
+            "stage", contract.ValueKind.INT, 0, min_value=0, max_value=2
+        )
+        flag = plugin.character_field("flag", contract.ValueKind.BOOL, False)
+        mode = plugin.character_field(
+            "mode",
+            contract.ValueKind.ENUM,
+            "a",
+            enum_values=("a", "b"),
+        )
+        private = plugin.character_field("private", contract.ValueKind.INT, 0)
+        bag = plugin.character_map("bag", contract.ValueKind.INT)
+        previous = contract.active_plugins()
+        before = core.state()
+        contract.mount_plugins((*previous, plugin))
+        self.addCleanup(contract.mount_plugins, previous)
+        core.reset_state(before)
+
+        for field in (stage, flag, mode):
+
+            def _writer(
+                handle: contract.WriteHandle,
+                ctx: action_effect_registry.ActionEffectContext,
+                fld: contract.CharacterField = field,
+            ) -> None:
+                handle.set(fld, cast(core.JSON, ctx.payload), ctx.who)
+
+            action_effect_registry.register_effect(
+                field.key, _writer, owner=plugin.id
+            )
+            self.addCleanup(
+                action_effect_registry.unregister_effect,
+                field.key,
+                owner=plugin.id,
+            )
+
+        action_effect_registry.register_effect(
+            private.key,
+            lambda _h, _c: None,
+            owner="other.plugin",
+        )
+        self.addCleanup(
+            action_effect_registry.unregister_effect,
+            private.key,
+            owner="other.plugin",
+        )
+        action_effect_registry.register_effect(
+            bag.key,
+            lambda _h, _c: None,
+            owner=plugin.id,
+        )
+        self.addCleanup(
+            action_effect_registry.unregister_effect,
+            bag.key,
+            owner=plugin.id,
+        )
+
+        plan = choice.Plan(1)
+        self.assertEqual(plan.get(stage.key), 0)
+        self.assertEqual(plan.get(private.key), 0)
+        plan.set(stage.key, 2)
+        self.assertEqual(plan.get(stage.key), 2)
+        self.assertEqual(plan.intent["fields"][stage.key], 2)
+
+        kernel_data.put(starts.write_field, 1, stage.key, 1)
+        self.assertEqual(_store.get("1", stage.key), 1)
+        self.assertEqual(choice.Plan(1).get(stage.key), 1)
+
+        with self.assertRaises(ValueError):
+            kernel_data.put(starts.write_field, 1, stage.key, 9)
+        with self.assertRaises(ValueError):
+            kernel_data.put(starts.write_field, 1, mode.key, "invalid")
+        with self.assertRaises(TypeError):
+            kernel_data.put(starts.write_field, 1, stage.key, "bad")
+        with self.assertRaises(ValueError):
+            plan.set(private.key, 1)
+        with self.assertRaises(ValueError):
+            kernel_data.put(starts.write_field, 1, private.key, 1)
+        with self.assertRaises(ValueError):
+            plan.set(bag.key, {"k": 1})
+        with self.assertRaises(ValueError):
+            kernel_data.put(starts.write_field, 1, bag.key, {"k": 1})
+        with self.assertRaises(ValueError):
+            plan.set("unknown_plugin.stage", 1)
+        with self.assertRaises(ValueError):
+            kernel_data.put(starts.write_field, 1, "unknown_plugin.stage", 1)
+
+        kernel_data.put(starts.write_field, 1, mode.key, None)
+        self.assertIsNone(choice.Plan(1).get(mode.key))
+
+        rows = (("[000]:阶段：", stage.key), ("[001]:开关：", flag.key))
+        with (
+            mock.patch.object(debug_chara_view, "FLAG_ROWS", rows),
+            mock.patch.object(debug_chara_edit, "FLAG_ROWS", rows),
+        ):
+            kernel_data.put(debug_chara_edit._flags, 1, [0, 2], 0)
+            kernel_data.put(debug_chara_edit._flags, 1, [1, 1], 0)
+            self.assertEqual(_store.get("1", stage.key), 2)
+            self.assertIs(_store.get("1", flag.key), True)
+            text = "".join(debug_chara_view._flags(1))
+            self.assertIn("[000]:阶段：2", text)
+            self.assertIn("[001]:开关：True", text)
+
     def test_events_trigger_reads_passed_game_state(self) -> None:
         """events._becomes_tired 按传入的 GameState 读 tired 标记，flags.of 交回只读稀疏映射"""
         self.assertEqual(dict(flags.of(1, core.world())), {})

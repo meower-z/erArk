@@ -5,7 +5,12 @@ import random
 import math
 from types import FunctionType
 
-from Script.Design import basement, settle_behavior, map_handle
+from Script.Design import (
+    basement,
+    behavior_effect_registry,
+    map_handle,
+    settle_behavior,
+)
 from Script.Design import attr_calculation, game_time, handle_npc_ai_in_h
 from Script.Design import handle_premise, hypnosis_state, clothing
 from Script.Design import handle_ability, second_behavior, character_move
@@ -9276,11 +9281,13 @@ def handle_eat_add_just(
         )
         # 食物结算饥饿值，饮品结算尿意值
         if eat_flag:
-            sate = constant.settle_behavior_effect_data.get(
-                constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
+            behavior_effect_registry.run_behavior_effect(
+                constant_effect.BehaviorEffect.HUNGER_POINT_ZERO,
+                chara_id,
+                add_time,
+                target_change,
+                now_time,
             )
-            if sate is not None:
-                sate(chara_id, add_time, target_change, now_time)
         else:
             handle_add_small_urinate_point(
                 chara_id,

@@ -159,7 +159,13 @@ def write_field(who: int, path: str, value: core.JSON) -> None:
     value -- JSON 值
     """
     root, *names = path.split(".")
-    if root not in FIELD_ROOTS or not names:
+    if not names:
+        raise ValueError(f"Intent.fields 不能写 {path}")
+    if root not in FIELD_ROOTS:
+        if intent.write_plugin_character_field(
+            who, path, cast(core.JSON, plain(value))
+        ):
+            return
         raise ValueError(f"Intent.fields 不能写 {path}")
     if path in chara_key.BY_KEY:
         chara_key.BY_KEY[path].set(who, plain(value))

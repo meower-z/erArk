@@ -16,6 +16,7 @@ from Script.Modules.domains import abilities, action_info, activity, chara_life
 from Script.Modules.domains import dirty, flags, h_meters, h_state, hypnosis
 from Script.Modules.domains import identity, needs, physical_exam, pregnancy
 from Script.Modules.domains import relations, status
+from Script.Modules.gameplay_resolution import intent
 from Script.Modules.gameplay_resolution.debug_world_service import hunger_line
 
 type ScreenKind = Literal["list", "gap", "block", "strict"]
@@ -317,7 +318,14 @@ def _flags(cid: int) -> list[str]:
         text += f"    \n{label}{judge(cid)}"
     text += "\n\n"
     for label, flag in FLAG_ROWS:
-        text += f"{label}{flags.get(cid, flag)}\n"
+        if "." in flag:
+            found = intent.plugin_character_spec(flag)
+            if found is None:
+                continue
+            val = intent.read_plugin_character_field(cid, found[1])
+            text += f"{label}{val}\n"
+        else:
+            text += f"{label}{flags.get(cid, flag)}\n"
     text += (
         "[028]:正在等待体检状态（仅查看，无法修改）："
         f"{physical_exam.has(physical_exam.WAITING, cid)}\n"
