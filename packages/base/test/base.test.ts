@@ -24,10 +24,20 @@ test("definePoint creates frozen invariant point tokens and rejects invalid ids"
   const narrowed: Point<number> = unkPoint;
   // @ts-expect-error contribute rejects mismatched value type
   const badContrib = () => contribute(numPoint, "k", "wrong");
+  // @ts-expect-error contribute cannot widen Point<number> to unknown
+  const badWideContrib = () => contribute<unknown>(numPoint, "k", "wrong");
+  const badRawPlugin = () =>
+    // @ts-expect-error Contribution is opaque: raw object literals cannot bypass contribute()
+    definePlugin({ id: "bad_raw", contributions: [{ point: numPoint, key: "k", value: "wrong" }] });
+  // @ts-expect-error Point is opaque: raw object literals cannot forge a Point
+  const badRawPoint = () => contribute({ id: "stats.num" }, "k", 1);
 
   assert.equal(widened.id, numPoint.id);
   assert.equal(narrowed.id, unkPoint.id);
   assert.equal(typeof badContrib, "function");
+  assert.equal(typeof badWideContrib, "function");
+  assert.equal(typeof badRawPlugin, "function");
+  assert.equal(typeof badRawPoint, "function");
   assert.notEqual(numPoint, strPoint);
 
   assert.throws(() => definePoint(""), /Invalid point id/);
@@ -66,10 +76,10 @@ test("definePlugin validates ids, deep-freezes copies, and has no global side ef
   assert.deepEqual(asm0.entries(p), []);
   assert.equal(asm0.get(p, "a"), undefined);
 
-  const rawContrib: Contribution<number> = { point: p, key: "raw", value: 9 };
-  const rawPlugin = definePlugin({ id: "raw_plugin", contributions: [rawContrib] });
-  assert.ok(Object.isFrozen(rawPlugin.contributions?.[0]));
-  assert.equal(rawPlugin.contributions?.[0]?.point, p);
+  const forgedContrib = { point: p, key: "raw", value: "wrong" } as unknown as Contribution;
+  assert.throws(() => definePlugin({ id: "raw_plugin", contributions: [forgedContrib] }), /Invalid contribution/);
+  assert.throws(() => assemble([{ id: "raw_plugin", contributions: [forgedContrib] }]), /Invalid contribution/);
+  assert.throws(() => contribute({ id: "stats.num" } as unknown as Point<number>, "k", 1), /Invalid point/);
 
   const asm1 = assemble([base]);
   const asm2 = assemble([base, plugin]);

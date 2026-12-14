@@ -1,17 +1,21 @@
-declare const POINT: unique symbol;
+declare const POINT_TYPE: unique symbol;
+const POINT: unique symbol = Symbol("Point");
+const CONTRIBUTION: unique symbol = Symbol("Contribution");
+
+interface AnyPoint {
+  readonly [POINT]: true;
+  readonly id: string;
+}
 
 export interface Point<T> {
+  readonly [POINT]: true;
+  readonly [POINT_TYPE]?: (value: T) => T;
   readonly id: string;
-  readonly [POINT]?: (value: T) => T;
 }
 
-export interface PointRef<out T = unknown> {
-  readonly id: string;
-  readonly [POINT]?: (value: never) => T;
-}
-
-export interface Contribution<T = unknown> {
-  readonly point: PointRef<T>;
+export interface Contribution<out T = unknown> {
+  readonly [CONTRIBUTION]: true;
+  readonly point: AnyPoint;
   readonly key: string;
   readonly value: T;
 }
@@ -48,33 +52,40 @@ function assertPluginId(id: string): void {
   }
 }
 
-function assertContribution(point: PointRef, key: string): void {
+function assertPoint(point: AnyPoint): void {
+  if (typeof point !== "object" || point === null || point[POINT] !== true) {
+    throw new Error("Invalid point: must be created with definePoint()");
+  }
   assertNonEmptyToken(point.id, "point id");
-  assertNonEmptyToken(key, `contribution key on point "${point.id}"`);
 }
 
-function freezeContribution<T>(contribution: Contribution<T>): Contribution<T> {
-  assertContribution(contribution.point, contribution.key);
-  return Object.isFrozen(contribution)
-    ? contribution
-    : Object.freeze({ point: contribution.point, key: contribution.key, value: contribution.value });
+function assertContribution(contrib: Contribution): void {
+  if (typeof contrib !== "object" || contrib === null || contrib[CONTRIBUTION] !== true) {
+    throw new Error("Invalid contribution: must be created with contribute()");
+  }
+  assertPoint(contrib.point);
+  assertNonEmptyToken(contrib.key, `contribution key on point "${contrib.point.id}"`);
 }
 
 export function definePoint<T>(id: string): Point<T> {
   assertNonEmptyToken(id, "point id");
-  return Object.freeze({ id });
+  return Object.freeze({ [POINT]: true as const, id });
 }
 
 export function contribute<T>(point: Point<T>, key: string, value: NoInfer<T>): Contribution<T> {
-  assertContribution(point, key);
-  return Object.freeze({ point, key, value });
+  assertPoint(point);
+  assertNonEmptyToken(key, `contribution key on point "${point.id}"`);
+  return Object.freeze({ [CONTRIBUTION]: true as const, point, key, value });
 }
 
 export function definePlugin(def: PluginDef): PluginDef {
   assertPluginId(def.id);
   const requires = Object.freeze([...(def.requires ?? [])]);
-  const contributions = Object.freeze((def.contributions ?? []).map(freezeContribution));
-  return Object.freeze({ id: def.id, requires, contributions });
+  const contributions = def.contributions ?? [];
+  for (const contrib of contributions) {
+    assertContribution(contrib);
+  }
+  return Object.freeze({ id: def.id, requires, contributions: Object.freeze([...contributions]) });
 }
 
 export function assemble(enabled: readonly PluginDef[]): Assembly {
@@ -120,9 +131,9 @@ export function assemble(enabled: readonly PluginDef[]): Assembly {
     visit(plugin, []);
   }
 
-  const pointsById = new Map<string, { readonly point: PointRef; readonly owner: string }>();
+  const pointsById = new Map<string, { readonly point: AnyPoint; readonly owner: string }>();
   const tables = new Map<
-    PointRef,
+    AnyPoint,
     {
       readonly owners: Map<string, string>;
       readonly lookup: Map<string, unknown>;
@@ -132,7 +143,7 @@ export function assemble(enabled: readonly PluginDef[]): Assembly {
 
   for (const plugin of ordered) {
     for (const contrib of plugin.contributions ?? []) {
-      assertContribution(contrib.point, contrib.key);
+      assertContribution(contrib);
 
       const existingPoint = pointsById.get(contrib.point.id);
       if (existingPoint === undefined) {
@@ -162,7 +173,7 @@ export function assemble(enabled: readonly PluginDef[]): Assembly {
     }
   }
 
-  const byPoint = new Map<PointRef, FrozenPointTable>();
+  const byPoint = new Map<AnyPoint, FrozenPointTable>();
   for (const [point, table] of tables) {
     byPoint.set(point, { entries: Object.freeze(table.entries), lookup: table.lookup });
   }
