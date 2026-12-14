@@ -1,4 +1,4 @@
-"""DT-4b 48 个非规则领域模块直连 World / domains._store 回归与对拍测试。"""
+"""DT-4b 49 个非规则领域模块直连 World / domains._store 回归与对拍测试。"""
 
 import datetime
 import pathlib
@@ -63,6 +63,7 @@ DT4B_FILES = frozenset(
         "action_info.py",
         "activity.py",
         "body_manage.py",
+        "bookmarks.py",
         "chara_key.py",
         "commission.py",
         "country.py",
@@ -112,7 +113,7 @@ DT4B_FILES = frozenset(
 
 
 class Dt4bDomainsDirectWorldTest(FastTestCase):
-    """验证 48 个非规则领域模块直连列式 World 与 domains._store"""
+    """验证 49 个非规则领域模块直连列式 World 与 domains._store"""
 
     def _fresh_world(self, clock: int = 600) -> core.World:
         w = core.World(schema.default_schema(), clock=clock)
@@ -145,10 +146,10 @@ class Dt4bDomainsDirectWorldTest(FastTestCase):
         core.reset_world(w)
         return w
 
-    def test_all_dt4b_domain_files_exist(self) -> None:
-        """48 个 DT-4b 领域文件均存在"""
+    def test_all_49_dt4b_domain_files_exist(self) -> None:
+        """49 个 DT-4b 领域文件均存在"""
         domains_dir = pathlib.Path("Script/Modules/domains")
-        self.assertEqual(len(DT4B_FILES), 48)
+        self.assertEqual(len(DT4B_FILES), 49)
         for name in sorted(DT4B_FILES):
             path = domains_dir / name
             self.assertTrue(path.exists(), f"missing {path}")

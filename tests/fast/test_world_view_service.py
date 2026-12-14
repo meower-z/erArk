@@ -13,6 +13,7 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, flow_handle
 from Script.Design import map_handle
+from Script.Kernel import contract
 from Script.Modules.domains import scene_state
 from Script.Modules.gameplay_resolution import world_view_service as svc
 from Script.UI.Moudle import draw, view
@@ -297,6 +298,30 @@ class PanelTest(WorldViewCase):
         kernel_data.written(button.cmd_func, *button.args)
         self.assertEqual(bookmarks.places(), [BLOCK])
 
+    def test_bookmark_tab_follows_plugin(self) -> None:
+        """地图面板的收藏地点页签随 map_bookmarks 插件开关显示或隐藏"""
+        real = see_map_panel.MoveMenuPanel
+        menus: list = []
+
+        def spy(width: int, type_ids: tuple[int, ...]) -> Any:
+            """记录实际构造的 MoveMenuPanel 实例以便检查可见页签"""
+            menus.append(real(width, type_ids))
+            return menus[-1]
+
+        view.now_panel_id = constant.Panel.IN_SCENE
+        off = mock.patch.object(contract, "active_plugin", return_value=None)
+        with mock.patch.object(see_map_panel, "MoveMenuPanel", spy):
+            see_map_panel.SeeMapPanel(129).draw()
+            with off:
+                see_map_panel.SeeMapPanel(129).draw()
+        names = game_config.config_move_menu_type
+        for menu in menus:
+            menu.update()
+        self.assertEqual(
+            [menu.return_list for menu in menus],
+            [[names[0].name, names[1].name], [names[0].name]],
+        )
+
 
 UI_FREE_RUN = """
 from types import MappingProxyType
@@ -306,7 +331,7 @@ from Script.Core import constant
 from Script.Design import map_handle
 from Script.Kernel import core
 from Script.Kernel import contract
-from Script.Modules.domains import activity, chara_life, identity
+from Script.Modules.domains import activity, bookmarks, chara_life, identity
 from plugins import map_bookmarks
 from Script.Modules.domains import roster, scene_state
 from Script.Modules.gameplay_resolution import world_view_service as svc
@@ -354,7 +379,7 @@ with core.world().speculate():
     svc.bookmark_here(True)
     out["marked"] = [svc.here_bookmarked(), [b.here for b in svc.bookmark_entries()]]
     svc.bookmark_here(False)
-    out["unmarked"] = [svc.here_bookmarked(), svc.bookmarked_places()]
+    out["unmarked"] = [svc.here_bookmarked(), bookmarks.places()]
 payload.update(out)
 """
 """在拦截界面、结算与 Tk 模块的独立子进程中载入地图，并运行地图查看服务各公开函数的脚本。"""

@@ -10,12 +10,12 @@ from Script.Design.handle_premise import handle_premise_place as premise
 from Script.Kernel import contract, core, schema
 from Script.Kernel.state import Action, ActionStatus
 from Script.Modules.domains import _store, activity
+from Script.Modules.domains import bookmarks as bookmark_domain
 from Script.Modules.gameplay_resolution import world_view_service
 from Script.Modules.save_load import (
     kernel_state,
     plugin_migrations,
     plugin_saves,
-    upgrade,
 )
 from tests import bookmarks, kernel_data
 from tests.fast.base import FastTestCase
@@ -39,14 +39,14 @@ class MapBookmarksPluginTest(FastTestCase):
         activity.set_position(0, HERE)
 
     def test_bridge_adds_removes_and_resets(self) -> None:
-        """插件启用时经 world_view_service 增删、查前提与重置默认收藏地点"""
+        """插件启用时经 world_view_service 与 bookmarks 适配层增删、查前提与重置默认收藏地点"""
         self.assertFalse(world_view_service.here_bookmarked())
         world_view_service.bookmark_here(True)
         self.assertTrue(world_view_service.here_bookmarked())
         self.assertEqual(premise.handle_place_in_collection_list(0), 1)
         world_view_service.bookmark_here(False)
-        self.assertEqual(world_view_service.bookmarked_places(), [])
-        world_view_service.reset_bookmarks()
+        self.assertEqual(bookmark_domain.places(), [])
+        bookmark_domain.reset()
         self.assertEqual(
             bookmarks.places(), [list(p) for p in map_bookmarks.START]
         )
@@ -55,14 +55,21 @@ class MapBookmarksPluginTest(FastTestCase):
         """插件关闭时隐藏收藏列表、前提按未收藏返回且跳过写入"""
         bookmarks.add(HERE)
         with _off():
-            self.assertEqual(world_view_service.bookmarked_places(), [])
+            self.assertEqual(bookmark_domain.places(), [])
             self.assertEqual(world_view_service.bookmark_entries(), [])
             self.assertFalse(world_view_service.here_bookmarked())
             self.assertEqual(premise.handle_place_in_collection_list(0), 0)
             self.assertEqual(premise.handle_place_not_in_collection_list(0), 1)
             world_view_service.bookmark_here(True)
-            world_view_service.reset_bookmarks()
+            bookmark_domain.reset()
         self.assertEqual(bookmarks.places(), [HERE])
+
+    def test_missing_index_reads_empty(self) -> None:
+        """派生索引未物化返回 None 时读取收藏列表与当前收藏状态安全返回空"""
+        bookmarks.add(HERE)
+        with mock.patch.object(contract.ReadView, "lookup", return_value=None):
+            self.assertEqual(bookmark_domain.places(), [])
+            self.assertFalse(world_view_service.here_bookmarked())
 
     def test_legacy_key_migrates_once(self) -> None:
         """旧键 map.bookmarks 迁入插件字段后删除旧键且重复执行幂等"""
@@ -73,9 +80,9 @@ class MapBookmarksPluginTest(FastTestCase):
         self.assertEqual(bookmarks.places(), [THERE])
 
     def test_pickled_list_adopts_into_legacy_key(self) -> None:
-        """旧版 pickle 中的 collect_position_list 经 adopt_bookmarks 与认领迁入插件字段"""
+        """旧版 pickle 中的 collect_position_list 经 bookmarks.adopt_old_save 与认领迁入插件字段"""
         loaded = {"collect_position_list": [THERE, HERE]}
-        upgrade.adopt_bookmarks(loaded, 26)
+        bookmark_domain.adopt_old_save(loaded, 26)
         self.assertNotIn("collect_position_list", loaded)
         plugin_migrations.run_claim_and_adopt(core.world())
         self.assertEqual(bookmarks.places(), [THERE, HERE])

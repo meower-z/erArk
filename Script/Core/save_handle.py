@@ -34,6 +34,7 @@ from Script.Modules.domains import prison, production, recruit, roster, status
 from Script.Modules.domains import tallies, visitor, wardrobe, warehouse
 from Script.Modules.domains import chara_life, chara_profile, identity
 from Script.Modules.domains import npc_template, relations, scene_state
+from Script.Modules.domains import bookmarks
 from Script.Modules.save_load import index, legacy_pickle, upgrade
 from Script.Protocol.narrative_payloads import StoryPayload, Text
 
@@ -595,7 +596,7 @@ def input_load_save(save_id: str) -> None:
 def install_save(save_id: str, version: int) -> None:
     """
     读档的 Reset 步骤：由 load_save 读出旧存档属性表后调 npc_template.lift 与 identity.adopt_old_save，
-    版本 0 补默认值，23 领域与 adopt_bookmarks（19 计数）搬属性与收藏。
+    版本 0 补默认值，24 个 adopt（含 bookmarks，19 计数）搬罗德岛属性与收藏地点。
     ID 迁移后 flags、action_info、player_ability、player_collection 搬四项。修编号后 abilities（计数）与
     inventory、wardrobe、body_manage、status 搬入。替换后搬 relations、chara_life、chara_profile，
     逐角色更新配置与服装后再搬 adopt_v0、adopt_pickled、npc_template（存局内模板并删 6/7 号素质，计数）、
@@ -626,9 +627,8 @@ def install_save(save_id: str, version: int) -> None:
         update_count += domain.adopt_old_save(loaded_dict, version)
     for domain in (entertainment, tallies, fridge, prison, education):
         update_count += domain.adopt_old_save(loaded_dict, version)
-    for domain in (maintenance, physical_exam):
+    for domain in (maintenance, physical_exam, bookmarks):
         update_count += domain.adopt_old_save(loaded_dict, version)
-    update_count += upgrade.adopt_bookmarks(loaded_dict, version)
 
     notice = Text(_("\n开始检测存档的数据结构是否需要跨版本更新\n"))
     narrative_hooks.emit_story(StoryPayload(notice=(notice,)))
