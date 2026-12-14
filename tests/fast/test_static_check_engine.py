@@ -22,7 +22,6 @@ from Script.Modules.domains import (
     activity,
     dirty,
     flags,
-    hunger,
     identity,
     modes,
     needs,
@@ -34,6 +33,7 @@ from Script.Modules.domains import (
     warehouse,
     wardrobe,
 )
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import readonly
 from plugins.game_state_invariant_check import (
     CheckFailure,

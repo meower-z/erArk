@@ -14,7 +14,8 @@ from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
 from Script.Modules.domains import abilities, action_info, chara_profile
 from Script.Modules.domains import flags, h_meters
-from Script.Modules.domains import h_state, hunger, hypnosis, inventory, needs
+from Script.Modules.domains import h_state, hypnosis, inventory, needs
+from tests import hunger_level as hunger
 from Script.Modules.domains import relations
 from Script.Modules.gameplay_resolution import chara_head_service as head
 from Script.Modules.gameplay_resolution import class_tip_service as tips
@@ -34,7 +35,8 @@ from Script.Core import constant, num
 from Script.Design import attr_calculation, game_time
 from Script.Kernel import core
 from Script.Modules.domains import abilities, action_info, activity, flags
-from Script.Modules.domains import h_meters, h_state, hunger, hypnosis, identity
+from Script.Modules.domains import h_meters, h_state, hypnosis, identity
+from tests import hunger_level as hunger
 from Script.Modules.domains import inventory, needs, relations
 from Script.Modules.gameplay_resolution import chara_head_service
 from Script.Modules.gameplay_resolution import class_tip_service

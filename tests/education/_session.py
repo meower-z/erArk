@@ -21,8 +21,10 @@ def enter_session(
     from Script.Modules import load_order, plugins
 
     base_order = (*load_order.LOAD_ORDER, *extra_modules)
-    expected = tuple(mod.__name__ for mod in base_order)
     selection = plugins.PluginSelection()
+    expected = plugins.REGISTRY.plan_order(
+        tuple(mod.__name__ for mod in base_order), selection
+    )
     if (
         force
         or core.loaded_plugins() != expected

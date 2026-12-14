@@ -6,6 +6,7 @@ import types
 from typing import Any, cast
 
 from plugins import character_lifecycle_registry as cl_reg
+from plugins import hunger as hunger_plugin
 from Script.Design import game_time
 from Script.Kernel import contract, core
 from Script.Kernel.state import frozen_action
@@ -317,7 +318,7 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         )
         self.assertEqual(
             cl_reg.hook_names(svc.PHASE_ON_LINE),
-            ("legacy.roster.on_line",),
+            (hunger_plugin.ON_LINE_HOOK_NAME, "legacy.roster.on_line"),
         )
 
         plugin = contract.Plugin("session_lifecycle")
@@ -356,12 +357,16 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         )
         self.assertEqual(
             cl_reg.hook_names(svc.PHASE_ON_LINE),
-            ("legacy.roster.on_line", "test.lifecycle.on_hook"),
+            (
+                hunger_plugin.ON_LINE_HOOK_NAME,
+                "legacy.roster.on_line",
+                "test.lifecycle.on_hook",
+            ),
         )
         cl_reg.unregister_hook("test.lifecycle.on_hook")
         self.assertEqual(
             cl_reg.hook_names(svc.PHASE_ON_LINE),
-            ("legacy.roster.on_line",),
+            (hunger_plugin.ON_LINE_HOOK_NAME, "legacy.roster.on_line"),
         )
 
     def test_roster_service_runs_plugin_hooks_on_offline_and_online(

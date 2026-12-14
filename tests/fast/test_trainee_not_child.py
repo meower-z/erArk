@@ -11,7 +11,7 @@
 from Script.Config import game_config
 from Script.Core import constant_promise, num
 from Script.Design import handle_premise
-from Script.Modules.domains import hunger
+from tests import hunger_level as hunger
 from Script.UI.Panel import gift_panel
 from tests.chara_activity import aim
 from tests.fast.base import FastTestCase

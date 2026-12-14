@@ -26,12 +26,12 @@ from Script.Modules.domains import (
     chara_life,
     flags,
     h_state,
-    hunger,
     hypnosis,
     modes,
     needs,
     relations,
 )
+from tests import hunger_level as hunger
 from tests import kernel_data
 from tests.chara_activity import aim, place, stand
 from tests.fast.base import FastTestCase

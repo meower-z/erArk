@@ -22,9 +22,9 @@ from Script.Modules.domains import (
     chara_life,
     commission,
     flags,
-    hunger,
     identity,
 )
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Settle import realtime_settle
 from Script.System.Education_System import class_ai

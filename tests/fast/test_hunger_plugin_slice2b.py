@@ -23,7 +23,8 @@ from Script.Core import constant, num
 from Script.Design import character_behavior, game_time
 from Script.Kernel import contract, core, schema
 from Script.Modules import backend_load_order
-from Script.Modules.domains import activity, hunger, modes, playthrough
+from Script.Modules.domains import activity, modes, playthrough
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import intent, time_hooks
 from Script.Modules.save_load import kernel_state, upgrade
 from tests import chara_abilities as ca, kernel_data

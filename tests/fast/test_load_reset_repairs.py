@@ -18,13 +18,13 @@ from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     chara_life,
     flags,
-    hunger,
     modes,
     needs,
     power,
     wardrobe,
     work,
 )
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import actions
 from Script.Modules.save_load import reset
 from Script.System.Dormitory_System import common as dormitory_common

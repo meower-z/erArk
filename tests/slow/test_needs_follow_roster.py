@@ -32,7 +32,7 @@ class NeedsFollowRosterTest(SlowTestCase):
         from tests import kernel_data
 
         needs = game("Script.Modules.domains.needs")
-        hunger = game("Script.Modules.domains.hunger")
+        hunger = game("tests.hunger_level")
         num = game("Script.Core.num")
         roster = game("Script.Modules.domains.roster")
         self.cid = min(cid for cid in roster.active() if cid != 0)
@@ -79,7 +79,7 @@ class NeedsFollowRosterTest(SlowTestCase):
         default = game("Script.Settle.default")
         game_time = game("Script.Design.game_time")
         needs = game("Script.Modules.domains.needs")
-        hunger = game("Script.Modules.domains.hunger")
+        hunger = game("tests.hunger_level")
         with kernel_data.scratch():
             needs.set(self.cid, tired=50, urine=60)
             default.handle_chara_on_line(

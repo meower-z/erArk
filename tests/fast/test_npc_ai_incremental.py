@@ -4,7 +4,8 @@ from Script.Config import game_config
 from Script.Core import num
 from Script.Design import npc_ai_target_filter as targets
 from Script.Kernel import core
-from Script.Modules.domains import flags, hunger, needs
+from Script.Modules.domains import flags, needs
+from tests import hunger_level as hunger
 from tests import kernel_data
 from tests.fast.base import FastTestCase
 
@@ -48,23 +49,30 @@ class NpcIncrementalFilterTest(FastTestCase):
     def test_only_touched_fields_and_rows_are_read_again(self) -> None:
         self.assertEqual(self.match(1), [])
         self.assertEqual(self.match(2), [])
-        needs.set(2, tired=num.from_int(150))
+        needs.set(1, tired=num.from_int(150))
         hunger.set(1, num.from_int(230))
+        flags.set(2, sleep=1)
+        premise = targets.handle_premise
         with (
-            mock.patch.object(hunger, "get", wraps=hunger.get) as read_hunger,
+            mock.patch.object(
+                premise, "handle_premise", wraps=premise.handle_premise
+            ) as read_premise,
             mock.patch.object(needs, "get", wraps=needs.get) as read_needs,
             mock.patch.object(flags, "get", wraps=flags.get) as read_flag,
         ):
-            self.assertEqual(self.match(1), ["b"])
-            self.assertEqual(self.match(1), ["b"])
-            read_hunger.assert_called_once_with(1)
-            read_needs.assert_not_called()
+            self.assertEqual(self.match(1), ["b", "e"])
+            self.assertEqual(self.match(1), ["b", "e"])
+            read_needs.assert_called_once_with(1, "tired")
             read_flag.assert_not_called()
-        self.assertEqual(self.match(2), ["e"])
+            self.assertEqual(
+                read_premise.call_args_list,
+                [mock.call("hunger.ge_80", 1)] * 2,
+            )
+        self.assertEqual(self.match(2), ["a"])
         flags.set(1, sleep=1)
-        self.assertEqual(self.match(1), ["b", "c", "a"])
+        self.assertEqual(self.match(1), ["b", "e", "c", "a"])
         flags.reset(1)
-        self.assertEqual(self.match(1), ["b"])
+        self.assertEqual(self.match(1), ["b", "e"])
 
     def test_pending_writes_rollback_and_reused_row(self) -> None:
         self.assertEqual(self.match(1), [])

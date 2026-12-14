@@ -21,7 +21,6 @@ from Script.Modules.domains import (
     economy,
     fridge,
     h_meters,
-    hunger,
     inventory,
     needs,
     roster,
@@ -29,6 +28,7 @@ from Script.Modules.domains import (
     tallies,
     warehouse,
 )
+from tests import hunger_level as hunger
 from Script.System.Cooking_System import cooking
 from tests import kernel_project
 from tests.education._outside_step import outside_step_keys

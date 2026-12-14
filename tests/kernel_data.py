@@ -462,7 +462,6 @@ def project_state(state: dict[str, object]) -> None:
     from Script.Config import game_config
     from Script.Modules.domains import (
         facility,
-        hunger,
         kitchen,
         medical,
         needs,
@@ -472,6 +471,7 @@ def project_state(state: dict[str, object]) -> None:
         warehouse,
         work,
     )
+    from tests import hunger_level as hunger
     from Script.Modules.save_load import upgrade
     from tests import base_projection, chara_abilities, kernel_project
     from tests.snapshot import flatten

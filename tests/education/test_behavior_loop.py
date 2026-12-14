@@ -15,7 +15,7 @@ from Script.Design import clothing
 from Script.Kernel import core
 from Script.Settle import past_day_settle, realtime_settle
 from Script.Modules.gameplay_resolution import class_tip_service
-from tests import kernel_data, world
+from tests import hunger_level, kernel_data, world
 from tests.chara_activity import aim, behave, doing, scene_of, stand, status
 from Script.Modules.domains import action_info, activity, chara_life, flags
 from Script.Modules.domains import relations
@@ -114,7 +114,7 @@ def clear_need(cid: int) -> None:
         urine=num.from_int(0),
         tired=num.from_int(0),
     )
-    kernel_data.put(kernel_data.domain("hunger").set, cid, num.from_int(0))
+    kernel_data.put(hunger_level.set, cid, num.from_int(0))
     kernel_data.set_needs(cid, sleep=num.from_int(0))
     kernel_data.put(
         flags.set,

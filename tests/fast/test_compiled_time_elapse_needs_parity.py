@@ -27,13 +27,13 @@ from Script.Modules.domains import (
     activity,
     dirty,
     flags,
-    hunger,
     identity,
     modes,
     needs,
     playthrough,
     pregnancy,
 )
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import time_hooks
 from Script.Settle import realtime_settle
 from tests import chara_abilities as ca, kernel_data

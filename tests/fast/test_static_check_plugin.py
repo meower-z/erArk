@@ -53,8 +53,9 @@ with tempfile.TemporaryDirectory() as tmp:
         registry=plugins.REGISTRY,
         store=plugins.PluginStore(Path(tmp) / "plugins.json"),
     )
-    assert sess.assemble(base, plugins.PluginSelection()) == (base, ())
-    assert sess.enter_session(base, plugins.PluginSelection()) == ()
+    mods, ids = sess.assemble(base, plugins.PluginSelection())
+    assert mods[: len(base)] == base and ids == ("hunger",)
+    assert sess.enter_session(base, plugins.PluginSelection()) == ids
 payload["plugin_mods"] = [
     n
     for n in sys.modules
@@ -83,7 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sel,
         outer_order=backend_load_order.OUTER_BACKEND_ORDER,
     )
-    assert active == ("game_state_invariant_check",)
+    assert active == ("game_state_invariant_check", "hunger")
     from plugins.game_state_invariant_check import plugin as sc
 
     worker = sc.active_worker()
@@ -212,7 +213,7 @@ class StaticCheckPluginLifecycleTest(FastTestCase):
             core.load(())
             session = PluginSession(registry=plugins.REGISTRY, store=store)
             got = session.enter_session(base, on)
-            self.assertEqual(got, (PLUGIN_ID,))
+            self.assertEqual(got, (PLUGIN_ID, "hunger"))
             w = sc_plugin.active_worker()
             self.assertTrue(w is not None and w.is_alive())
             sc_plugin.on_plugin_unload()

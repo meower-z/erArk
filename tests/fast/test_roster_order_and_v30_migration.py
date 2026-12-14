@@ -23,10 +23,10 @@ from Script.Modules.domains import (
     _store,
     country,
     dirty,
-    hunger,
     needs,
     playthrough,
 )
+from tests import hunger_level as hunger
 from Script.Modules.save_load import index, upgrade
 from tests import kernel_data, npc_templates
 from tests.fast.base import FastTestCase

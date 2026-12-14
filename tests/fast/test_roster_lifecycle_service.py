@@ -14,7 +14,8 @@ from Script.Core import constant, constant_effect, game_type, num
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import activity, diplomacy, dirty, flags, h_state
-from Script.Modules.domains import hunger, location, needs, prison, relations
+from Script.Modules.domains import location, needs, prison, relations
+from tests import hunger_level as hunger
 from Script.Modules.domains import roster, status
 from Script.Modules.gameplay_resolution import navigation_service
 from Script.Modules.gameplay_resolution import prison_service

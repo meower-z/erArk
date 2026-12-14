@@ -195,7 +195,8 @@ def run_npc_hunger_24h_scenario(
 ) -> list[StepRecord]:
     """构建半数初始饥饿与半数从 0 增长的 NPC，推进 24 小时并校验两组均发生买饭与进食"""
     from Script.Core import num
-    from Script.Modules.domains import hunger, roster
+    from Script.Modules.domains import roster
+    from tests import hunger_level as hunger
     from tests import kernel_data
 
     active = sorted(roster.active())
@@ -251,7 +252,8 @@ def run_player_eat_scenario(
     from Script.Config import game_config
     from Script.Core import constant, num
     from Script.Design import handle_premise
-    from Script.Modules.domains import hunger, inventory
+    from Script.Modules.domains import inventory
+    from tests import hunger_level as hunger
     from Script.System.Cooking_System import cooking
     from Script.UI.Moudle import view
     from Script.UI.Panel import see_instruct_panel
