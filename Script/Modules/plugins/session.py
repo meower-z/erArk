@@ -39,14 +39,13 @@ def active_plugin_module(plugin_id: str) -> ModuleType | None:
     if contract.active_plugin(plugin_id) is None:
         return None
     manifest = mounted_catalog().get(plugin_id)
-    if manifest is None or manifest.python is None:
+    if (
+        manifest is None
+        or manifest.python is None
+        or manifest.python.entry is None
+    ):
         return None
-    mod_name = (
-        manifest.python.entry.split(":", 1)[0]
-        if manifest.python.entry is not None
-        else manifest.python.package
-    )
-    return sys.modules.get(mod_name)
+    return sys.modules.get(manifest.python.entry.split(":", 1)[0])
 
 
 class PluginSession:
