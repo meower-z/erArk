@@ -265,7 +265,7 @@ class PluginSaveAndSessionRegressionsTest(FastTestCase):
         mod_ok.__dict__["PLUGIN"] = p_ok
 
         p_bad = contract.Plugin("kernel")
-        p_bad.action("Idle", start=lambda v, a: ())
+        p_bad.action("Idle", start=lambda v, a: None)
         mod_bad = _toy_module("sess_bad_mod")
         mod_bad.__dict__["PLUGIN"] = p_bad
 

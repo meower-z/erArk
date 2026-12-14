@@ -57,7 +57,9 @@ class KernelSaveSeedTest(FastTestCase):
         self.assertLess(expected_empty, 1 << 63)
         self.assertEqual(live.journal.position(), (0, 0))
         self.assertEqual(
-            contract.view("demo").rng("roll", "1").seed,
+            contract.ReadView(core.world(), plugin_id="demo")
+            .rng("roll", "1")
+            .seed,
             contract.KeyedRng.derived(
                 expected_empty, 100, 0, "demo", "roll", "1"
             ).seed,
@@ -134,7 +136,9 @@ class KernelSaveSeedTest(FastTestCase):
         self.assertNotEqual(expected_round_seed, old_seed)
         self.assertEqual(after.journal.position(), (0, 0))
         self.assertEqual(
-            contract.view("demo").rng("roll", "1").seed,
+            contract.ReadView(core.world(), plugin_id="demo")
+            .rng("roll", "1")
+            .seed,
             contract.KeyedRng.derived(
                 expected_round_seed, after.clock, 0, "demo", "roll", "1"
             ).seed,
@@ -201,7 +205,9 @@ class KernelSaveSeedTest(FastTestCase):
                     )
                     core.reset_world(loaded)
                     self.assertEqual(
-                        contract.view("demo").rng("roll", "1").seed,
+                        contract.ReadView(core.world(), plugin_id="demo")
+                        .rng("roll", "1")
+                        .seed,
                         contract.KeyedRng.derived(
                             seed_val, 300, 0, "demo", "roll", "1"
                         ).seed,
@@ -217,6 +223,8 @@ class KernelSaveSeedTest(FastTestCase):
         self.assertNotIn(contract.SAVE_SEED_KEY, legacy_world.global_data())
         core.reset_world(legacy_world)
         self.assertEqual(
-            contract.view("demo").rng("roll", "1").seed,
+            contract.ReadView(core.world(), plugin_id="demo")
+            .rng("roll", "1")
+            .seed,
             contract.KeyedRng.derived(0, 300, 0, "demo", "roll", "1").seed,
         )

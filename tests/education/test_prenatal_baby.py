@@ -25,6 +25,7 @@ from _bootstrap import (
     settle_behavior,
 )
 from Script.Design import basement, talk
+from Script.Kernel import contract
 from Script.Settle import past_day_settle
 from Script.System.Official_Event_System import official_event_handle
 from Script.System.Pregnancy_System import pregnancy_handle
@@ -323,8 +324,15 @@ with growth.editing(207) as _g_old:
     )
 clear_schedules()
 _orig_base_newday = basement.update_base_resouce_newday
+
+
+def _noop_base_newday(handle: contract.WriteHandle) -> None:
+    del handle
+    return None
+
+
 # 基建日结在夹具里读不到 2 号体检设置，会报 KeyError（README 夹具陷阱）。它排在角色刷新段之后，这里换成空函数
-basement.update_base_resouce_newday = lambda: None
+basement.update_base_resouce_newday = _noop_base_newday
 _new_day_error = ""
 try:
     kernel_data.written(past_day_settle.update_new_day)

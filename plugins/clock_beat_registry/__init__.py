@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
 
 from Script.Kernel import contract
 
@@ -37,10 +36,7 @@ class CharacterBeat:
             )
 
 
-type BeatHandler = Callable[
-    [contract.BaseView, CharacterBeat], contract.Changes
-]
-""" 单个角色时间流逝节拍处理函数签名：(view, beat) -> tuple[Change, ...] """
+type BeatHandler = Callable[[contract.WriteHandle, CharacterBeat], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,16 +56,6 @@ def overlap_minutes(
     if start is None or duration <= 0 or until <= since:
         return 0
     return max(0, min(start + duration, until) - max(start, since))
-
-
-def _check_beat_changes(result: object, name: str) -> contract.Changes:
-    if not isinstance(result, tuple) or not all(
-        contract.is_change(c) for c in result
-    ):
-        raise TypeError(
-            f"clock_beat_registry {name!r} must return tuple[Change, ...], got {result!r}"
-        )
-    return cast(contract.Changes, result)
 
 
 class BeatRegistry:
@@ -133,28 +119,11 @@ class BeatRegistry:
         """按执行顺序返回全部已登记的节拍名称"""
         return tuple(entry.name for entry in self._active)
 
-    def collect_beat(
-        self, view: contract.BaseView, beat: CharacterBeat
-    ) -> contract.Changes:
-        """使用指定只读视图纯函数式收集全部节拍返回的变更，不提交内核"""
-        collected: list[contract.Change] = []
+    def run_character_beat(
+        self, handle: contract.WriteHandle, beat: CharacterBeat
+    ) -> None:
         for entry in self._active:
-            changes = _check_beat_changes(entry.handler(view, beat), entry.name)
-            if changes:
-                collected.extend(changes)
-        return tuple(collected)
-
-    def run_character_beat(self, beat: CharacterBeat) -> None:
-        """按执行顺序为单个角色收集全部节拍变更，并在本轮结束后统一提交契约运行时"""
-        entries = self._active
-        views = tuple(contract.view(entry.owner) for entry in entries)
-        collected: list[contract.Change] = []
-        for entry, view in zip(entries, views, strict=True):
-            changes = _check_beat_changes(entry.handler(view, beat), entry.name)
-            if changes:
-                collected.extend(changes)
-        if collected:
-            contract.submit(tuple(collected))
+            entry.handler(handle.for_plugin(entry.owner), beat)
 
 
 _REGISTRY = BeatRegistry()
@@ -163,7 +132,6 @@ register_beat = _REGISTRY.register
 unregister_beat = _REGISTRY.unregister
 active_beats = _REGISTRY.active_beats
 beat_names = _REGISTRY.beat_names
-collect_beat = _REGISTRY.collect_beat
 run_character_beat = _REGISTRY.run_character_beat
 
 __all__ = (
@@ -173,7 +141,6 @@ __all__ = (
     "CharacterBeat",
     "active_beats",
     "beat_names",
-    "collect_beat",
     "overlap_minutes",
     "register_beat",
     "run_character_beat",

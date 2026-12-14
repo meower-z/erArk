@@ -204,13 +204,14 @@ class TableSpec:
 class Schema:
     """状态表模式注册表：拒绝重复键，支持按会话动态增删表与单调版本号"""
 
-    __slots__ = ("_tables", "_view", "_version", "_owners")
+    __slots__ = ("_tables", "_view", "_version", "_owners", "_layout")
 
     def __init__(self) -> None:
         """初始化空模式注册表"""
         self._tables: dict[str, TableSpec] = {}
         self._view: Mapping[str, TableSpec] = MappingProxyType(self._tables)
         self._version: int = 0
+        self._layout: SchemaLayout | None = None
         self._owners: dict[str, str | None] = {}
 
     @property
@@ -231,6 +232,7 @@ class Schema:
         self._tables[spec.key] = spec
         self._owners[spec.key] = owner
         self._version += 1
+        self._layout = None
         return spec
 
     def unregister(self, key: str) -> bool:
@@ -240,6 +242,7 @@ class Schema:
         del self._tables[key]
         self._owners.pop(key, None)
         self._version += 1
+        self._layout = None
         return True
 
     def sync_owner_tables(
@@ -275,6 +278,7 @@ class Schema:
             self._tables[key] = spec
             self._owners[key] = owner
         self._version += 1
+        self._layout = None
         return True
 
     def declare_scalar(
@@ -418,12 +422,15 @@ class Schema:
 
     def column_layout(self) -> SchemaLayout:
         """为角色与全局两个作用域计算确定性列、族表与兜底表整数编号布局"""
+        if self._layout is not None:
+            return self._layout
         chars = [s for s in self._tables.values() if s.scope == "character"]
         globs = [s for s in self._tables.values() if s.scope == "global"]
-        return SchemaLayout(
+        self._layout = SchemaLayout(
             character=_build_scope_layout("character", chars),
             global_=_build_scope_layout("global", globs),
         )
+        return self._layout
 
     def verify_keys(
         self, expected_keys: Iterable[str]

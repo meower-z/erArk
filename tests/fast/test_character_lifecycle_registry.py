@@ -1,11 +1,3 @@
-"""
-plugins.character_lifecycle_registry 角色生命周期钩子登记表与接入测试
-====================================================================
-验证 CharacterLifecycleContext 与 CharacterLifecycleRegistry 的参数校验、
-开放阶段与无硬编码领域阶段常量、确定性排序与跨归属冲突拒绝、纯 SyntheticView 收集、
-infra 导入边界、会话启停回滚隔离，以及与 roster_lifecycle_service 的真实联动。
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -34,17 +26,14 @@ from tests.fast.base import FastTestCase
 
 
 def _noop(
-    _view: contract.BaseView,
+    _handle: contract.WriteHandle,
     _ctx: cl_reg.CharacterLifecycleContext,
-) -> contract.Changes:
-    return ()
+) -> None:
+    pass
 
 
 class CharacterLifecycleRegistryUnitTest(FastTestCase):
-    """纯单元校验：无需内核启动的边界校验、开放阶段排序与 SyntheticView 收集"""
-
-    def test_validates_context_registration_and_handler_returns(self) -> None:
-        """非法上下文、阶段、名称、归属、排序位及非法返回值在边界立即报错，且无领域阶段常量。"""
+    def test_validates_context_and_registration(self) -> None:
         for bad_who in ("", cast(str, 1), cast(str, None)):
             with self.assertRaises(ValueError):
                 cl_reg.CharacterLifecycleContext(bad_who)
@@ -66,7 +55,6 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
                     "a", _noop, phase="c", owner="a", order=cast(int, True)
                 ),
             ),
-            (TypeError, lambda: cl_reg.wrap_step(cast(Any, 123))),
             (ValueError, lambda: reg.active_hooks("")),
             (ValueError, lambda: reg.unregister("")),
             (ValueError, lambda: reg.unregister("a", owner="")),
@@ -74,38 +62,24 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
             with self.assertRaises(err):
                 fn()
 
-        bad_ret = cast(cl_reg.CharacterLifecycleHandler, lambda _v, _c: [])
-        reg.register("a.wrong", bad_ret, phase="enter", owner="a")
-        view = contract.SyntheticView(clock=1440, characters={"1": {}})
-        ctx = cl_reg.CharacterLifecycleContext(who="1", payload={"tag": 1})
+        handle = contract.WriteHandle(core.world())
+        ctx = cl_reg.CharacterLifecycleContext(who="1")
         bad_ctx = cast(cl_reg.CharacterLifecycleContext, "1")
         self.assertEqual(reg.active_hooks("unused"), ())
-        self.assertEqual(reg.collect_phase("unused", view, ctx), ())
+        reg.run_phase("unused", handle, ctx)
         with self.assertRaises(ValueError):
-            reg.collect_phase("", view, ctx)
+            reg.run_phase("", handle, ctx)
         with self.assertRaises(TypeError):
-            reg.collect_phase("enter", view, bad_ctx)
-        with self.assertRaises(TypeError):
-            reg.collect_phase("enter", view, ctx)
-        with self.assertRaises(ValueError):
-            reg.run_phase("", ctx)
-        with self.assertRaises(TypeError):
-            reg.run_phase("unused", bad_ctx)
+            reg.run_phase("unused", handle, bad_ctx)
 
     def test_orders_deterministically_by_order_registration_and_phase(
         self,
     ) -> None:
-        """按开放阶段隔离、跨归属冲突拒绝、排序位与登记顺序确定排列并收集变更。"""
         reg = cl_reg.CharacterLifecycleRegistry()
-        pa = contract.Plugin("alpha")
-        fa = pa.character_field("alpha.ready", contract.ValueKind.INT, 0)
-        pb = contract.Plugin("beta")
-        fb = pb.global_field("beta.count", contract.ValueKind.INT, 0)
-
         calls: list[tuple[str, object]] = []
         reg.register(
             "l.first",
-            cl_reg.wrap_step(lambda c: calls.append((c.who, c.payload))),
+            lambda _h, c: calls.append((c.who, c.payload)),
             phase="enter",
             owner="l",
             order=10,
@@ -113,21 +87,21 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
         reg.register("l.last", _noop, phase="enter", owner="l", order=30)
         reg.register(
             "b.tie",
-            lambda _v, _c: (fb.add(1),),
+            lambda _h, c: calls.append(("tie", c.who)),
             phase="enter",
             owner="beta",
             order=20,
         )
         reg.register(
             "a.enter",
-            lambda _v, c: (fa.set(c.who, 7),),
+            lambda _h, c: calls.append(("enter", c.who)),
             phase="enter",
             owner="alpha",
             order=20,
         )
         reg.register(
             "b.leave",
-            lambda _v, _c: (fb.set(9),),
+            lambda _h, c: calls.append(("leave", c.who)),
             phase="leave",
             owner="beta",
             order=15,
@@ -144,14 +118,13 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
             ("c.custom", "l.first", "b.tie", "a.enter", "l.last", "b.leave"),
         )
 
-        view = contract.SyntheticView(clock=2880, characters={"1": {}})
+        handle = contract.WriteHandle(core.world())
         ctx = cl_reg.CharacterLifecycleContext(who="1", payload="meta")
-        self.assertEqual(
-            reg.collect_phase("enter", view, ctx), (fb.add(1), fa.set("1", 7))
-        )
-        self.assertEqual(calls, [("1", "meta")])
-        self.assertEqual(reg.collect_phase("leave", view, ctx), (fb.set(9),))
-        self.assertEqual(reg.collect_phase("custom", view, ctx), ())
+        reg.run_phase("enter", handle, ctx)
+        self.assertEqual(calls, [("1", "meta"), ("tie", "1"), ("enter", "1")])
+        reg.run_phase("leave", handle, ctx)
+        reg.run_phase("custom", handle, ctx)
+        self.assertEqual(calls[-1], ("leave", "1"))
 
         reg.register("a.enter", _noop, phase="leave", owner="alpha", order=5)
         self.assertEqual(reg.hook_names("leave"), ("a.enter", "b.leave"))
@@ -163,6 +136,45 @@ class CharacterLifecycleRegistryUnitTest(FastTestCase):
         self.assertIn("b.tie", reg.hook_names("enter"))
         reg.unregister("b.tie", owner="beta")
         self.assertNotIn("b.tie", reg.hook_names("enter"))
+
+    def test_nested_phase_writes_survive_later_failure(self) -> None:
+        plugin = contract.Plugin("lifecycle_probe")
+        meter = plugin.character_field("meter", contract.ValueKind.INT, 0)
+        self.world.chara(0)
+        self.world.chara(1)
+        before = core.state()
+        contract.mount_plugins((plugin,))
+        self.addCleanup(contract.mount_plugins, ())
+        core.reset_state(before)
+        handle = contract.WriteHandle(core.world())
+        reg = cl_reg.CharacterLifecycleRegistry()
+        ctx = cl_reg.CharacterLifecycleContext("1")
+
+        def enter(
+            h: contract.WriteHandle, c: cl_reg.CharacterLifecycleContext
+        ) -> None:
+            h.set(meter, 7, c.who)
+            reg.run_phase("nested", h, c)
+            self.assertEqual(h.get(meter, c.who), 8)
+
+        def fail(
+            h: contract.WriteHandle, c: cl_reg.CharacterLifecycleContext
+        ) -> None:
+            self.assertEqual(h.get(meter, c.who), 8)
+            h.set(meter, 9, c.who)
+            raise RuntimeError("phase aborted")
+
+        reg.register("enter", enter, phase="main", owner=plugin.id)
+        reg.register(
+            "increment",
+            lambda h, c: h.add(meter, 1, c.who),
+            phase="nested",
+            owner=plugin.id,
+        )
+        reg.register("fail", fail, phase="main", owner=plugin.id)
+        with self.assertRaises(RuntimeError):
+            reg.run_phase("main", handle, ctx)
+        self.assertEqual(handle.get(meter, "1"), 9)
 
     def test_character_lifecycle_registry_stays_within_infra_boundary(
         self,
@@ -186,7 +198,6 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             "test.lifecycle.off_hook",
         ):
             cl_reg.unregister_hook(name)
-        contract._RUNTIME.clear_pending()
         contract.mount_plugins(())
         core.load(())
         super().tearDown()
@@ -196,19 +207,12 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         with kernel_data.writing():
             core.replay_pick_draft(data["effects"], data["interrupts"])
 
-    def _mount_arrival_hook(
-        self,
-    ) -> tuple[contract.CharacterField, list[core.JSON]]:
+    def _mount_arrival_hook(self) -> contract.CharacterField:
         plugin = contract.Plugin("arrival_probe")
-        meter = plugin.character_field("meter", contract.ValueKind.INT, 80)
-        arrivals: list[core.JSON] = []
-        plugin.on_emit("arrival", lambda event: arrivals.append(event.payload))
+        arrivals = plugin.character_field("arrivals", contract.ValueKind.INT, 0)
         cl_reg.register_hook(
             "test.lifecycle.on_hook",
-            lambda _v, ctx: (
-                meter.set(ctx.who, 0),
-                plugin.emit("arrival", ctx.who),
-            ),
+            lambda h, ctx: h.add(arrivals, 1, ctx.who),
             phase=svc.PHASE_ON_LINE,
             owner=plugin.id,
         )
@@ -216,11 +220,13 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         self.world.chara(1, "1")
         with kernel_data.writing():
             svc.chara_off_line(1)
+        before = core.state()
         contract.mount_plugins((plugin,))
-        return meter, arrivals
+        core.reset_state(before)
+        return arrivals
 
     def test_pick_parks_arrival_change_when_operator_leaves_again(self) -> None:
-        meter, arrivals = self._mount_arrival_hook()
+        arrivals = self._mount_arrival_hook()
         with (
             self.assertRaises(player_pick.Chosen) as chosen,
             player_pick.picking(),
@@ -229,16 +235,14 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             svc.chara_on_line(1, game_time.now())
             svc.chara_off_line(1)
 
-        self.assertEqual(arrivals, [])
         self._replay_pick(chosen.exception)
         self.assertFalse(roster.has(1))
-        self.assertEqual(arrivals, ["1"])
         with kernel_data.writing():
             roster.add(1)
-        self.assertEqual(contract.view().get(meter, "1"), 0)
+        self.assertEqual(contract.ReadView(core.world()).get(arrivals, "1"), 1)
 
     def test_pick_replays_two_arrivals_of_one_operator(self) -> None:
-        meter, arrivals = self._mount_arrival_hook()
+        arrivals = self._mount_arrival_hook()
         with (
             self.assertRaises(player_pick.Chosen) as chosen,
             player_pick.picking(),
@@ -249,45 +253,44 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
             svc.chara_on_line(1, game_time.now())
 
         self.assertFalse(roster.has(1))
-        self.assertEqual(arrivals, [])
         self._replay_pick(chosen.exception)
         self.assertTrue(roster.has(1))
-        self.assertEqual(arrivals, ["1", "1"])
-        self.assertEqual(contract.view().get(meter, "1"), 0)
+        self.assertEqual(contract.ReadView(core.world()).get(arrivals, "1"), 2)
 
     def test_pick_cancels_or_replays_departures_in_order(self) -> None:
         plugin = contract.Plugin("draft_probe")
         count = plugin.global_field("departures", contract.ValueKind.INT, 0)
         last = plugin.global_field("last", contract.ValueKind.INT, 0)
-        delivered: list[contract.Emit] = []
-        plugin.on_emit("departure", delivered.append)
+
+        def depart(
+            handle: contract.WriteHandle, ctx: cl_reg.CharacterLifecycleContext
+        ) -> None:
+            handle.add(count, 1)
+            handle.set(last, int(ctx.who))
+
         cl_reg.register_hook(
             "test.lifecycle.off_hook",
-            lambda _v, ctx: (
-                count.add(1),
-                last.set(int(ctx.who)),
-                plugin.emit("departure", {"who": ctx.who}),
-            ),
+            depart,
             phase=svc.PHASE_OFF_LINE,
             owner=plugin.id,
         )
         self.world.chara(0, "0")
         self.world.chara(1, "1")
         self.world.chara(2, "2")
+        before = core.state()
         contract.mount_plugins((plugin,))
+        core.reset_state(before)
         with (
             self.assertRaises(player_pick.Back),
             player_pick.picking(),
             player_pick.drafting("cancel"),
         ):
             svc.chara_off_line(1)
-            self.assertEqual(contract.view().get(count), 1)
-            self.assertEqual(delivered, [])
+            self.assertEqual(contract.ReadView(core.world()).get(count), 1)
             player_pick.back()
         self.assertTrue(roster.has(1))
-        self.assertEqual(contract.view().get(count), 0)
-        self.assertEqual(contract.view().get(last), 0)
-        self.assertEqual(delivered, [])
+        self.assertEqual(contract.ReadView(core.world()).get(count), 0)
+        self.assertEqual(contract.ReadView(core.world()).get(last), 0)
 
         with (
             self.assertRaises(player_pick.Chosen) as chosen,
@@ -296,21 +299,15 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         ):
             svc.chara_off_line(1)
             svc.chara_off_line(2)
-            self.assertEqual(contract.view().get(last), 2)
-            self.assertEqual(delivered, [])
+            self.assertEqual(contract.ReadView(core.world()).get(last), 2)
         self.assertTrue(roster.has(1))
         self.assertTrue(roster.has(2))
-        self.assertEqual(contract.view().get(count), 0)
-        self.assertEqual(delivered, [])
+        self.assertEqual(contract.ReadView(core.world()).get(count), 0)
         self._replay_pick(chosen.exception)
         self.assertFalse(roster.has(1))
         self.assertFalse(roster.has(2))
-        self.assertEqual(contract.view().get(count), 2)
-        self.assertEqual(contract.view().get(last), 2)
-        self.assertEqual(
-            delivered,
-            [plugin.emit("departure", {"who": who}) for who in ("1", "2")],
-        )
+        self.assertEqual(contract.ReadView(core.world()).get(count), 2)
+        self.assertEqual(contract.ReadView(core.world()).get(last), 2)
 
     def test_legacy_hooks_and_plugin_slot_order(self) -> None:
         """旧版上下线钩子保序；插件钩子按 order 插槽定位且启动装载后正常生效。"""
@@ -370,7 +367,6 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
     def test_roster_service_runs_plugin_hooks_on_offline_and_online(
         self,
     ) -> None:
-        """chara_off_line 与 chara_on_line 执行挂载插件钩子并按契约提交变更与 Emit。"""
         plugin = contract.Plugin("lifecycle_probe")
         meter = plugin.character_field(
             "lifecycle_probe.meter", contract.ValueKind.INT, default=50
@@ -378,35 +374,22 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
         off_count = plugin.global_field(
             "lifecycle_probe.off_count", contract.ValueKind.INT, default=0
         )
-        delivered: list[tuple[str, object]] = []
-        plugin.on_emit(
-            "lifecycle.event",
-            lambda ev: delivered.append((ev.topic, ev.payload)),
-        )
-
-        observed: list[tuple[str, str, bool, object]] = []
+        observed: list[tuple[str, object, object]] = []
 
         def _on_off_line(
-            view: contract.BaseView, ctx: cl_reg.CharacterLifecycleContext
-        ) -> contract.Changes:
-            observed.append(("off", ctx.who, view.has(ctx.who), ctx.payload))
-            return (
-                off_count.add(1),
-                contract.emit(
-                    "lifecycle.event", {"phase": "off", "who": ctx.who}
-                ),
-            )
+            handle: contract.WriteHandle, ctx: cl_reg.CharacterLifecycleContext
+        ) -> None:
+            self.assertTrue(handle.has(ctx.who))
+            observed.append(("off", handle.get(meter, ctx.who), ctx.payload))
+            handle.add(off_count, 1)
+            handle.set(meter, 7, ctx.who)
 
         def _on_on_line(
-            view: contract.BaseView, ctx: cl_reg.CharacterLifecycleContext
-        ) -> contract.Changes:
-            observed.append(("on", ctx.who, view.has(ctx.who), ctx.payload))
-            return (
-                meter.set(ctx.who, 0),
-                contract.emit(
-                    "lifecycle.event", {"phase": "on", "who": ctx.who}
-                ),
-            )
+            handle: contract.WriteHandle, ctx: cl_reg.CharacterLifecycleContext
+        ) -> None:
+            self.assertTrue(handle.has(ctx.who))
+            observed.append(("on", handle.get(meter, ctx.who), ctx.payload))
+            handle.set(meter, 0, ctx.who)
 
         cl_reg.register_hook(
             "test.lifecycle.off_hook",
@@ -425,34 +408,31 @@ class CharacterLifecycleSessionAndBridgeTest(FastTestCase):
 
         self.world.chara(0, "博士")
         self.world.chara(1, "干员1")
+        before = core.state()
         contract.mount_plugins((plugin,))
+        core.reset_state(before)
         now = game_time.now()
 
         with kernel_data.writing():
-            core.world().set_table("1", meter.key, 80)
+            contract.WriteHandle(core.world()).set(meter, 80, "1")
 
         with kernel_data.writing():
             svc.chara_off_line(1)
         self.assertFalse(roster.has(1))
-        self.assertEqual(contract.view(plugin.id).get(off_count), 1)
+        self.assertEqual(contract.ReadView(core.world()).get(off_count), 1)
 
         with kernel_data.writing():
             svc.chara_on_line(1, now)
         self.assertTrue(roster.has(1))
-        self.assertEqual(contract.view(plugin.id).get(meter, "1"), 0)
+        self.assertEqual(contract.ReadView(core.world()).get(meter, "1"), 0)
 
-        self.assertEqual(
-            observed,
-            [("off", "1", True, None), ("on", "1", False, now)],
-        )
-        self.assertEqual(len(delivered), 2)
-        self.assertEqual(delivered[0][0], "lifecycle.event")
-        self.assertEqual(delivered[1][0], "lifecycle.event")
+        self.assertEqual(observed, [("off", 80, None), ("on", 7, now)])
 
         with self.assertRaises(TypeError):
             with kernel_data.writing():
                 cl_reg.run_phase(
                     svc.PHASE_ON_LINE,
+                    contract.WriteHandle(core.world()),
                     cl_reg.CharacterLifecycleContext(
                         who="1", payload=datetime.date(2019, 3, 1)
                     ),

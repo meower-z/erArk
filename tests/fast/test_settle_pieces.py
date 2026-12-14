@@ -12,7 +12,7 @@ from collections.abc import Callable
 from fractions import Fraction
 from unittest import mock
 
-from plugins import clock_beat_registry, hunger as hunger_plugin
+from plugins import clock_beat_registry
 from Script.Core import constant, num
 from Script.Design import game_time
 from Script.Kernel import contract, core
@@ -184,7 +184,6 @@ class SettlePiecesTest(FastTestCase):
         )
 
     def settle_beats(self, who: int, cuts: list[int]) -> None:
-        """按运行态顺序依次执行 realtime_settle、饥饿增长节拍与精液吸收"""
         start = game_time.now()
         start_min = game_time.minutes(start)
         for since, now in zip(cuts, cuts[1:], strict=False):
@@ -193,19 +192,12 @@ class SettlePiecesTest(FastTestCase):
             active_min = realtime_settle.get_true_add_time(
                 who, until_dt, since_dt
             )
-            realtime_settle.character_aotu_change_value(who, until_dt, since_dt)
             beat = clock_beat_registry.CharacterBeat(
                 str(who), start_min + since, start_min + now, active_min, False
             )
-            view = contract.view(hunger_plugin.PLUGIN.id)
-            changes = (
-                *hunger_plugin.growth_beat(view, beat),
-                *realtime_settle.settle_post_beat(view, beat),
+            clock_beat_registry.run_character_beat(
+                contract.WriteHandle(core.world()), beat
             )
-            if changes:
-                contract.commit_changes(
-                    core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
-                )
 
     def test_absorb_and_hunger_on_grid(self) -> None:
         """体内 250 ml、饥饿 100、体力气力全满，5 分钟：吸收 25000，饥饿加 37500 再减 25000"""

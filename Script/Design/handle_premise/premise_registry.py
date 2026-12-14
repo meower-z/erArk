@@ -40,12 +40,14 @@ class _LegacyPremiseAdapter:
         self.name = name
         self.func = func
 
-    def __call__(self, _view: contract.BaseView, who: str) -> float:
+    def __call__(self, _view: contract.ReadView, who: str) -> float:
         return self.func(int(who))
 
 
 def _dispatch_plugin_premise(premise: str, character_id: int) -> float:
-    return _premise_registry.eval_premise(premise, str(character_id))
+    return _premise_registry.collect_premise(
+        premise, contract.ReadView(core.world()), str(character_id)
+    )
 
 
 def _entry_to_legacy_callable(

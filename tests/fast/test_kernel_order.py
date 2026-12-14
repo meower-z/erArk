@@ -120,9 +120,7 @@ class AdvanceClockSubStepTest(KernelTestCase):
         )
 
         @plugin.on_time_elapse
-        def on_elapse(
-            view: contract.View, start: int, end: int
-        ) -> contract.Changes:
+        def on_elapse(view: contract.WriteHandle, start: int, end: int) -> None:
             elapse_seen.append(
                 (
                     core.instant(),
@@ -132,7 +130,6 @@ class AdvanceClockSubStepTest(KernelTestCase):
                     view.sub,
                 )
             )
-            return ()
 
         @toy.input_hook(core.clamp_time_elapse)
         def spy_clamp(start: int, end: int) -> tuple[int, int]:
@@ -170,11 +167,10 @@ class AdvanceClockSubStepTest(KernelTestCase):
 
             @roller.on_time_elapse
             def on_elapse(
-                view: contract.View, start: int, end: int
-            ) -> contract.Changes:
+                view: contract.WriteHandle, start: int, end: int
+            ) -> None:
                 val = view.rng("jitter", "A").randint(0, 100000)
                 rolls.append((view.clock, view.sub, val))
-                return ()
 
             plugins: list[contract.Plugin] = [roller]
             if with_extra_event:
@@ -183,10 +179,8 @@ class AdvanceClockSubStepTest(KernelTestCase):
                     "fired", contract.ValueKind.BOOL, False
                 )
 
-                def on_ping(
-                    view: contract.View, data: object
-                ) -> contract.Changes:
-                    return (fired.set(True),)
+                def on_ping(view: contract.WriteHandle, data: object) -> None:
+                    view.set(fired, True)
 
                 extra.event(
                     "ping",
@@ -234,11 +228,8 @@ class AdvanceClockSubStepTest(KernelTestCase):
         plugin = contract.Plugin("zero_elapse_sub")
 
         @plugin.on_time_elapse
-        def on_elapse(
-            view: contract.View, start: int, end: int
-        ) -> contract.Changes:
+        def on_elapse(view: contract.WriteHandle, start: int, end: int) -> None:
             seen.append((core.instant(), core.world().sub, view.sub))
-            return ()
 
         @toy.input_hook(core.clamp_time_elapse)
         def clamp_zero(start: int, end: int) -> core.Intercept[int]:
@@ -264,19 +255,13 @@ class AdvanceClockSubStepTest(KernelTestCase):
         plugin = contract.Plugin("sub_distinct_probe")
 
         @plugin.on_time_elapse
-        def on_elapse(
-            view: contract.View, start: int, end: int
-        ) -> contract.Changes:
+        def on_elapse(view: contract.WriteHandle, start: int, end: int) -> None:
             roll = view.rng("shared_tag", "A").randint(0, 1_000_000)
             seen.append(("elapse", core.instant(), view.sub, roll))
-            return ()
 
-        def start_work(
-            view: contract.View, act: core.Action
-        ) -> contract.Changes:
+        def start_work(view: contract.WriteHandle, act: core.Action) -> None:
             roll = view.rng("shared_tag", act.who).randint(0, 1_000_000)
             seen.append(("start", core.instant(), view.sub, roll))
-            return ()
 
         plugin.action("work", start=start_work)
 
@@ -334,32 +319,51 @@ class AdvanceClockSubStepTest(KernelTestCase):
         toy = Toy()
         self.start(game(10, {"A": 10}), toy)
         before_world = core.world()
+        before_world.set_table(None, "pending", 8)
 
         plugin = contract.Plugin("late_mount_map")
         bag = plugin.character_map("bag", contract.ValueKind.INT)
-        plugin.command("put", lambda view, args: (bag.put("A", "k", 7),))
+        plugin.command("put", lambda view, args: view.put(bag, "k", 7, "A"))
+        plugin.index(
+            "size",
+            sources=("pending",),
+            build=lambda view: len(view.map(bag, "A")),
+        )
         contract.mount_plugins((plugin,))
 
+        self.assertEqual(core.state().data["pending"], 8)
         self.assertIsNot(core.world(), before_world)
         contract.run_command("late_mount_map.put")
         self.assertEqual(
-            dict(contract.view("late_mount_map").map(bag, "A")), {"k": 7}
+            dict(contract.ReadView(core.world()).map(bag, "A")), {"k": 7}
         )
 
-    def test_failed_step_clears_pending_contract_changes_and_emits(
-        self,
-    ) -> None:
-        """步内抛错后清空未提交的契约变更与 Emit，后续空闲读取不会误提交或派发"""
+    def test_action_end_registration_keeps_world_and_open_draft(self) -> None:
+        self.start(game(10, {"A": 10}), Toy())
+        contract.mount_plugins(())
+        world = core.world()
+        plugin = contract.Plugin("end_probe")
+        plugin.action("run", start=lambda h, a: None, end=lambda h, a: None)
+        contract.mount_plugins((plugin,))
+        self.assertIs(core.world(), world)
+        draft = core.begin_pick_draft()
+        try:
+            core._register_action("draft_probe", lambda a: ())
+            core._register_end("draft_probe", lambda a: ())
+            self.assertIs(core.world(), world)
+        finally:
+            core._remove_action("draft_probe")
+            core.end_pick_draft(draft)
+
+    def test_failed_step_discards_only_the_open_draft(self) -> None:
         toy = Toy()
-        emitted: list[contract.Emit] = []
         plugin = contract.Plugin("fail_pending_probe")
         val = plugin.global_field("val", contract.ValueKind.INT, 0)
-        plugin.on_emit("boom_topic", emitted.append)
 
-        def start_fail(
-            view: contract.View, act: core.Action
-        ) -> contract.Changes:
-            return (val.set(99), contract.emit("boom_topic", 1))
+        def start_fail(view: contract.WriteHandle, act: core.Action) -> None:
+            view.set(val, 99)
+            core.begin_pick_draft()
+            view.set(val, 100)
 
         plugin.action("fail_act", start=start_fail)
 
@@ -380,8 +384,18 @@ class AdvanceClockSubStepTest(KernelTestCase):
         with self.assertRaisesRegex(RuntimeError, "after_start_boom"):
             core.step()
 
-        self.assertEqual(core.state().data.get(val.key), None)
-        self.assertEqual(emitted, [])
+        self.assertFalse(core.in_pick_draft())
+        self.assertFalse(core.world().journal.has_active_marks)
+        self.assertEqual(core.world().get_table(None, val.key), 99)
+
+    def test_reset_rejects_world_with_pre_mount_layout(self) -> None:
+        self.start(game(10, {"A": 10}), Toy())
+        incoming = core.World.from_game_state(core.state())
+        plugin = contract.Plugin("layout_probe")
+        plugin.character_map("items", contract.ValueKind.INT)
+        contract.mount_plugins((plugin,))
+        with self.assertRaises(ValueError):
+            core.reset_world(incoming)
 
     def test_reset_world_rejects_mismatched_schema(self) -> None:
         """core.reset_world 拒绝与运行时 Schema 实例不匹配的 World"""

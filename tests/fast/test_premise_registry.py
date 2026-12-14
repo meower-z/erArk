@@ -1,11 +1,3 @@
-"""
-plugins.premise_registry 前提登记表与 handle_premise 接入测试
-=============================================================
-验证 PremiseRegistry 边界校验、重复前提拒绝、增量 on_put 同步、会话启停与卸载还原、
-SyntheticView 纯函数求值、infra 导入边界，以及玩法插件通过 plugins.premise_registry
-登记前提后与 constant.handle_premise_data、target: 组合器及软引用的联动。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -32,8 +24,6 @@ from tests.fast.base import FastTestCase
 
 
 class PremiseRegistryUnitTest(FastTestCase):
-    """纯单元校验：边界校验、重复拒绝、增量通知、SyntheticView 求值与 infra 边界"""
-
     def test_validation_and_weight_coercion(self) -> None:
         """非法前提名、处理函数、归属、角色键或非数值返回值立即报错，布尔值转为整数权重。"""
         reg = premise_registry_plugin.PremiseRegistry()
@@ -67,7 +57,7 @@ class PremiseRegistryUnitTest(FastTestCase):
             cast(premise_registry_plugin.PremiseHandler, lambda _v, _w: "bad"),
             owner="alpha",
         )
-        view = contract.SyntheticView(clock=10, characters={"1": {}})
+        view = contract.ReadView(core.World(clock=10))
 
         val = reg.collect_premise("alpha.bool_ok", view, "1")
         self.assertEqual(val, 1)
@@ -81,7 +71,6 @@ class PremiseRegistryUnitTest(FastTestCase):
             reg.collect_premise("alpha.missing", view, "1")
 
     def test_duplicate_rejection_and_owner_scoped_unregister(self) -> None:
-        """同名重复登记抛出 ValueError，支持纯 SyntheticView 求值与按归属注销。"""
         reg = premise_registry_plugin.PremiseRegistry()
         plugin = contract.Plugin("alpha")
         meter = plugin.character_field(
@@ -111,10 +100,13 @@ class PremiseRegistryUnitTest(FastTestCase):
         assert entry is not None
         self.assertEqual(entry.owner, "alpha")
 
-        view = contract.SyntheticView(
-            clock=10,
-            characters={"1": {meter: 80}, "2": {meter: 10}},
-        )
+        world = core.World(clock=10)
+        world.add_character("1")
+        world.add_character("2")
+        handle = contract.WriteHandle(world)
+        handle.set(meter, 80, "1")
+        handle.set(meter, 10, "2")
+        view = contract.ReadView(world)
         self.assertEqual(reg.collect_premise("alpha.high", view, "1"), 5.5)
         self.assertEqual(reg.collect_premise("alpha.high", view, "2"), 0)
 
@@ -219,16 +211,25 @@ class PremisePluginIntegrationTest(FastTestCase):
         self.assertIn(self.TEST_PREMISE, constant.handle_premise_data)
         self.assertTrue(premise_registry_plugin.has_premise(self.TEST_PREMISE))
 
-        with kernel_data.scratch():
-            contract.submit((meter.set("1", 20), meter.set("2", 80)))
+        with kernel_data.scratch() as world:
+            view = contract.ReadView(world)
+            handle = contract.WriteHandle(world)
+            handle.set(meter, 20, "1")
+            handle.set(meter, 80, "2")
             behave(1, behavior_id="rest")
             activity.set_target(1, 2)
 
             self.assertEqual(
-                premise_registry_plugin.eval_premise(self.TEST_PREMISE, "1"), 0
+                premise_registry_plugin.collect_premise(
+                    self.TEST_PREMISE, view, "1"
+                ),
+                0,
             )
             self.assertEqual(
-                premise_registry_plugin.eval_premise(self.TEST_PREMISE, "2"), 1
+                premise_registry_plugin.collect_premise(
+                    self.TEST_PREMISE, view, "2"
+                ),
+                1,
             )
             self.assertEqual(
                 handle_premise.handle_premise(self.TEST_PREMISE, 1), 0

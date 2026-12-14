@@ -1,6 +1,5 @@
 """新一天的刷新，以及陷落角色给予粉红凭证"""
 
-from collections.abc import Callable
 import random
 from types import FunctionType
 
@@ -14,7 +13,7 @@ from Script.Design import (
     basement,
 )
 from Script.Config import normal_config
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.domains import abilities, flags, growth, history, needs
 from Script.Modules.domains import pregnancy, roster, tallies, relations
 from Script.Modules.domains import identity
@@ -110,8 +109,10 @@ def _settle_day_pre() -> None:
         )
 
 
-def _settle_day_basement() -> None:
-    basement.update_base_resouce_newday()
+def _settle_day_basement(
+    handle: contract.WriteHandle, _context: new_day_registry.NewDayContext
+) -> None:
+    basement.update_base_resouce_newday(handle)
 
 
 def _settle_day_post() -> None:
@@ -132,16 +133,18 @@ def _settle_day_post() -> None:
         assistant_service.select_random_assistant()
 
 
-_LEGACY_DAY_STEPS: tuple[tuple[str, int, Callable[[], object]], ...] = (
-    ("legacy.day.pre_base", 10, _settle_day_pre),
+_LEGACY_DAY_STEPS: tuple[
+    tuple[str, int, new_day_registry.NewDayHandler], ...
+] = (
+    ("legacy.day.pre_base", 10, new_day_registry.wrap_step(_settle_day_pre)),
     ("legacy.day.basement", 20, _settle_day_basement),
-    ("legacy.day.post_base", 30, _settle_day_post),
+    ("legacy.day.post_base", 30, new_day_registry.wrap_step(_settle_day_post)),
 )
 
 for _step_name, _step_order, _step_fn in _LEGACY_DAY_STEPS:
     new_day_registry.register_hook(
         _step_name,
-        new_day_registry.wrap_step(_step_fn),
+        _step_fn,
         phase=new_day_registry.PHASE_DAY,
         owner=__name__,
         order=_step_order,
@@ -154,12 +157,13 @@ def update_new_day() -> None:
     from Script.System.Official_Event_System import official_event_handle
 
     _summary(_("\n已过24点，开始结算各种数据\n\n"))
-    clock = core.clock()
+    handle = contract.WriteHandle(core.world())
+    clock = handle.clock
     context = new_day_registry.NewDayContext(
         day=game_time.day(clock),
         weekday=game_time.clock_day_of_week(clock),
     )
-    new_day_registry.run_phase(new_day_registry.PHASE_DAY, context)
+    new_day_registry.run_phase(new_day_registry.PHASE_DAY, handle, context)
     growth_event_handle.push_birthday_event()
     official_event_handle.check_new_day_official_event()
     history.clear_today()

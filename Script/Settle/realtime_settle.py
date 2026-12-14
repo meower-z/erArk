@@ -26,7 +26,12 @@ from Script.Modules.domains import (
     flags,
     h_meters,
 )
-from Script.Modules.domains import h_state, modes, needs, player_ability
+from Script.Modules.domains import (
+    h_state,
+    modes,
+    needs,
+    player_ability,
+)
 from Script.Modules.domains import playthrough, pregnancy, prison, identity
 from Script.Modules.domains import scene_state
 from Script.Protocol.narrative_payloads import StoryPayload, Text
@@ -348,29 +353,16 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
 
 
 def settle_post_beat(
-    view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
-) -> contract.Changes:
-    """在主节拍之后结算干员精液消化吸收并按活跃饥饿效果收集变更"""
+    handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
+) -> None:
     cid = int(beat.who)
     if not cid or beat.active_minutes <= 0:
-        return ()
-    changes: contract.Changes = ()
+        return
     for part in (8, 15):
         amount = _absorb_semen(cid, beat.active_minutes, part)
         if amount > 0 and _effects.has_effect("hunger.feed"):
             ctx = _effects.ActionEffectContext(beat.who, payload=int(amount))
-            changes += _effects.collect_effect("hunger.feed", view, ctx)
-    return changes
-
-
-def semen_absorb(character_id: int, true_add_time: int, body_part: int) -> None:
-    """结算单个身体部位的精液消化吸收，并在饥饿效果激活时提交减饥饿变更"""
-    amount = _absorb_semen(character_id, true_add_time, body_part)
-    if amount > 0 and _effects.has_effect("hunger.feed"):
-        ctx = _effects.ActionEffectContext(
-            str(character_id), payload=int(amount)
-        )
-        _effects.run_effect("hunger.feed", ctx)
+            _effects.run_effect("hunger.feed", handle, ctx)
 
 
 def _absorb_semen(

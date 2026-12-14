@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
 
 from Script.Kernel import contract
 
@@ -41,10 +40,7 @@ class ActionEffectContext:
             )
 
 
-type EffectHandler = Callable[
-    [contract.BaseView, ActionEffectContext], contract.Changes
-]
-""" 单个行动结算效果处理函数签名：(view, context) -> tuple[Change, ...] """
+type EffectHandler = Callable[[contract.WriteHandle, ActionEffectContext], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,18 +60,6 @@ def _check_effect_id(effect_id: object) -> EffectId:
     raise ValueError(
         f"effect_id must be int or non-empty str, got {effect_id!r}"
     )
-
-
-def _check_effect_changes(
-    result: object, effect_id: EffectId
-) -> contract.Changes:
-    if not isinstance(result, tuple) or not all(
-        contract.is_change(c) for c in result
-    ):
-        raise TypeError(
-            f"action_effect_registry {effect_id!r} must return tuple[Change, ...], got {result!r}"
-        )
-    return cast(contract.Changes, result)
 
 
 class ActionEffectRegistry:
@@ -171,33 +155,14 @@ class ActionEffectRegistry:
         """按登记顺序返回全部已登记的效果标识"""
         return tuple(self._active)
 
-    def collect_effect(
+    def run_effect(
         self,
         effect_id: EffectId,
-        view: contract.BaseView,
+        handle: contract.WriteHandle,
         context: ActionEffectContext,
-    ) -> contract.Changes:
-        """使用指定只读视图纯函数式收集单条效果返回的变更，不提交内核"""
-        entry = self._active.get(effect_id)
-        if entry is None:
-            raise KeyError(effect_id)
-        return _check_effect_changes(
-            entry.handler(view, context), entry.effect_id
-        )
-
-    def run_effect(
-        self, effect_id: EffectId, context: ActionEffectContext
     ) -> None:
-        """执行单条效果并向契约运行时提交变更"""
-        entry = self._active.get(effect_id)
-        if entry is None:
-            raise KeyError(effect_id)
-        view = contract.view(entry.owner)
-        changes = _check_effect_changes(
-            entry.handler(view, context), entry.effect_id
-        )
-        if changes:
-            contract.submit(changes)
+        entry = self._active[effect_id]
+        entry.handler(handle.for_plugin(entry.owner), context)
 
 
 _REGISTRY = ActionEffectRegistry()
@@ -208,7 +173,6 @@ get_effect = _REGISTRY.get
 has_effect = _REGISTRY.has
 active_effects = _REGISTRY.active_effects
 effect_ids = _REGISTRY.effect_ids
-collect_effect = _REGISTRY.collect_effect
 run_effect = _REGISTRY.run_effect
 on_change = _REGISTRY.on_change
 
@@ -219,7 +183,6 @@ __all__ = (
     "EffectHandler",
     "EffectId",
     "active_effects",
-    "collect_effect",
     "effect_ids",
     "get_effect",
     "has_effect",

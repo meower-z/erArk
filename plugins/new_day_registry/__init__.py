@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
 
 from Script.Kernel import contract
 
@@ -33,10 +32,7 @@ class NewDayContext:
             )
 
 
-type NewDayHandler = Callable[
-    [contract.BaseView, NewDayContext], contract.Changes
-]
-""" 单个跨日结算钩子处理函数签名：(view, context) -> tuple[Change, ...] """
+type NewDayHandler = Callable[[contract.WriteHandle, NewDayContext], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,15 +47,11 @@ class NewDayEntry:
 
 
 def wrap_step(fn: Callable[[], object]) -> NewDayHandler:
-    """将无参步骤包装为忽略只读视图与上下文并返回空变更的跨日钩子函数"""
     if not callable(fn):
         raise TypeError(f"new-day step must be callable, got {fn!r}")
 
-    def _run(
-        _view: contract.BaseView, _context: NewDayContext
-    ) -> contract.Changes:
+    def _run(_handle: contract.WriteHandle, _context: NewDayContext) -> None:
         fn()
-        return ()
 
     return _run
 
@@ -80,16 +72,6 @@ def _check_context(context: object) -> NewDayContext:
     return context
 
 
-def _check_changes(result: object, name: str) -> contract.Changes:
-    if not isinstance(result, tuple) or not all(
-        contract.is_change(c) for c in result
-    ):
-        raise TypeError(
-            f"new_day_registry {name!r} must return tuple[Change, ...], got {result!r}"
-        )
-    return cast(contract.Changes, result)
-
-
 class NewDayRegistry:
     """按显式排序位与登记顺序排列的跨日结算钩子登记表"""
 
@@ -97,9 +79,6 @@ class NewDayRegistry:
         self._active: dict[str, tuple[NewDayEntry, ...]] = {}
         self._defs: dict[str, tuple[int, NewDayEntry]] = {}
         self._seq: int = 0
-        self._active_run: (
-            tuple[dict[str, contract.View], list[contract.Change]] | None
-        ) = None
 
     def _refresh(self) -> None:
         grouped: dict[str, list[tuple[int, int, NewDayEntry]]] = {}
@@ -181,61 +160,16 @@ class NewDayRegistry:
         """按执行顺序返回指定阶段或全部阶段已登记的跨日结算钩子名称"""
         return tuple(entry.name for entry in self.active_hooks(phase))
 
-    def _collect(
-        self,
-        entries: tuple[NewDayEntry, ...],
-        view_for: Callable[[str], contract.BaseView],
-        context: NewDayContext,
-        sink: list[contract.Change],
-    ) -> None:
-        for entry in entries:
-            changes = _check_changes(
-                entry.handler(view_for(entry.owner), context), entry.name
-            )
-            if changes:
-                sink.extend(changes)
-
-    def collect_phase(
+    def run_phase(
         self,
         phase: str,
-        view: contract.BaseView,
+        handle: contract.WriteHandle,
         context: NewDayContext,
-    ) -> contract.Changes:
-        """使用指定只读视图纯函数式收集指定阶段全部钩子返回的变更，不提交内核"""
+    ) -> None:
         entries = self._active.get(_check_str(phase, "phase"), ())
         checked_context = _check_context(context)
-        collected: list[contract.Change] = []
-        self._collect(entries, lambda _o: view, checked_context, collected)
-        return tuple(collected)
-
-    def run_phase(self, phase: str, context: NewDayContext) -> None:
-        """按顺序执行指定阶段全部钩子，并在最外层阶段结束后统一提交契约变更"""
-        entries = self._active.get(_check_str(phase, "phase"), ())
-        checked_context = _check_context(context)
-        if not entries:
-            return
-        active = self._active_run
-        if active is None:
-            owners = dict.fromkeys(
-                e.owner for b in self._active.values() for e in b
-            )
-            views = {owner: contract.view(owner) for owner in owners}
-            collected: list[contract.Change] = []
-            self._active_run = (views, collected)
-        else:
-            views, collected = active
-        try:
-            self._collect(
-                entries,
-                lambda o: views[o] if o in views else contract.view(o),
-                checked_context,
-                collected,
-            )
-        finally:
-            if active is None:
-                self._active_run = None
-        if active is None and collected:
-            contract.submit(tuple(collected))
+        for entry in entries:
+            entry.handler(handle.for_plugin(entry.owner), checked_context)
 
 
 _REGISTRY = NewDayRegistry()
@@ -244,7 +178,6 @@ register_hook = _REGISTRY.register
 unregister_hook = _REGISTRY.unregister
 active_hooks = _REGISTRY.active_hooks
 hook_names = _REGISTRY.hook_names
-collect_phase = _REGISTRY.collect_phase
 run_phase = _REGISTRY.run_phase
 
 __all__ = (
@@ -254,7 +187,6 @@ __all__ = (
     "NewDayRegistry",
     "PHASE_DAY",
     "active_hooks",
-    "collect_phase",
     "hook_names",
     "register_hook",
     "run_phase",

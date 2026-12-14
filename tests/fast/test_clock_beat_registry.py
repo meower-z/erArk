@@ -1,10 +1,3 @@
-"""
-plugins.clock_beat_registry 角色时间流逝节拍登记表与 time_hooks 接入测试
-=============================================================
-验证 CharacterBeat 与 overlap_minutes 边界约束、BeatRegistry 按会话活跃归属就地重建与卸载隔离、
-纯 SyntheticView 收集、以及常规 TimeElapse 与时停 settle_time_stop_action 两条路径上的真实联动。
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -39,8 +32,6 @@ from tests.fast.base import FastTestCase
 
 
 class ClockBeatUnitTest(FastTestCase):
-    """纯单元校验：无需启动内核的边界校验、顺序重建与 SyntheticView 收集"""
-
     def test_overlap_minutes_handles_edge_windows(self) -> None:
         """区间重叠计算覆盖缺失起点、零时长、不相交、部分重叠与全包含。"""
         self.assertEqual(clock_beat_registry.overlap_minutes(None, 10, 0, 5), 0)
@@ -63,90 +54,33 @@ class ClockBeatUnitTest(FastTestCase):
         with self.assertRaises(ValueError):
             clock_beat_registry.CharacterBeat("0", 5, 10, -1)
 
-    def test_registry_orders_by_registration_and_collects_synthetic(
-        self,
-    ) -> None:
-        """独立登记表按登记顺序生效并可通过 SyntheticView 纯函数式收集变更。"""
-        reg = clock_beat_registry.BeatRegistry()
-        plugin_a = contract.Plugin("alpha")
-        counter_a = plugin_a.character_field(
-            "alpha.score", contract.ValueKind.INT, default=0
-        )
-        plugin_b = contract.Plugin("beta")
-        counter_b = plugin_b.character_field(
-            "beta.score", contract.ValueKind.INT, default=0
-        )
-
-        reg.register(
-            "alpha.tick",
-            lambda view, beat: (
-                counter_a.add(beat.who, beat.active_minutes * 2),
-            ),
-            owner="alpha",
-        )
-        reg.register(
-            "beta.tick",
-            lambda view, beat: (counter_b.add(beat.who, beat.active_minutes),),
-            owner="beta",
-        )
-        self.assertEqual(reg.beat_names(), ("alpha.tick", "beta.tick"))
-
-        view = contract.SyntheticView(clock=100, characters={"0": {}})
-        beat = clock_beat_registry.CharacterBeat(
-            "0", 95, 100, 5, time_stop=False
-        )
-        changes = reg.collect_beat(view, beat)
-        self.assertEqual(
-            changes,
-            (counter_a.add("0", 10), counter_b.add("0", 5)),
-        )
-
-        reg.unregister("alpha.tick")
-        self.assertEqual(reg.beat_names(), ("beta.tick",))
-
-        reg.unregister("beta.tick")
-        self.assertEqual(reg.beat_names(), ())
-
     def test_beats_run_by_phase_then_registration(self) -> None:
-        """节拍按 phase 升序、再按登记顺序执行并校验 phase 类型。"""
+        order: list[str] = []
 
-        def emit(name: str) -> clock_beat_registry.BeatHandler:
-            return lambda _v, _b: (contract.emit(name),)
+        def record(name: str) -> clock_beat_registry.BeatHandler:
+            return lambda _v, _b: order.append(name)
 
         reg = clock_beat_registry.BeatRegistry()
-        reg.register("late", emit("late"), owner="beta", phase=1)
-        reg.register("mid", emit("mid"), owner="beta")
-        reg.register("z", emit("z"), owner="alpha")
-        reg.register("a", emit("a"), owner="alpha", phase=0)
-        reg.register("early", emit("early"), owner="alpha", phase=-1)
-        view = contract.SyntheticView(clock=10, characters={"0": {}})
+        reg.register("late", record("late"), owner="beta", phase=1)
+        reg.register("mid", record("mid"), owner="beta")
+        reg.register("z", record("z"), owner="alpha")
+        reg.register("a", record("a"), owner="alpha", phase=0)
+        reg.register("early", record("early"), owner="alpha", phase=-1)
         beat = clock_beat_registry.CharacterBeat("0", 5, 10, 5)
-        order = ("early", "mid", "z", "a", "late")
-        self.assertEqual(reg.beat_names(), order)
-        self.assertEqual(
-            reg.collect_beat(view, beat),
-            tuple(map(contract.emit, order)),
-        )
-        reg.register("late", emit("late"), owner="beta", phase=-2)
+        reg.run_character_beat(contract.WriteHandle(core.world()), beat)
+        self.assertEqual(order, ["early", "mid", "z", "a", "late"])
+        reg.register("late", record("late"), owner="beta", phase=-2)
         self.assertEqual(reg.beat_names(), ("late", "early", "mid", "z", "a"))
+        reg.unregister("mid")
+        self.assertEqual(reg.beat_names(), ("late", "early", "z", "a"))
         for bad_phase in (True, 1.5, "1"):
             with self.assertRaises(TypeError):
                 reg.register(
                     "bad_phase",
-                    emit("bad_phase"),
+                    record("bad_phase"),
                     owner="alpha",
                     phase=cast(Any, bad_phase),
                 )
-
-    def test_invalid_handler_return_raises_type_error(self) -> None:
-        """节拍处理函数未返回 tuple[Change, ...] 时在收集边界抛出 TypeError。"""
-        reg = clock_beat_registry.BeatRegistry()
-        bad_handler = cast(clock_beat_registry.BeatHandler, lambda _v, _b: [])
-        reg.register("bad", bad_handler, owner="alpha")
-        view = contract.SyntheticView(clock=10, characters={"0": {}})
-        beat = clock_beat_registry.CharacterBeat("0", 5, 10, 5)
-        with self.assertRaises(TypeError):
-            reg.collect_beat(view, beat)
 
     def test_clock_beat_registry_module_stays_within_infra_boundary(
         self,
@@ -182,7 +116,7 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
 
         clock_beat_registry.register_beat(
             "test.contract.beat",
-            lambda _v, _b: (),
+            lambda _v, _b: None,
             owner="demo_beat",
         )
         updated = clock_beat_registry.beat_names()
@@ -200,7 +134,7 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
         plugin = contract.Plugin("session_beat")
         clock_beat_registry.register_beat(
             "test.contract.beat",
-            lambda _v, _b: (),
+            lambda _v, _b: None,
             owner=plugin.id,
         )
         fake_mod = types.ModuleType("fake_session_beat_mod")
@@ -252,15 +186,12 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
         observed: list[tuple[clock_beat_registry.CharacterBeat, int]] = []
 
         def _probe_beat(
-            view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
-        ) -> contract.Changes:
-            roll = (
-                view.rng("probe", beat.who).randint(1, 100)
-                if isinstance(view, contract.View)
-                else 0
-            )
+            handle: contract.WriteHandle,
+            beat: clock_beat_registry.CharacterBeat,
+        ) -> None:
+            roll = handle.rng("probe", beat.who).randint(1, 100)
             observed.append((beat, roll))
-            return (acc.add(beat.who, beat.active_minutes),)
+            handle.add(acc, beat.active_minutes, beat.who)
 
         legacy_beats = {
             name: item
@@ -434,26 +365,3 @@ class ClockBeatSessionAndTimeHooksTest(FastTestCase):
             self.assertEqual(
                 core.world().get_table("0", "beat_probe.minutes"), 12
             )
-
-    def test_contract_view_flushes_idle_writes_and_marks_trigger_untracked(
-        self,
-    ) -> None:
-        from Script.Kernel.world_views import UNTRACKED, Slot
-
-        probe = contract.Plugin("view_flush_probe")
-        counter = probe.global_field("count", contract.ValueKind.INT, 0)
-        contract.mount_plugins((probe,))
-        self.addCleanup(contract.mount_plugins, ())
-        core.reset_state(core.GameState(100, Map(), Map()))
-        contract.submit((counter.set(7),))
-        self.assertEqual(contract.view(probe.id).get(counter), 7)
-
-        reads: set[Slot] = set()
-        raw_view = core.world().read_only_view(reads=reads)
-        prev = core._world_rt._active_world_view
-        core._world_rt._active_world_view = raw_view
-        try:
-            _ = contract.view(probe.id).get(counter)
-        finally:
-            core._world_rt._active_world_view = prev
-        self.assertIn(UNTRACKED, reads)

@@ -922,3 +922,13 @@ reads = "Script/ 下全部 .py 文件的导入语句（经 sources.import_tree�
 used_for = "测试：Script/ 零导入任何可选插件（[python.optional] 或顶层 default_enabled + [python].entry）"
 when = "test"
 capture = "suite"
+
+[[reader]]
+id = "R118"
+file = "tests/static/test_private_plugin_fields.py"
+symbol = "field_violations"
+mechanism = "ast"
+reads = "plugins/**/*.py, Script/**/*.py"
+used_for = "test_plugin_fields_are_private"
+when = "test"
+capture = "suite"

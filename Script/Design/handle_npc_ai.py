@@ -15,7 +15,7 @@ from Script.Core import (
 from Script.Design import attr_calculation, character_move, game_time
 from Script.Design import handle_premise, map_handle, npc_ai_target_filter
 from Script.Config import game_config
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.domains import _store, abilities, action_info, activity
 from Script.Modules.domains import chara_life
 from Script.Modules.domains import entertainment, facility, flags, hypnosis
@@ -272,13 +272,12 @@ def _plugin_rules_for_tier(
     if tier is not None:
         return npc_decision_registry.rules_for_tier(tier)
     active = npc_decision_registry.active_rules()
-    if not active:
-        return ()
     return tuple(rule for rule in active if rule.tier not in searched_tiers)
 
 
 def _eval_tier_with_plugins(
     character_id: int,
+    view: contract.ReadView,
     candidates: list[str],
     plugin_rules: tuple[npc_decision_registry.CandidateRuleEntry, ...],
     null_target_set: set[str],
@@ -307,8 +306,8 @@ def _eval_tier_with_plugins(
         rules: tuple[npc_decision_registry.CandidateRuleEntry, ...],
     ) -> npc_decision_registry.DecisionId | None:
         for rule in rules:
-            weight = npc_decision_registry.eval_rule_live(
-                rule, who_key, premise_eval=_eval_premise
+            weight = npc_decision_registry.evaluate_rule(
+                rule, view, who_key, premise_eval=_eval_premise
             )
             if weight <= 0.0:
                 continue
@@ -353,7 +352,7 @@ def _eval_tier_with_plugins(
 
 
 def _choose_decision(
-    character_id: int, *, include_plugins: bool
+    character_id: int, view: contract.ReadView | None
 ) -> npc_decision_registry.DecisionId | None:
     if hypnosis.of(character_id)[
         "blockhead"
@@ -389,12 +388,12 @@ def _choose_decision(
         )
         plugin_rules = (
             _plugin_rules_for_tier(tier, searched_tiers)
-            if include_plugins
+            if view is not None
             else ()
         )
         if tier is not None:
             searched_tiers.add(tier)
-        if not plugin_rules:
+        if view is None or not plugin_rules:
             if not candidates:
                 return None
             picked, __, hit, premise_data = search_target(
@@ -411,6 +410,7 @@ def _choose_decision(
             return game_config.config_target[picked].state_machine_id
         picked_decision = _eval_tier_with_plugins(
             character_id,
+            view,
             candidates,
             plugin_rules,
             null_target_set,
@@ -504,7 +504,7 @@ def _choose_decision(
 
 
 def choose_decision(
-    character_id: int,
+    character_id: int, view: contract.ReadView
 ) -> npc_decision_registry.DecisionId | None:
     """
     查询角色可用目标活动与已激活插件候选规则，选出状态机或插件决策标识
@@ -513,7 +513,7 @@ def choose_decision(
     Return arguments:
     int | str | None -- 决策标识；角色在H中、是木头人或没有可做的行动时为 None
     """
-    return _choose_decision(character_id, include_plugins=True)
+    return _choose_decision(character_id, view)
 
 
 def choose_state_machine(character_id: int) -> int | None:
@@ -524,7 +524,7 @@ def choose_state_machine(character_id: int) -> int | None:
     Return arguments:
     int | None -- 状态机id；角色在H中、是木头人或没有可做的行动时为 None
     """
-    picked = _choose_decision(character_id, include_plugins=False)
+    picked = _choose_decision(character_id, None)
     return picked if type(picked) is int else None
 
 

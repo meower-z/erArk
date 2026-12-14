@@ -11,7 +11,6 @@ from dataclasses import dataclass, field, replace
 from types import ModuleType
 from typing import Any, Literal, NoReturn, cast, overload
 
-from Script.Kernel import _contract_runtime as _cr
 from Script.Kernel import _world_draft as _wd, _world_reset as _wr
 from Script.Kernel._world_legacy import commit_round as _commit_round
 from Script.Kernel._world_boundary import State, freeze, has_character, stored
@@ -151,12 +150,14 @@ _ends: set[str] = set()
 def _invalidate_runtime() -> None:
     _context.scheduler.invalidate()
     _context.triggers.invalidate()
-    if _context.phase == "idle":
+
+
+def _detach_world() -> None:
+    if (w := _world_rt._world) is not None:
         _world_rt.flush_if_idle(_context, _ends)
-        if _world_rt._world is not None:
-            snap = freeze(_context.state)
-            _context.state = _context.boundary = snap
-            _world_rt.commit_reset(snap, None, lazy=True)
+        snap = w.snapshot_with_index()
+        _context.state = _context.boundary = snap
+        _world_rt.commit_reset(snap, None, lazy=True)
 
 
 def _register_action(name: str, fn: Callable[..., Any]) -> None:
@@ -658,7 +659,6 @@ def apply_effects(effects: Effects) -> bool:
 
 def begin_pick_draft() -> PickDraft:
     """在当前 World 上开启 Journal 投机选择草稿帧，返回草稿令牌供 end_pick_draft 回滚提取"""
-    _world_rt.flush_if_idle(_context, _ends)
     return _wd.begin_pick_draft(world(), _world_rt)
 
 
@@ -673,8 +673,7 @@ def replay_pick_draft(
     carried: Sequence[JSON], interrupts: Sequence[str] = ()
 ) -> None:
     """将选择草稿增量与打断原子重放至当前可写 World，基线不符时回滚并抛 RuntimeError"""
-    emits = _wd.replay(world(), carried, interrupts, idle.name, interrupt)
-    _cr.RUNTIME.queue_emits(emits)
+    _wd.replay_pick_draft(world(), carried, interrupts, idle.name, interrupt)
 
 
 def interrupt(who: str) -> None:
@@ -964,7 +963,6 @@ def step() -> None:
     _world_rt.flush_if_idle(_context, _ends)
     before = _world_rt.begin_step(_context)
     w = before.world
-    committed = False
     try:
         step_clock = _step()
         _world_rt.flush_direct_writes(_context, _ends, "direct")
@@ -972,16 +970,12 @@ def step() -> None:
             0 if _context.state.clock != step_clock else _context.sub + 1
         )
         _world_rt.commit_step(w, _context.state, _context.sub)
-        committed = True
     except _PickAborted:
         pass
     finally:
-        if not committed:
-            _cr.RUNTIME.clear_pending()
+        _wd.discard_active_draft(_world_rt)
         _context.phase = "idle"
         _context.boundary = _context.state
-    if committed:
-        _cr.RUNTIME.after_step_commit()
 
 
 def run(game: GameState, load_order: Sequence[ModuleType]) -> NoReturn:

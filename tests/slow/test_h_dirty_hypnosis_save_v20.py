@@ -110,7 +110,6 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         index = _mod("Script.Modules.save_load.index")
         game_time = _mod("Script.Design.game_time")
         settle_default = _mod("Script.Settle.default")
-        realtime_settle = _mod("Script.Settle.realtime_settle")
         h_meters = _mod("Script.Modules.domains.h_meters")
         h_state = _mod("Script.Modules.domains.h_state")
         dirty = _mod("Script.Modules.domains.dirty")
@@ -202,6 +201,9 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         random.seed(SEED)
         self.started.clear()
         self._wait(60)
+        absorbed_dirty = dirty.view(npc_id)
+        self.assertIs(type(absorbed_dirty.body_semen[8][1]), int)
+        self.assertIs(type(absorbed_dirty.absorbed_total_semen), int)
         replayed = self._digest()
         self.assertEqual(played, replayed)
 
@@ -215,8 +217,3 @@ class HDirtyHypnosisSaveV20Test(SlowTestCase):
         first_file.pop("head")
         second_file.pop("head")
         self.assertEqual(second_file, first_file)
-        with kernel_data.writing():
-            realtime_settle.semen_absorb(npc_id, 5, 7)
-        absorbed_dirty = dirty.view(npc_id)
-        self.assertIs(type(absorbed_dirty.body_semen[7][1]), int)
-        self.assertIs(type(absorbed_dirty.absorbed_total_semen), int)

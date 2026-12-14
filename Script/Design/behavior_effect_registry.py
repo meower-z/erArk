@@ -13,7 +13,7 @@ from typing import Callable, ParamSpec, TypeVar, cast
 
 from plugins import action_effect_registry
 from Script.Core import constant, game_type
-from Script.Kernel import contract
+from Script.Kernel import contract, core
 from Script.Modules.domains import activity
 
 SettleParams = ParamSpec("SettleParams")
@@ -37,16 +37,15 @@ class _LegacyEffectAdapter:
 
     def __call__(
         self,
-        _view: contract.BaseView,
+        _handle: contract.WriteHandle,
         ctx: action_effect_registry.ActionEffectContext,
-    ) -> contract.Changes:
+    ) -> None:
         payload = ctx.payload
         if not isinstance(payload, tuple) or len(payload) != 2:
             raise TypeError(
                 f"legacy effect {self.effect_id!r} requires (change_data, now_time) payload"
             )
         self.func(int(ctx.who), ctx.add_time, payload[0], payload[1])
-        return ()
 
 
 def _dispatch_plugin_effect(
@@ -62,7 +61,9 @@ def _dispatch_plugin_effect(
         target=str(activity.target(character_id)),
         payload=(change_data, now_time),
     )
-    action_effect_registry.run_effect(effect_id, ctx)
+    action_effect_registry.run_effect(
+        effect_id, contract.WriteHandle(core.world()), ctx
+    )
 
 
 def _sync_one_behavior_effect(

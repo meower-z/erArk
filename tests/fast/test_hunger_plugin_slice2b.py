@@ -173,7 +173,7 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
 
         def _spy_jitter(
             base_val: int,
-            view: contract.View | contract.SyntheticView,
+            view: contract.ReadView | contract.SyntheticView,
             who: str,
         ) -> int:
             seen_views.append((who, view.clock, view.sub))
@@ -210,12 +210,11 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
         zeta = contract.Plugin("zeta_noise")
 
         def _noisy_global_and_keyed_beat(
-            view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
-        ) -> contract.Changes:
+            handle: contract.WriteHandle,
+            beat: clock_beat_registry.CharacterBeat,
+        ) -> None:
             random.randint(1, 1000)
-            if isinstance(view, contract.View):
-                view.rng("noise", beat.who).randint(1, 1000)
-            return ()
+            handle.rng("noise", beat.who).randint(1, 1000)
 
         self.addCleanup(
             clock_beat_registry.unregister_beat, "test.slice2b.alpha"
@@ -273,12 +272,8 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
             beat = clock_beat_registry.CharacterBeat(
                 "0", start_min, start_min + 5, 5, False
             )
-            changes = hunger_plugin.growth_beat(
-                contract.view(hunger_plugin.PLUGIN.id), beat
-            )
-            contract.commit_changes(
-                core.world(), changes, {hunger_plugin.PLUGIN.id: 0}
-            )
+            handle = contract.WriteHandle(core.world()).for_plugin("hunger")
+            hunger_plugin.growth_beat(handle, beat)
             self.assertEqual(random.getstate(), before_state)
             self.assertGreater(hunger.get(0), 0)
 
@@ -295,11 +290,9 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
             "fired", contract.ValueKind.BOOL, False
         )
 
-        def _fire_global(
-            view: contract.View, _data: object
-        ) -> contract.Changes:
+        def _fire_global(handle: contract.WriteHandle, _data: object) -> None:
             random.randint(1, 1000)
-            return (global_fired.set(True),)
+            handle.set(global_fired, True)
 
         global_ev.event(
             "once",
@@ -319,7 +312,7 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
             priority=10,
             scope="per-protagonist",
             trigger=lambda tv, who: who if not tv.get(npc_done, who) else None,
-            handler=lambda view, who: (npc_done.set(who, True),),
+            handler=lambda handle, who: handle.set(npc_done, True, who),
         )
 
         base_clock = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
@@ -495,7 +488,9 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
         )
         core.reset_world(decoded)
         self.assertEqual(
-            contract.view("hunger").rng(hunger_plugin.JITTER_TAG, "1").seed,
+            contract.ReadView(core.world(), plugin_id="hunger")
+            .rng(hunger_plugin.JITTER_TAG, "1")
+            .seed,
             contract.KeyedRng.derived(
                 expected_seed, 100, 0, "hunger", hunger_plugin.JITTER_TAG, "1"
             ).seed,
@@ -516,7 +511,9 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
         self.assertFalse(legacy_world.has_table(None, contract.SAVE_SEED_KEY))
         core.reset_world(legacy_world)
         self.assertEqual(
-            contract.view("hunger").rng(hunger_plugin.JITTER_TAG, "1").seed,
+            contract.ReadView(core.world(), plugin_id="hunger")
+            .rng(hunger_plugin.JITTER_TAG, "1")
+            .seed,
             contract.KeyedRng.derived(
                 0, 100, 0, "hunger", hunger_plugin.JITTER_TAG, "1"
             ).seed,

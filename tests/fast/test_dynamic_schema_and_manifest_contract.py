@@ -69,18 +69,33 @@ class DynamicSchemaAndManifestContractTest(FastTestCase):
         contract.mount_plugins(())
         super().tearDown()
 
+    def test_world_tracks_direct_schema_edits(self) -> None:
+        core.load(())
+        core.reset_state(_idle_game())
+        initial = core.world()
+        tables = schema.default_schema()
+        key = "probe.direct"
+        tables.declare_scalar(key, "global", schema.Int(8))
+        try:
+            current = core.world()
+            self.assertIsNot(current, initial)
+            self.assertEqual(current.get_table(None, key), 8)
+        finally:
+            tables.unregister(key)
+        self.assertIsNot(core.world(), current)
+
     def test_equal_length_schema_swap_rebuilds_world_and_blocks_old_callbacks(
         self,
     ) -> None:
         """等表数插件切换仍递增 Schema.version 并重建 World，旧行动与旧命令不可执行"""
         pa = contract.Plugin("swap_a")
         fa = pa.character_field("val", contract.ValueKind.INT, 1)
-        pa.action("act", start=lambda view, act: (fa.set(act.who, 2),))
-        pa.command("cmd", lambda view, args: (fa.set("1", 3),))
+        pa.action("act", start=lambda view, act: view.set(fa, 2, act.who))
+        pa.command("cmd", lambda view, args: view.set(fa, 3, "1"))
 
         pb = contract.Plugin("swap_b")
         fb = pb.character_field("val", contract.ValueKind.INT, 10)
-        pb.action("act", start=lambda view, act: (fb.set(act.who, 20),))
+        pb.action("act", start=lambda view, act: view.set(fb, 20, act.who))
 
         core.load(())
         contract.mount_plugins((pa,))

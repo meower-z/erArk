@@ -183,20 +183,23 @@ class NpcDecisionRegistry:
             total += weight
         return total
 
-    def _eval_rule_with_view(
+    def evaluate_rule(
         self,
         rule: CandidateRuleEntry,
+        view: contract.ReadView,
         who: str,
-        get_view: Callable[[], contract.BaseView],
-        premise_eval: Callable[[str], float] | None,
+        *,
+        premise_eval: Callable[[str], float] | None = None,
     ) -> float:
+        """使用指定只读视图纯函数式求值单条候选规则权重，不命中时返回 0.0"""
         checked_who = check_non_empty_str(who, "who")
         total = self._eval_premises(rule, premise_eval)
         if total is None:
             return 0.0
         if rule.evaluator is not None:
             weight = check_weight(
-                rule.evaluator(get_view(), checked_who), rule.rule_id
+                rule.evaluator(view.read_for_plugin(rule.owner), checked_who),
+                rule.rule_id,
             )
             if weight <= 0.0:
                 return 0.0
@@ -205,33 +208,10 @@ class NpcDecisionRegistry:
             return 1.0
         return total
 
-    def evaluate_rule(
-        self,
-        rule: CandidateRuleEntry,
-        view: contract.BaseView,
-        who: str,
-        *,
-        premise_eval: Callable[[str], float] | None = None,
-    ) -> float:
-        """使用指定只读视图纯函数式求值单条候选规则权重，不命中时返回 0.0"""
-        return self._eval_rule_with_view(rule, who, lambda: view, premise_eval)
-
-    def eval_rule_live(
-        self,
-        rule: CandidateRuleEntry,
-        who: str,
-        *,
-        premise_eval: Callable[[str], float] | None = None,
-    ) -> float:
-        """在运行时只读求值单条候选规则，仅在需要 evaluator 时获取归属只读视图"""
-        return self._eval_rule_with_view(
-            rule, who, lambda: contract.view(rule.owner), premise_eval
-        )
-
     def collect_tier_candidates(
         self,
         tier: int,
-        view: contract.BaseView,
+        view: contract.ReadView,
         who: str,
         *,
         premise_eval: Callable[[str], float] | None = None,
@@ -247,27 +227,15 @@ class NpcDecisionRegistry:
                 hits.append((rule, weight))
         return tuple(hits)
 
-    def _invoke_builder(
-        self,
-        decision_id: DecisionId,
-        who: str,
-        view: contract.BaseView | None,
+    def collect_decision(
+        self, decision_id: DecisionId, view: contract.ReadView, who: str
     ) -> DecisionPlan | None:
+        """使用指定只读视图纯函数式运行构建器并产出行动计划"""
         checked_who = check_non_empty_str(who, "who")
         entry = self._active_builders.get(decision_id)
         if entry is None:
             raise KeyError(decision_id)
-        resolved = contract.view(entry.owner) if view is None else view
-        return check_plan(entry.builder(resolved, checked_who), decision_id)
-
-    def collect_decision(
-        self, decision_id: DecisionId, view: contract.BaseView, who: str
-    ) -> DecisionPlan | None:
-        """使用指定只读视图纯函数式运行构建器并产出行动计划"""
-        return self._invoke_builder(decision_id, who, view)
-
-    def build_decision(
-        self, decision_id: DecisionId, who: str
-    ) -> DecisionPlan | None:
-        """获取归属只读视图并运行构建器产出行动计划"""
-        return self._invoke_builder(decision_id, who, None)
+        return check_plan(
+            entry.builder(view.read_for_plugin(entry.owner), checked_who),
+            decision_id,
+        )

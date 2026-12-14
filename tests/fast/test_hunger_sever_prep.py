@@ -114,15 +114,10 @@ class HungerSeverPrepTest(FastTestCase):
             self.world.chara(0, "博士")
             self.world.chara(1, "旧干员")
             with kernel_data.scratch() as w:
-                contract.commit_changes(
-                    w,
-                    (
-                        hunger_plugin.LEVEL.set("1", num.from_int(85)),
-                        score.set("1", 42),
-                        tags.put("1", "meal", 3),
-                    ),
-                    {"hunger": 0, demo.id: 1},
-                )
+                handle = contract.WriteHandle(w)
+                hunger_plugin.set_level(handle, "1", num.from_int(85))
+                handle.set(score, 42, "1")
+                handle.put(tags, "meal", 3, "1")
                 _store.put("2", score.key, 99)
                 count = self._run_replace(1, 2)
                 self.assertEqual(count, 1)
@@ -162,16 +157,11 @@ class HungerSeverPrepTest(FastTestCase):
             self.world.chara(1, "旧干员")
             self.world.chara(2, "残留干员")
             with kernel_data.scratch() as w:
-                contract.commit_changes(
-                    w,
-                    (
-                        hunger_plugin.LEVEL.set("1", num.from_int(85)),
-                        score.set("1", 42),
-                        tags.put("1", "meal", 3),
-                        score.set("2", 99),
-                    ),
-                    {"hunger": 0, demo.id: 1},
-                )
+                handle = contract.WriteHandle(w)
+                hunger_plugin.set_level(handle, "1", num.from_int(85))
+                handle.set(score, 42, "1")
+                handle.put(tags, "meal", 3, "1")
+                handle.set(score, 99, "2")
                 count = self._run_replace(1, 2)
                 self.assertEqual(count, 1)
                 self.assertTrue(roster.has(2))
@@ -192,14 +182,9 @@ class HungerSeverPrepTest(FastTestCase):
             self.world.chara(1, "旧干员")
             self.world.chara(2, "残留干员")
             with kernel_data.scratch() as w:
-                contract.commit_changes(
-                    w,
-                    (
-                        hunger_plugin.LEVEL.set("2", num.from_int(15)),
-                        score.set("2", 77),
-                    ),
-                    {"hunger": 0, demo.id: 1},
-                )
+                handle = contract.WriteHandle(w)
+                hunger_plugin.set_level(handle, "2", num.from_int(15))
+                handle.set(score, 77, "2")
                 count = self._run_replace(1, 2)
                 self.assertEqual(count, 1)
                 self.assertIsNone(_store.stored_value("2", "hunger.level"))
@@ -219,11 +204,9 @@ class HungerSeverPrepTest(FastTestCase):
             self.world.chara(0, "博士")
             self.world.chara(1, "旧干员")
             with kernel_data.scratch() as w:
-                contract.commit_changes(
-                    w,
-                    (score.set("1", 17), tags.put("1", "a", 1)),
-                    {demo.id: 0},
-                )
+                handle = contract.WriteHandle(w)
+                handle.set(score, 17, "1")
+                handle.put(tags, "a", 1, "1")
                 count = self._run_replace(1, 2)
                 self.assertEqual(count, 1)
                 self.assertEqual(_store.stored_value("2", score.key), 17)
@@ -309,10 +292,8 @@ class HungerSeverPrepTest(FastTestCase):
                 [],
             )
 
-            contract.commit_changes(
-                w,
-                (hunger_plugin.LEVEL.set("1", num.from_int(240)),),
-                {"hunger": 0},
+            hunger_plugin.set_level(
+                contract.WriteHandle(w), "1", num.from_int(240)
             )
             snap_max = core.world().snapshot_with_index()
             self.assertEqual(

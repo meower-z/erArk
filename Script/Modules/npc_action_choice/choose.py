@@ -11,7 +11,7 @@ from typing import cast
 from plugins import npc_decision_registry
 from Script.Core import constant
 from Script.Design import character_move, handle_npc_ai, handle_state_machine
-from Script.Kernel import core
+from Script.Kernel import contract, core
 from Script.Modules.domains import activity, flags
 from Script.Modules.gameplay_resolution import actions, intent
 from Script.Modules.npc_action_choice import goals
@@ -62,11 +62,13 @@ def _forced_follow_action(character_id: int) -> core.Action | None:
 
 
 def _action_for_decision(
-    decision_id: npc_decision_registry.DecisionId, character_id: int
+    decision_id: npc_decision_registry.DecisionId,
+    character_id: int,
+    view: contract.ReadView,
 ) -> core.Action:
     if npc_decision_registry.has_builder(decision_id):
-        plan = npc_decision_registry.build_decision(
-            decision_id, str(character_id)
+        plan = npc_decision_registry.collect_decision(
+            decision_id, view, str(character_id)
         )
         if plan is None:
             return blank(character_id)
@@ -74,7 +76,7 @@ def _action_for_decision(
             str(character_id),
             plan.action_id,
             cast(core.JSON, plan.action_data),
-            core.world().clock,
+            view.clock,
             max(1, plan.duration),
         )
     if type(decision_id) is int:
@@ -96,10 +98,11 @@ def choose(character_id: int) -> core.Action:
     follow_action = _forced_follow_action(character_id)
     if follow_action is not None:
         return follow_action
-    decision_id = handle_npc_ai.choose_decision(character_id)
+    view = contract.ReadView(core.world())
+    decision_id = handle_npc_ai.choose_decision(character_id, view)
     if decision_id is None:
         return blank(character_id)
-    return _action_for_decision(decision_id, character_id)
+    return _action_for_decision(decision_id, character_id, view)
 
 
 def blank(character_id: int) -> core.Action:

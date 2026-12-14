@@ -1,11 +1,3 @@
-"""
-饥饿玩法插件（Extract 阶段常驻状态与增长节拍）
-=============================================
-声明角色标量字段 hunger.level（四位定点整数，区间 [0, 240 × 10_000]，默认满饥饿 240），
-通过 clock_beat_registry 登记时间流逝饥饿增长节拍（经 legacy_reads 读取步前 body.needs），
-通过 action_effect_registry 登记 hunger.feed 效果，导出只读查询与 sate/feed/set_level 变更构造器。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -32,12 +24,12 @@ NEEDS_LEGACY_KEY: str = "body.needs"
 GROWTH_BEAT_NAME: str = "hunger.growth"
 """ 饥饿增长在 clock_beat_registry 中的节拍名称 """
 FEED_EFFECT_ID: str = "hunger.feed"
-""" 经 action_effect_registry 登记的减饥饿效果标识 """
+""" 饥饿减少在 action_effect_registry 中的效果标识 """
 
 PLUGIN = contract.Plugin("hunger")
 """ 饥饿插件契约声明对象 """
 
-LEVEL: contract.CharacterField = PLUGIN.character_field(
+_LEVEL: contract.CharacterField = PLUGIN.character_field(
     "level",
     contract.ValueKind.NUM,
     DEFAULT_LEVEL,
@@ -47,7 +39,7 @@ LEVEL: contract.CharacterField = PLUGIN.character_field(
 )
 """ 角色饥饿度标量字段描述符（hunger.level） """
 
-KEY: str = LEVEL.key
+KEY: str = _LEVEL.key
 """ 角色饥饿度在 World 中的表键名（hunger.level） """
 
 
@@ -58,30 +50,26 @@ def _require_who(who: str) -> None:
 
 def level(view: contract.BaseView, who: str) -> int:
     """从只读契约视图读取角色饥饿度定点值（缺失时返回 DEFAULT_LEVEL）"""
-    raw = view.get(LEVEL, who)
+    raw = view.get(_LEVEL, who)
     return raw if type(raw) is int else DEFAULT_LEVEL
 
 
-def sate(who: str) -> contract.Changes:
-    """构造将角色饥饿度归零的契约变更元组"""
-    return (LEVEL.set(who, HUNGER_MIN),)
+def sate(handle: contract.WriteHandle, who: str) -> None:
+    set_level(handle, who, HUNGER_MIN)
 
 
-def feed(who: str, amount: int) -> contract.Changes:
-    """构造按非负定点量降低角色饥饿度的契约变更元组（零量返回空元组）"""
+def feed(handle: contract.WriteHandle, who: str, amount: int) -> None:
     _require_who(who)
     if type(amount) is not int:
         raise TypeError(f"feed amount must be int, got {amount!r}")
     if amount < 0:
         raise ValueError(f"feed amount must be >= 0, got {amount}")
-    if amount == 0:
-        return ()
-    return (LEVEL.add(who, -amount),)
+    if amount:
+        handle.add(_LEVEL, -amount, who)
 
 
-def set_level(who: str, value: int) -> contract.Changes:
-    """构造将角色饥饿度设为指定合法定点值的契约变更元组"""
-    return (LEVEL.set(who, value),)
+def set_level(handle: contract.WriteHandle, who: str, value: int) -> None:
+    handle.set(_LEVEL, value, who)
 
 
 def _int_field(mapping: Mapping[str, object], key: str) -> int:
@@ -90,7 +78,7 @@ def _int_field(mapping: Mapping[str, object], key: str) -> int:
 
 
 def jitter_growth(
-    base: int, view: contract.View | contract.SyntheticView, who: str
+    base: int, view: contract.ReadView | contract.SyntheticView, who: str
 ) -> int:
     """按插件键控随机流 view.rng('jitter', who) 对基础饥饿增量做整百分比随机浮动并向下取整"""
     pct = view.rng(JITTER_TAG, who).randint(JITTER_LOW, JITTER_HIGH)
@@ -98,19 +86,13 @@ def jitter_growth(
 
 
 def growth_beat(
-    view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
-) -> contract.Changes:
-    """时间流逝饥饿增长节拍：按步前体力气力比例与键控随机浮动返回 hunger.level 增量变更"""
+    handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
+) -> None:
     if beat.active_minutes <= 0:
-        return ()
-    if not isinstance(view, contract.View | contract.SyntheticView):
-        raise TypeError(
-            "hunger growth beat requires View or SyntheticView, "
-            f"got {type(view).__name__}"
-        )
-    raw_needs = view.read_legacy(NEEDS_LEGACY_KEY, beat.who)
+        return
+    raw_needs = handle.read_legacy(NEEDS_LEGACY_KEY, beat.who)
     base = beat.active_minutes * HUNGER_PER_MINUTE
-    jittered = jitter_growth(base, view, beat.who)
+    jittered = jitter_growth(base, handle, beat.who)
     delta = jittered
     if isinstance(raw_needs, Mapping):
         hit_max = _int_field(raw_needs, "hit_max")
@@ -124,20 +106,19 @@ def growth_beat(
                 _int_field(raw_needs, "mana") // contract.NUM_SCALE
             )
             delta = (jittered * hit_num * mana_num) // denom
-    if delta == 0:
-        return ()
-    return (LEVEL.add(beat.who, delta),)
+    if delta:
+        handle.add(_LEVEL, delta, beat.who)
 
 
 def _feed_effect(
-    _view: contract.BaseView,
+    handle: contract.WriteHandle,
     context: action_effect_registry.ActionEffectContext,
-) -> contract.Changes:
+) -> None:
     if type(context.payload) is not int:
         raise TypeError(
             f"hunger.feed payload must be int, got {context.payload!r}"
         )
-    return feed(context.who, context.payload)
+    feed(handle, context.who, context.payload)
 
 
 clock_beat_registry.register_beat(
@@ -162,7 +143,6 @@ __all__ = (
     "JITTER_LOW",
     "JITTER_TAG",
     "KEY",
-    "LEVEL",
     "NEEDS_LEGACY_KEY",
     "PLUGIN",
     "feed",

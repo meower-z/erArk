@@ -1,27 +1,11 @@
-"""
-内核契约插件会话挂载运行时（ContractRuntime）
-=============================================
-管理当前对局会话挂载的契约插件、动态 Schema 同步、待提交变更缓冲、
-提交后 Emit 派发、提交与回滚派生索引刷新以及零耗时命令执行。
-"""
-
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, cast
 
-from Script.Kernel._contract_changes import (
+from Script.Kernel._contract_errors import (
     EMPTY_LEGACY_READS,
-    Change,
-    Changes,
-    Emit,
-    is_change,
     normalize_legacy_reads,
-)
-from Script.Kernel._contract_commit import (
-    clear_pending_targets,
-    commit_changes,
-    mark_pending_changes,
 )
 from Script.Kernel._contract_fields import IndexDef
 from Script.Kernel._contract_indexes import (
@@ -35,21 +19,14 @@ from Script.Kernel._contract_plugin import (
     EventDef,
     Plugin,
 )
-from Script.Kernel._contract_view import TriggerView, View, WatchSet
+from Script.Kernel._contract_view import TriggerView, WatchSet
+from Script.Kernel._contract_write import WriteHandle
 from Script.Kernel._world_boundary import Boundary
-from Script.Kernel._world_draft import active_draft, in_pick_draft
+from Script.Kernel._world_draft import in_pick_draft
 from Script.Kernel.schema import default_schema
 from Script.Kernel.state import Action
 from Script.Kernel.world import World
 from Script.Kernel.world_views import ReadOnlyWorldView, Slot
-
-
-def _check_changes(result: object, origin: str) -> Changes:
-    if not isinstance(result, tuple) or not all(is_change(c) for c in result):
-        raise TypeError(
-            f"{origin} must return tuple[Change, ...], got {result!r}"
-        )
-    return cast(Changes, result)
 
 
 def _claim_unique(name: str, seen: set[str], label: str) -> None:
@@ -59,20 +36,14 @@ def _claim_unique(name: str, seen: set[str], label: str) -> None:
 
 
 class ContractRuntime:
-    """管理当前对局会话挂载的契约插件、待提交变更缓冲、索引维护与提交后 Emit"""
-
     def __init__(self) -> None:
         self._plugins: tuple[Plugin, ...] = ()
         self._by_id: dict[str, Plugin] = {}
-        self._order: dict[str, int] = {}
         self._legacy_reads: dict[str, frozenset[str]] = {}
         self._commands: dict[str, CommandDef] = {}
         self._indexes: list[tuple[IndexDef, WatchSet]] = []
-        self._emit_subs: dict[str, list[Callable[[Emit], None]]] = {}
         self._mounted_actions: list[str] = []
         self._mounted_events: list[str] = []
-        self._pending_changes: list[Change] = []
-        self._pending_emits: list[Emit] = []
         self._strict_watch: bool = False
         self._time_hook_installed: bool = False
 
@@ -93,60 +64,23 @@ class ContractRuntime:
         """按 plugin_id 查询当前会话挂载的契约插件"""
         return self._by_id.get(plugin_id)
 
-    def plugin_order(self) -> Mapping[str, int]:
-        """返回当前会话插件 id 到拓扑序位置的映射"""
-        return self._order
-
     def legacy_reads_of(self, plugin_id: str) -> frozenset[str]:
         """返回当前会话挂载插件获准读取的过渡遗留表键集合"""
         return self._legacy_reads.get(plugin_id, EMPTY_LEGACY_READS)
 
-    def submit(self, changes: Sequence[Change]) -> None:
-        """提交一批契约变更到当前步待提交缓冲并登记过期读目标"""
-        checked = _check_changes(tuple(changes), "submit")
-        if not checked:
-            return
-        if (draft := active_draft()) is not None:
-            draft.emits.extend(self._commit_live(draft.world, checked))
-            return
-        self._pending_changes.extend(checked)
-        mark_pending_changes(checked)
-
-    def _commit_live(self, world: World, changes: Changes) -> tuple[Emit, ...]:
-        with world.transaction():
-            emits, changed = commit_changes(world, changes, self._order)
-            self.refresh_indexes(world, None if in_pick_draft() else changed)
-        return emits
-
-    def queue_emits(self, emits: list[Emit]) -> None:
-        draft = active_draft()
-        target = self._pending_emits if draft is None else draft.emits
-        target.extend(emits)
-
-    def has_pending(self) -> bool:
-        """当前步是否存在尚未提交的契约变更"""
-        return bool(self._pending_changes or self._pending_emits)
+    def index(self, key: str) -> IndexDef | None:
+        return next((idx for idx, _ in self._indexes if idx.key == key), None)
 
     def has_indexes(self) -> bool:
         """当前会话是否存在已挂载的契约派生索引"""
         return bool(self._indexes)
 
-    def view(self, plugin_id: str = "") -> View:
-        """构造当前步 pre-write 边界只读视图，供契约插件与基础设施钩子读取"""
-        from Script.Kernel import core
-
-        if (active := core._world_rt.active_world_view()) is not None:
-            active.mark_untracked()
-        else:
-            core._world_rt.flush_if_idle(core._context, core._ends)
-        ctx = core._context
-        w = core._world_rt.ensure_world(ctx.state, sub=ctx.sub)
-        return View(
-            w,
-            Boundary(w) if in_pick_draft() else ctx.boundary,
-            sub=ctx.sub,
-            plugin_id=plugin_id,
-            legacy_reads=self.legacy_reads_of(plugin_id),
+    def _handle(self, core: Any, owner: str) -> WriteHandle:
+        return WriteHandle(
+            core.world(),
+            core._context.boundary,
+            plugin_id=owner,
+            legacy_reads=self.legacy_reads_of(owner),
         )
 
     def _ensure_time_hook(self) -> None:
@@ -157,11 +91,7 @@ class ContractRuntime:
         def _on_time_elapse(start: int, end: int) -> tuple[int, int]:
             for plugin in self._plugins:
                 for fn in plugin._time_elapse:
-                    view = self.view(plugin.id)
-                    changes = _check_changes(
-                        fn(view, start, end), f"{plugin.id}.time_elapse"
-                    )
-                    self.submit(changes)
+                    fn(self._handle(core, plugin.id), start, end)
             return (start, end)
 
         _on_time_elapse.__module__ = core.__name__
@@ -179,12 +109,9 @@ class ContractRuntime:
         self._mounted_events.clear()
         self._plugins = ()
         self._by_id.clear()
-        self._order.clear()
         self._legacy_reads.clear()
         self._commands.clear()
         self._indexes.clear()
-        self._emit_subs.clear()
-        self.clear_pending()
 
     def _validate_mount(
         self,
@@ -258,18 +185,16 @@ class ContractRuntime:
         ordered_indexes, normalized_reads = self._validate_mount(
             core, plugins, legacy_reads
         )
-        if not plugins:
-            self._clear_mounted(core)
-            default_schema().sync_owner_tables({})
-            core._invalidate_runtime()
-            return
+        if in_pick_draft():
+            raise RuntimeError("mount_plugins() inside a pick draft")
         specs_by_owner = {p.id: p.table_specs() for p in plugins}
-        default_schema().sync_owner_tables(specs_by_owner)
-        self._ensure_time_hook()
+        if default_schema().sync_owner_tables(specs_by_owner):
+            core._detach_world()
+        if plugins:
+            self._ensure_time_hook()
         self._clear_mounted(core)
         self._plugins = tuple(plugins)
         self._by_id = {p.id: p for p in plugins}
-        self._order = {p.id: idx for idx, p in enumerate(plugins)}
         self._legacy_reads = normalized_reads
         self._indexes = ordered_indexes
         core_mod = core.__name__
@@ -280,17 +205,11 @@ class ContractRuntime:
                 self._commands[cmd_def.name] = cmd_def
             for ev_def in plugin._events.values():
                 self._register_event(core, core_mod, ev_def)
-            for sub_def in plugin._emit_subs:
-                self._emit_subs.setdefault(sub_def.topic, []).append(
-                    sub_def.handler
-                )
         core._invalidate_runtime()
 
     def _register_action(self, core: Any, defn: ActionDef) -> None:
         def _start_wrap(act: Action) -> tuple[()]:
-            view = self.view(defn.owner)
-            changes = _check_changes(defn.start(view, act), defn.name)
-            self.submit(changes)
+            defn.start(self._handle(core, defn.owner), act)
             return ()
 
         core._register_action(defn.name, _start_wrap)
@@ -299,9 +218,7 @@ class ContractRuntime:
             end_fn = defn.end
 
             def _end_wrap(act: Action) -> tuple[()]:
-                view = self.view(defn.owner)
-                changes = _check_changes(end_fn(view, act), f"{defn.name}.end")
-                self.submit(changes)
+                end_fn(self._handle(core, defn.owner), act)
                 return ()
 
             core._register_end(defn.name, _end_wrap)
@@ -322,9 +239,7 @@ class ContractRuntime:
             return defn.trigger(tv, *rest)
 
         def _handler_wrap(data: Any) -> tuple[()]:
-            view = self.view(defn.owner)
-            changes = _check_changes(defn.handler(view, data), defn.name)
-            self.submit(changes)
+            defn.handler(self._handle(core, defn.owner), data)
             return ()
 
         _trig_wrap.__module__ = core_mod
@@ -347,37 +262,6 @@ class ContractRuntime:
         core._event_table.add(defn.name, core_mod, spec)
         self._mounted_events.append(defn.name)
 
-    def commit_pending(self, world: World) -> tuple[bool, frozenset[Slot]]:
-        """原子提交待提交变更并将产生的 Emit 暂存至提交后统一派发"""
-        if not self._pending_changes:
-            return False, frozenset()
-        batch = tuple(self._pending_changes)
-        self._pending_changes.clear()
-        clear_pending_targets()
-        _, changed = commit_changes(
-            world, batch, self._order, emit_sink=self._pending_emits
-        )
-        return True, changed
-
-    def after_step_commit(self) -> None:
-        """步或空闲提交完成后派发本轮积累的全部 Emit 负载"""
-        if not self._pending_emits:
-            return
-        emits = tuple(self._pending_emits)
-        self._pending_emits.clear()
-        self._deliver(emits)
-
-    def clear_pending(self) -> None:
-        """丢弃本步未提交变更、过期读目标与未派发 Emit"""
-        self._pending_changes.clear()
-        self._pending_emits.clear()
-        clear_pending_targets()
-
-    def _deliver(self, emits: Sequence[Emit]) -> None:
-        for item in emits:
-            for cb in self._emit_subs.get(item.topic, ()):
-                cb(item)
-
     def refresh_indexes(
         self,
         world: World,
@@ -398,8 +282,7 @@ class ContractRuntime:
         """校验每个挂载插件的派生索引当前值与 build(view) 规范全量结果一致"""
         verify_index_list(self._indexes, world, legacy_reads=self._legacy_reads)
 
-    def run_command(self, name: str, args: Any = None) -> tuple[Emit, ...]:
-        """在空闲静止边界执行零耗时管理命令并原子提交变更、刷新索引与派发 Emit"""
+    def run_command(self, name: str, args: Any = None) -> None:
         from Script.Kernel import core
 
         core._require_idle("run_command")
@@ -409,20 +292,10 @@ class ContractRuntime:
         if defn is None:
             raise RuntimeError(f"command {name!r} is not active")
         core._world_rt.flush_if_idle(core._context, core._ends)
-        w = core.world()
-        view = View(
-            w,
-            Boundary(w),
-            sub=core._context.sub,
-            plugin_id=defn.owner,
-            legacy_reads=self.legacy_reads_of(defn.owner),
-        )
-        changes = _check_changes(defn.handler(view, args), name)
-        emits = self._commit_live(w, changes)
+        handle = self._handle(core, defn.owner)
+        defn.handler(handle, args)
         core._world_rt.flush_if_idle(core._context, core._ends)
-        if emits:
-            self._deliver(emits)
-        return emits
+        core.world().bump_epoch()
 
 
 RUNTIME = ContractRuntime()

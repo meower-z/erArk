@@ -300,11 +300,6 @@ class WorldRuntime:
     def flush_direct_writes(
         self, context: Any, ends: set[str], cause: CommitCause
     ) -> None:
-        """若结算期存在对 core.world() 的直接写入或待提交契约变更，增量回流到状态、维护钩子、调度器与触发器"""
-        contract_changed: frozenset[Slot] = frozenset()
-        if _contract_rt.has_pending():
-            w_cur = self.ensure_world(context.state, sub=context.sub)
-            _, contract_changed = _contract_rt.commit_pending(w_cur)
         if not self._has_pending_flush():
             return
         w = self._world
@@ -312,7 +307,7 @@ class WorldRuntime:
         feed, roster_touched, unindexed, absorbed_slots = (
             _world_legacy.absorb_world_writes(self, context, w, ends, cause)
         )
-        all_slots: set[Slot] = set(absorbed_slots) | set(contract_changed)
+        all_slots: set[Slot] = set(absorbed_slots)
         if self._commit_table.has_loaded() and (feed or roster_touched):
             ran = self._commit_table.dispatch(
                 w, feed, roster_touched, cause, unindexed
@@ -328,19 +323,14 @@ class WorldRuntime:
                 _world_legacy.absorb_world_writes(self, context, w, ends, cause)
 
     def flush_if_idle(self, context: Any, ends: set[str]) -> None:
-        """在 idle 阶段且不处于活跃选择草稿时，若存在直接写入或待提交契约变更，增量回流到 boundary/state"""
-        has_contract = _contract_rt.has_pending()
         if (
             context.phase != "idle"
             or _wd.in_pick_draft()
-            or (not self._has_pending_flush() and not has_contract)
+            or not self._has_pending_flush()
         ):
             return
-        w = (
-            self.ensure_world(context.state, sub=context.sub)
-            if self._world is None
-            else self._world
-        )
+        w = self._world
+        assert w is not None
         if not w.journal.has_active_marks:
             self._activate(context, w)
         self.flush_direct_writes(context, ends, "direct")
@@ -348,7 +338,6 @@ class WorldRuntime:
         if isinstance(context.state, Boundary):
             context.state.world.journal.discard_undo()
             context.state.rebase()
-        _contract_rt.after_step_commit()
 
     def sync_derived_live(self) -> None:
         """在不排空步变更流的前提下，将未同步的直接写入增量同步至实时 World 派生索引"""

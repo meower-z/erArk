@@ -55,8 +55,8 @@ def _active_minutes(key: str, character_id: int, since: int, until: int) -> int:
 
 
 def _legacy_realtime_settle_beat(
-    _view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
-) -> contract.Changes:
+    _handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
+) -> None:
     from Script.Settle import realtime_settle
 
     character_id = int(beat.who)
@@ -66,15 +66,14 @@ def _legacy_realtime_settle_beat(
         character_id, until_dt, since_dt
     )
     realtime_settle.change_character_persistent_state(character_id)
-    return ()
 
 
 def _legacy_realtime_post_settle_beat(
-    view: contract.BaseView, beat: clock_beat_registry.CharacterBeat
-) -> contract.Changes:
+    handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
+) -> None:
     from Script.Settle import realtime_settle
 
-    return realtime_settle.settle_post_beat(view, beat)
+    realtime_settle.settle_post_beat(handle, beat)
 
 
 clock_beat_registry.register_beat(
@@ -184,13 +183,14 @@ def settle_time_stop_action() -> None:
         and duration > 0
     ):
         clock_beat_registry.run_character_beat(
+            contract.WriteHandle(game, core.state()),
             clock_beat_registry.CharacterBeat(
                 who="0",
                 since=game.clock,
                 until=game.clock + duration,
                 active_minutes=duration,
                 time_stop=True,
-            )
+            ),
         )
         _wake_the_woken()
 
@@ -216,19 +216,21 @@ def evolve_time(effects: core.Effects) -> core.Effects:
     from Script.System.Field_Commission_System import field_commission_function
 
     stops: list[core.Effect] = []
+    handle = contract.WriteHandle(world, core.state())
     for key in sorted(world.character_keys(), key=int):
         character_id = int(key)
         character_data = identity.get(character_id)
         if character_data is None or activity.dead(character_data.cid):
             continue
         clock_beat_registry.run_character_beat(
+            handle,
             clock_beat_registry.CharacterBeat(
                 who=key,
                 since=since,
                 until=clock,
                 active_minutes=_active_minutes(key, character_id, since, clock),
                 time_stop=False,
-            )
+            ),
         )
         if character_id:
             act = world.action(key)

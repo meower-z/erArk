@@ -15,7 +15,7 @@ from Script.Kernel import contract
 TARGET_PREFIX = "target:"
 """ 交互对象组合器前缀 """
 
-type PremiseHandler = Callable[[contract.BaseView, str], float]
+type PremiseHandler = Callable[[contract.ReadView, str], float]
 """ 单个前提判定处理函数签名：(view, who) -> float """
 
 
@@ -154,7 +154,7 @@ class PremiseRegistry:
         return tuple(self._active)
 
     def collect_premise(
-        self, name: str, view: contract.BaseView, who: str
+        self, name: str, view: contract.ReadView, who: str
     ) -> float:
         """使用指定只读视图纯函数式求值单条前提"""
         checked_who = _check_who(who)
@@ -162,18 +162,8 @@ class PremiseRegistry:
         if entry is None:
             raise KeyError(name)
         return _check_premise_weight(
-            entry.handler(view, checked_who), entry.name
-        )
-
-    def eval_premise(self, name: str, who: str) -> float:
-        """获取归属只读视图并求值单条前提"""
-        checked_who = _check_who(who)
-        entry = self._active.get(name)
-        if entry is None:
-            raise KeyError(name)
-        view = contract.view(entry.owner)
-        return _check_premise_weight(
-            entry.handler(view, checked_who), entry.name
+            entry.handler(view.read_for_plugin(entry.owner), checked_who),
+            entry.name,
         )
 
 
@@ -186,7 +176,6 @@ has_premise = _REGISTRY.has
 active_premises = _REGISTRY.active_premises
 premise_names = _REGISTRY.premise_names
 collect_premise = _REGISTRY.collect_premise
-eval_premise = _REGISTRY.eval_premise
 on_change = _REGISTRY.on_change
 
 __all__ = (
@@ -196,7 +185,6 @@ __all__ = (
     "TARGET_PREFIX",
     "active_premises",
     "collect_premise",
-    "eval_premise",
     "get_premise",
     "has_premise",
     "on_change",

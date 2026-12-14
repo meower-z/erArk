@@ -1,16 +1,9 @@
-"""
-内核玩法契约实时只读边界视图与触发器严格监听视图
-================================================
-提供 pre-write 边界读视图 View、无 rng 且支持测试期未声明读拦截的 TriggerView，
-以及触发器 WatchSet 编译辅助。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from Script.Kernel._contract_changes import (
+from Script.Kernel._contract_errors import (
     ReadOnlyViolationError,
     StaleViewError,
     UndeclaredWatchError,
@@ -32,12 +25,9 @@ from Script.Kernel._contract_rng import SAVE_SEED_KEY, KeyedRng
 from Script.Kernel._world_boundary import (
     Boundary,
     State,
-    freeze,
     read_table,
-    stored,
 )
-from Script.Kernel.journal import MISSING
-from Script.Kernel.state import EMPTY_DATA, JSON, Action
+from Script.Kernel.state import EMPTY_DATA, JSON, Action, frozen
 from Script.Kernel.world import World
 from Script.Kernel.world_views import CLOCK, ROSTER, Slot, column_slot
 
@@ -143,59 +133,15 @@ class BaseView:
         raise NotImplementedError
 
 
-def _read_boundary_field(
-    boundary: State,
-    world: World,
-    field: CharacterField | GlobalField,
+def check_scope(
+    field: CharacterField | GlobalField | CharacterMap | GlobalMap,
     who: str | None,
-) -> JSON:
-    if isinstance(field, CharacterField):
-        if who is None:
-            raise TypeError(f"CharacterField {field.key!r} requires who")
+) -> None:
+    if field.scope == "character":
+        if type(who) is not str or not who:
+            raise TypeError(f"{field.key!r} requires who")
     elif who is not None:
-        raise TypeError(f"GlobalField {field.key!r} does not accept who")
-    if isinstance(boundary, Boundary) and boundary.snapshot is None:
-        old = boundary.originals()
-        if who is None or who not in old.roster:
-            store = world._global_store if who is None else world._char_store
-            row = 0 if who is None else world._key_to_row[who]
-            slot_id = field.slot(store.layout)
-            if slot_id is not None:
-                return old.cell(store, row, slot_id, field.default)
-            extra_key = (store.tags.obj_extra, row, field.key)
-            if extra_key in old.objects:
-                raw = old.objects[extra_key]
-                return field.default if raw is MISSING else raw
-            extras = store.extras[row]
-            if extras is not None and field.key in extras:
-                return extras[field.key]
-            return field.default
-        if not old.roster[who]:
-            raise KeyError(who)
-    snap = freeze(boundary)
-    if who is None:
-        return snap.data.get(field.key, field.default)
-    return snap.characters[who].data.get(field.key, field.default)
-
-
-def _read_boundary_map(
-    boundary: State,
-    map_field: CharacterMap | GlobalMap,
-    who: str | None,
-) -> Mapping[str, JSON]:
-    if isinstance(map_field, CharacterMap):
-        if who is None:
-            raise TypeError(f"CharacterMap {map_field.key!r} requires who")
-    elif who is not None:
-        raise TypeError(f"GlobalMap {map_field.key!r} does not accept who")
-    if who is not None:
-        if isinstance(boundary, Boundary):
-            if not boundary.has_character(who):
-                raise KeyError(who)
-        elif who not in boundary.characters:
-            raise KeyError(who)
-    raw = stored(boundary, who, map_field.key)
-    return raw if isinstance(raw, Mapping) else EMPTY_DATA
+        raise TypeError(f"{field.key!r} does not accept who")
 
 
 class _KernelViewBase(BaseView):
@@ -211,16 +157,16 @@ class _KernelViewBase(BaseView):
     def __init__(
         self,
         world: World,
-        boundary: State,
-        sub: int,
+        boundary: State | None = None,
         *,
+        sub: int | None = None,
         plugin_id: str = "",
         legacy_reads: Iterable[str] | None = None,
     ) -> None:
         object.__setattr__(self, "_world", world)
         object.__setattr__(self, "_boundary", boundary)
         object.__setattr__(self, "_epoch", world.epoch)
-        object.__setattr__(self, "_sub", sub)
+        object.__setattr__(self, "_sub", world.sub if sub is None else sub)
         object.__setattr__(self, "_plugin_id", plugin_id)
         object.__setattr__(
             self, "_legacy_reads", normalize_legacy_reads(legacy_reads)
@@ -236,8 +182,7 @@ class _KernelViewBase(BaseView):
 
     @property
     def clock(self) -> int:
-        self._fresh_world()
-        return self._boundary.clock
+        return self._fresh_world().clock
 
     @property
     def sub(self) -> int:
@@ -248,44 +193,40 @@ class _KernelViewBase(BaseView):
         self, field: CharacterField | GlobalField, who: str | None = None
     ) -> JSON:
         w = self._fresh_world()
-        return _read_boundary_field(self._boundary, w, field, who)
+        check_scope(field, who)
+        if w.has_table(who, field.key):
+            return w.get_table(who, field.key)
+        return field.default
 
     def map(
         self, map_field: CharacterMap | GlobalMap, who: str | None = None
     ) -> Mapping[str, JSON]:
-        self._fresh_world()
-        return _read_boundary_map(self._boundary, map_field, who)
+        check_scope(map_field, who)
+        raw = self._fresh_world().get_table(who, map_field.key)
+        return raw if isinstance(raw, Mapping) else EMPTY_DATA
 
     def characters(self) -> tuple[str, ...]:
-        self._fresh_world()
-        b = self._boundary
-        if isinstance(b, Boundary):
-            return b.character_keys()
-        return tuple(sorted(b.characters))
+        return self._fresh_world().character_keys()
 
     def has(self, who: str) -> bool:
-        self._fresh_world()
-        b = self._boundary
-        if isinstance(b, Boundary):
-            return b.has_character(who)
-        return who in b.characters
+        return self._fresh_world().has_character(who)
 
     def action(self, who: str) -> Action:
-        self._fresh_world()
-        b = self._boundary
-        if isinstance(b, Boundary):
-            return b.action(who)
-        return b.characters[who].action
+        return self._fresh_world().action(who)
 
     def lookup(self, index: IndexDef | str, key: object = _UNSET) -> JSON:
-        self._fresh_world()
+        world = self._fresh_world()
         idx_key = index.key if isinstance(index, IndexDef) else index
-        b = self._boundary
-        raw = (
-            b.index_value(idx_key)
-            if isinstance(b, Boundary)
-            else b.index.get(idx_key)
-        )
+        raw = world.get_index(idx_key)
+        if world.journal.pending_feed_count:
+            from Script.Kernel._contract_runtime import RUNTIME
+
+            definition = (
+                RUNTIME.index(index) if isinstance(index, str) else index
+            )
+            if definition is not None:
+                view = ReadView(world).read_for_plugin(definition.owner)
+                raw = frozen(definition.build(view))
         if key is _UNSET:
             return raw
         if isinstance(raw, Mapping) and isinstance(key, str):
@@ -301,38 +242,31 @@ class _KernelViewBase(BaseView):
     ) -> JSON:
         self._fresh_world()
         validate_legacy_read(self._plugin_id, self._legacy_reads, key, who)
-        return read_table(self._boundary, who, key, default)
+        boundary = self._boundary or Boundary(self._world)
+        return read_table(boundary, who, key, default)
 
 
-class View(_KernelViewBase):
-    """步开始 pre-write 边界只读视图，提供键控确定性随机数 rng(tag, who)"""
-
+class ReadView(_KernelViewBase):
     __slots__ = ()
 
-    def __init__(
-        self,
-        world: World,
-        boundary: State,
-        *,
-        sub: int = 0,
-        plugin_id: str = "",
-        legacy_reads: Iterable[str] | None = None,
-    ) -> None:
-        super().__init__(
-            world,
-            boundary,
-            sub,
+    def read_for_plugin(self, plugin_id: str) -> ReadView:
+        from Script.Kernel._contract_runtime import RUNTIME
+
+        return ReadView(
+            self._fresh_world(),
+            self._boundary,
+            sub=self._sub,
             plugin_id=plugin_id,
-            legacy_reads=legacy_reads,
+            legacy_reads=RUNTIME.legacy_reads_of(plugin_id),
         )
 
     def rng(self, tag: str, who: str | None = None) -> KeyedRng:
         """按当前存档种子、时钟、子步、插件标识、标签与角色派生确定性随机数"""
-        self._fresh_world()
-        raw_seed = stored(self._boundary, None, SAVE_SEED_KEY)
+        world = self._fresh_world()
+        raw_seed = world.get_table(None, SAVE_SEED_KEY)
         seed = raw_seed if type(raw_seed) is int else 0
         return KeyedRng.derived(
-            seed, self._boundary.clock, self._sub, self._plugin_id, tag, who
+            seed, world.clock, self._sub, self._plugin_id, tag, who
         )
 
 
@@ -356,7 +290,7 @@ class TriggerView(_KernelViewBase):
         super().__init__(
             world,
             boundary,
-            sub,
+            sub=sub,
             plugin_id=plugin_id,
             legacy_reads=legacy_reads,
         )
@@ -458,13 +392,11 @@ class TriggerView(_KernelViewBase):
         *,
         default: JSON = None,
     ) -> JSON:
-        self._fresh_world()
-        validate_legacy_read(self._plugin_id, self._legacy_reads, key, who)
+        val = super().read_legacy(key, who, default=default)
         w = self._watch
         self._require_watch(
             w is not None and key in w.tables, f"legacy {key!r}"
         )
-        val = read_table(self._boundary, who, key, default)
         if self._reads is not None:
             if who is not None:
                 self._reads.add(("e", who))

@@ -34,10 +34,10 @@ class DecisionPlan:
             )
 
 
-type CandidateEvaluator = Callable[[contract.BaseView, str], float]
+type CandidateEvaluator = Callable[[contract.ReadView, str], float]
 """ 单个 NPC 候选规则只读评估函数签名：(view, who) -> float """
 
-type DecisionBuilder = Callable[[contract.BaseView, str], DecisionPlan | None]
+type DecisionBuilder = Callable[[contract.ReadView, str], DecisionPlan | None]
 """ 单个 NPC 行动计划构建函数签名：(view, who) -> DecisionPlan | None """
 
 
