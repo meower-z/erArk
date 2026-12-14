@@ -7,7 +7,10 @@ from Script.Design import map_handle
 from Script.Config import game_config
 from Script.Modules.domains import bookmarks, maintenance, identity, modes
 from Script.Design.handle_premise import state_views
-from Script.Design.handle_premise.premise_registry import add_premise
+from Script.Design.handle_premise.premise_registry import (
+    add_premise,
+    resolve_premise,
+)
 from Script.Modules.domains import action_info, activity, chara_life
 from Script.Modules.domains import entertainment, location, relations
 from Script.Modules.domains import room_interaction, scene_state
@@ -1021,13 +1024,19 @@ def handle_not_in_take_food(character_id: int) -> int:
 @add_premise(constant_promise.Premise.IN_FOOD_SHOP)
 def handle_in_food_shop(character_id: int) -> int:
     """
-    校验角色是否在食物商店
+    校验角色是否在可用食物商店（食堂关闭时取餐区不计入）
     Keyword arguments:
     character_id -- 角色id
     Return arguments:
     int -- 权重
     """
-    return common_place_judge_by_SceneTag(character_id, "Food_Shop")
+    if not common_place_judge_by_SceneTag(character_id, "Food_Shop"):
+        return 0
+    if handle_in_take_food(character_id):
+        enabled = resolve_premise(constant_promise.Premise.CANTEEN_ENABLED)
+        if enabled is None or not enabled(character_id):
+            return 0
+    return 1
 
 
 @add_premise(constant_promise.Premise.NOT_IN_FOOD_SHOP)
