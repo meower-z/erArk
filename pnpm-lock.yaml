@@ -20,6 +20,8 @@ importers:
 
   packages/base: {}
 
+  packages/kernel: {}
+
   packages/protocol: {}
 
 packages:
