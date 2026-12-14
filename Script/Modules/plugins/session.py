@@ -28,18 +28,10 @@ _mounted_catalog: _Mount | None = None
 
 def mounted_catalog() -> ManifestCatalog:
     """返回当前已挂载会话的清单目录；无活跃契约插件或未匹配时回退至全局 MANIFESTS"""
-    global _mounted_catalog
     if _mounted_catalog is None:
         return MANIFESTS
-    active = contract.active_plugins()
-    if not active:
-        _mounted_catalog = None
-        return MANIFESTS
     plugins, catalog = _mounted_catalog
-    if plugins == active:
-        return catalog
-    _mounted_catalog = None
-    return MANIFESTS
+    return catalog if plugins == contract.active_plugins() else MANIFESTS
 
 
 class PluginSession:
