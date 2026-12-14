@@ -6,5 +6,5 @@
     "lib": ["esnext", "dom"],
     "types": []
   },
-  "include": ["packages/protocol/src"]
+  "include": ["packages/protocol/src", "packages/base/src"]
 }
