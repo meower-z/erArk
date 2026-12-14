@@ -96,7 +96,9 @@ class HungerSlice2eTest(FastTestCase):
         hungry = status_tag_registry.StatusTag(
             " <饿>", "beige", "肚子饿了，想要吃点东西"
         )
-        off_meal = status_tag_registry.StatusTag(style="beige")
+        off_meal = status_tag_registry.StatusTag(
+            "", "beige", "肚子饿了，想要吃点东西"
+        )
         cases = (
             (ctx("1", action_start=12 * 60), hungry),
             (ctx("1", action_start=3 * 1440 + 18 * 60 + 59), hungry),

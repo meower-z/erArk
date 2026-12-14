@@ -216,18 +216,18 @@ def _at_meal_hour(action_start: int | None) -> bool:
 def hungry_status_tag(
     view: contract.ReadView, context: status_tag_registry.StatusTagContext
 ) -> status_tag_registry.StatusTag:
-    """生成角色头部饥饿状态标识；玩家或用餐时段非玩家角色超过阈值时显示 <饿> 与提示，其余返回空标识。"""
-    if not premise_is_ge_80(view, context.who) or not (
+    """生成角色头部饥饿状态标识，玩家或用餐时段 NPC 达阈值时显示 <饿>，其余保留提示。"""
+    hungry = premise_is_ge_80(view, context.who) and (
         context.is_player or _at_meal_hour(context.action_start)
-    ):
-        return status_tag_registry.StatusTag(style="beige")
+    )
+    text = _(" <饿>") if hungry else ""
     return status_tag_registry.StatusTag(
-        _(" <饿>"), "beige", _("肚子饿了，想要吃点东西")
+        text, "beige", _("肚子饿了，想要吃点东西")
     )
 
 
 def migrate_legacy_save(ctx: Any) -> None:
-    """迁移旧存档 body.needs['hunger'] 与 chara.flags['eat_food'] 至插件字段；越界值夹紧，非法饥饿值回落到 DEFAULT_LEVEL。"""
+    """迁移旧存档 body.needs['hunger'] 与 chara.flags['eat_food'] 至插件字段并夹紧越界值"""
     for who in ctx.characters():
         has_level = ctx.has_field(_LEVEL, who)
         needs = ctx.get_legacy(body_needs.LEGACY_TABLE_KEY, who)
@@ -245,7 +245,7 @@ def migrate_legacy_save(ctx: Any) -> None:
             level_val = (
                 min(max(raw, HUNGER_MIN), HUNGER_MAX)
                 if type(raw) is int
-                else DEFAULT_LEVEL
+                else HUNGER_MIN
             )
             if not has_level or type(raw) is not int or level_val != raw:
                 ctx.set_field(_LEVEL, level_val, who)
