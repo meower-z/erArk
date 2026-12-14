@@ -396,6 +396,7 @@ class PluginManifestTest(FastTestCase):
                 "hunger",
                 "canteen",
                 "map_bookmarks",
+                "achievements",
             },
         )
         by_id = {m.id: m for m in discovered}

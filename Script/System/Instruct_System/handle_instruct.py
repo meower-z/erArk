@@ -112,7 +112,6 @@ PANEL_INSTRUCTS: dict[str, int] = {
     constant.Instruct.TAKE_CARE_BABY: constant.Panel.TAKE_CARE_BABY,
     constant.Instruct.ORDER_HOTEL_ROOM: constant.Panel.ORDER_HOTEL_ROOM,
     constant.Instruct.SEE_COLLECTION: constant.Panel.COLLECTION,
-    constant.Instruct.SEE_ACHIEVEMENT: constant.Panel.SEE_ACHIEVEMENT,
     constant.Instruct.SEE_FRIDGE: constant.Panel.FRIDGE,
     constant.Instruct.PREGNANCY_OVERVIEW: constant.Panel.PREGNANCY_OVERVIEW,
     constant.Instruct.FIELD_COMMISSION: constant.Panel.FIELD_COMMISSION,

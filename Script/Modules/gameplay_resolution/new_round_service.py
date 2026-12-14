@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from Script.Config import game_config
 from Script.Design import handle_talent
 from Script.Kernel import core
-from Script.Modules.domains import abilities, first_record, h_meters
+from Script.Modules.domains import abilities, achievement, first_record
+from Script.Modules.domains import h_meters
 from Script.Modules.domains import hypnosis, identity, modes, needs
 from Script.Modules.domains import player_collection, playthrough
 from Script.Modules.domains import relations, roster
@@ -245,6 +246,7 @@ def choices(
             for cid in fallen_ids
         },
         "carried": playthrough.carry_for_new_round(st),
+        "achievements": achievement.stored(),
         "abilities": abilities.carry([0, *fallen_ids], st),
         "carried_collection": player_collection.carry_for_new_round(st),
     }

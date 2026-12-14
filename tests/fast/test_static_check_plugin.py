@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
         store=plugins.PluginStore(Path(tmp) / "plugins.json"),
     )
     assert sess.enter_session(base, plugins.PluginSelection()) == (
+        "achievements",
         "map_bookmarks",
         "hunger",
         "canteen",
@@ -88,6 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     assert active == (
         "game_state_invariant_check",
+        "achievements",
         "map_bookmarks",
         "hunger",
         "canteen",
@@ -221,7 +223,14 @@ class StaticCheckPluginLifecycleTest(FastTestCase):
             session = PluginSession(registry=plugins.REGISTRY, store=store)
             got = session.enter_session(base, on)
             self.assertEqual(
-                got, (PLUGIN_ID, "map_bookmarks", "hunger", "canteen")
+                got,
+                (
+                    PLUGIN_ID,
+                    "achievements",
+                    "map_bookmarks",
+                    "hunger",
+                    "canteen",
+                ),
             )
             w = sc_plugin.active_worker()
             self.assertTrue(w is not None and w.is_alive())

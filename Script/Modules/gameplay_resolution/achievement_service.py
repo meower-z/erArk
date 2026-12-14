@@ -76,6 +76,8 @@ def get_achievement_judge_by_value(
     返回：\n
     - bool，是否达成成就
     """
+    if not achievement.is_open():
+        return False
     achievement_data = game_config.config_achievement.get(achievement_id)
     if not achievement_data:
         return False
@@ -102,6 +104,8 @@ def refresh_all() -> list[int]:
     Return arguments:
     list[int] -- 按达成顺序排列的本次新达成成就编号列表
     """
+    if not achievement.is_open():
+        return []
     for item_id in sorted(inventory.items(0)):
         if item_id not in achievement.get("buy_item_count_list"):
             achievement.append("buy_item_count_list", item_id)
@@ -117,6 +121,8 @@ def refresh_all() -> list[int]:
 
 def settle_by_type(achievement_type: str, achievement_id: int = 0) -> list[int]:
     """按 achievement_type 结算成就（achievement_id 非 0 时强制结算），不绘制，返回新达成 ID 列表。"""
+    if not achievement.is_open():
+        return []
     pl_needs = needs.of(0)
     func = None
     if achievement_type == _("关系"):

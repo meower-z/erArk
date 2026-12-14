@@ -14,7 +14,8 @@
 - 事件触发函数读取传入的 GameState，排进计划队列后触发条件立即不成立。
 """
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 from unittest import mock
 
 from Script.Config import game_config
@@ -22,6 +23,7 @@ from Script.Core import constant, game_type, num
 from Script.Design import attr_calculation
 from Script.Kernel import core
 from Script.Modules.domains import (
+    _store,
     achievement,
     country,
     history,
@@ -103,7 +105,7 @@ class WorldMiscStateTest(FastTestCase):
             plan.set_route([["中枢", "走廊"], ["中枢", "会议室"]])
         prev = core.world().snapshot_with_index()
         carried_round = playthrough.game_round(prev)
-        carried_ach = achievement.stored(prev)
+        carried_ach = achievement.stored()
         carried_diff = playthrough.settings(playthrough.DIFFICULTY, prev)
         carried_birth = playthrough.settings(playthrough.BIRTH_TYPE, prev)
         kernel_state.reset_clock(prev.clock)
@@ -182,7 +184,8 @@ class WorldMiscStateTest(FastTestCase):
         self.assertEqual(country.last_week_rate(), 12.5)
         self.assertTrue(modes.time_stop())
         self.assertEqual(needs.noise_woken(), {1: 0})
-        self.assertEqual(achievement.get("field_commission_count"), 9)
+        legacy = cast(Mapping[str, Any], _store.get(None, achievement.KEY))
+        self.assertEqual(legacy["field_commission_count"], 9)
         self.assertEqual(history.triggered_ids(), {"ev_a", "ev_b"})
         self.assertEqual(history.today_ids(), {"ev_a"})
         self.assertEqual(history.recent(), ["wait"])

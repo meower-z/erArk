@@ -1,25 +1,32 @@
 """
-成就与成就的累计数据：全局键 world.achievement
-==========================================
-值是 game_type.ACHIEVEMENT 的各个属性，按属性名存：计数是 int，列表是 JSON 数组，
-字典（成就字典与各项记录）的 int 键存成字符串。没有这一项时读到 ACHIEVEMENT() 的值。
-读用 view 拿一个新的 ACHIEVEMENT 对象。写入整值替换这个键，值没变时不写。
+成就领域适配（achievement）
+===========================
+将旧版成就读写接口桥接到可选玩法插件 plugins/achievements：
+通过插件名、只读索引与行动效果 ID 通信，不直接导入插件；插件关闭时返回默认值并跳过写入。
 """
 
 from collections.abc import Mapping
 from typing import Any, cast
 
+from plugins import action_effect_registry
 from Script.Core import game_type
-from Script.Kernel import core, schema
+from Script.Kernel import contract, core
 from Script.Modules.domains import _store
 from Script.Modules.save_load import pickled
 
+PLUGIN_ID = "achievements"
+"""蚀刻章插件标识"""
 KEY = "world.achievement"
-""" 成就数据的全局键 """
+"""供蚀刻章插件认领迁移的旧全局键"""
+STATE_INDEX = "achievements.state"
+"""蚀刻章只读状态索引标识"""
+PUT_EFFECT = "achievements.put"
+"""写入单个成就字段的行动效果标识"""
+_EFFECT_WHO = "0"
 
 
 def _encode(value: Any) -> core.JSON:
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return {str(key): _encode(item) for key, item in value.items()}
     if isinstance(value, list | tuple):
         return tuple(_encode(item) for item in value)
@@ -37,91 +44,87 @@ def _decode(value: Any) -> Any:
 DEFAULT = cast(Mapping[str, core.JSON], _encode(vars(game_type.ACHIEVEMENT())))
 """ 没有 world.achievement 时读到的值 """
 
-schema.declare_struct(
-    KEY,
-    "global",
-    {
-        name: (
-            schema.Bag(value)
-            if isinstance(value, Mapping)
-            else (
-                schema.Vec(schema.ColumnKind.INT, None, ())
-                if isinstance(value, tuple)
-                else schema.Int(cast(int, value))
-            )
-        )
-        for name, value in DEFAULT.items()
-    },
-    default=DEFAULT,
-    sparse=False,
-)
+
+def is_open() -> bool:
+    """判断蚀刻章插件当前是否处于启用状态"""
+    return contract.active_plugin(PLUGIN_ID) is not None
 
 
-def _data(game: _store.StateView | None) -> Mapping[str, core.JSON]:
-    return cast(Mapping[str, core.JSON], _store.get(None, KEY, game))
+def _data() -> Mapping[str, Any]:
+    """读取当前成就状态索引；插件关闭或索引未物化时返回默认值"""
+    if not is_open():
+        return DEFAULT
+    raw = contract.ReadView(core.world()).lookup(STATE_INDEX)
+    if not isinstance(raw, Mapping):
+        return DEFAULT
+    return cast(Mapping[str, Any], raw)
 
 
-def get(name: str, game: _store.StateView | None = None) -> Any:
+def _run(name: str, value: core.JSON) -> None:
+    """在蚀刻章插件启用且效果已登记时派发字段写入效果"""
+    if not is_open() or not action_effect_registry.has_effect(PUT_EFFECT):
+        return
+    action_effect_registry.run_effect(
+        PUT_EFFECT,
+        contract.WriteHandle(_store.writable_world()),
+        action_effect_registry.ActionEffectContext(
+            who=_EFFECT_WHO, payload=(name, value)
+        ),
+    )
+
+
+def get(name: str) -> Any:
     """
     一个属性的值
     Keyword arguments:
     name -- ACHIEVEMENT 的属性名
-    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     Any -- 新的值：int、list 或键为 int 的 dict
     """
-    return _decode(_store.get_field(None, KEY, name, DEFAULT[name], game))
+    return _decode(_data().get(name, DEFAULT[name]))
 
 
-def done(achievement_id: int, game: _store.StateView | None = None) -> bool:
+def done(achievement_id: int) -> bool:
     """
     成就是否已达成，同 achievement_dict.get(achievement_id, False)
     Keyword arguments:
     achievement_id -- 成就编号
-    game -- 给出时读这个状态视图，没有时读当前 World
     """
-    table = cast(
-        Mapping[str, Any],
-        _store.get_field(
-            None, KEY, "achievement_dict", DEFAULT["achievement_dict"], game
-        ),
-    )
+    table = cast(Mapping[str, Any], _data().get("achievement_dict", {}))
     return bool(table.get(str(achievement_id), False))
 
 
-def view(game: _store.StateView | None = None) -> game_type.ACHIEVEMENT:
+def view() -> game_type.ACHIEVEMENT:
     """
     全部属性，装在一个新的 ACHIEVEMENT 对象里；改它不改 GameState
-    Keyword arguments:
-    game -- 给出时读这个状态视图，没有时读当前 World
     Return arguments:
     ACHIEVEMENT -- 成就对象
     """
     shown = game_type.ACHIEVEMENT()
-    for name, value in _data(game).items():
-        setattr(shown, name, _decode(value))
+    data = _data()
+    for name, default in DEFAULT.items():
+        setattr(shown, name, _decode(data.get(name, default)))
     return shown
 
 
-def stored(game: _store.StateView | None = None) -> Mapping[str, core.JSON]:
+def stored() -> dict[str, core.JSON]:
     """
-    存着的 JSON 值，新周目继承时整个带过去
-    Keyword arguments:
-    game -- 给出时读这个状态视图，没有时读当前 World
+    导出全部成就属性的 JSON 字典，供新周目继承携带；插件关闭时返回默认值
     Return arguments:
-    Mapping -- world.achievement 的值
+    dict -- 按属性名编码的成就数据
     """
-    return _data(game)
+    data = _data()
+    return {name: _encode(data.get(name, DEFAULT[name])) for name in DEFAULT}
 
 
 def restore(value: Mapping[str, core.JSON]) -> None:
     """
-    整个换成 stored 交回的值，写进当前 World
+    按 stored 导出的字典逐项恢复成就字段；插件关闭时跳过
     Keyword arguments:
-    value -- world.achievement 的值
+    value -- 按属性名编码的成就数据
     """
-    if not _store.same(_data(None), value):
-        _store.put(None, KEY, value)
+    for name, default in DEFAULT.items():
+        put(name, value.get(name, default))
 
 
 def put(name: str, value: Any) -> None:
@@ -132,9 +135,8 @@ def put(name: str, value: Any) -> None:
     value -- 新值
     """
     new = _encode(value)
-    cur = _store.get_field(None, KEY, name, DEFAULT[name])
-    if _encode(_decode(cur)) != new:
-        _store.put(None, KEY, {**_data(None), name: new})
+    if _encode(_data().get(name, DEFAULT[name])) != new:
+        _run(name, new)
 
 
 def add(name: str, by: int = 1) -> None:
@@ -196,7 +198,7 @@ def append_entry(name: str, key: int, item: Any) -> None:
 
 def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     """
-    读档时调用。从存档缓存里删掉 achievement，它的各个属性写进当前缓冲区
+    从旧 pickle 存档取出 achievement 并写入旧全局键 world.achievement 供插件迁移
     Keyword arguments:
     loaded_dict -- 存档缓存的属性表
     version -- 存档的版本，旧存档为 0
@@ -206,7 +208,5 @@ def adopt_old_save(loaded_dict: dict[str, Any], version: int) -> int:
     default = {"achievement": game_type.ACHIEVEMENT()}
     found, count = pickled.take(loaded_dict, default, version)
     if found:
-        restore(
-            cast(Mapping[str, core.JSON], _encode(vars(found["achievement"])))
-        )
+        _store.put(None, KEY, _encode(vars(found["achievement"])))
     return count

@@ -200,7 +200,6 @@ CARRIED_KEYS = (
     "mode.sex_class",
     "mode.debug",
     "needs.sleep_noise",
-    "world.achievement",
     "events.triggered",
     "events.triggered_today",
     "log.instructions",

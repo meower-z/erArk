@@ -62,7 +62,6 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
             modes.GROUP_SEX,
             modes.SEX_CLASS,
             needs.NOISE,
-            achievement.KEY,
             history.TRIGGERED,
             history.TODAY,
             history.LOG,
@@ -71,6 +70,7 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
             plan.SLEEP_SAVE,
         )
         saved = {key: _store.get(None, key) for key in keys}
+        saved_count = achievement.get("field_commission_count")
         saved_clock = core.world().clock
         save_handle.establish_save(SAVE_ID)
         try:
@@ -89,6 +89,7 @@ class WorldMiscSaveRoundTripTest(SlowTestCase):
             )
         for key in keys:
             self.assertEqual(_store.get(None, key), saved[key], key)
+        self.assertEqual(achievement.get("field_commission_count"), saved_count)
         self.assertEqual(core.world().clock, saved_clock)
         for _ in range(3):
             instruct(self.world, constant.Instruct.WAIT)

@@ -1,0 +1,12 @@
+id = "achievements"
+kind = "gameplay"
+version = "0.1.0"
+schema_version = 1
+display_name = "蚀刻章"
+description = "蚀刻章成就进度、计数与查看蚀刻章指令登记"
+default_enabled = true
+dependencies = ["action_effect_registry", "instruct_registry"]
+
+[python]
+package = "plugins.achievements"
+entry = "plugins.achievements:PLUGIN"

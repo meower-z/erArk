@@ -68,7 +68,6 @@ EXPECTED_PANEL_INSTRUCTS: dict[str, int] = {
     constant.Instruct.TAKE_CARE_BABY: constant.Panel.TAKE_CARE_BABY,
     constant.Instruct.ORDER_HOTEL_ROOM: constant.Panel.ORDER_HOTEL_ROOM,
     constant.Instruct.SEE_COLLECTION: constant.Panel.COLLECTION,
-    constant.Instruct.SEE_ACHIEVEMENT: constant.Panel.SEE_ACHIEVEMENT,
     constant.Instruct.SEE_FRIDGE: constant.Panel.FRIDGE,
     constant.Instruct.PREGNANCY_OVERVIEW: constant.Panel.PREGNANCY_OVERVIEW,
     constant.Instruct.FIELD_COMMISSION: constant.Panel.FIELD_COMMISSION,
@@ -91,7 +90,7 @@ EXPECTED_PANEL_INSTRUCTS: dict[str, int] = {
     constant.Instruct.UNDRESS: constant.Panel.UNDRESS,
     constant.Instruct.EDIT_GROUP_SEX_TEMPLE: constant.Panel.EDIT_GROUP_SEX_TEMPLE,
 }
-""" 61 条纯面板切换指令的预期映射表（指令 id 到面板 id），独立列出以校验表项完整与面板切换行为 """
+""" 60 条纯面板切换指令的预期映射表（指令 id 到面板 id），独立列出以校验表项完整与面板切换行为 """
 
 
 def open_from_menu(instruct_id: str) -> None:

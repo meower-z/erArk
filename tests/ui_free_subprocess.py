@@ -175,7 +175,7 @@ def run_ui_free(
 
 def boot_backend(tables: Collection[str] | None = None) -> None:
     """
-    依次初始化基础配置与点名的非口上游戏配置表，并将内核状态重置为时钟为 0 的空 GameState。
+    依次初始化基础配置与点名的非口上游戏配置表、挂载默认启用的可选插件，并将内核状态重置为时钟为 0 的空 GameState。
     Keyword arguments:
     tables -- Collection[str] | None，要载入的非口上 game_config 载入函数名集合，传 None 或口上函数时抛 ValueError
     """
@@ -185,10 +185,12 @@ def boot_backend(tables: Collection[str] | None = None) -> None:
     normal_config.init_normal_config()
     from Script.Config import game_config
     from Script.Kernel import core
-    from Script.Modules import backend_load_order as _backend_load_order
+    from Script.Modules import backend_load_order, plugins
 
-    del _backend_load_order
     game_config.init([getattr(game_config, name) for name in names])
+    plugins.SESSION.enter_session(
+        backend_load_order.BACKEND_LOAD_ORDER, plugins.PluginSelection()
+    )
     core.reset_state(core.GameState(0))
 
 

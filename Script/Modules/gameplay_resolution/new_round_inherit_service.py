@@ -16,7 +16,8 @@ from Script.Config import game_config
 from Script.Core import constant, get_text
 from Script.Design import character, character_handle, child_stage_gate
 from Script.Kernel import core
-from Script.Modules.domains import abilities, chara_life, facility
+from Script.Modules.domains import abilities, achievement, chara_life
+from Script.Modules.domains import facility
 from Script.Modules.domains import first_record, h_meters, hypnosis
 from Script.Modules.domains import identity, needs, npc_template
 from Script.Modules.domains import player_collection, playthrough
@@ -201,6 +202,9 @@ def rebuild(inherit: Mapping[str, core.JSON]) -> tuple[str, dict[int, int]]:
     if not isinstance(fallen, tuple) or not isinstance(world_setting, Mapping):
         raise TypeError(f"inherit {inherit!r} is malformed")
     playthrough.restore_carried(cast(Mapping[str, core.JSON], carried))
+    achievement.restore(
+        cast(Mapping[str, core.JSON], inherit.get("achievements", {}))
+    )
     report = inherit_player(inherit)
     report += inherit_npcs(inherit, {_int(cid) for cid in fallen})
     return report, {int(cid): _int(v) for cid, v in world_setting.items()}

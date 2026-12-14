@@ -10,7 +10,6 @@ from Script.Design import game_time
 from Script.Kernel import core, schema
 from Script.Modules.domains import (
     _store,
-    achievement,
     action_info,
     activity,
     body_manage,
@@ -225,7 +224,6 @@ class Dt4bDomainsDirectWorldTest(FastTestCase):
             power.set_plant(aux_reactors=5)
             location.set_move(4, arrive_dt)
             visitor.arrive(1, arrive_dt)
-            achievement.set_entry("achievement_dict", 7, True)
             playthrough.set_game_round(3)
             modes.set_debug(True)
             history.trigger("ev_alpha")
@@ -253,7 +251,6 @@ class Dt4bDomainsDirectWorldTest(FastTestCase):
             self.assertEqual(power.plant(view)["aux_reactors"], 5)
             self.assertEqual(location.move(view), (4, arrive_dt))
             self.assertTrue(visitor.is_visitor(1, view))
-            self.assertTrue(achievement.done(7, view))
             self.assertEqual(playthrough.game_round(view), 3)
             self.assertTrue(modes.debug(view))
             self.assertEqual(library.holder(11, view), 1)

@@ -1,5 +1,5 @@
 """
-验证 DT-2a 的 12 个非 Num 结构体域在实时 World 上走列式单字段直读（零 get_struct_view），
+验证 DT-2a 的 11 个非 Num 结构体域在实时 World 上走列式单字段直读（零 get_struct_view），
 并保持草稿暂存、离场角色、ReadOnlyWorldView 读槽追踪与 GameState 读取完全一致。
 """
 
@@ -9,7 +9,6 @@ from Script.Design import game_time
 from Script.Kernel import _world_structs, core, world_views
 from Script.Modules import load_order
 from Script.Modules.domains import (
-    achievement,
     action_info,
     commission,
     first_record,
@@ -28,7 +27,7 @@ from tests.fast.base import FastTestCase
 
 
 class DT2AStructFieldReadsTest(FastTestCase):
-    """验证 12 个非 Num 结构体域的单字段列读、空写短路与全路径语义一致"""
+    """验证 11 个非 Num 结构体域的单字段列读、空写短路与全路径语义一致"""
 
     def setUp(self) -> None:
         """载入内核模块并准备博士与一名干员"""
@@ -38,7 +37,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
         self.world.chara(1, "阿米娅")
 
     def _seed_live_world(self) -> None:
-        """在核心状态里为 12 个结构体域写入非默认值并同步至实时 World"""
+        """在核心状态里为 11 个结构体域写入非默认值并同步至实时 World"""
         now = game_time.now()
         later = game_time.at(game_time.minutes(now) + 60)
         with kernel_data.writing():
@@ -49,8 +48,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             with h_state.editing(1) as hs:
                 hs.orgasm_level[4] = 2
                 hs.orgasm_count[4] = [1, 3]
-            achievement.put("gift_count", 7)
-            achievement.set_entry("achievement_dict", 9, True)
             commission.start(10, [1], later, [1])
             commission.mark(11, 1)
             commission.mark(12, -1)
@@ -81,7 +78,7 @@ class DT2AStructFieldReadsTest(FastTestCase):
     def test_live_world_reads_and_noop_writes_skip_get_struct_view(
         self,
     ) -> None:
-        """实时 World 上 12 域单字段读取与无变更写入全部走 get_struct_field 且零 get_struct_view"""
+        """实时 World 上 11 域单字段读取与无变更写入全部走 get_struct_field 且零 get_struct_view"""
         self._seed_live_world()
         now = game_time.now()
         later = game_time.at(game_time.minutes(now) + 60)
@@ -111,8 +108,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             self.assertEqual(h_state.orgasm_level(1, 4), 2)
             self.assertEqual(h_state.orgasm_level_map(1), {4: 2})
             self.assertEqual(h_state.orgasm_count_totals(1), (1, 3))
-            self.assertEqual(achievement.get("gift_count"), 7)
-            self.assertTrue(achievement.done(9))
             self.assertIn(10, commission.ongoing())
             self.assertEqual(
                 commission.next_end_after(game_time.minutes(now)),
@@ -148,7 +143,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             action_info.update(1, talk_count=5, talk_time=now)
             h_state.set(1, bondage=3, condom_count=(2, 10))
             h_state.set_body_item(1, 8, True, later)
-            achievement.put("gift_count", 7)
             first_record.set(1, first_meet=0)
             history.set_recent(["b1"])
             location.set_move(18, later)
@@ -179,7 +173,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             self.assertTrue(flags.get(1, "is_h", view))
             self.assertEqual(action_info.get(1, "talk_count", view), 5)
             self.assertEqual(h_state.get(1, "bondage", view), 3)
-            self.assertEqual(achievement.get("gift_count", view), 7)
             self.assertEqual(commission.finished(view), frozenset({11}))
             self.assertEqual(first_record.get(1, "first_meet", view), 0)
             self.assertEqual(location.country(view), location.START)
@@ -201,7 +194,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
             ("cf", "1", h_state.KEY, "bondage"),
             ("cf", "1", first_record.KEY, "first_meet"),
             ("cf", "1", player_collection.KEY, "next_soft_egg_id"),
-            ("gf", achievement.KEY, "gift_count"),
             ("gf", commission.KEY, "finished"),
             ("gf", location.KEY, "country"),
             ("gf", playthrough.SETTINGS, playthrough.DIFFICULTY),
@@ -242,7 +234,6 @@ class DT2AStructFieldReadsTest(FastTestCase):
         self.assertTrue(flags.get(1, "is_h", snap))
         self.assertEqual(action_info.get(1, "talk_count", snap), 5)
         self.assertEqual(h_state.get(1, "bondage", snap), 3)
-        self.assertEqual(achievement.get("gift_count", snap), 7)
         self.assertEqual(location.country(snap), location.START)
 
         draft = core.begin_pick_draft()

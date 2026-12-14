@@ -14,13 +14,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 import functools
-from typing import Any, Protocol, TypeGuard, cast
+from typing import Any, Protocol, TypeGuard
 
 from Script.Core import constant, num
 from Script.Design import game_time, map_handle
 from Script.Modules.domains import (
     abilities,
-    achievement,
     action_info,
     activity,
     flags,
@@ -48,6 +47,8 @@ _LIVE = CharacterUniverse.LIVE
 _NPC = CharacterUniverse.ACTIVE_NPCS
 _ALL = CharacterUniverse.ALL
 _HYP_THRESHOLDS = {4: 50, 5: 100, 6: 200, 7: 200}
+_TIME_STOP_DURATION = "achievements.time_stop_duration"
+"""蚀刻章插件声明的累计时停时长全局键"""
 
 
 class _CheckFn(Protocol):
@@ -167,7 +168,7 @@ def _time_hm_ok(t: object) -> bool:
     "时停开启时玩家处于时停无意识",
     _PL,
     (flags.KEY, activity.BEHAVIOR),
-    (modes.TIME_STOP, achievement.KEY),
+    (modes.TIME_STOP, _TIME_STOP_DURATION),
 )
 def check_time_stop_player_unconscious(
     ctx: CheckContext, cid: int
@@ -178,7 +179,7 @@ def check_time_stop_player_unconscious(
     u = _u(ctx, cid)
     if u == 3:
         return []
-    ach = cast(Mapping[str, Any], ctx.global_raw(achievement.KEY))
+    duration = ctx.global_stored(_TIME_STOP_DURATION) or 0
     return [
         make_failure(
             "MIND-01",
@@ -186,7 +187,7 @@ def check_time_stop_player_unconscious(
             (
                 f"时停开启(time_stop_mode=True)但玩家sp_flag.unconscious_h={u}(应为3)，"
                 f"behavior_id={_behavior_id(ctx, cid)}，"
-                f"累计时停时长={ach.get('time_stop_duration', 0)}"
+                f"累计时停时长={duration}"
             ),
             [cid],
         )

@@ -60,7 +60,7 @@ REPLACEMENT_HINT = (
 
 LEGACY_BUDGET: Mapping[str, int] = MappingProxyType(
     {
-        "Script/Modules/domains/achievement.py": 2,
+        "Script/Modules/domains/achievement.py": 1,
         "Script/Modules/domains/activity.py": 1,
         "Script/Modules/domains/activity_record.py": 2,
         "Script/Modules/domains/commission.py": 2,

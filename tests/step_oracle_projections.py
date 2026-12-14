@@ -147,11 +147,35 @@ def _bookmarks_legacy_globals(fields: Mapping[str, Any]) -> dict[str, Any]:
     return {BOOKMARKS_KEY: places} if places else {}
 
 
+ACHIEVEMENT_KEY = "world.achievement"
+"""旧版成就全局键"""
+ACHIEVEMENTS_PREFIX = "achievements."
+"""蚀刻章插件字段键前缀"""
+
+
+def _achievements_legacy_globals(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """将蚀刻章插件字段投影为旧版 world.achievement 字典，供 step_oracle 对比"""
+    from Script.Modules.domains import achievement
+
+    prefix = len(ACHIEVEMENTS_PREFIX)
+    owned = {
+        key[prefix:]: dict(value) if isinstance(value, Mapping) else value
+        for key, value in fields.items()
+        if key.startswith(ACHIEVEMENTS_PREFIX)
+    }
+    if not owned:
+        return {}
+    return {ACHIEVEMENT_KEY: {**achievement.DEFAULT, **owned}}
+
+
 PLUGIN_PROJECTIONS = {
     "hunger": PluginProjection(characters=_HUNGER_FIELDS),
     "body_needs": PluginProjection(characters=_BODY_NEEDS_FIELDS),
     "canteen": PluginProjection(legacy_globals=_canteen_legacy_globals),
     "map_bookmarks": PluginProjection(legacy_globals=_bookmarks_legacy_globals),
+    "achievements": PluginProjection(
+        legacy_globals=_achievements_legacy_globals
+    ),
 }
 
 CHARACTER_PROJECTIONS = tuple(
