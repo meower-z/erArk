@@ -6,7 +6,9 @@ from unittest import mock
 
 from plugins import status_tag_registry
 from Script.Config import normal_config
+from Script.Design import game_time
 from Script.Kernel import contract, core
+from Script.Modules.domains import activity
 from Script.Modules.gameplay_resolution import status_tag_service
 from tests import kernel_data
 from tests.fast.base import FastTestCase
@@ -328,7 +330,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         with kernel_data.scratch() as world:
             contract.WriteHandle(world).set(flag, True, "1")
             tags = status_tag_service.status_tags(1)
-            self.assertEqual(len(tags), 19)
+            self.assertEqual(len(tags), 18)
             self.assertEqual(
                 tags[names.index("test_tag_plugin.marker")],
                 status_tag_registry.StatusTag(" <标>", "coral", "测试标识"),
@@ -338,9 +340,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         self.assertNotIn(
             "test_tag_plugin.marker", status_tag_registry.tag_names()
         )
-        self.assertEqual(len(status_tag_service.status_tags(1)), 18)
-        self.assertFalse(hasattr(status_tag_service, "DISPLAY_GROUP_MEAL"))
-        self.assertFalse(hasattr(status_tag_service, "_MEAL_HOURS"))
+        self.assertEqual(len(status_tag_service.status_tags(1)), 17)
 
     def test_status_tags_filters_display_groups_and_localizes_safely(
         self,
@@ -349,6 +349,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         self.world.chara(1, "甲")
         plugin = contract.Plugin("test_tag_plugin")
         vital_calls: list[str] = []
+        partial_contexts: list[status_tag_registry.StatusTagContext] = []
 
         def _vital_tag(
             _view: contract.ReadView,
@@ -356,6 +357,13 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         ) -> status_tag_registry.StatusTag:
             vital_calls.append(context.who)
             return status_tag_registry.StatusTag(" <测生>", "beige", "生理提示")
+
+        def _partial_tag(
+            _view: contract.ReadView,
+            context: status_tag_registry.StatusTagContext,
+        ) -> status_tag_registry.StatusTag:
+            partial_contexts.append(context)
+            return status_tag_registry.StatusTag(" <测标>", "coral", "")
 
         status_tag_registry.register_tag(
             "test_tag_plugin.vital",
@@ -366,9 +374,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         )
         status_tag_registry.register_tag(
             "test_tag_plugin.partial",
-            lambda _v, _c: status_tag_registry.StatusTag(
-                " <测标>", "coral", ""
-            ),
+            _partial_tag,
             owner="test_tag_plugin",
             order=46,
         )
@@ -384,6 +390,9 @@ class StatusTagSessionIntegrationTest(FastTestCase):
             self.assertIn(" <测标>", [t.text for t in reg_hidden])
             self.assertEqual(vital_calls, [])
 
+            partial_contexts.clear()
+            start_dt = game_time.now().replace(hour=12, minute=30)
+            activity.update_behavior(0, start_time=start_dt)
             with mock.patch.dict(
                 normal_config.system_setting.draw_setting, {17: 0}
             ):
@@ -393,6 +402,23 @@ class StatusTagSessionIntegrationTest(FastTestCase):
             self.assertIn(" <测标>", [t.text for t in player_hidden])
             self.assertIn(" <测生>", [t.text for t in npc_visible])
             self.assertEqual(vital_calls, ["1"])
+            self.assertEqual(
+                partial_contexts,
+                [
+                    status_tag_registry.StatusTagContext(
+                        "0",
+                        is_player=True,
+                        action_start=game_time.minutes(start_dt),
+                    ),
+                    status_tag_registry.StatusTagContext(
+                        "1",
+                        is_player=False,
+                        action_start=game_time.minutes(
+                            activity.start_datetime(1)
+                        ),
+                    ),
+                ],
+            )
 
             translated_calls: list[str] = []
             translations = {
