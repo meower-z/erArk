@@ -60,7 +60,7 @@ def eat_block(kind: EatKind | None, special: bool) -> EatBlock | None:
 
 def put_selfmade_food_in() -> None:
     """
-    将角色 0 背包中正常调味的食物放入食堂取餐区。
+    将角色 0 背包中正常调味的食物放入食堂取餐区；食堂插件关闭时直接返回。
     函数按背包顺序取出 special_seasoning 为 0 的食物，将其上架到对应食谱编号的食堂货架。
     其他调味类型的食物留在背包中。
     开场提示与逐份上架提示按文本宽度装入同一个纯提示 StoryPayload 发出。
@@ -69,6 +69,8 @@ def put_selfmade_food_in() -> None:
     Return arguments:
     None -- 无返回值，直接更新玩家食物背包与食堂货架
     """
+    if not kitchen.is_open():
+        return
     character_data: identity.Identity = identity.of(0)
 
     id_list_normal = []

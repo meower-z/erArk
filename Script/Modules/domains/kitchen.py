@@ -1,146 +1,100 @@
-"""
-食堂货架的全局键 base.dining_hall
-=================================
-值是两层嵌套持久化映射 {食谱id的字符串: {食物uid的字符串: 食物记录}}，食物记录见 food_record.record。没有这个键时读空表。
-读出时食谱按编号升序、架内食物按品质降序（带制作者优先、uid 升序兜底）排列。卖空的货架作为空表保留。
-上架与取餐对内外两层做持久化局部更新，读出的食物是按记录新建的 Food 对象，改它不改货架。
-"""
+"""食堂货架领域适配层：通过契约索引与效果注册表桥接 canteen 插件，插件关闭时只读空表且跳过写入。"""
 
 from collections.abc import Mapping
 from typing import Any, cast
 from uuid import UUID
 
+from plugins import action_effect_registry
 from Script.Core import game_type
-from Script.Kernel import core, schema, state as kernel_state
+from Script.Kernel import contract, core
 from Script.Modules.domains import _store, food_record
 
+PLUGIN_ID = "canteen"
 KEY = "base.dining_hall"
-""" 食堂货架在全局数据里的键 """
+SHELVES_INDEX = "canteen.shelves"
+STOCK_EFFECT = "canteen.stock"
+TAKE_EFFECT = "canteen.take"
+CLEAR_EFFECT = "canteen.clear"
+_EFFECT_WHO = "0"
 
-type Shelves = Mapping[str, Mapping[str, Mapping[str, core.JSON]]]
-""" 存下的货架：食谱id的字符串到食物uid的字符串到食物记录 """
-
-schema.declare_family(
-    KEY, "global", schema.Bag(kernel_state.EMPTY_DATA), sparse=True
-)
-
-
-def _stored(game: _store.StateView | None = None) -> Shelves:
-    return cast(Shelves, _store.get(None, KEY, game))
+type _Stored = tuple[tuple[str, tuple[tuple[str, Mapping[str, Any]], ...]], ...]
 
 
-def _recipe_order(recipe: str) -> tuple[int, int, str]:
-    if recipe.isascii() and recipe.isdigit():
-        return (0, int(recipe), recipe)
-    return (1, 0, recipe)
+def is_open() -> bool:
+    """返回食堂插件当前是否已挂载启用。"""
+    return contract.active_plugin(PLUGIN_ID) is not None
 
 
-def _food_order(
-    foods: Mapping[str, Mapping[str, core.JSON]], uid: str
-) -> tuple[int, bool, str]:
-    kept = foods[uid]
-    raw_quality = kept.get("quality", 0)
-    quality = int(raw_quality) if isinstance(raw_quality, int | float) else 0
-    return (-quality, not bool(kept.get("maker", "")), uid)
+def _stored() -> _Stored:
+    if not is_open():
+        return ()
+    raw = contract.ReadView(core.world()).lookup(SHELVES_INDEX)
+    return cast(_Stored, raw) if isinstance(raw, tuple) else ()
 
 
-def shelves(
-    game: _store.StateView | None = None,
-) -> dict[str, dict[UUID, game_type.Food]]:
-    """
-    食堂的全部货架
-    Keyword arguments:
-    game -- 给出时只读这个状态视图，没有时读当前 World
-    Return arguments:
-    dict -- 食谱id的字符串到 {食物uid: Food}，按食谱编号升序、架内按品质降序（带制作者优先、uid升序兜底）排列，Food 都是新建的对象
-    """
-    stored = _stored(game)
+def _run(effect_id: str, payload: object) -> None:
+    if not is_open() or not action_effect_registry.has_effect(effect_id):
+        return
+    action_effect_registry.run_effect(
+        effect_id,
+        contract.WriteHandle(_store.writable_world()),
+        action_effect_registry.ActionEffectContext(
+            who=_EFFECT_WHO, payload=payload
+        ),
+    )
+
+
+def shelves() -> dict[str, dict[UUID, game_type.Food]]:
+    """返回食堂全部有序货架的食物副本；插件关闭时返回空字典。"""
     return {
         recipe: {
-            UUID(uid): food_record.food(uid, stored[recipe][uid])
-            for uid in sorted(
-                stored[recipe], key=lambda u: _food_order(stored[recipe], u)
-            )
+            UUID(uid): food_record.food(uid, stored) for uid, stored in foods
         }
-        for recipe in sorted(stored, key=_recipe_order)
+        for recipe, foods in _stored()
     }
 
 
-def shelf(
-    recipe: str, game: _store.StateView | None = None
-) -> dict[UUID, game_type.Food]:
-    """
-    一种食谱的货架
-    Keyword arguments:
-    recipe -- 食谱id的字符串
-    game -- 给出时只读这个状态视图，没有时读当前 World
-    Return arguments:
-    dict -- 食物uid到按记录新建的 Food，按品质降序（带制作者优先、uid升序兜底）排列，没有这个货架时为空表
-    """
-    foods = _stored(game).get(recipe, {})
-    return {
-        UUID(uid): food_record.food(uid, foods[uid])
-        for uid in sorted(foods, key=lambda u: _food_order(foods, u))
-    }
+def shelf(recipe: str) -> dict[UUID, game_type.Food]:
+    """返回单个食谱货架的食物副本；不存在或插件关闭时返回空字典。"""
+    for name, foods in _stored():
+        if name == recipe:
+            return {
+                UUID(uid): food_record.food(uid, stored)
+                for uid, stored in foods
+            }
+    return {}
 
 
-def find(
-    recipe: str, uid: str, game: _store.StateView | None = None
-) -> game_type.Food | None:
-    """
-    一种食谱的货架上的一份食物
-    Keyword arguments:
-    recipe -- 食谱id的字符串
-    uid -- 食物uid的字符串
-    game -- 给出时只读这个状态视图，没有时读当前 World
-    Return arguments:
-    game_type.Food | None -- 按记录新建的食物，货架上没有这份食物时为 None
-    """
-    kept = _stored(game).get(recipe, {}).get(uid)
-    return None if kept is None else food_record.food(uid, kept)
+def find(recipe: str, uid: str) -> game_type.Food | None:
+    """按食谱编号与食物 uid 查找货架食物副本；找不到或插件关闭时返回 None。"""
+    for name, foods in _stored():
+        if name == recipe:
+            for food_uid, stored in foods:
+                if food_uid == uid:
+                    return food_record.food(uid, stored)
+    return None
 
 
 def stock(recipe: str, new_food: game_type.Food) -> None:
-    """
-    把食物的记录放上 recipe 的货架，按两层持久化局部更新写入
-    Keyword arguments:
-    recipe -- 食谱id的字符串
-    new_food -- 食物
-    """
-    current = _stored()
-    inner = cast(
-        Mapping[str, core.JSON],
-        current.get(recipe, kernel_state.EMPTY_DATA),
+    """通过食堂插件效果上架食物；插件关闭时跳过。"""
+    _run(
+        STOCK_EFFECT,
+        (recipe, str(new_food.uid), food_record.record(new_food)),
     )
-    updated_shelf = kernel_state.map_set(
-        inner, str(new_food.uid), cast(core.JSON, food_record.record(new_food))
-    )
-    _store.set_family_entry(None, KEY, recipe, updated_shelf)
 
 
 def take(recipe: str, uid: str) -> game_type.Food:
-    """
-    从货架上拿走一份食物，按两层持久化局部更新写入。货架卖空时作为空表保留
-    Keyword arguments:
-    recipe -- 食谱id的字符串
-    uid -- 食物uid的字符串
-    Return arguments:
-    game_type.Food -- 拿走的食物，按记录新建
-    """
-    current = _stored()
-    inner = current[recipe]
-    kept = inner[uid]
-    updated_shelf = kernel_state.map_delete(
-        cast(Mapping[str, core.JSON], inner), uid
-    )
-    _store.set_family_entry(None, KEY, recipe, updated_shelf)
-    return food_record.food(uid, kept)
+    """按食谱编号与食物 uid 从食堂货架取走食物并返回副本；不存在时抛出 KeyError。"""
+    found = find(recipe, uid)
+    if found is None:
+        raise KeyError(uid)
+    _run(TAKE_EFFECT, uid)
+    return found
 
 
 def clear() -> None:
-    """撤掉全部货架，空货架也撤掉"""
-    if _stored():
-        _store.put(None, KEY, kernel_state.EMPTY_DATA)
+    """通过食堂插件效果清空全部货架；插件关闭时跳过。"""
+    _run(CLEAR_EFFECT, None)
 
 
 PICKLED = "dining_hall_data"

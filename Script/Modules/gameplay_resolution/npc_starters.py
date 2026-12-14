@@ -128,12 +128,15 @@ def npc_cloth(who: int, data: intent.Intent) -> None:
 
 @starts.starter("restock_shop")
 def restock_shop(who: int, data: intent.Intent) -> None:
+    """按商店编号补货：-1 刷新食堂与全部餐厅，其余编号仅刷新对应餐厅。"""
     from Script.System.Cooking_System import cooking
 
     shop = int(str(_args(data)["shop"]))
-    if shop in (-1, -2):
+    if shop == -1:
         cooking.restock_canteen()
-    cooking.restock_restaurants(shop if shop >= 0 else None)
+        cooking.restock_restaurants()
+    else:
+        cooking.restock_restaurants(shop)
 
 
 def _find(

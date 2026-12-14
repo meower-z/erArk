@@ -403,6 +403,12 @@ def character_move_to_foodshop(character_id: int) -> choice.Plan:
     character_id -- 角色id
     """
     plan = handle_state_machine.new_plan(character_id)
+    if (
+        plan.get("action_info.eat_food_restaurant") == -1
+        and not kitchen.is_open()
+        and not _reroute_from_canteen(plan)
+    ):
+        return plan
     # 没有指定餐厅id的就去食堂，有指定餐厅id的就去指定的餐厅
     if plan.get("action_info.eat_food_restaurant") == -1:
         to_foodshop = map_handle.get_map_system_path_for_str(
@@ -415,6 +421,9 @@ def character_move_to_foodshop(character_id: int) -> choice.Plan:
             random.choice(constant.place_data[place_tag])
         )
     move_success = plan.move(to_foodshop)
+    if not move_success and not kitchen.is_open():
+        _give_up_shopping(plan)
+        return plan
     # 如果没有去食堂且移动失败了，则将移动目标重定向为食堂
     if plan.get("action_info.eat_food_restaurant") != -1 and not move_success:
         plan.set("action_info.eat_food_restaurant", -1)
@@ -2920,24 +2929,17 @@ def character_start_eat_food(character_id: int) -> choice.Plan:
     plan.set("behavior.duration", 1)
     plan.set("state", constant.CharacterStatus.STATUS_WAIT)
     plan.set("hunger.eat_phase", 1)
+    canteen_open = kitchen.is_open()
     # 随机三分之一的几率去食堂，其他几率去美食街
-    if random.randint(1, 3) == 1:
+    if canteen_open and random.randint(1, 3) == 1:
         plan.set("action_info.eat_food_restaurant", -1)
     else:
-        # 首先获取所有开放的餐厅id
-        all_restaurant_id_list = []
-        if len(economy.shops_open()):
-            for shop_name in economy.shops_open():
-                for restaurant_id in game_config.config_restaurant:
-                    if (
-                        game_config.config_restaurant[restaurant_id].name
-                        == shop_name
-                    ):
-                        all_restaurant_id_list.append(restaurant_id)
-                        break
+        all_restaurant_id_list = _open_restaurant_ids()
         # 如果没有开放的餐厅则去食堂
         if not len(all_restaurant_id_list):
             plan.set("action_info.eat_food_restaurant", -1)
+            if not canteen_open:
+                plan.set("hunger.eat_phase", 2)
         else:
             plan.set(
                 "action_info.eat_food_restaurant",
@@ -2977,8 +2979,13 @@ def character_buy_rand_food_at_foodshop(character_id: int) -> choice.Plan:
     plan.set("target_character_id", character_id)
     all_food_list = []
     make_food_list = []
+    restaurant_id = action_info.get(character_id, "eat_food_restaurant")
+    if restaurant_id == -1 and not kitchen.is_open():
+        if not _reroute_from_canteen(plan):
+            return plan
+        restaurant_id = plan.get("action_info.eat_food_restaurant")
     # 在食堂购买
-    if action_info.get(character_id, "eat_food_restaurant") == -1:
+    if restaurant_id == -1:
         # 收集还有食物的货架的食谱id
         shelves = kitchen.shelves()
         for recipes_id, foods in shelves.items():
@@ -3008,7 +3015,6 @@ def character_buy_rand_food_at_foodshop(character_id: int) -> choice.Plan:
         _buy_food(plan, -1, now_food_id, now_food.uid)
     # 在指定餐厅购买
     else:
-        restaurant_id = action_info.get(character_id, "eat_food_restaurant")
         shelf = economy.shelf(restaurant_id)
         all_food_list = [recipe for recipe, foods in shelf.items() if foods]
         if not len(all_food_list):
@@ -3036,6 +3042,35 @@ def character_buy_rand_food_at_foodshop(character_id: int) -> choice.Plan:
     ):
         plan.set("hunger.eat_phase", 2)
     return plan
+
+
+def _open_restaurant_ids() -> list[int]:
+    """返回当前处于营业状态的餐厅编号列表。"""
+    open_ids: list[int] = []
+    for shop_name in economy.shops_open():
+        for restaurant_id in game_config.config_restaurant:
+            if game_config.config_restaurant[restaurant_id].name == shop_name:
+                open_ids.append(restaurant_id)
+                break
+    return open_ids
+
+
+def _give_up_shopping(plan: choice.Plan) -> None:
+    """无可用购餐去处时清除代购标记或结束本轮寻食阶段。"""
+    if plan.get("sp_flag.help_buy_food"):
+        plan.set("sp_flag.help_buy_food", 0)
+    else:
+        plan.set("hunger.eat_phase", 2)
+
+
+def _reroute_from_canteen(plan: choice.Plan) -> bool:
+    """食堂关闭时改派到营业中的餐厅；无餐厅营业则放弃购餐并返回 False。"""
+    open_ids = _open_restaurant_ids()
+    if not open_ids:
+        _give_up_shopping(plan)
+        return False
+    plan.set("action_info.eat_food_restaurant", random.choice(open_ids))
+    return True
 
 
 def _buy_food(

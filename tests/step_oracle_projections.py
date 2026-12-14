@@ -97,9 +97,48 @@ _BODY_NEEDS_FIELDS = tuple(
     for name in _BODY_NEEDS_NAMES
 )
 
+DINING_HALL_KEY = "base.dining_hall"
+CANTEEN_ITEMS_KEY = "canteen.items"
+CANTEEN_SOLD_OUT_KEY = "canteen.sold_out"
+_FOOD_FIELDS: tuple[str, ...] = (
+    "id",
+    "name",
+    "quality",
+    "maker",
+    "recipe",
+    "special_seasoning",
+    "special_seasoning_amount",
+    "milk_ml",
+    "urine_ml",
+)
+
+
+def dining_hall(
+    items: Mapping[str, Any] | None, sold_out: Mapping[str, Any] | None
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """将食堂扁平映射 canteen.items 与 canteen.sold_out 还原为旧嵌套货架结构。"""
+    hall: dict[str, dict[str, dict[str, Any]]] = {
+        shelf: {} for shelf in sold_out or {}
+    }
+    for uid, item in (items or {}).items():
+        hall.setdefault(item[0], {})[uid] = dict(
+            zip(_FOOD_FIELDS, item[1:], strict=True)
+        )
+    return hall
+
+
+def _canteen_legacy_globals(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """将全局表中的食堂插件键投影回旧键 base.dining_hall。"""
+    hall = dining_hall(
+        fields.get(CANTEEN_ITEMS_KEY), fields.get(CANTEEN_SOLD_OUT_KEY)
+    )
+    return {DINING_HALL_KEY: hall} if hall else {}
+
+
 PLUGIN_PROJECTIONS = {
     "hunger": PluginProjection(characters=_HUNGER_FIELDS),
     "body_needs": PluginProjection(characters=_BODY_NEEDS_FIELDS),
+    "canteen": PluginProjection(legacy_globals=_canteen_legacy_globals),
 }
 
 CHARACTER_PROJECTIONS = tuple(
@@ -236,7 +275,15 @@ def project_action_data(action_data: Any) -> Any:
 
 
 def project_global_mapping(data: Mapping[Any, Any]) -> Mapping[Any, Any]:
-    """对全局数据中的离场角色条目应用与在编角色一致的键名投影"""
+    """投影全局映射中的食堂插件键与离场角色键名，保持迁移前后摘要一致"""
+    if CANTEEN_ITEMS_KEY in data or CANTEEN_SOLD_OUT_KEY in data:
+        out = {
+            k: v
+            for k, v in data.items()
+            if k not in (CANTEEN_ITEMS_KEY, CANTEEN_SOLD_OUT_KEY)
+        }
+        out.update(_canteen_legacy_globals(data))
+        data = out
     raw_offstage = data.get(OFFSTAGE_KEY)
     if not isinstance(raw_offstage, Mapping):
         return data

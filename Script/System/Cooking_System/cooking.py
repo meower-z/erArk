@@ -181,8 +181,10 @@ def cook(
 def restock_canteen(*, clear: bool = False) -> None:
     """
     按在编干员人数刷新食堂预制菜货架（每人 3 份，品质 1~5）。
-    clear 为 True 时先清空食堂货架。
+    clear 为 True 时先清空食堂货架；食堂插件关闭时直接返回。
     """
+    if not kitchen.is_open():
+        return
     if clear:
         kitchen.clear()
     max_people = roster.count()
