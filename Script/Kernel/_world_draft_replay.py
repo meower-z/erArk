@@ -429,7 +429,9 @@ def replay_pick_draft(
                 raise RuntimeError(f"unsupported pick draft entry {entry!r}")
         for who in interrupts:
             interrupt_fn(str(who))
-    except BaseException:
+    except BaseException as exc:
         rollback_mark(world, mark_id, dirty_snap)
+        if isinstance(exc, (KeyError, TypeError, ValueError)):
+            raise RuntimeError("invalid pick draft entry") from exc
         raise
     world._journal.commit_mark(mark_id)

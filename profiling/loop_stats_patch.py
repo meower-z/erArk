@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import time
 from typing import TYPE_CHECKING
+from Script.Kernel import contract
 from Script.Modules.domains import roster
 
 if TYPE_CHECKING:
@@ -120,10 +121,12 @@ def apply_loop_stats_patch() -> None:
     # ---- AI 决策级：choose_state_machine / search_target ----
     original_choose_decision = handle_npc_ai.choose_decision
 
-    def _timed_choose_decision(character_id: int) -> int | str | None:
+    def _timed_choose_decision(
+        character_id: int, view: contract.ReadView
+    ) -> int | str | None:
         loop_stats["choose_state_machine_calls"] += 1
         t0 = time.perf_counter()
-        result = original_choose_decision(character_id)
+        result = original_choose_decision(character_id, view)
         loop_stats["choose_state_machine_time"] += time.perf_counter() - t0
         return result
 

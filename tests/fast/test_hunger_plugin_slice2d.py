@@ -175,8 +175,8 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         post = names.index(time_hooks.LEGACY_REALTIME_POST_SETTLE_BEAT)
         self.assertLess(legacy, growth)
         self.assertLess(growth, post)
-        self.assertFalse(action_effect_registry.has_effect("hunger.feed"))
-        self.assertNotIn("hunger.feed", constant.settle_behavior_effect_data)
+        self.assertTrue(action_effect_registry.has_effect("hunger.feed"))
+        self.assertIn("hunger.feed", constant.settle_behavior_effect_data)
 
     def test_adapter_unclamped_set_offstage_and_read_only_guard(
         self,
@@ -527,6 +527,14 @@ class HungerSlice2dRuntimeTest(FastTestCase):
                     hunger_plugin.growth_beat,
                     owner=hunger_plugin.PLUGIN.id,
                 )
+            if not action_effect_registry.has_effect(
+                hunger_plugin.FEED_EFFECT_ID
+            ):
+                action_effect_registry.register_effect(
+                    hunger_plugin.FEED_EFFECT_ID,
+                    hunger_plugin._feed_effect,
+                    owner=hunger_plugin.PLUGIN.id,
+                )
             if prev:
                 contract.mount_plugins(prev, legacy_reads=prev_reads)
             else:
@@ -551,6 +559,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             }
         )
         clock_beat_registry.unregister_beat(hunger_plugin.GROWTH_BEAT_NAME)
+        action_effect_registry.unregister_effect(hunger_plugin.FEED_EFFECT_ID)
         contract.mount_plugins(without_hunger, legacy_reads=without_reads)
         core.reset_state(core.GameState(snap.clock, stripped, snap.data))
         self.assertIsNone(contract.active_plugin("hunger"))

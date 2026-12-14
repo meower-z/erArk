@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from plugins import clock_beat_registry
+from plugins import action_effect_registry, clock_beat_registry
 from Script.Kernel import contract
 
 HUNGER_MIN: int = 0
@@ -23,6 +23,8 @@ NEEDS_LEGACY_KEY: str = "body.needs"
 """ 过渡期经 manifest legacy_reads 只读访问的生理需求旧表键名 """
 GROWTH_BEAT_NAME: str = "hunger.growth"
 """ 饥饿增长在 clock_beat_registry 中的节拍名称 """
+FEED_EFFECT_ID: str = "hunger.feed"
+""" 饥饿减少在 action_effect_registry 中的效果标识 """
 
 PLUGIN = contract.Plugin("hunger")
 """ 饥饿插件契约声明对象 """
@@ -108,14 +110,31 @@ def growth_beat(
         handle.add(_LEVEL, delta, beat.who)
 
 
+def _feed_effect(
+    handle: contract.WriteHandle,
+    context: action_effect_registry.ActionEffectContext,
+) -> None:
+    if type(context.payload) is not int:
+        raise TypeError(
+            f"hunger.feed payload must be int, got {context.payload!r}"
+        )
+    feed(handle, context.who, context.payload)
+
+
 clock_beat_registry.register_beat(
     GROWTH_BEAT_NAME,
     growth_beat,
     owner=PLUGIN.id,
 )
+action_effect_registry.register_effect(
+    FEED_EFFECT_ID,
+    _feed_effect,
+    owner=PLUGIN.id,
+)
 
 __all__ = (
     "DEFAULT_LEVEL",
+    "FEED_EFFECT_ID",
     "GROWTH_BEAT_NAME",
     "HUNGER_MAX",
     "HUNGER_MIN",

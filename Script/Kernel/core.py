@@ -154,6 +154,7 @@ def _invalidate_runtime() -> None:
 
 def _detach_world() -> None:
     if (w := _world_rt._world) is not None:
+        _world_rt.flush_if_idle(_context, _ends)
         snap = w.snapshot_with_index()
         _context.state = _context.boundary = snap
         _world_rt.commit_reset(snap, None, lazy=True)

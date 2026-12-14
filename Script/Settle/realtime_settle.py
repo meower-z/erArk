@@ -6,7 +6,7 @@ import datetime
 import functools
 from types import FunctionType
 from typing import TYPE_CHECKING
-from plugins import clock_beat_registry
+from plugins import action_effect_registry as _effects, clock_beat_registry
 from Script.Kernel import contract
 from Script.Core import game_path_config, constant, get_text, num
 from Script.Design import (
@@ -28,7 +28,6 @@ from Script.Modules.domains import (
 )
 from Script.Modules.domains import (
     h_state,
-    hunger,
     modes,
     needs,
     player_ability,
@@ -354,14 +353,16 @@ def settle_semen_flow(character_id: int, true_add_time: int) -> None:
 
 
 def settle_post_beat(
-    _handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
+    handle: contract.WriteHandle, beat: clock_beat_registry.CharacterBeat
 ) -> None:
     cid = int(beat.who)
     if not cid or beat.active_minutes <= 0:
         return
-    amount = sum(_absorb_semen(cid, beat.active_minutes, p) for p in (8, 15))
-    if amount and contract.active_plugin("hunger") is not None:
-        hunger.set(cid, num.Num(max(0, hunger.get(cid) - amount)))
+    for part in (8, 15):
+        amount = _absorb_semen(cid, beat.active_minutes, part)
+        if amount > 0 and _effects.has_effect("hunger.feed"):
+            ctx = _effects.ActionEffectContext(beat.who, payload=int(amount))
+            _effects.run_effect("hunger.feed", handle, ctx)
 
 
 def _absorb_semen(

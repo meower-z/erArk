@@ -134,7 +134,7 @@ class NpcGoalLoadValidatorTest(FastTestCase):
             )
 
         plug = contract.Plugin("hunger_mock")
-        plug.action("eat_bag_food", start=lambda _v, _a: ())
+        plug.action("eat_bag_food", start=lambda _v, _a: None)
         contract.mount_plugins((plug,))
         w_dotted = self._idle_world_with_goal(
             "hunger_mock.eat_bag_food", "eat_food"
