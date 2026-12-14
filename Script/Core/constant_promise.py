@@ -380,6 +380,8 @@ class Premise:
     """ 地点_定位 不在取餐区 """
     CANTEEN_ENABLED = "canteen.enabled"
     """ 食堂插件已启用 """
+    NOT_IN_CLOSED_CANTEEN = "not_in_closed_canteen"
+    """ 地点_定位 不在已关闭的食堂取餐区 """
     IN_FOOD_SHOP = "in_food_shop"
     """ 地点_定位 在食物商店 """
     NOT_IN_FOOD_SHOP = "not_in_food_shop"

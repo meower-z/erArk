@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 import random
 from types import SimpleNamespace
 from typing import Any, cast
@@ -10,12 +12,22 @@ from unittest import mock
 from plugins import canteen, hunger as hunger_plugin, premise_registry
 from Script.Config import game_config
 from Script.Core import constant, constant_promise, game_type
-from Script.Design import handle_premise
+from Script.Design import handle_premise, map_handle
 from Script.Kernel import contract, core, schema
 from Script.Kernel.state import Action, ActionStatus
-from Script.Modules.domains import _store, action_info, economy, inventory
+from Script.Modules.domains import (
+    _store,
+    action_info,
+    activity,
+    economy,
+    inventory,
+)
 from Script.Modules.domains import flags, kitchen
-from Script.Modules.gameplay_resolution import canteen_service, npc_starters
+from Script.Modules.gameplay_resolution import (
+    canteen_service,
+    instruct_filter,
+    npc_starters,
+)
 from Script.Modules.npc_action_choice import choice
 from Script.Modules.plugins import (
     ManifestCatalog,
@@ -29,6 +41,7 @@ from Script.Modules.save_load import (
 )
 from Script.StateMachine import default as state_machine_default
 from Script.System.Cooking_System import cooking
+from Script.System.Instruct_System import handle_instruct
 from tests import hunger_level as hunger, kernel_data
 from tests.fast.base import FastTestCase
 from tests.step_oracle_projections import project_global_mapping
@@ -54,6 +67,25 @@ def _food(recipe: int) -> game_type.Food:
 
 def _closed() -> Any:
     return mock.patch.object(contract, "active_plugin", return_value=None)
+
+
+@contextmanager
+def _canteen_premise_closed() -> Generator[None]:
+    """模拟食堂插件未挂载时的前提表与活跃插件状态。"""
+    name = constant_promise.Premise.CANTEEN_ENABLED
+    without = {
+        k: v for k, v in constant.handle_premise_data.items() if k != name
+    }
+    with (
+        mock.patch.dict(constant.handle_premise_data, without, clear=True),
+        _closed(),
+        mock.patch.object(
+            handle_premise.premise_registry.core,
+            "loaded_plugins",
+            return_value=(),
+        ),
+    ):
+        yield
 
 
 class CanteenPluginTest(FastTestCase):
@@ -91,19 +123,77 @@ class CanteenPluginTest(FastTestCase):
         assert entry is not None
         self.assertEqual(entry.owner, canteen.PLUGIN.id)
         self.assertEqual(handle_premise.handle_premise(name, 0), 1)
-        without = {
-            k: v for k, v in constant.handle_premise_data.items() if k != name
-        }
-        with (
-            mock.patch.dict(constant.handle_premise_data, without, clear=True),
-            _closed(),
-            mock.patch.object(
-                handle_premise.premise_registry.core,
-                "loaded_plugins",
-                return_value=(),
-            ),
-        ):
+        with _canteen_premise_closed():
             self.assertEqual(handle_premise.handle_premise(name, 0), 0)
+
+    def test_buy_food_hidden_in_take_food_area_when_canteen_disabled(
+        self,
+    ) -> None:
+        """食堂关闭时取餐区隐藏 buy_food，共享 in_food_shop/not_in_food_shop 与餐馆小贩不受影响。"""
+        self.assertEqual(
+            handle_instruct.PANEL_INSTRUCTS[constant.Instruct.BUY_FOOD],
+            constant.Panel.FOOD_SHOP,
+        )
+        buy_premises = constant.instruct_premise_data[
+            constant.Instruct.BUY_FOOD
+        ]
+        self.assertIn(constant_promise.Premise.IN_FOOD_SHOP, buy_premises)
+        self.assertIn(
+            constant_promise.Premise.NOT_IN_CLOSED_CANTEEN, buy_premises
+        )
+        take_food = map_handle.get_map_system_path_for_str(
+            constant.place_data["Take_Food_Area"][0]
+        )
+        restaurant = map_handle.get_map_system_path_for_str(
+            constant.place_data["Restaurant"][0]
+        )
+        stall = map_handle.get_map_system_path_for_str(
+            constant.place_data["Stall_Vendor"][0]
+        )
+        dining_hall = map_handle.get_map_system_path_for_str(
+            constant.place_data["Dining_hall"][0]
+        )
+
+        def can_buy() -> bool:
+            return bool(
+                instruct_filter.judge_single_instruct_filter(
+                    constant.Instruct.BUY_FOOD,
+                    {},
+                    constant.InstructType.DAILY,
+                )[0]
+            )
+
+        def check(in_shop: int, not_closed: int, expected: bool) -> None:
+            self.assertEqual(
+                handle_premise.handle_premise(
+                    constant_promise.Premise.IN_FOOD_SHOP, 0
+                ),
+                in_shop,
+            )
+            self.assertEqual(
+                handle_premise.handle_premise(
+                    constant_promise.Premise.NOT_IN_FOOD_SHOP, 0
+                ),
+                1 - in_shop,
+            )
+            self.assertEqual(
+                handle_premise.handle_premise(
+                    constant_promise.Premise.NOT_IN_CLOSED_CANTEEN, 0
+                ),
+                not_closed,
+            )
+            self.assertIs(can_buy(), expected)
+
+        activity.set_position(0, take_food)
+        check(1, 1, True)
+
+        with _canteen_premise_closed():
+            check(1, 0, False)
+            for open_shop in (restaurant, stall):
+                activity.set_position(0, open_shop)
+                check(1, 1, True)
+            activity.set_position(0, dining_hall)
+            check(0, 1, False)
 
     def test_index_orders_shelves_and_foods(self) -> None:
         """派生索引按食谱编号、品质、自制优先与 uid 排序并保留售罄空架。"""
