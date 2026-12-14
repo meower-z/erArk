@@ -11,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 from plugins import clock_beat_registry, npc_decision_registry
 from Script.Kernel import contract, core
@@ -28,6 +29,7 @@ from Script.Modules.plugins import (
     PluginStore,
     PythonComponent,
 )
+from Script.Modules.plugins import session as plugin_session
 from Script.Modules.plugins.session import mounted_catalog
 from tests.fast.kernel_toys import KernelTestCase, Toy
 
@@ -167,3 +169,18 @@ class BaseSessionFallbackTest(KernelTestCase):
         session.enter_session((base.module,), PluginSelection())
         self.assertEqual(contract.active_plugins(), ())
         self.assertIs(mounted_catalog(), MANIFESTS)
+
+    def test_mounted_catalog_survives_temporary_remount(self) -> None:
+        """临时切空并重新挂载同一插件集后，mounted_catalog 仍返回会话目录。"""
+        plugin = contract.Plugin("remount_probe")
+        custom_cat = ManifestCatalog(())
+        self.addCleanup(contract.mount_plugins, ())
+        contract.mount_plugins((plugin,))
+        with mock.patch.object(
+            plugin_session, "_mounted_catalog", ((plugin,), custom_cat)
+        ):
+            self.assertIs(mounted_catalog(), custom_cat)
+            contract.mount_plugins(())
+            self.assertIs(mounted_catalog(), MANIFESTS)
+            contract.mount_plugins((plugin,))
+            self.assertIs(mounted_catalog(), custom_cat)
