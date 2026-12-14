@@ -29,7 +29,7 @@ from Script.Modules.domains import (
 from Script.Modules.domains import library, modes, physical_exam as px
 from Script.Modules.domains import chara_life, relations, identity
 from Script.Modules.npc_action_choice import goals
-from tests import chara_abilities as ca, kernel_data, world
+from tests import chara_abilities as ca, hunger_level, kernel_data, world
 from tests.chara_activity import aim, behave, doing, stand, status
 
 if TYPE_CHECKING:
@@ -2645,7 +2645,7 @@ def clear_need(cid: int) -> None:
         urine=num.from_int(0),
         tired=num.from_int(0),
     )
-    kernel_data.put(kernel_data.domain("hunger").set, cid, num.from_int(0))
+    kernel_data.put(hunger_level.set, cid, num.from_int(0))
     kernel_data.set_needs(cid, sleep=num.from_int(0))
     kernel_data.put(
         flags.set,

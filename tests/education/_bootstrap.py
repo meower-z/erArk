@@ -125,8 +125,8 @@ from Script.Core import (
     save_handle,
 )  # noqa: F401,E402
 from Script.UI.Moudle import draw  # noqa: E402
-from tests import chara_abilities as ca, chara_data, kernel_data, kernel_project
-from tests import world
+from tests import chara_abilities as ca, chara_data, hunger_level
+from tests import kernel_data, kernel_project, world
 from tests.chara_activity import behave
 
 _ = get_text._
@@ -281,7 +281,7 @@ def make_character(
         urine=num.from_int(0),
         milk=num.from_int(0),
     )
-    kernel_data.put(kernel_data.domain("hunger").set, cid, num.from_int(0))
+    kernel_data.put(hunger_level.set, cid, num.from_int(0))
     kernel_data.set_needs(
         cid,
         hit=num.from_int(100),

@@ -49,8 +49,9 @@ class NpcIncrementalFilterTest(FastTestCase):
     def test_only_touched_fields_and_rows_are_read_again(self) -> None:
         self.assertEqual(self.match(1), [])
         self.assertEqual(self.match(2), [])
-        needs.set(2, tired=num.from_int(150))
+        needs.set(1, tired=num.from_int(150))
         hunger.set(1, num.from_int(230))
+        flags.set(2, sleep=1)
         premise = targets.handle_premise
         with (
             mock.patch.object(
@@ -59,19 +60,19 @@ class NpcIncrementalFilterTest(FastTestCase):
             mock.patch.object(needs, "get", wraps=needs.get) as read_needs,
             mock.patch.object(flags, "get", wraps=flags.get) as read_flag,
         ):
-            self.assertEqual(self.match(1), ["b"])
-            self.assertEqual(self.match(1), ["b"])
+            self.assertEqual(self.match(1), ["b", "e"])
+            self.assertEqual(self.match(1), ["b", "e"])
+            read_needs.assert_called_once_with(1, "tired")
+            read_flag.assert_not_called()
             self.assertEqual(
                 read_premise.call_args_list,
                 [mock.call("hunger.ge_80", 1)] * 2,
             )
-            read_needs.assert_not_called()
-            read_flag.assert_not_called()
-        self.assertEqual(self.match(2), ["e"])
+        self.assertEqual(self.match(2), ["a"])
         flags.set(1, sleep=1)
-        self.assertEqual(self.match(1), ["b", "c", "a"])
+        self.assertEqual(self.match(1), ["b", "e", "c", "a"])
         flags.reset(1)
-        self.assertEqual(self.match(1), ["b"])
+        self.assertEqual(self.match(1), ["b", "e"])
 
     def test_pending_writes_rollback_and_reused_row(self) -> None:
         self.assertEqual(self.match(1), [])

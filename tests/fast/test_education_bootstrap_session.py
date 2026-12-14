@@ -1,8 +1,9 @@
 """
 教育测试引导 PluginSession 挂载与增量目标筛选失效回归测试
 ==========================================================
-验证 tests/education/_session.py 通过 PluginSession.enter_session 挂载常驻契约插件，
-确保 hunger.level 写入命中真实列槽而非 -1 且触发 TargetTier 缓存失效，同时兼容 npc_turn 追加事件屏蔽模块。
+验证 tests/education/_session.py 通过 PluginSession.enter_session 挂载默认启用的契约插件，
+确保 hunger.level 写入命中真实列槽且触发 journal 变更，同时验证已跟踪列槽触发 TargetTier 缓存失效，
+并兼容 npc_turn 追加事件屏蔽模块。
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from Script.Core import num
 from Script.Design import npc_ai_target_filter as targets
 from Script.Kernel import contract, core, journal, schema
 from Script.Modules import load_order, plugins
+from Script.Modules.domains import needs
 from tests import hunger_level as hunger
 from plugins import hunger as hunger_plugin
 from tests import kernel_data, world
@@ -42,7 +44,7 @@ class EducationBootstrapSessionTest(FastTestCase):
     def test_enter_session_mounts_hunger_and_invalidates_target_tier(
         self,
     ) -> None:
-        """经 edu_session.enter_session 启动会话后，hunger.level 绑定到列槽并刷新 hunger.ge_80 过滤缓存。"""
+        """经 edu_session.enter_session 启动会话后，hunger.level 绑定到列槽，且已跟踪列写入触发 TargetTier 缓存失效。"""
         contract.mount_plugins(())
         core.load(())
         self.assertIsNone(contract.active_plugin("hunger"))
@@ -61,7 +63,10 @@ class EducationBootstrapSessionTest(FastTestCase):
         self.enterContext(
             mock.patch.object(targets, "_target_tier_filters", {})
         )
-        premises = {"hungry": {"hunger.ge_80"}}
+        premises = {
+            "hungry": {"hunger.ge_80"},
+            "tired": {"tired_ge_85"},
+        }
         self.enterContext(
             mock.patch.object(
                 game_config, "config_target_premise_data", premises
@@ -69,17 +74,26 @@ class EducationBootstrapSessionTest(FastTestCase):
         )
         self.enterContext(
             mock.patch.object(
-                game_config, "config_target_type_index", {0: ["hungry"]}
+                game_config,
+                "config_target_type_index",
+                {0: ["hungry", "tired"]},
             )
         )
 
         live = core.world()
         slot = live.layout.character.column_index.get((hunger.KEY, None))
+        tired_slot = live.layout.character.column_index.get(
+            (needs.KEYS["tired"], None)
+        )
         self.assertIsNotNone(slot)
+        self.assertIsNotNone(tired_slot)
         assert slot is not None
+        assert tired_slot is not None
         self.assertGreaterEqual(slot, 0)
+        self.assertGreaterEqual(tired_slot, 0)
 
         hunger.set(1, num.from_int(50))
+        needs.set(1, tired=num.from_int(10))
         got_before = targets.match_target_tier(
             0, targets.TargetSnapshot(1, {}), {}, {}, set(), set()
         )
@@ -87,15 +101,16 @@ class EducationBootstrapSessionTest(FastTestCase):
 
         live.journal.clear_feed()
         hunger.set(1, num.from_int(230))
+        needs.set(1, tired=num.from_int(150))
         row = live.row_of("1")
-        self.assertIn(
-            (journal.SCOPE_CHARACTER, row, slot), live.journal.peek_feed()
-        )
+        feed = live.journal.peek_feed()
+        self.assertIn((journal.SCOPE_CHARACTER, row, slot), feed)
+        self.assertIn((journal.SCOPE_CHARACTER, row, tired_slot), feed)
 
         got_after = targets.match_target_tier(
             0, targets.TargetSnapshot(1, {}), {}, {}, set(), set()
         )
-        self.assertEqual(got_after, ["hungry"])
+        self.assertEqual(got_after, ["hungry", "tired"])
 
     def test_enter_session_with_extra_module_and_restore(self) -> None:
         """附加 npc_turn 风格尾部模块时省略 outer_order 不抛 PluginOrderError 且持续挂载 hunger"""
