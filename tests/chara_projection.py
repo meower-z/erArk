@@ -20,14 +20,24 @@ def project(state: dict[str, object]) -> None:
     Keyword arguments:
     state -- 快照字典，原地补上
     """
-    from Script.Modules.domains import action_info, dirty, first_record, flags
+    from Script.Modules.domains import (
+        _store,
+        action_info,
+        dirty,
+        first_record,
+        flags,
+    )
     from Script.Modules.domains import h_meters, h_state, hypnosis
     from Script.Modules.domains import player_ability, player_collection
     from tests.snapshot import flatten
 
     for cid in sorted(identity.table()):
         prefix = f"chara.{cid}"
-        flatten(f"{prefix}.sp_flag", flags.snapshot(cid), state)
+        sp_flag = {
+            **flags.snapshot(cid),
+            "eat_food": _store.get(str(cid), "hunger.eat_phase", default=0),
+        }
+        flatten(f"{prefix}.sp_flag", sp_flag, state)
         flatten(f"{prefix}.action_info", action_info.snapshot(cid), state)
         flatten(f"{prefix}.pl_ability", player_ability.snapshot(cid), state)
         flatten(

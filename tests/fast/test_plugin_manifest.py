@@ -459,7 +459,16 @@ class PluginManifestTest(FastTestCase):
         )
         self.assertEqual(
             dict(hunger_manifest.premises),
-            {"le_20": False, "le_79": True, "ge_80": 0, "is_ge_80": False},
+            {
+                "le_20": False,
+                "le_79": True,
+                "ge_80": 0,
+                "is_ge_80": False,
+                "is_full": False,
+                "eat_phase_1": 0,
+                "eat_phase_2": 0,
+                "eat_active": False,
+            },
         )
         hunger_optional = OptionalPluginConfig(
             modules=("plugins.hunger",), default_enabled=True

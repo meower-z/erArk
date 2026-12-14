@@ -40,8 +40,6 @@ _INT_FLAG_PREMISES: dict[str, tuple[str, int]] = {
     "shower_flag_2": ("shower", 2),
     "shower_flag_3": ("shower", 3),
     "shower_flag_4": ("shower", 4),
-    "eat_food_flag_1": ("eat_food", 1),
-    "eat_food_flag_2": ("eat_food", 2),
     "rest_flag_1": ("rest", 1),
     "pee_flag_1": ("pee", 1),
     "milk_flag_1": ("milk", 1),

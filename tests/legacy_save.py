@@ -190,9 +190,12 @@ def _fold_character_fields(
             continue
         for rule in rules:
             if rule.source_key in fields:
+                val = fields[rule.source_key]
+                if rule.sparse and val == rule.default_value:
+                    continue
                 target = row.setdefault(rule.struct_key, {})
                 if isinstance(target, dict):
-                    target[rule.field_name] = fields[rule.source_key]
+                    target[rule.field_name] = val
 
 
 def unscale_fixed_point_document(doc: dict[str, Any]) -> None:

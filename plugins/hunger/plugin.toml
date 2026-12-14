@@ -19,6 +19,10 @@ le_20 = false
 le_79 = true
 ge_80 = 0
 is_ge_80 = false
+is_full = false
+eat_phase_1 = 0
+eat_phase_2 = 0
+eat_active = false
 
 [python]
 package = "plugins.hunger"

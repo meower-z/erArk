@@ -2,7 +2,10 @@
 
 from types import FunctionType
 from Script.Core import constant_promise, get_text, num
-from Script.Design.handle_premise.premise_registry import add_premise
+from Script.Design.handle_premise.premise_registry import (
+    add_premise,
+    resolve_premise,
+)
 from Script.Modules.domains import (
     activity,
     chara_profile,
@@ -244,44 +247,15 @@ def handle_eat_food_flag_ge_1(character_id: int) -> int:
     Return arguments:
     int -- 权重
     """
-    if flags.get(character_id, "eat_food") >= 1:
+    if (
+        flags.get(character_id, "help_buy_food") >= 1
+        or flags.get(character_id, "help_make_food") >= 1
+    ):
         return 1
-    elif flags.get(character_id, "help_buy_food") >= 1:
+    eat_active = resolve_premise(constant_promise.Premise.HUNGER_EAT_ACTIVE)
+    if eat_active is not None and eat_active(character_id):
         return 1
-    elif flags.get(character_id, "help_make_food") >= 1:
-        return 1
-    else:
-        return 0
-
-
-@add_premise(constant_promise.Premise.EAT_FOOD_FLAG_1)
-def handle_eat_food_flag_1(character_id: int) -> int:
-    """
-    自身要取餐状态
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int -- 权重
-    """
-    if flags.get(character_id, "eat_food") == 1:
-        return 400
-    else:
-        return 0
-
-
-@add_premise(constant_promise.Premise.EAT_FOOD_FLAG_2)
-def handle_eat_food_flag_2(character_id: int) -> int:
-    """
-    自身要进食状态
-    Keyword arguments:
-    character_id -- 角色id
-    Return arguments:
-    int -- 权重
-    """
-    if flags.get(character_id, "eat_food") == 2:
-        return 400
-    else:
-        return 0
+    return 0
 
 
 @add_premise(constant_promise.Premise.SLEEP_FLAG_0)

@@ -115,11 +115,11 @@ def clear_need(cid: int) -> None:
         tired=num.from_int(0),
     )
     kernel_data.put(hunger_level.set, cid, num.from_int(0))
+    kernel_data.put(hunger_level.set_eat_phase, cid, 0)
     kernel_data.set_needs(cid, sleep=num.from_int(0))
     kernel_data.put(
         flags.set,
         cid,
-        eat_food=0,
         rest=False,
         pee=False,
         sleep=False,

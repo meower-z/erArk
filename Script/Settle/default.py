@@ -5190,72 +5190,6 @@ def handle_shower_flag_to_4(
 
 
 @settle_behavior.add_settle_behavior_effect(
-    constant_effect.BehaviorEffect.EAT_FOOD_FLAG_TO_0
-)
-def handle_eat_food_flag_to_0(
-    character_id: int,
-    add_time: int,
-    change_data: game_type.CharacterStatusChange | game_type.TargetChange,
-    now_time: datetime.datetime,
-) -> None:
-    """
-    自身清零吃饭状态
-    Keyword arguments:
-    character_id -- 角色id
-    add_time -- 结算时间
-    change_data -- 状态变更信息记录对象
-    now_time -- 结算的时间
-    """
-    if not add_time:
-        return
-    flags.set(character_id, eat_food=0)
-
-
-@settle_behavior.add_settle_behavior_effect(
-    constant_effect.BehaviorEffect.EAT_FOOD_FLAG_TO_1
-)
-def handle_eat_food_flag_to_1(
-    character_id: int,
-    add_time: int,
-    change_data: game_type.CharacterStatusChange,
-    now_time: datetime.datetime,
-) -> None:
-    """
-    自身变成要取餐状态
-    Keyword arguments:
-    character_id -- 角色id
-    add_time -- 结算时间
-    change_data -- 状态变更信息记录对象
-    now_time -- 结算的时间
-    """
-    if not add_time:
-        return
-    flags.set(character_id, eat_food=1)
-
-
-@settle_behavior.add_settle_behavior_effect(
-    constant_effect.BehaviorEffect.EAT_FOOD_FLAG_TO_2
-)
-def handle_eat_food_flag_to_2(
-    character_id: int,
-    add_time: int,
-    change_data: game_type.CharacterStatusChange,
-    now_time: datetime.datetime,
-) -> None:
-    """
-    自身变成要进食状态
-    Keyword arguments:
-    character_id -- 角色id
-    add_time -- 结算时间
-    change_data -- 状态变更信息记录对象
-    now_time -- 结算的时间
-    """
-    if not add_time:
-        return
-    flags.set(character_id, eat_food=2)
-
-
-@settle_behavior.add_settle_behavior_effect(
     constant_effect.BehaviorEffect.SLEEP_FLAG_TO_0
 )
 def handle_sleep_flag_to_0(
@@ -9296,11 +9230,12 @@ def handle_eat_add_just(
                 now_time=now_time,
             )
         # 清除进食状态
-        handle_eat_food_flag_to_0(
+        behavior_effect_registry.run_behavior_effect(
+            constant_effect.BehaviorEffect.EAT_FOOD_FLAG_TO_0,
             chara_id,
-            add_time=add_time,
-            change_data=target_change,
-            now_time=now_time,
+            add_time,
+            target_change,
+            now_time,
         )
 
         # 酒类食物

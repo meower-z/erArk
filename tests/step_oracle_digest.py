@@ -19,6 +19,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from tests.step_oracle_projections import (
+    project_action_data,
     project_char_mapping,
     project_global_mapping,
 )
@@ -274,7 +275,7 @@ def _emit_action(
     write(b"A:")
     emit_canonical(write, action.who, cache)
     emit_canonical(write, action.action_id, cache)
-    emit_canonical(write, action.action_data, cache)
+    emit_canonical(write, project_action_data(action.action_data), cache)
     emit_canonical(write, action.start, cache)
     emit_canonical(write, action.duration, cache)
     emit_canonical(write, str(action.status.value), cache)
@@ -428,7 +429,11 @@ def diff_states(
         for field_name, ev, av in (
             ("who", ea.who, aa.who),
             ("action_id", ea.action_id, aa.action_id),
-            ("action_data", ea.action_data, aa.action_data),
+            (
+                "action_data",
+                project_action_data(ea.action_data),
+                project_action_data(aa.action_data),
+            ),
             ("start", ea.start, aa.start),
             ("duration", ea.duration, aa.duration),
             ("status", str(ea.status.value), str(aa.status.value)),

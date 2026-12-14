@@ -94,7 +94,7 @@ class SchemaCompletenessTest(SlowTestCase):
                 spec.shape, "bag", f"hot table {key!r} must not be bag"
             )
 
-        self.assertEqual(len(reg.table("chara.flags").fields), 40)
+        self.assertEqual(len(reg.table("chara.flags").fields), 39)
         for stat in (
             "tired",
             "urine",
@@ -112,6 +112,7 @@ class SchemaCompletenessTest(SlowTestCase):
         ):
             self.assertEqual(reg.table(f"body_needs.{stat}").shape, "scalar")
         self.assertEqual(reg.table("hunger.level").shape, "scalar")
+        self.assertEqual(reg.table("hunger.eat_phase").shape, "scalar")
         self.assertEqual(len(reg.table("chara.action_info").fields), 30)
         self.assertEqual(len(reg.table("activity.behavior").fields), 21)
         self.assertEqual(len(reg.table("h.meters").fields), 5)

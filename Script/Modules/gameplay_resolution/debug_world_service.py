@@ -19,7 +19,7 @@ from Script.Modules.domains import _store, abilities, activity, chara_life
 from Script.Modules.domains import entertainment, facility, flags, h_meters
 from Script.Modules.domains import identity, needs, npc_template
 from Script.Modules.domains import recruit, roster, status, warehouse
-from Script.Modules.gameplay_resolution import actions
+from Script.Modules.gameplay_resolution import actions, intent
 
 _: FunctionType = get_text._
 """ 本地化翻译函数。 """
@@ -315,8 +315,7 @@ def edit_player(key: int, value: int) -> str:
     elif key == 10:
         _open_facilities()
     elif key == 11:
-        for chara_id in roster.active():
-            flags.reset(identity.of(chara_id).cid)
+        _reset_flags()
     elif key == 12:
         for chara_id in roster.active():
             clothing.get_npc_cloth(chara_id)
@@ -336,6 +335,23 @@ def edit_player(key: int, value: int) -> str:
     elif key == 17:
         _reset_entertainment()
     return ""
+
+
+def _reset_flags() -> None:
+    """重置全部在编干员的特殊 flag 及已迁入插件的对应字段。"""
+    from Script.Modules.gameplay_resolution import debug_chara_view
+
+    plugin_defaults = [
+        (flag, found[1].default)
+        for _, flag in debug_chara_view.FLAG_ROWS
+        if "." in flag
+        and (found := intent.plugin_character_spec(flag)) is not None
+    ]
+    for chara_id in roster.active():
+        cid = identity.of(chara_id).cid
+        flags.reset(cid)
+        for flag, default in plugin_defaults:
+            intent.write_plugin_character_field(cid, flag, default)
 
 
 def _reset_entertainment() -> None:

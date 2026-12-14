@@ -33,10 +33,23 @@ FEED_EFFECT_ID: str = "hunger.feed"
 """ 饥饿减少在 action_effect_registry 中的效果标识 """
 SATE_EFFECT_ID: int = 34
 TARGET_SATE_EFFECT_ID: int = 35
+EAT_PHASE_IDLE: int = 0
+EAT_PHASE_GET_FOOD: int = 1
+EAT_PHASE_EAT: int = 2
+EAT_PHASE_WEIGHT: int = 400
+EAT_PHASE_TO_0_EFFECT_ID: int = 311
+EAT_PHASE_TO_1_EFFECT_ID: int = 312
+EAT_PHASE_TO_2_EFFECT_ID: int = 313
 PREMISE_LE_20: str = "hunger.le_20"
 PREMISE_LE_79: str = "hunger.le_79"
 PREMISE_GE_80: str = "hunger.ge_80"
 PREMISE_IS_GE_80: str = "hunger.is_ge_80"
+PREMISE_IS_FULL: str = "hunger.is_full"
+PREMISE_EAT_PHASE_1: str = "hunger.eat_phase_1"
+PREMISE_EAT_PHASE_2: str = "hunger.eat_phase_2"
+PREMISE_EAT_ACTIVE: str = "hunger.eat_active"
+LEGACY_FLAGS_KEY: str = "chara.flags"
+LEGACY_EAT_FOOD_FIELD: str = "eat_food"
 LE_20_LIMIT: int = 240 * 2000
 LE_79_LIMIT: int = 240 * 7900
 GE_80_BASE: int = 240 * 8000
@@ -65,6 +78,18 @@ _LEVEL: contract.CharacterField = PLUGIN.character_field(
 KEY: str = _LEVEL.key
 """ 角色饥饿度在 World 中的表键名（hunger.level） """
 
+_EAT_PHASE: contract.CharacterField = PLUGIN.character_field(
+    "eat_phase",
+    contract.ValueKind.INT,
+    EAT_PHASE_IDLE,
+    min_value=EAT_PHASE_IDLE,
+    max_value=EAT_PHASE_EAT,
+)
+""" 角色进食阶段标量字段描述符（hunger.eat_phase：0 无、1 要取餐、2 要吃饭） """
+
+EAT_PHASE_KEY: str = _EAT_PHASE.key
+""" 角色进食阶段在 World 中的表键名（hunger.eat_phase） """
+
 
 def _(text: str) -> str:
     """标记供翻译提取脚本收录的界面原文并原样返回，由展示层负责实际译文替换。"""
@@ -77,12 +102,28 @@ def _require_who(who: str) -> None:
 
 
 def level(view: contract.BaseView, who: str) -> int:
-    """读取角色饥饿度定点值；角色不在场或未记录时返回默认值 DEFAULT_LEVEL。"""
-    try:
-        raw = view.get(_LEVEL, who)
-    except KeyError:
-        return DEFAULT_LEVEL
+    """读取在场角色饥饿度定点值；未显式记录时返回默认值 DEFAULT_LEVEL。"""
+    raw = view.get(_LEVEL, who)
     return raw if type(raw) is int else DEFAULT_LEVEL
+
+
+def eat_phase(view: contract.BaseView, who: str) -> int:
+    """读取在场角色进食阶段（0 无、1 要取餐、2 要吃饭）；未记录时返回 EAT_PHASE_IDLE。"""
+    raw = view.get(_EAT_PHASE, who)
+    return raw if type(raw) is int else EAT_PHASE_IDLE
+
+
+def set_eat_phase(handle: contract.WriteHandle, who: str, value: int) -> None:
+    if type(value) is not int or eat_phase(handle, who) != value:
+        handle.set(_EAT_PHASE, value, who)
+
+
+def _premise_level(view: contract.ReadView, who: str) -> int:
+    return level(view, who) if view.has(who) else DEFAULT_LEVEL
+
+
+def _premise_eat_phase(view: contract.ReadView, who: str) -> int:
+    return eat_phase(view, who) if view.has(who) else EAT_PHASE_IDLE
 
 
 def sate(handle: contract.WriteHandle, who: str) -> None:
@@ -136,17 +177,22 @@ def growth_beat(
 
 def premise_le_20(view: contract.ReadView, who: str) -> int:
     """判断角色饥饿度是否不超过 20%（满足返回 1，否则返回 0）。"""
-    return int(level(view, who) <= LE_20_LIMIT)
+    return int(_premise_level(view, who) <= LE_20_LIMIT)
 
 
 def premise_le_79(view: contract.ReadView, who: str) -> int:
     """判断角色饥饿度是否不超过 79%（满足返回 1，否则返回 0）。"""
-    return int(level(view, who) <= LE_79_LIMIT)
+    return int(_premise_level(view, who) <= LE_79_LIMIT)
+
+
+def premise_is_full(view: contract.ReadView, who: str) -> int:
+    """判断角色是否因饥饿度不超过 79% 而处于饱腹阻断状态（满足返回 1，否则返回 0）。"""
+    return int(_premise_level(view, who) <= LE_79_LIMIT)
 
 
 def premise_ge_80(view: contract.ReadView, who: str) -> float:
     """计算饥饿度超过 79% 时的线性进食权重，未超过则返回 0。"""
-    value = level(view, who)
+    value = _premise_level(view, who)
     if value <= LE_79_LIMIT:
         return 0
     return (value - GE_80_BASE) / contract.NUM_SCALE * GE_80_WEIGHT
@@ -154,7 +200,30 @@ def premise_ge_80(view: contract.ReadView, who: str) -> float:
 
 def premise_is_ge_80(view: contract.ReadView, who: str) -> int:
     """判断角色饥饿度是否超过 79%（满足返回 1，否则返回 0）。"""
-    return int(level(view, who) > LE_79_LIMIT)
+    return int(_premise_level(view, who) > LE_79_LIMIT)
+
+
+def premise_eat_phase_1(view: contract.ReadView, who: str) -> int:
+    """判断角色是否处于要取餐阶段（满足返回 400，否则返回 0）。"""
+    return (
+        EAT_PHASE_WEIGHT
+        if _premise_eat_phase(view, who) == EAT_PHASE_GET_FOOD
+        else 0
+    )
+
+
+def premise_eat_phase_2(view: contract.ReadView, who: str) -> int:
+    """判断角色是否处于要进食阶段（满足返回 400，否则返回 0）。"""
+    return (
+        EAT_PHASE_WEIGHT
+        if _premise_eat_phase(view, who) == EAT_PHASE_EAT
+        else 0
+    )
+
+
+def premise_eat_active(view: contract.ReadView, who: str) -> int:
+    """判断角色是否处于进食流程（取餐或进食，满足返回 1，否则返回 0）。"""
+    return int(_premise_eat_phase(view, who) >= EAT_PHASE_GET_FOOD)
 
 
 def hungry_status_tag(
@@ -168,7 +237,7 @@ def hungry_status_tag(
 
 
 def migrate_legacy_save(ctx: Any) -> None:
-    """迁移旧存档 body.needs['hunger'] 至 hunger.level 并夹紧已有越界或非法值"""
+    """迁移旧存档 body.needs['hunger'] 与 chara.flags['eat_food'] 至插件字段并夹紧越界值"""
     for who in ctx.characters():
         has_level = ctx.has_field(_LEVEL, who)
         needs = ctx.get_legacy(body_needs.LEGACY_TABLE_KEY, who)
@@ -179,15 +248,44 @@ def migrate_legacy_save(ctx: Any) -> None:
             ctx.delete_legacy_fields(
                 body_needs.LEGACY_TABLE_KEY, ("hunger",), who
             )
-        elif not has_level:
-            continue
-        level_val = (
-            min(max(raw, HUNGER_MIN), HUNGER_MAX)
-            if type(raw) is int
-            else HUNGER_MIN
-        )
-        if not has_level or type(raw) is not int or level_val != raw:
-            ctx.set_field(_LEVEL, level_val, who)
+            has_source = True
+        else:
+            has_source = has_level
+        if has_source:
+            level_val = (
+                min(max(raw, HUNGER_MIN), HUNGER_MAX)
+                if type(raw) is int
+                else HUNGER_MIN
+            )
+            if not has_level or type(raw) is not int or level_val != raw:
+                ctx.set_field(_LEVEL, level_val, who)
+
+        has_phase = ctx.has_field(_EAT_PHASE, who)
+        legacy_flags = ctx.get_legacy(LEGACY_FLAGS_KEY, who)
+        raw_phase = ctx.get_field(_EAT_PHASE, who) if has_phase else None
+        if (
+            isinstance(legacy_flags, Mapping)
+            and LEGACY_EAT_FOOD_FIELD in legacy_flags
+        ):
+            if not has_phase:
+                raw_phase = legacy_flags[LEGACY_EAT_FOOD_FIELD]
+            ctx.delete_legacy_fields(
+                LEGACY_FLAGS_KEY, (LEGACY_EAT_FOOD_FIELD,), who
+            )
+            has_phase_source = True
+        else:
+            has_phase_source = has_phase
+        if has_phase_source:
+            phase_val = (
+                min(max(raw_phase, EAT_PHASE_IDLE), EAT_PHASE_EAT)
+                if type(raw_phase) is int
+                else EAT_PHASE_IDLE
+            )
+            if has_phase:
+                if type(raw_phase) is not int or phase_val != raw_phase:
+                    ctx.set_field(_EAT_PHASE, phase_val, who)
+            elif phase_val != EAT_PHASE_IDLE:
+                ctx.set_field(_EAT_PHASE, phase_val, who)
 
 
 def _feed_effect(
@@ -220,12 +318,37 @@ def _target_sate_effect(
     sate(handle, context.target)
 
 
+def _set_eat_phase_effect(
+    handle: contract.WriteHandle,
+    context: action_effect_registry.ActionEffectContext,
+) -> None:
+    if type(context.payload) is not int:
+        raise TypeError(
+            f"hunger.eat_phase payload must be int, got {context.payload!r}"
+        )
+    set_eat_phase(handle, context.who, context.payload)
+
+
+def _make_eat_phase_effect(
+    phase: int,
+) -> action_effect_registry.EffectHandler:
+    def _effect(
+        handle: contract.WriteHandle,
+        context: action_effect_registry.ActionEffectContext,
+    ) -> None:
+        if context.add_time:
+            set_eat_phase(handle, context.who, phase)
+
+    return _effect
+
+
 def _on_line_sate(
     handle: contract.WriteHandle,
     context: character_lifecycle_registry.CharacterLifecycleContext,
 ) -> None:
-    """角色上线时将目标角色的饥饿度归零。"""
+    """角色上线时将目标角色的饥饿度与进食阶段归零。"""
     sate(handle, context.who)
+    set_eat_phase(handle, context.who, EAT_PHASE_IDLE)
 
 
 clock_beat_registry.register_beat(
@@ -248,11 +371,30 @@ action_effect_registry.register_effect(
     _target_sate_effect,
     owner=PLUGIN.id,
 )
+action_effect_registry.register_effect(
+    EAT_PHASE_KEY,
+    _set_eat_phase_effect,
+    owner=PLUGIN.id,
+)
+for _eat_effect_id, _eat_phase_target in (
+    (EAT_PHASE_TO_0_EFFECT_ID, EAT_PHASE_IDLE),
+    (EAT_PHASE_TO_1_EFFECT_ID, EAT_PHASE_GET_FOOD),
+    (EAT_PHASE_TO_2_EFFECT_ID, EAT_PHASE_EAT),
+):
+    action_effect_registry.register_effect(
+        _eat_effect_id,
+        _make_eat_phase_effect(_eat_phase_target),
+        owner=PLUGIN.id,
+    )
 for _premise_name, _premise_handler in (
     (PREMISE_LE_20, premise_le_20),
     (PREMISE_LE_79, premise_le_79),
+    (PREMISE_IS_FULL, premise_is_full),
     (PREMISE_GE_80, premise_ge_80),
     (PREMISE_IS_GE_80, premise_is_ge_80),
+    (PREMISE_EAT_PHASE_1, premise_eat_phase_1),
+    (PREMISE_EAT_PHASE_2, premise_eat_phase_2),
+    (PREMISE_EAT_ACTIVE, premise_eat_active),
 ):
     premise_registry.register_premise(
         _premise_name,
@@ -275,6 +417,14 @@ status_tag_registry.register_tag(
 
 __all__ = (
     "DEFAULT_LEVEL",
+    "EAT_PHASE_EAT",
+    "EAT_PHASE_GET_FOOD",
+    "EAT_PHASE_IDLE",
+    "EAT_PHASE_KEY",
+    "EAT_PHASE_TO_0_EFFECT_ID",
+    "EAT_PHASE_TO_1_EFFECT_ID",
+    "EAT_PHASE_TO_2_EFFECT_ID",
+    "EAT_PHASE_WEIGHT",
     "FEED_EFFECT_ID",
     "GE_80_BASE",
     "GE_80_WEIGHT",
@@ -286,12 +436,18 @@ __all__ = (
     "JITTER_LOW",
     "JITTER_TAG",
     "KEY",
+    "LEGACY_EAT_FOOD_FIELD",
+    "LEGACY_FLAGS_KEY",
     "LE_20_LIMIT",
     "LE_79_LIMIT",
     "ON_LINE_HOOK_NAME",
     "ON_LINE_PHASE",
     "PLUGIN",
+    "PREMISE_EAT_ACTIVE",
+    "PREMISE_EAT_PHASE_1",
+    "PREMISE_EAT_PHASE_2",
     "PREMISE_GE_80",
+    "PREMISE_IS_FULL",
     "PREMISE_IS_GE_80",
     "PREMISE_LE_20",
     "PREMISE_LE_79",
@@ -300,16 +456,22 @@ __all__ = (
     "STATUS_TAG_NAME",
     "STATUS_TAG_ORDER",
     "TARGET_SATE_EFFECT_ID",
+    "eat_phase",
     "feed",
     "growth_beat",
     "hungry_status_tag",
     "jitter_growth",
     "level",
     "migrate_legacy_save",
+    "premise_eat_active",
+    "premise_eat_phase_1",
+    "premise_eat_phase_2",
     "premise_ge_80",
+    "premise_is_full",
     "premise_is_ge_80",
     "premise_le_20",
     "premise_le_79",
     "sate",
+    "set_eat_phase",
     "set_level",
 )

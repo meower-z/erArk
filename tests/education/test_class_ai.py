@@ -2543,12 +2543,12 @@ check(
     not class_ai.judge_student_join_class(201, ROOM1, t_open),
 )
 kernel_data.put(flags.set, student.cid, is_follow=0)
-kernel_data.put(flags.set, student.cid, eat_food=1)
+kernel_data.put(hunger_level.set_eat_phase, student.cid, 1)
 check(
     "L5 有吃饭需求的学生（normal_1 不成立）：303 不拉（需求链排在工作链之前）",
     not class_ai.judge_student_join_class(201, ROOM1, t_open),
 )
-kernel_data.put(flags.set, student.cid, eat_food=0)
+kernel_data.put(hunger_level.set_eat_phase, student.cid, 0)
 kernel_data.put(flags.set, student.cid, unconscious_h=5)
 check(
     "L5 空气催眠中的学生照拉（与听课行 220815 的 normal_all_except_special_hypnosis 同口径）",
@@ -2646,11 +2646,11 @@ def clear_need(cid: int) -> None:
         tired=num.from_int(0),
     )
     kernel_data.put(hunger_level.set, cid, num.from_int(0))
+    kernel_data.put(hunger_level.set_eat_phase, cid, 0)
     kernel_data.set_needs(cid, sleep=num.from_int(0))
     kernel_data.put(
         flags.set,
         cid,
-        eat_food=0,
         rest=False,
         pee=False,
         sleep=False,

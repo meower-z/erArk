@@ -201,19 +201,19 @@ def eat_bag_food(who: int, data: intent.Intent) -> None:
 def hunger_zero(who: int, data: intent.Intent) -> None:
     """背包里没有食物：清空饥饿值和进食状态，防止进食失败的死循环"""
     from Script.Design import behavior_effect_registry, game_time
-    from Script.Settle import default
 
     now = game_time.now()
-    behavior_effect_registry.run_behavior_effect(
+    for effect_id in (
         constant_effect.BehaviorEffect.HUNGER_POINT_ZERO,
-        who,
-        1,
-        game_type.CharacterStatusChange(),
-        now,
-    )
-    default.handle_eat_food_flag_to_0(
-        who, 1, game_type.CharacterStatusChange(), now
-    )
+        constant_effect.BehaviorEffect.EAT_FOOD_FLAG_TO_0,
+    ):
+        behavior_effect_registry.run_behavior_effect(
+            effect_id,
+            who,
+            1,
+            game_type.CharacterStatusChange(),
+            now,
+        )
 
 
 def _surgery_patient(who: int, patient_id: int) -> object | None:

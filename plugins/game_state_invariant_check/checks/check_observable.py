@@ -153,12 +153,12 @@ _OBS12_BOOL_FLAGS = (
     "in_diplomatic_visit",
 )
 _OBS12_POS_FLAGS = (
-    "eat_food",
     "help_buy_food",
     "help_make_food",
     "shower",
     "masturebate",
 )
+_OBS12_EAT_PHASE_KEY = "hunger.eat_phase"
 
 
 def _int_ne(value: object, sentinel: int) -> bool:
@@ -589,6 +589,7 @@ def check_observable_09(
         (
             relations.assistant_services.key,
             flags.KEY,
+            _OBS12_EAT_PHASE_KEY,
             activity.BEHAVIOR,
             needs.KEYS["sleep"],
         ),
@@ -630,6 +631,7 @@ def check_observable_12(
         return []
     if (
         c.flag(assistant_id, "unconscious_h") != 0
+        or _positive_number(c.char_stored(assistant_id, _OBS12_EAT_PHASE_KEY))
         or any(c.flag(assistant_id, k) for k in _OBS12_BOOL_FLAGS)
         or any(
             _positive_number(c.flag(assistant_id, k)) for k in _OBS12_POS_FLAGS
