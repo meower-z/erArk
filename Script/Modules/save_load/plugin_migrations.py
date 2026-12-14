@@ -12,6 +12,12 @@ from Script.Modules.plugins.catalog import ManifestCatalog
 from Script.Modules.plugins.session import mounted_catalog
 
 type FieldDescriptor = contract.CharacterField | contract.GlobalField
+type StateDescriptor = (
+    contract.CharacterField
+    | contract.GlobalField
+    | contract.CharacterMap
+    | contract.GlobalMap
+)
 type Migration = Callable[[ClaimContext], None]
 
 _VALIDATION_WORLD: core.World | None = None
@@ -19,17 +25,25 @@ _VALIDATION_WHO = "_"
 _MIGRATION_ATTR = "migrate_legacy_save"
 
 
-def _check_field_scope(
-    field: FieldDescriptor, who: str | None
+def _check_scope(
+    field: StateDescriptor, who: str | None, *, allow_maps: bool = False
 ) -> tuple[bool, str | None]:
-    if isinstance(field, contract.GlobalField):
+    if isinstance(field, contract.GlobalField) or (
+        allow_maps and isinstance(field, contract.GlobalMap)
+    ):
         if who is not None:
             raise TypeError(f"{field.key!r} does not accept who")
         return True, None
-    if not isinstance(field, contract.CharacterField):
-        raise TypeError(
-            f"expected CharacterField or GlobalField, got {field!r}"
+    if not (
+        isinstance(field, contract.CharacterField)
+        or (allow_maps and isinstance(field, contract.CharacterMap))
+    ):
+        expected = (
+            "field or map descriptor"
+            if allow_maps
+            else "CharacterField or GlobalField"
         )
+        raise TypeError(f"expected {expected}, got {field!r}")
     if type(who) is not str or not who:
         raise TypeError(f"{field.key!r} requires who")
     return False, who
@@ -79,18 +93,18 @@ class ClaimContext:
     def get_legacy(self, key: str, who: str | None = None) -> JSON:
         return _store.stored_value(who, key, self._world)
 
-    def has_field(self, field: FieldDescriptor, who: str | None = None) -> bool:
-        _is_global, target = _check_field_scope(field, who)
+    def has_field(self, field: StateDescriptor, who: str | None = None) -> bool:
+        _is_global, target = _check_scope(field, who, allow_maps=True)
         return _store.has_table(target, field.key, self._world)
 
     def get_field(self, field: FieldDescriptor, who: str | None = None) -> JSON:
-        _is_global, target = _check_field_scope(field, who)
+        _is_global, target = _check_scope(field, who)
         return _store.stored_value(target, field.key, self._world)
 
     def set_field(
         self, field: FieldDescriptor, value: JSON, who: str | None = None
     ) -> None:
-        is_global, target = _check_field_scope(field, who)
+        is_global, target = _check_scope(field, who)
         if is_global or self._world.has_character(target or ""):
             contract.WriteHandle(self._world).set(field, value, target)
             return

@@ -304,7 +304,17 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
         world = _make_world({"0": {}})
         ctx = plugin_migrations.ClaimContext(world)
 
+        self.assertFalse(ctx.has_field(shelf))
+        self.assertFalse(ctx.has_field(per_char, "0"))
+        with self.assertRaises(TypeError):
+            ctx.has_field(shelf, "0")
+        with self.assertRaises(TypeError):
+            ctx.has_field(per_char)
+
         ctx.put_entry(shelf, "a", 3)
+        self.assertTrue(ctx.has_field(shelf))
+        contract.WriteHandle(world).put(per_char, "k", 1, "0")
+        self.assertTrue(ctx.has_field(per_char, "0"))
         self.assertEqual(dict(cast(Any, ctx.get_legacy(shelf.key))), {"a": 3})
         with self.assertRaises(TypeError):
             ctx.put_entry(shelf, "b", "bad")
