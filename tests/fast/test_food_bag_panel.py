@@ -13,7 +13,8 @@ from uuid import UUID
 
 from Script.Config import config_def, game_config
 from Script.Core import constant, flow_handle, num
-from Script.Modules.domains import hunger, inventory, roster
+from Script.Modules.domains import inventory, roster
+from tests import hunger_level as hunger
 from Script.Modules.tk_ui import player_pick
 from Script.System.Cooking_System import cooking
 from Script.UI.Moudle import draw, view

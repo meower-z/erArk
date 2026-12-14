@@ -15,11 +15,17 @@ from Script.Core import num
 from Script.Design import npc_ai_target_filter as targets
 from Script.Kernel import contract, core, journal, schema
 from Script.Modules import load_order, plugins
-from Script.Modules.domains import hunger
+from tests import hunger_level as hunger
 from plugins import hunger as hunger_plugin
 from tests import kernel_data, world
 from tests.education import _session as edu_session
 from tests.fast.base import FastTestCase
+
+
+def _planned(order: tuple[ModuleType, ...]) -> tuple[str, ...]:
+    return plugins.REGISTRY.plan_order(
+        tuple(mod.__name__ for mod in order), plugins.PluginSelection()
+    )
 
 
 class EducationBootstrapSessionTest(FastTestCase):
@@ -46,10 +52,7 @@ class EducationBootstrapSessionTest(FastTestCase):
         self.assertTrue(plugins.SESSION.is_active)
         self.assertIs(contract.active_plugin("hunger"), hunger_plugin.PLUGIN)
         self.assertTrue(schema.default_schema().has(hunger.KEY))
-        self.assertEqual(
-            core.loaded_plugins(),
-            tuple(mod.__name__ for mod in load_order.LOAD_ORDER),
-        )
+        self.assertEqual(core.loaded_plugins(), _planned(load_order.LOAD_ORDER))
 
         world.set_clock(world.start_time())
         self.world.chara(0, "博士")
@@ -101,20 +104,13 @@ class EducationBootstrapSessionTest(FastTestCase):
         self.assertTrue(plugins.SESSION.is_active)
         self.assertIs(contract.active_plugin("hunger"), hunger_plugin.PLUGIN)
         self.assertEqual(
-            core.loaded_plugins(),
-            (
-                *tuple(mod.__name__ for mod in load_order.LOAD_ORDER),
-                spy.__name__,
-            ),
+            core.loaded_plugins(), _planned((*load_order.LOAD_ORDER, spy))
         )
 
         edu_session.enter_session()
         self.assertTrue(plugins.SESSION.is_active)
         self.assertIs(contract.active_plugin("hunger"), hunger_plugin.PLUGIN)
-        self.assertEqual(
-            core.loaded_plugins(),
-            tuple(mod.__name__ for mod in load_order.LOAD_ORDER),
-        )
+        self.assertEqual(core.loaded_plugins(), _planned(load_order.LOAD_ORDER))
 
     def test_enter_session_skips_redundant_reload_unless_forced(self) -> None:
         """会话已与基础顺序一致时 enter_session 跳过重载，仅在 force=True 时重新进入"""

@@ -19,10 +19,10 @@ from Script.Kernel import contract, core
 from Script.Modules.domains import (
     dirty,
     h_meters,
-    hunger,
     needs,
     player_ability,
 )
+from tests import hunger_level as hunger
 from Script.Settle import realtime_settle
 from tests.fast.base import FastTestCase
 from tests import kernel_data

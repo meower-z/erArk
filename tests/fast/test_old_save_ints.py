@@ -26,13 +26,13 @@ from Script.Modules.domains import (
     _store,
     dirty,
     h_meters,
-    hunger,
     needs,
     player_ability,
     power,
     pregnancy,
     status,
 )
+from tests import hunger_level as hunger
 from Script.Modules.save_load import plugin_migrations, upgrade
 from Script.Settle import realtime_settle
 from tests import kernel_data

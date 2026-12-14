@@ -25,12 +25,12 @@ from Script.Modules.domains import (
     _store,
     abilities,
     country,
-    hunger,
     needs,
     playthrough,
     roster,
     scene_state,
 )
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import actions, edits
 from Script.Modules.save_load import index, upgrade
 from Script.Modules.tk_ui import player_pick

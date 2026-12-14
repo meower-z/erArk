@@ -72,7 +72,7 @@ def num_fields(
 
     dirty_mod = importlib.import_module("Script.Modules.domains.dirty")
     h_meters = importlib.import_module("Script.Modules.domains.h_meters")
-    hunger = importlib.import_module("Script.Modules.domains.hunger")
+    hunger = importlib.import_module("tests.hunger_level")
     needs = importlib.import_module("Script.Modules.domains.needs")
     meters = h_meters.of(character.cid)
     for name in H_METERS:
@@ -131,7 +131,7 @@ def set_thirds(character: "identity.Identity") -> None:
     with dirty_mod.editing(character.cid) as d:
         for slot in d.body_semen.values():
             slot[1] = num.Num(num.from_int(max(num.whole(slot[1]), 1)) + third)
-    hunger = importlib.import_module("Script.Modules.domains.hunger")
+    hunger = importlib.import_module("tests.hunger_level")
     needs = importlib.import_module("Script.Modules.domains.needs")
     stats = needs.of(character.cid)
     needs.set(

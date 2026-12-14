@@ -11,7 +11,8 @@ from Script.Core import constant, constant_effect, constant_promise
 from Script.Core import game_type, num
 from Script.Design import handle_premise
 from Script.Kernel import contract
-from Script.Modules.domains import hunger, roster
+from Script.Modules.domains import roster
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import canteen_service, npc_starters
 from tests import kernel_data
 from tests.chara_activity import aim

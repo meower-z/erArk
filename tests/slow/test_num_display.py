@@ -80,7 +80,7 @@ class NumDisplayTest(SlowTestCase):
 
         dirty = importlib.import_module("Script.Modules.domains.dirty")
         h_meters = importlib.import_module("Script.Modules.domains.h_meters")
-        hunger = importlib.import_module("Script.Modules.domains.hunger")
+        hunger = importlib.import_module("tests.hunger_level")
         needs = importlib.import_module("Script.Modules.domains.needs")
         ten_plus = num.Num(num.from_int(10) + extra)
         status_plus = num.Num(num.from_int(STATUS_VALUE) + extra)

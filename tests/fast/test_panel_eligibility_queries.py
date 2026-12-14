@@ -9,7 +9,8 @@ ScoreAnswerTest 验证烹饪答题评分的档位判定、品质上下限与缺�
 
 from Script.Config import game_config
 from Script.Core import num
-from Script.Modules.domains import abilities, hunger, modes, roster
+from Script.Modules.domains import abilities, modes, roster
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import make_food_service
 from Script.Modules.gameplay_resolution.canteen_service import EatBlock
@@ -38,7 +39,8 @@ CHILD_RUN = """
 import plugins.hunger
 from Script.Core import num
 from Script.Kernel import contract
-from Script.Modules.domains import hunger, identity, roster
+from Script.Modules.domains import identity, roster
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import canteen_service
 from Script.Modules.gameplay_resolution import make_food_service
 from Script.System.Item_System import condom_handle

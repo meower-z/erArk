@@ -27,7 +27,6 @@ from Script.Modules import backend_load_order
 from Script.Modules.domains import (
     flags,
     h_meters,
-    hunger,
     identity,
     modes,
     needs,
@@ -35,6 +34,7 @@ from Script.Modules.domains import (
     playthrough,
     pregnancy,
 )
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import (
     intent,
     starts,

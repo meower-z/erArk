@@ -110,7 +110,7 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
     def test_current_save_moves_needs(self) -> None:
         """当前存档：新id的体力与气力上限取模板，醉酒为 0，其余各项含饥饿等于旧角色的"""
         needs = game("Script.Modules.domains.needs")
-        hunger = game("Script.Modules.domains.hunger")
+        hunger = game("tests.hunger_level")
         current = scaled_needs()
         hunger_val = current["hunger"]
         needs_only = {k: v for k, v in current.items() if k != "hunger"}
@@ -126,7 +126,7 @@ class ReplaceKeepsNeedsTest(SlowTestCase):
         """版本 1 与 2 旧存档：新角色抄过属性并经 adopt_pickled 写入 body.needs 后与当前存档相同"""
         game_type = game("Script.Core.game_type")
         needs = game("Script.Modules.domains.needs")
-        hunger = game("Script.Modules.domains.hunger")
+        hunger = game("tests.hunger_level")
         upgrade = game("Script.Modules.save_load.upgrade")
         current = scaled_needs()
         old = self.loaded["character_data"][self.old]

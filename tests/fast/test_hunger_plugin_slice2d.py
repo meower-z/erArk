@@ -21,12 +21,12 @@ from Script.Kernel import contract, core
 from Script.Modules.domains import (
     activity,
     dirty,
-    hunger,
     modes,
     needs,
     playthrough,
     roster,
 )
+from tests import hunger_level as hunger
 from Script.Modules.gameplay_resolution import intent, time_hooks
 from Script.Settle import realtime_settle
 from tests import chara_abilities as ca, kernel_data

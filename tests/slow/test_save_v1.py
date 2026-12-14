@@ -122,7 +122,7 @@ class SaveV1Test(SlowTestCase):
         tuple -- 各项
         """
         kernel = game("Script.Kernel.core")
-        hunger = game("Script.Modules.domains.hunger")
+        hunger = game("tests.hunger_level")
         needs = game("Script.Modules.domains.needs")
         stats = repr(
             [

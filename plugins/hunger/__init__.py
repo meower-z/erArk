@@ -6,6 +6,7 @@ from typing import Any
 from plugins import (
     action_effect_registry,
     body_needs,
+    character_lifecycle_registry,
     clock_beat_registry,
     premise_registry,
     status_tag_registry,
@@ -43,6 +44,10 @@ GE_80_WEIGHT: int = 5
 STATUS_TAG_NAME: str = "hunger.hungry"
 STATUS_TAG_ORDER: int = 40
 STATUS_TAG_GROUP: str = "meal"
+ON_LINE_HOOK_NAME: str = "hunger.on_line"
+""" 角色上线时归零饥饿度的生命周期钩子名 """
+ON_LINE_PHASE: str = "on_line"
+""" 角色上线生命周期阶段名 """
 
 PLUGIN = contract.Plugin("hunger")
 """ 饥饿插件契约声明对象 """
@@ -215,6 +220,14 @@ def _target_sate_effect(
     sate(handle, context.target)
 
 
+def _on_line_sate(
+    handle: contract.WriteHandle,
+    context: character_lifecycle_registry.CharacterLifecycleContext,
+) -> None:
+    """角色上线时将目标角色的饥饿度归零。"""
+    sate(handle, context.who)
+
+
 clock_beat_registry.register_beat(
     GROWTH_BEAT_NAME,
     growth_beat,
@@ -246,6 +259,12 @@ for _premise_name, _premise_handler in (
         _premise_handler,
         owner=PLUGIN.id,
     )
+character_lifecycle_registry.register_hook(
+    ON_LINE_HOOK_NAME,
+    _on_line_sate,
+    phase=ON_LINE_PHASE,
+    owner=PLUGIN.id,
+)
 status_tag_registry.register_tag(
     STATUS_TAG_NAME,
     hungry_status_tag,
@@ -269,6 +288,8 @@ __all__ = (
     "KEY",
     "LE_20_LIMIT",
     "LE_79_LIMIT",
+    "ON_LINE_HOOK_NAME",
+    "ON_LINE_PHASE",
     "PLUGIN",
     "PREMISE_GE_80",
     "PREMISE_IS_GE_80",

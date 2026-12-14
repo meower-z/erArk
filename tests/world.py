@@ -186,11 +186,12 @@ def act(fn: Callable[[], object]) -> None:
         raise player_pick.LeftGame
 
     global _left
-    expected = tuple(m.__name__ for m in load_order.LOAD_ORDER)
+    selection = plugins.PluginSelection()
+    expected = plugins.REGISTRY.plan_order(
+        tuple(m.__name__ for m in load_order.LOAD_ORDER), selection
+    )
     if core.loaded_plugins() != expected or not plugins.SESSION.is_active:
-        plugins.SESSION.enter_session(
-            load_order.LOAD_ORDER, plugins.PluginSelection()
-        )
+        plugins.SESSION.enter_session(load_order.LOAD_ORDER, selection)
     if world_changed(_left):
         core.reset_state(kernel_data.reprojected(core.world()))
     saved, player_pick.chooser = player_pick.chooser, chooser

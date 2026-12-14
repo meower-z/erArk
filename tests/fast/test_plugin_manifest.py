@@ -451,6 +451,7 @@ class PluginManifestTest(FastTestCase):
             (
                 "action_effect_registry",
                 "body_needs",
+                "character_lifecycle_registry",
                 "clock_beat_registry",
                 "premise_registry",
                 "status_tag_registry",
@@ -460,7 +461,13 @@ class PluginManifestTest(FastTestCase):
             dict(hunger_manifest.premises),
             {"le_20": False, "le_79": True, "ge_80": 0, "is_ge_80": False},
         )
-        self.assertIsNone(hunger_manifest.optional)
+        hunger_optional = OptionalPluginConfig(
+            modules=("plugins.hunger",), default_enabled=True
+        )
+        self.assertEqual(hunger_manifest.optional, hunger_optional)
+        self.assertEqual(
+            REGISTRY.get("hunger"), hunger_manifest.to_optional_spec()
+        )
         self.assertEqual(
             hunger_manifest.python,
             PythonComponent(

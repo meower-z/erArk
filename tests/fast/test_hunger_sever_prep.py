@@ -1,8 +1,8 @@
 """
-Slice 3 Sever 准备期解耦快速测试
-================================
-验证 old_chara_to_new、adopt_legacy 与 check_numeric（NUM-27）不再依赖 Script.Modules.domains.hunger，
-在 hunger 启用时保持既有行为，在 hunger 停用时安全无操作且不报错。
+饥饿插件解耦快速测试
+====================
+验证角色替换（old_chara_to_new）、旧档接管（adopt_legacy）与数值不变式（check_numeric NUM-27）
+在饥饿插件启用时保持既有行为，在饥饿插件停用时安全无操作且不报错。
 """
 
 from __future__ import annotations

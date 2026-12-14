@@ -16,7 +16,8 @@ from immutables import Map
 from Script.Core import num
 from Script.Kernel import contract, core, schema
 from Script.Kernel.state import Action, ActionStatus, Character, GameState
-from Script.Modules.domains import _store, hunger, needs
+from Script.Modules.domains import _store, needs
+from tests import hunger_level as hunger
 from Script.Modules.save_load import (
     kernel_state,
     plugin_migrations,
