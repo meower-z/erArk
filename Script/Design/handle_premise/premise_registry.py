@@ -25,7 +25,7 @@ PremiseFunc = TypeVar("PremiseFunc", bound=Callable[[int], float])
 type PremiseHandler = Callable[[int], float]
 """ 已登记或解析得到的前提判定函数类型 """
 
-TARGET_PREFIX = _premise_registry.TARGET_PREFIX
+TARGET_PREFIX = "target:"
 """ 交互对象组合器前缀：将内层前提改在 activity.target(character_id) 上求值 """
 
 _managed_active: set[str] = set()
