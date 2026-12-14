@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from Script.Kernel import contract, core
-from Script.Kernel.state import map_set
+from Script.Kernel.state import map_delete, map_set
 from Script.Modules.domains import _store
 from Script.Modules.plugins.catalog import ManifestCatalog
 from Script.Modules.plugins.session import mounted_catalog
@@ -331,6 +331,51 @@ def decode_plugins(
         world.set_table(None, _store.OFFSTAGE, updated_off)
     if parked:
         world.set_table(None, PARKED_PLUGINS_KEY, parked)
+
+
+def replace_parked_character(old_who: str, new_who: str) -> None:
+    """将停放禁用插件数据中的旧角色条目迁移至新角色，并清理旧键与新角色残留"""
+    if old_who == new_who:
+        return
+    w = _store.writable_world()
+    raw_parked = parked_plugins(w)
+    if not raw_parked:
+        return
+    updated_parked = raw_parked
+    changed = False
+    for pid, block in raw_parked.items():
+        if not isinstance(block, Mapping):
+            continue
+        payload = block.get("data")
+        if not isinstance(payload, Mapping):
+            continue
+        updated_payload = payload
+        payload_changed = False
+        for scope in ("characters", "offstage"):
+            section = payload.get(scope)
+            if not isinstance(section, Mapping):
+                continue
+            if old_who in section:
+                next_sec = map_set(
+                    map_delete(section, old_who), new_who, section[old_who]
+                )
+            elif new_who in section:
+                next_sec = map_delete(section, new_who)
+            else:
+                continue
+            updated_payload = (
+                map_delete(updated_payload, scope)
+                if scope == "offstage" and not next_sec
+                else map_set(updated_payload, scope, next_sec)
+            )
+            payload_changed = True
+        if payload_changed:
+            updated_parked = map_set(
+                updated_parked, pid, map_set(block, "data", updated_payload)
+            )
+            changed = True
+    if changed:
+        w.set_table(None, PARKED_PLUGINS_KEY, updated_parked)
 
 
 def _format_plugin_ref(

@@ -23,7 +23,7 @@ from Script.Modules.domains import roster, status, visitor, wardrobe, work
 from Script.Modules.domains import chara_key, chara_life, chara_profile
 from Script.Modules.domains import identity, relations
 from Script.Modules.domains.chara_key import CharaKey
-from Script.Modules.save_load import upgrade
+from Script.Modules.save_load import plugin_saves, upgrade
 from Script.Modules.save_load.legacy_pickle import LegacyObject
 
 game_path = game_path_config.game_path
@@ -463,20 +463,13 @@ def migrate_old_save_data(loaded_dict: dict[str, Any]) -> int:
 def _copy_plugin_character_keys(old_id: int, new_id: int) -> None:
     old_who = str(old_id)
     new_who = str(new_id)
-    w = _store.writable_world()
-    onstage = w.has_character(new_who)
     for plugin in contract.active_plugins():
         for key in plugin.character_keys():
-            raw = _store.stored_value(old_who, key)
-            if raw is None:
-                if onstage:
-                    w.delete_table(new_who, key)
-                else:
-                    _store.delete_table(new_who, key)
-            elif onstage:
-                w.set_table(new_who, key, raw)
+            if not _store.has_table(old_who, key):
+                _store.delete_table(new_who, key)
             else:
-                _store.put(new_who, key, raw)
+                _store.put(new_who, key, _store.stored_value(old_who, key))
+    plugin_saves.replace_parked_character(old_who, new_who)
 
 
 def migrate_character_replacement(
