@@ -16,7 +16,7 @@ from Script.Design import (
     handle_npc_ai,
     basement,
 )
-from Script.Core import get_text, game_type, constant
+from Script.Core import constant, constant_promise, game_type, get_text
 from Script.Modules.domains import abilities, action_info, activity, economy
 from Script.Modules.domains import h_state, kitchen, maintenance, modes
 from Script.Modules.domains import production, body_manage, inventory
@@ -2919,7 +2919,7 @@ def character_start_eat_food(character_id: int) -> choice.Plan:
     plan.set("behavior.behavior_id", constant.Behavior.SHARE_BLANKLY)
     plan.set("behavior.duration", 1)
     plan.set("state", constant.CharacterStatus.STATUS_WAIT)
-    plan.set("sp_flag.eat_food", 1)
+    plan.set("hunger.eat_phase", 1)
     # 随机三分之一的几率去食堂，其他几率去美食街
     if random.randint(1, 3) == 1:
         plan.set("action_info.eat_food_restaurant", -1)
@@ -3031,8 +3031,10 @@ def character_buy_rand_food_at_foodshop(character_id: int) -> choice.Plan:
     elif plan.get("sp_flag.help_buy_food") == 2:
         plan.set("sp_flag.help_buy_food", 3)
     # AI正常吃饭
-    elif plan.get("sp_flag.eat_food") == 1:
-        plan.set("sp_flag.eat_food", 2)
+    elif handle_premise.handle_premise(
+        constant_promise.Premise.EAT_FOOD_FLAG_1, character_id
+    ):
+        plan.set("hunger.eat_phase", 2)
     return plan
 
 

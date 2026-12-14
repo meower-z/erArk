@@ -2,7 +2,7 @@
 角色特殊状态标记：角色的键 chara.flags
 ====================================
 值只存偏离默认值 DEFAULTS 的项：{标记名: bool 或 int}，没有这一项时各项均取默认值。
-40 个标记分为 19 个布尔标记（默认 False）与 21 个整数标记（默认 0）。
+39 个标记分为 19 个布尔标记（默认 False）与 20 个整数标记（默认 0）。
 写入整值替换这个键，值没变时不写；把标记设回默认值时从表里删去。
 """
 
@@ -49,7 +49,6 @@ IntFlag = Literal[
     "masturebate",
     "masturebate_before_sleep",
     "shower",
-    "eat_food",
     "swim",
     "bathhouse_entertainment",
     "help_buy_food",
@@ -113,7 +112,6 @@ DEFAULTS: Mapping[str, bool | int] = {
     "masturebate_before_sleep": 0,
     "npc_masturebate_for_player": False,
     "shower": 0,
-    "eat_food": 0,
     "find_food_weird": False,
     "swim": 0,
     "bathhouse_entertainment": 0,
@@ -131,7 +129,10 @@ DEFAULTS: Mapping[str, bool | int] = {
     "see_h_reaction_settled": False,
     "sex_toy_level": 0,
 }
-""" 全部 40 项特殊标记与默认值 """
+""" 全部 39 项特殊标记与默认值 """
+
+_LEGACY_INT_FLAGS: tuple[str, ...] = ("eat_food",)
+""" 已迁移至插件、仅在旧存档读档导入时保留至 chara.flags 待认领的遗留整数标记名 """
 
 schema.declare_struct(
     KEY,
@@ -246,7 +247,7 @@ def snapshot(
     cid: int, game: _store.StateView | None = None
 ) -> dict[str, bool | int]:
     """
-    角色全部 40 项特殊标记的完整字典，供快照投影使用
+    角色全部 39 项特殊标记的完整字典，供快照投影使用
     Keyword arguments:
     cid -- 角色id
     game -- 给出时只读这个状态视图，没有时读当前 World
@@ -302,6 +303,12 @@ def adopt_old_save(loaded_dict: dict[str, Any]) -> None:
                 if hasattr(sp, name):
                     val = _coerce(name, getattr(sp, name))
                     if val != default:
+                        batch[name] = val
+                        has_any = True
+            for name in _LEGACY_INT_FLAGS:
+                if hasattr(sp, name):
+                    val = int(getattr(sp, name))
+                    if val != 0:
                         batch[name] = val
                         has_any = True
             if has_any or _raw(cid):

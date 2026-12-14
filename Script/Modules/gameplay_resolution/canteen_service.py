@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from types import FunctionType
 from typing import Literal
 
-from plugins import premise_registry
 from Script.Core import constant_promise, get_text
 from Script.Design import handle_premise
 from Script.Modules.domains import activity, identity, inventory, kitchen
@@ -48,12 +47,8 @@ def eat_block(kind: EatKind | None, special: bool) -> EatBlock | None:
     who = activity.target(0)
     if special and who == 0:
         return EatBlock(0, "no_target")
-    if (
-        kind == "eat"
-        and premise_registry.has_premise(constant_promise.Premise.HUNGER_LE_79)
-        and handle_premise.handle_premise(
-            constant_promise.Premise.HUNGER_LE_79, who
-        )
+    if kind == "eat" and handle_premise.handle_premise(
+        constant_promise.Premise.HUNGER_IS_FULL, who
     ):
         return EatBlock(who, "full")
     if kind == "drink" and not handle_premise.handle_urinate_le_49(who):

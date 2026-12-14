@@ -20,6 +20,7 @@ class StructFieldProjection:
     field_name: str
     default_value: int
     fallback_struct: Mapping[str, int]
+    sparse: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +72,19 @@ _HUNGER_FIELDS = (
         default_value=2_400_000,
         fallback_struct=_NEEDS_FALLBACK,
     ),
+    StructFieldProjection(
+        source_key="hunger.eat_phase",
+        struct_key="chara.flags",
+        field_name="eat_food",
+        default_value=0,
+        fallback_struct={},
+        sparse=True,
+    ),
 )
+
+ACTION_FIELD_PROJECTIONS: Mapping[str, str] = {
+    "hunger.eat_phase": "sp_flag.eat_food",
+}
 
 _BODY_NEEDS_FIELDS = tuple(
     StructFieldProjection(
@@ -115,9 +128,38 @@ def _apply_struct_group(
 ) -> bool:
     raw_struct = data.get(struct_key)
     struct_is_map = isinstance(raw_struct, Mapping)
+    if rules[0].sparse:
+        if struct_is_map:
+            assert isinstance(raw_struct, Mapping)
+            projected: dict[str, Any] | None = None
+            changed = False
+            for rule in rules:
+                if rule.field_name in raw_struct or rule.source_key not in data:
+                    continue
+                val = data.pop(rule.source_key)
+                changed = True
+                if val != rule.default_value:
+                    if projected is None:
+                        projected = dict(raw_struct)
+                    projected[rule.field_name] = val
+            if projected is not None:
+                data[struct_key] = projected
+            return changed
+        if struct_key not in data and any(
+            rule.source_key in data for rule in rules
+        ):
+            projected = {}
+            for rule in rules:
+                if rule.source_key in data:
+                    val = data.pop(rule.source_key)
+                    if val != rule.default_value:
+                        projected[rule.field_name] = val
+            data[struct_key] = projected
+            return True
+        return False
     if struct_is_map:
         assert isinstance(raw_struct, Mapping)
-        projected: dict[str, Any] | None = None
+        projected = None
         for rule in rules:
             has_source = rule.source_key in data
             if rule.field_name in raw_struct:
@@ -152,7 +194,16 @@ def project_char_mapping(data: Mapping[Any, Any]) -> Mapping[Any, Any]:
     for struct_key, rules in _STRUCT_GROUPS:
         target = data if out is None else out
         raw_struct = target.get(struct_key)
-        if isinstance(raw_struct, Mapping):
+        if rules[0].sparse:
+            needs_proj = any(
+                rule.source_key in target
+                and (
+                    not isinstance(raw_struct, Mapping)
+                    or rule.field_name not in raw_struct
+                )
+                for rule in rules
+            )
+        elif isinstance(raw_struct, Mapping):
             needs_proj = any(
                 rule.field_name not in raw_struct for rule in rules
             )
@@ -166,6 +217,22 @@ def project_char_mapping(data: Mapping[Any, Any]) -> Mapping[Any, Any]:
             out = dict(data)
         _apply_struct_group(out, struct_key, rules)
     return data if out is None else out
+
+
+def project_action_data(action_data: Any) -> Any:
+    """将行动意图 fields 中已迁移的插件字段路径投影回旧路径，保持步级轨迹一致"""
+    if not isinstance(action_data, Mapping):
+        return action_data
+    raw_fields = action_data.get("fields")
+    if not isinstance(raw_fields, Mapping) or not any(
+        key in raw_fields for key in ACTION_FIELD_PROJECTIONS
+    ):
+        return action_data
+    out = dict(action_data)
+    out["fields"] = {
+        ACTION_FIELD_PROJECTIONS.get(k, k): v for k, v in raw_fields.items()
+    }
+    return out
 
 
 def project_global_mapping(data: Mapping[Any, Any]) -> Mapping[Any, Any]:

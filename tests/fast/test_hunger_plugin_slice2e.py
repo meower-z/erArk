@@ -77,9 +77,8 @@ class HungerSlice2eTest(FastTestCase):
             assert entry is not None
             self.assertEqual(entry.owner, hunger_plugin.PLUGIN.id)
         view = contract.ReadView(self.live)
-        self.assertEqual(
-            hunger_plugin.level(view, "999"), hunger_plugin.DEFAULT_LEVEL
-        )
+        with self.assertRaises(KeyError):
+            hunger_plugin.level(view, "999")
         self.assertEqual(hunger_plugin.premise_is_ge_80(view, "999"), 1)
 
     def test_status_tag_entry_and_text(self) -> None:
@@ -119,31 +118,57 @@ class HungerSlice2eTest(FastTestCase):
                 self.assertEqual(hunger.get(1), num.Num(0))
 
     def test_level_reads_strict_trigger_view_without_roster_watch(self) -> None:
-        """核对仅监听 hunger.level 的严格 TriggerView 调用 level 不要求 WATCH_ROSTER。"""
+        """核对仅监听 hunger.level 的严格 TriggerView 读在场角色不要求 WATCH_ROSTER，缺席角色抛 KeyError。"""
         hunger.set(1, num.from_int(120))
+        reads: set[tuple[str, ...]] = set()
         view = contract.TriggerView(
             self.live,
+            reads=reads,
             watch=contract.compile_watch((hunger_plugin.KEY,)),
             strict_watch=True,
         )
         self.assertEqual(hunger_plugin.level(view, "1"), num.from_int(120))
+        self.assertIn(("e", "1"), reads)
+        with self.assertRaises(KeyError):
+            hunger_plugin.level(view, "999")
 
     def test_inactive_hunger_does_not_block_eat_or_crash_starters(self) -> None:
-        """核对饥饿前提或效果 34 未登记时，eat_block 不误判饱腹且 hunger_zero 不抛 KeyError。"""
+        """核对饥饿插件停用时，eat_block 经 hunger.is_full 离线默认值不阻断且 hunger_zero 静默跳过。"""
         roster.add_character("0")
         aim(0, 0)
         hunger.set(0, num.Num(0))
-        with mock.patch.object(
-            premise_registry, "has_premise", return_value=False
+        self.assertEqual(
+            canteen_service.eat_block("eat", False),
+            canteen_service.EatBlock(0, "full"),
+        )
+        without_is_full = {
+            k: v
+            for k, v in constant.handle_premise_data.items()
+            if k != constant_promise.Premise.HUNGER_IS_FULL
+        }
+        with (
+            mock.patch.dict(
+                constant.handle_premise_data, without_is_full, clear=True
+            ),
+            mock.patch.object(contract, "active_plugin", return_value=None),
+            mock.patch.object(
+                handle_premise.premise_registry.core,
+                "loaded_plugins",
+                return_value=(),
+            ),
         ):
             self.assertIsNone(canteen_service.eat_block("eat", False))
-        without_sate = {
+        without_hunger_fx = {
             k: v
             for k, v in constant.settle_behavior_effect_data.items()
-            if k != constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
+            if k
+            not in (
+                constant_effect.BehaviorEffect.HUNGER_POINT_ZERO,
+                constant_effect.BehaviorEffect.EAT_FOOD_FLAG_TO_0,
+            )
         }
         with mock.patch.dict(
-            constant.settle_behavior_effect_data, without_sate, clear=True
+            constant.settle_behavior_effect_data, without_hunger_fx, clear=True
         ):
             npc_starters.hunger_zero(
                 1,
