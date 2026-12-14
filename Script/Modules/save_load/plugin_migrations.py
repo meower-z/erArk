@@ -106,6 +106,14 @@ class ClaimContext:
             map_set(off, target, map_set(base, field.key, checked)),
         )
 
+    def put_entry(
+        self, map_field: contract.GlobalMap, subkey: str, value: JSON
+    ) -> None:
+        """向全局映射字段写入经契约校验的单个条目。"""
+        if not isinstance(map_field, contract.GlobalMap):
+            raise TypeError(f"expected GlobalMap, got {map_field!r}")
+        contract.WriteHandle(self._world).put(map_field, subkey, value)
+
     def delete_legacy(self, key: str, who: str | None = None) -> None:
         if who is None or self._world.has_character(who):
             self._world.delete_table(who, key)
