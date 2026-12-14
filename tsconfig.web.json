@@ -4,7 +4,18 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "lib": ["esnext", "dom"],
-    "types": []
+    "types": [],
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact"
   },
-  "include": ["packages/protocol/src", "packages/base/src", "packages/kernel/src"]
+  "include": [
+    "packages/protocol/src",
+    "packages/base/src",
+    "packages/kernel/src",
+    "packages/web-kit/src",
+    "apps/web/src",
+    "plugins/*/shared.ts",
+    "plugins/*/web.tsx"
+  ],
+  "exclude": ["**/dist"]
 }

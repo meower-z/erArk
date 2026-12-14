@@ -12,5 +12,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["packages", "plugins", "apps"]
+  "include": ["packages", "plugins", "apps"],
+  "exclude": ["packages/web-kit/src", "apps/web/src", "plugins/*/web.tsx", "**/dist"]
 }
