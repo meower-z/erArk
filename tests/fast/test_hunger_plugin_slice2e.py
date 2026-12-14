@@ -9,7 +9,7 @@ from plugins import hunger as hunger_plugin
 from plugins import premise_registry, status_tag_registry
 from Script.Core import constant, constant_effect, constant_promise
 from Script.Core import game_type, num
-from Script.Design import handle_premise
+from Script.Design import behavior_effect_registry, handle_premise
 from Script.Kernel import contract
 from Script.Modules.domains import roster
 from tests import hunger_level as hunger
@@ -128,12 +128,18 @@ class HungerSlice2eTest(FastTestCase):
             (fx.TARGET_HUNGER_POINT_ZERO, 0),
         ):
             with self.subTest(effect=effect):
-                handler = constant.settle_behavior_effect_data[effect]
                 hunger.set(1, num.from_int(200))
-                handler(who, 0, game_type.CharacterStatusChange(), now)
-                self.assertEqual(hunger.get(1), num.from_int(200))
-                handler(who, 5, game_type.CharacterStatusChange(), now)
-                self.assertEqual(hunger.get(1), num.Num(0))
+                for add_time, expected in ((0, 200), (5, 0)):
+                    self.assertTrue(
+                        behavior_effect_registry.run_behavior_effect(
+                            effect,
+                            who,
+                            add_time,
+                            game_type.CharacterStatusChange(),
+                            now,
+                        )
+                    )
+                    self.assertEqual(hunger.get(1), num.from_int(expected))
 
     def test_level_reads_strict_trigger_view_without_roster_watch(self) -> None:
         """核对仅监听 hunger.level 的严格 TriggerView 读在场角色不要求 WATCH_ROSTER，缺席角色抛 KeyError。"""
