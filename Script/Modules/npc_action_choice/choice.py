@@ -144,15 +144,15 @@ class Plan:
             return self._shadow[path]
         if path in chara_key.BY_KEY:
             return chara_key.BY_KEY[path](self.character_id)
-        if (found := intent.plugin_character_spec(path)) is not None:
-            return intent.read_plugin_character_field(
-                self.character_id, found[1]
-            )
         root, *rest = path.split(".")
         if root == "sp_flag" and len(rest) == 1:
             return flags.get(self.character_id, rest[0])
         if root == "action_info" and len(rest) == 1:
             return action_info.get(self.character_id, rest[0])
+        if (found := intent.plugin_character_spec(path)) is not None:
+            return intent.read_plugin_character_field(
+                self.character_id, found[1]
+            )
         node: object = identity.of(self.character_id)
         for name in (root, *rest):
             node = getattr(node, name)
