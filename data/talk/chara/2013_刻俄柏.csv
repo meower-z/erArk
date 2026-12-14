@@ -9,9 +9,9 @@ str,str,int,str,str
 4,chat,2013,high_1&place_0&sys_0&CVP_A1_A|41_GE_3,“有博士动脑子我就轻松多了，博士你真棒！”
 5,chat,2013,high_1&place_0&sys_0&in_training_room,“对付壞人只要砰！啪！两下就好啦。”
 6,day_hello,2013,high_1&place_0&sys_0&CVP_A3|2013_X_GE_100&in_dor,“以前我经常一年四季都吃不饱，能安安稳稳睡一觉都要谢天谢地啦，现在天天都有温暖的被窝，我已经很满足了。嗯，如果我的房间里也能有博士这儿这么多零食就更好了。”
-7,chat,2013,high_1&place_0&sys_0&t_hunger_ge_80,“博士好，人家好餓喔”
-8,chat,2013,high_1&place_0&sys_0&t_hunger_ge_80,“博士，什麼時候到飯點啊?”
-9,chat,2013,high_1&place_0&sys_0&t_hunger_ge_80&eat_time,“博士，我們去吃飯好不好?”
+7,chat,2013,high_1&place_0&sys_0&target:hunger.is_ge_80,“博士好，人家好餓喔”
+8,chat,2013,high_1&place_0&sys_0&target:hunger.is_ge_80,“博士，什麼時候到飯點啊?”
+9,chat,2013,high_1&place_0&sys_0&target:hunger.is_ge_80&eat_time,“博士，我們去吃飯好不好?”
 10,stroke,2013,high_1&place_0&sys_0&have_food,“嗯?”\n小刻像是發現什麼一般，在你身上猛嗅\n“ 啊!! 是{AllFoodName}的味道!!”
 11,chat,2013,high_1&place_0&sys_0&have_food,“嗯?”\n小刻皺著眉頭，思考著什麼\n“有好吃的味道...”
 12,chat,2013,high_1&place_0&sys_0&in_dr_off&have_office_work_need_to_do,“博士~陪小刻玩好不好?”\n“ 不行喔~”\n你盡力地安撫著躁動的佩洛\n“ 博士的工作還沒有做完喔，小刻等會兒好不好~”\n“ 工作?”\n小刻歪著腦袋\n“ 聽上去就好麻煩啊~”
@@ -41,13 +41,13 @@ str,str,int,str,str
 36,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_2,“嗚....為什麼會流淚阿”\n小刻一邊流著眼淚一邊切著洋蔥\n你趕忙帶著小刻去洗手，順帶教導她正確了切洋蔥姿勢
 37,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_2,“博士，我切好了，快誇我!!”\n你看著歡快的小刻，和被切的大小不一的食材，不得苦笑起來
 38,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_2,“看著我的手”\n“嗯!”\n你從背後環抱住小刻，手把手從握刀的姿勢開始教起
-39,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_2&t_hunger_ge_80,你一把拍掉了小刻想偷吃的手\n“等等更好吃”\n
-40,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_2&t_hunger_ge_80,“博士...小刻餓了...”\n“在等等喔...”\n你思考了一下，決定先拿出半根香腸來安撫孩子
+39,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_2&target:hunger.is_ge_80,你一把拍掉了小刻想偷吃的手\n“等等更好吃”\n
+40,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_2&target:hunger.is_ge_80,“博士...小刻餓了...”\n“在等等喔...”\n你思考了一下，決定先拿出半根香腸來安撫孩子
 41,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_5&CVP_A3|2013_A|43_GE_3,小刻有樣學樣的拿小刀切著食材\n...嗯，有點廚師的樣子了
 42,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_5&CVP_A3|2013_A|43_GE_3,你舀起一杓醬汁餵給小刻\n“好吃!!”\n刻俄柏的眼睛都亮了起來，尾巴歡快了搖著
 43,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_5&CVP_A3|2013_A|43_GE_3,“小刻想吃辣一點，還是鹹一點?”\n“唉都~不能都要嗎?”\n“...兩種口味都做吧”\n“好唉!! 博士最好了”
-44,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_5&CVP_A3|2013_A|43_GE_3&t_hunger_ge_80,“還沒好嗎~還沒好嗎~”\n小刻趴在了烤箱前面，哈喇子快流了一地
-45,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_5&CVP_A3|2013_A|43_GE_3&t_hunger_ge_80,“好香...可是博士說過還不可以...”\n小刻趴在了流理台的對面，尾巴搖的飛快
+44,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_5&CVP_A3|2013_A|43_GE_3&target:hunger.is_ge_80,“還沒好嗎~還沒好嗎~”\n小刻趴在了烤箱前面，哈喇子快流了一地
+45,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_LE_5&CVP_A3|2013_A|43_GE_3&target:hunger.is_ge_80,“好香...可是博士說過還不可以...”\n小刻趴在了流理台的對面，尾巴搖的飛快
 46,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_GE_6,小刻已經能很熟練的處理食材了，食材被均勻的切成了小塊\n...有種老父親看著女兒長成大姑娘的感覺\n不過這閨女偷吃的毛病總改不掉就是了
 47,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_GE_6,“博士博士!!”\n小刻炫耀似向你展示著手上的戰利品\n“我已經可以一刀削完土豆的皮囉，都沒有斷掉!!”\n
 48,make_food,2013,high_1&place_0&sys_0&CVP_A3|2013_A|43_GE_6,“讓我試喝看看!!”\n小刻舀起一杓湯汁，櫻桃般的小嘴砸吧砸吧\n“嗯...再喝一杓好了....”\n“...再一杓...”\n“小刻!! 你再試下去湯就要沒了!!”
@@ -148,7 +148,7 @@ str,str,int,str,str
 143,massage,2013,high_1&place_0&sys_0&CVP_A3|2013_G_GE_1,是種族問題嗎?  即使小刻在這片大地上流浪了許久，腳底卻沒有後繭子\n十根腳趾圓潤而靈活，看上去...有點好吃?
 144,follow,2013,high_1&place_0&sys_0&CVP_A3|2013_G_GE_1,“博士...要我跟著?”\n小刻疑惑地歪著腦袋\n“完事後有點心嗎?”\n你狠狠地rua了一把小姑娘的腦袋\n“放心，完事後少不了你的”\n
 145,end_follow,2013,high_1&place_0&sys_0&CVP_A3|2013_G_GE_1,“小刻，今天的事就差不多結束了”\n“誒?”\n你現場批了張條子，隨後遞給小刻\n“把這張紙條給廚房看，他們會給小刻好吃的東西喔”\n“哇!! 博士最好了!!”
-146,chat,2013,high_1&place_0&sys_0&t_hunger_ge_80&have_food,“博士，餓餓，飯飯!”\n小刻拉著你的衣襬
+146,chat,2013,high_1&place_0&sys_0&target:hunger.is_ge_80&have_food,“博士，餓餓，飯飯!”\n小刻拉著你的衣襬
 147,ask_for_pan,2013,high_1&place_0&sys_0&instruct_judge_h,“嗯...雖然不是很懂...”\n小刻乾脆的脫下內褲，並把那件帶著熱氣的布片放到你的手裡\n“但既然博士都這麼說了，想必一定有用處哒!”
 148,chat,2013,high_1&place_0&sys_0&t_not_wear_pan,“嗚...下面涼颼颼的...”
 149,wait,2013,high_1&place_0&t_not_wear_bra&CVP_A2_S|1_GE_1000&sys_0,小刻的臉頰看上去有些泛紅，上衣微微禿起了兩個堅挺的樣子

@@ -153,7 +153,7 @@ str,str,int,str,str
 148,eat,1012,sys_0&cook_ge_5,“{Name}的料理水准…能够当上大炎的厨艺天师了……”
 149,eat,1012,sys_0&cook_le_1,“进食是生物必要的行为……”{TargetName}沉默的吃着食物，看不清面部的表情。
 150,eat,1012,sys_0&love_ge_2,“想要…吃一辈子{Name}做的料理……”
-151,refuse_eat,1012,high_1&t_find_food_weird_flag_0&sys_0&hunger_le_79,“存续，生长，迁徙，繁衍……啊，我处于营养富足的状态。”
+151,refuse_eat,1012,high_1&t_find_food_weird_flag_0&sys_0&hunger.le_79,“存续，生长，迁徙，繁衍……啊，我处于营养富足的状态。”
 152,refuse_eat,1012,high_1&t_find_food_weird_flag_1&not_fall&sys_0,“……味道不太对，是新的管理方式吗？”
 153,refuse_eat,1012,high_1&t_find_food_weird_flag_1&love_ge_2&sys_0,“会用什么样的方式对待我呢？我想我都能接受……不需要如此。”
 154,refuse_eat,1012,high_1&t_find_food_weird_flag_1&instruct_judge_high_obscenity&sys_0&love_ge_3&CVP_A2_X_G_5,“如果想要做什么的话……和我提出就好了，{Name}，我的身心早已被你属于你了。”

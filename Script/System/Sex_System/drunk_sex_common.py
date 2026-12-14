@@ -1,7 +1,7 @@
 """醉酒：醉酒等级、醉酒值的增减、是否接受酒类食物与品酒"""
 
 from types import FunctionType
-from Script.Core import game_type, get_text, num
+from Script.Core import constant_promise, game_type, get_text, num
 from Script.Config import game_config
 from Script.Design import instuct_judege, handle_premise
 from Script.Modules.domains import activity, food_record, needs
@@ -113,9 +113,13 @@ def reduce_drunk_point(character_id: int, time: int) -> None:
     elif drunk_cid == 3:
         reduce_value = num.mul_ratio(reduce_value, 1, 2)
     # 根据当前空腹程度获取修正系数：饥饿×1.2，饱腹×0.8，其他状态不影响
-    if handle_premise.handle_hunger_ge_80(character_id):
+    if handle_premise.handle_premise(
+        constant_promise.Premise.HUNGER_GE_80, character_id
+    ):
         reduce_value = num.mul_ratio(reduce_value, 6, 5)
-    elif handle_premise.handle_hunger_le_20(character_id):
+    elif handle_premise.handle_premise(
+        constant_promise.Premise.HUNGER_LE_20, character_id
+    ):
         reduce_value = num.mul_ratio(reduce_value, 4, 5)
     # 如果当前正在睡觉，则醉酒值减少速度加快，按1.5倍计算
     if handle_premise.handle_action_sleep(character_id):

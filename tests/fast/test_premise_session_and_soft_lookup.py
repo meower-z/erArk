@@ -90,7 +90,7 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
             return 1 if cid == 1 else 0
 
         self.assertIn("test_prem_plugin.flag", constant.handle_premise_data)
-        self.assertIn("hunger_le_79", constant.handle_premise_data)
+        self.assertIn("urinate_le_79", constant.handle_premise_data)
         self.assertEqual(
             handle_premise.handle_premise("test_prem_plugin.flag", 1), 1
         )
@@ -100,7 +100,7 @@ class PremiseSessionAndSoftLookupTest(FastTestCase):
 
         premise_registry.unregister_premise("test_prem_plugin.flag")
         self.assertNotIn("test_prem_plugin.flag", constant.handle_premise_data)
-        self.assertIn("hunger_le_79", constant.handle_premise_data)
+        self.assertIn("urinate_le_79", constant.handle_premise_data)
 
     def test_duplicate_premise_registration_rejected(self) -> None:
         """重复注册同名常驻前提或插件前提均抛出 ValueError。"""

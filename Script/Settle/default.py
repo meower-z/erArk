@@ -42,7 +42,7 @@ from Script.Modules.domains import (
     dirty,
 )
 from Script.Modules.domains import facility, first_record, flags, fridge, growth
-from Script.Modules.domains import h_meters, h_state, history, hunger, hypnosis
+from Script.Modules.domains import h_meters, h_state, history, hypnosis
 from Script.Modules.domains import inventory, maintenance, medical, modes, needs
 from Script.Modules.domains import official, physical_exam, player_ability
 from Script.Modules.domains import player_collection, pregnancy, prison, recruit
@@ -9276,12 +9276,11 @@ def handle_eat_add_just(
         )
         # 食物结算饥饿值，饮品结算尿意值
         if eat_flag:
-            handle_hunger_point_zero(
-                chara_id,
-                add_time=add_time,
-                change_data=target_change,
-                now_time=now_time,
+            sate = constant.settle_behavior_effect_data.get(
+                constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
             )
+            if sate is not None:
+                sate(chara_id, add_time, target_change, now_time)
         else:
             handle_add_small_urinate_point(
                 chara_id,
@@ -11430,50 +11429,6 @@ def handle_target_urinate_point_zero(
     handle_urinate_point_zero(
         activity.target(character_id), add_time, change_data, now_time
     )
-
-
-@settle_behavior.add_settle_behavior_effect(
-    constant_effect.BehaviorEffect.HUNGER_POINT_ZERO
-)
-def handle_hunger_point_zero(
-    character_id: int,
-    add_time: int,
-    change_data: game_type.CharacterStatusChange | game_type.TargetChange,
-    now_time: datetime.datetime,
-) -> None:
-    """
-    饥饿值归零
-    Keyword arguments:
-    character_id -- 角色id
-    add_time -- 结算时间
-    change_data -- 状态变更信息记录对象
-    now_time -- 结算的时间
-    """
-    if not add_time:
-        return
-    hunger.sate(character_id)
-
-
-@settle_behavior.add_settle_behavior_effect(
-    constant_effect.BehaviorEffect.TARGET_HUNGER_POINT_ZERO
-)
-def handle_target_hunger_point_zero(
-    character_id: int,
-    add_time: int,
-    change_data: game_type.CharacterStatusChange,
-    now_time: datetime.datetime,
-) -> None:
-    """
-    交互对象饥饿值归零
-    Keyword arguments:
-    character_id -- 角色id
-    add_time -- 结算时间
-    change_data -- 状态变更信息记录对象
-    now_time -- 结算的时间
-    """
-    if not add_time:
-        return
-    hunger.sate(activity.target(character_id))
 
 
 @settle_behavior.add_settle_behavior_effect(

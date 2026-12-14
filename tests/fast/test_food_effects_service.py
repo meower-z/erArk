@@ -10,7 +10,7 @@ from unittest import mock
 
 from Script.Config import config_def, game_config
 from Script.Core import game_type, num
-from Script.Modules.domains import activity, needs
+from Script.Modules.domains import activity, needs, roster
 from Script.Modules.gameplay_resolution import food_effects
 from Script.Settle import default
 from tests import kernel_data
@@ -200,6 +200,7 @@ class EatSettleTest(FoodEffectsCase):
     def setUp(self) -> None:
         """配置角色 0 独自进食难度 2、时间 60、品质 4 的食物，并将体力置 0、气力置 100。"""
         super().setUp()
+        kernel_data.put(roster.add_character, "0")
         aim(0, 0)
         game_config.config_recipes[RECIPE] = recipe(2, 60)
         behave(0, target_food=food(4, recipe_id=RECIPE))

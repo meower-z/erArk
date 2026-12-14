@@ -45,7 +45,7 @@ ai的目标,,,,
 110105,78,normal_1267|tired_ge_85|tired_l_100,11,1267正常（可能AI跟随、服装异常或意识模糊），疲劳值到85%且不到100%时，则进入要睡觉状态
 110110,78,normal_1267|sleep_time|shower_flag_4|assistant_salutation_of_ai_disable|sleep_disturbed_0,11,1267正常（可能AI跟随、服装异常或意识模糊），就寝时间，今天已经洗过澡，且不满足助理问候，则进入要睡觉状态，自身没有睡觉中被吵醒状态
 110115,78,normal_1267|sleep_time|not_shower_time|assistant_salutation_of_ai_disable|tired_ge_10|sleep_disturbed_0,11,1267正常（可能AI跟随、服装异常或意识模糊），就寝时间，不是淋浴时间，自己的助理属性中的问候服务不影响AI行动的情况，疲劳值大于等于10%，则进入要睡觉状态，自身没有睡觉中被吵醒状态
-110200,75,normal_1267|hunger_ge_80|eat_time|assistant_send_food_of_ai_disable|assistant_salutation_of_ai_disable,11,1267正常（可能AI跟随、服装异常或意识模糊），饥饿值到80%，且在饭点，且不满足助理送饭，且不满足助理问候，则进入要取餐状态
+110200,75,normal_1267|hunger.ge_80|eat_time|assistant_send_food_of_ai_disable|assistant_salutation_of_ai_disable,11,1267正常（可能AI跟随、服装异常或意识模糊），饥饿值到80%，且在饭点，且不满足助理送饭，且不满足助理问候，则进入要取餐状态
 110300,71,normal_1267|shower_time|shower_flag_0|not_ask_not_take_bath|not_is_assistant_live_together,11,1267正常（可能AI跟随、服装异常或意识模糊），淋浴时间，今天没洗过澡，自己没有被要求禁止一切洗澡，自己不是同居中的助理，则进入要脱衣服（洗澡）状态
 110400,79,normal_1267|mp_0|not_sleep_time|self_not_tired,11,1267正常（可能AI跟随、服装异常或意识模糊），气力=0，非睡觉时间，自身未疲劳（体力>1），则进入要休息状态
 110500,80,normal_1267|urinate_ge_80,11,1267正常（可能AI跟随、服装异常或意识模糊），尿意值到80%，则进入要撒尿状态
@@ -170,8 +170,8 @@ ai的目标,,,,
 330210,81,bathhouse_entertainment_flag_2|not_all_entertainment_time|in_bathzone_locker_room|entertainment_is_soak_feet,33,要去大浴场娱乐_要娱乐状态，当前不是娱乐时间，当前在浴场更衣室，自己的娱乐为泡脚，则穿回鞋袜并将flag置0
 330215,88,bathhouse_entertainment_flag_2|not_all_entertainment_time|in_bathzone_locker_room|entertainment_is_bathhouse_shower_cloth_type,33,要去大浴场娱乐_要娱乐状态，当前不是娱乐时间，当前在浴场更衣室，自己的娱乐为大浴场类_需要换浴衣的娱乐，则清空身上的衣服然后穿回衣柜的衣服并将flag置0
 
-410100,701,normal_1267|hunger_ge_80|launch_time|assistant_send_food_1_able,41,1267正常（可能AI跟随、服装异常或意识模糊），饥饿值到80%，且在午饭饭点，且满足助理帮忙买午饭（设定为1，flag为0，且当前为午饭），则进入要买饭状态
-410200,702,normal_1267|hunger_ge_80|eat_time|assistant_send_food_2_able,41,1267正常（可能AI跟随、服装异常或意识模糊），饥饿值到80%，且在饭点，且自己的助理属性满足帮忙做饭（含午饭与三餐），则进入要做饭状态
+410100,701,normal_1267|hunger.ge_80|launch_time|assistant_send_food_1_able,41,1267正常（可能AI跟随、服装异常或意识模糊），饥饿值到80%，且在午饭饭点，且满足助理帮忙买午饭（设定为1，flag为0，且当前为午饭），则进入要买饭状态
+410200,702,normal_1267|hunger.ge_80|eat_time|assistant_send_food_2_able,41,1267正常（可能AI跟随、服装异常或意识模糊），饥饿值到80%，且在饭点，且自己的助理属性满足帮忙做饭（含午饭与三餐），则进入要做饭状态
 410300,704,normal_1267|morning_salutation_flag_0|assistant_morning_salutation_on|morning_salutation_time,41,1267正常（可能AI跟随、服装异常或意识模糊），自身没有早安问候状态，自己的助理属性中的早安问候服务开启中，玩家醒来时间之后（动态权重），则进入要早安问候状态
 410305,704,assistant_live_together_on|normal_1267|morning_salutation_flag_0|assistant_morning_salutation_on|before_morning_salutation_time,41,自己和玩家同居，1267正常（可能AI跟随、服装异常或意识模糊），自身没有早安问候状态，自己的助理属性中的早安问候服务开启中，早于早安问候时间（权重50），则进入要早安问候状态
 410400,708,normal_1267|night_salutation_flag_0|assistant_night_salutation_on|night_salutation_time,41,1267正常（可能AI跟随、服装异常或意识模糊），自身没有晚安问候状态，自己的助理属性中的晚安问候服务开启中，当前是晚安问候时间（计划睡觉时间之后，权重50），则进入要晚安问候状态

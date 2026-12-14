@@ -8,7 +8,7 @@ str,str,int,str,str
 3,chat,999,sys_1&sys_4,！这是一条聊天指令的口上，这条口上的前提是NPC对玩家触发，所以这条口上只能在NPC对玩家聊天时触发\n触发者：{Name}，交互对象：{TargetName}\n示例：{Name}和{TargetName}聊了聊天
 4,chat,999,sys_1&sys_5,这是一条聊天指令的口上，这条口上的前提是NPC对NPC触发，所以这条口上只能在NPC对另一个NPC聊天时触发\n触发者：{Name}，交互对象：{TargetName}\n示例：{Name}和{TargetName}聊了聊天
 5,chat,999,sys_0&CVP_A1_A|40_G_5,聊天的口上，玩家对NPC触发，玩家话术高\n{Name}和{TargetName}兴致勃勃地聊天
-6,chat,999,sys_0&t_hunger_ge_80,聊天的口上，玩家对NPC触发，NPC此时饥饿\n{Name}问{TargetName}是不是有点饿了
+6,chat,999,sys_0&target:hunger.is_ge_80,聊天的口上，玩家对NPC触发，NPC此时饥饿\n{Name}问{TargetName}是不是有点饿了
 7,chat,999,sys_0&in_library,聊天的口上，玩家对NPC触发，当前在图书馆\n{Name}和{TargetName}聊了聊最近在看什么书
 8,chat,999,sys_1&t_hp_or_mp_low,聊天的口上，NPC对触发，玩家此时稍微有点疲劳\n{Name}看到{TargetName}有点累了，问{TargetName}要不要休息一下
 9,chat,999,sys_1&work_is_doctor,聊天的口上，NPC对玩家触发，NPC的工作是医生\n{Name}和{TargetName}聊了聊最近接诊的病人

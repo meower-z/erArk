@@ -15,7 +15,7 @@ from plugins import (
     clock_beat_registry,
     hunger as hunger_plugin,
 )
-from Script.Core import constant, num
+from Script.Core import constant, constant_promise, num
 from Script.Design import character_behavior, game_time, handle_premise
 from Script.Kernel import contract, core
 from Script.Modules.domains import (
@@ -289,14 +289,16 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         toy = ModuleType(toy_name)
         sys.modules[toy_name] = toy
         act_name = "test.slice2d.sate_then_read"
-        seen: list[tuple[int, int]] = []
+        seen: list[tuple[int, float]] = []
 
         def _sate_and_read(_act: core.Action) -> core.Effects:
             hunger.sate(activity.target(0))
             seen.append(
                 (
                     int(hunger.get(1)),
-                    handle_premise.handle_target_hunger_ge_80(0),
+                    handle_premise.handle_premise(
+                        constant_promise.Premise.TARGET_HUNGER_GE_80, 0
+                    ),
                 )
             )
             return ()

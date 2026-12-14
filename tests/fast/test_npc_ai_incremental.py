@@ -20,9 +20,9 @@ class NpcIncrementalFilterTest(FastTestCase):
             mock.patch.object(targets, "_target_tier_filters", {})
         )
         premises = {
-            "b": {"hunger_ge_80"},
+            "b": {"hunger.ge_80"},
             "e": {"tired_ge_85"},
-            "c": {"sleep_flag_1", "hunger_ge_80"},
+            "c": {"sleep_flag_1", "hunger.ge_80"},
             "a": {"sleep_flag_1"},
         }
         self.enterContext(

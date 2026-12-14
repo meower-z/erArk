@@ -41,6 +41,7 @@ from Script.Modules.gameplay_resolution import class_tip_service
 from Script.Modules.gameplay_resolution import status_tag_service
 from Script.System.Education_System import education_constant as edu
 from types import MappingProxyType
+import plugins.hunger
 start = game_time.minutes(game_time.to_game_time(datetime.datetime(2020, 12, 22, 10)))
 core.reset_state(core.GameState(start, MappingProxyType({}), MappingProxyType({})))
 setting = normal_config.system_setting.draw_setting
@@ -132,14 +133,15 @@ class NeedTagTest(HeadCase):
     """饥饿与尿意状态标识的饭点及绘制设置规则测试。"""
 
     def test_npc_hunger_only_at_meal_hours(self) -> None:
-        """验证非玩家角色在 12 点显示 <饿> 而在 10 点隐藏，且 10 点时仍保留饥饿悬停提示。"""
+        """非玩家角色在用餐时段展示饥饿标识，其余时段按饮食分组隐藏。"""
         hunger.set(1, num.from_int(240))
         self.at_hour(1, 12)
         self.assertIn(" <饿>", self.texts(1))
         self.at_hour(1, 10)
         self.assertNotIn(" <饿>", self.texts(1))
-        self.assertEqual(
-            tags.status_tags(1)[3].tooltip, "肚子饿了，想要吃点东西"
+        self.assertNotIn(
+            "肚子饿了，想要吃点东西",
+            [tag.tooltip for tag in tags.status_tags(1)],
         )
 
     def test_player_hunger_and_urine_follow_setting(self) -> None:
