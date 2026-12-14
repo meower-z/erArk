@@ -162,11 +162,11 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
         self.assertEqual(
             w_both.get_table("0", body_needs.KEYS["tired"]), 15_000
         )
-        self.assertEqual(w_both.get_table("0", hunger.KEY), 90_000)
+        self.assertEqual(w_both.get_table("0", "hunger.level"), 90_000)
         off_both = cast(dict[str, Any], w_both.get_table(None, _store.OFFSTAGE))
         self.assertNotIn(needs.LEGACY_KEY, off_both["7"])
         self.assertEqual(off_both["7"][body_needs.KEYS["milk"]], 40_000)
-        self.assertEqual(off_both["7"][hunger.KEY], 50_000)
+        self.assertEqual(off_both["7"]["hunger.level"], 50_000)
 
         w_both.set_table("0", body_needs.KEYS["tired"], 77_000)
         w_both.set_table("0", needs.LEGACY_KEY, core.frozen_data({"tired": 1}))

@@ -70,6 +70,16 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             self.assertEqual(hunger.get(1), num.from_int(50) + 67_500)
             self.assertEqual(hunger.get(2), 37_500)
 
+            needs.set(1, hit=num.from_int(250), mana=num.from_int(250))
+            before = hunger.get(1)
+            with mock.patch.object(
+                contract.KeyedRng, "randint", return_value=100
+            ):
+                hunger_plugin.growth_beat(handle, beat)
+                needs.set(1, mana=num.from_int(80))
+                hunger_plugin.growth_beat(handle, beat)
+            self.assertEqual(hunger.get(1), before)
+
     def test_plugin_writes_are_visible_to_existing_readers(self) -> None:
         self.world.chara(0, "博士")
         self.world.chara(1, "干员")
@@ -551,8 +561,8 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         stripped = Map(
             {
                 who: (
-                    core.Character(ch.action, ch.data.delete(hunger_plugin.KEY))
-                    if hunger_plugin.KEY in ch.data
+                    core.Character(ch.action, ch.data.delete(hunger.KEY))
+                    if hunger.KEY in ch.data
                     else ch
                 )
                 for who, ch in snap.characters.items()

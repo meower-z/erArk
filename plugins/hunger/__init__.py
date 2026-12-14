@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from plugins import (
     action_effect_registry,
@@ -78,9 +78,6 @@ _LEVEL: contract.CharacterField = PLUGIN.character_field(
 )
 """ 角色饥饿度标量字段描述符（hunger.level） """
 
-KEY: str = _LEVEL.key
-""" 角色饥饿度在 World 中的表键名（hunger.level） """
-
 _EAT_PHASE: contract.CharacterField = PLUGIN.character_field(
     "eat_phase",
     contract.ValueKind.INT,
@@ -90,30 +87,20 @@ _EAT_PHASE: contract.CharacterField = PLUGIN.character_field(
 )
 """ 角色进食阶段标量字段描述符（hunger.eat_phase：0 无、1 要取餐、2 要吃饭） """
 
-EAT_PHASE_KEY: str = _EAT_PHASE.key
-""" 角色进食阶段在 World 中的表键名（hunger.eat_phase） """
-
 
 def _(text: str) -> str:
     """标记供翻译提取脚本收录的界面原文并原样返回，由展示层负责实际译文替换。"""
     return text
 
 
-def _require_who(who: str) -> None:
-    if type(who) is not str or not who:
-        raise TypeError(f"who must be non-empty str, got {who!r}")
-
-
 def level(view: contract.BaseView, who: str) -> int:
     """读取在场角色饥饿度定点值；未显式记录时返回默认值 DEFAULT_LEVEL。"""
-    raw = view.get(_LEVEL, who)
-    return raw if type(raw) is int else DEFAULT_LEVEL
+    return cast(int, view.get(_LEVEL, who))
 
 
 def eat_phase(view: contract.BaseView, who: str) -> int:
     """读取在场角色进食阶段（0 无、1 要取餐、2 要吃饭）；未记录时返回 EAT_PHASE_IDLE。"""
-    raw = view.get(_EAT_PHASE, who)
-    return raw if type(raw) is int else EAT_PHASE_IDLE
+    return cast(int, view.get(_EAT_PHASE, who))
 
 
 def set_eat_phase(handle: contract.WriteHandle, who: str, value: int) -> None:
@@ -134,7 +121,6 @@ def sate(handle: contract.WriteHandle, who: str) -> None:
 
 
 def feed(handle: contract.WriteHandle, who: str, amount: int) -> None:
-    _require_who(who)
     if type(amount) is not int:
         raise TypeError(f"feed amount must be int, got {amount!r}")
     if amount < 0:
@@ -167,12 +153,10 @@ def growth_beat(
     mana_max = body_needs.mana_max(handle, beat.who)
     denom = hit_max * mana_max
     if denom > 0:
-        hit_num = 2 * hit_max - (
-            body_needs.hit(handle, beat.who) // contract.NUM_SCALE
-        )
-        mana_num = 2 * mana_max - (
-            body_needs.mana(handle, beat.who) // contract.NUM_SCALE
-        )
+        hit = body_needs.hit(handle, beat.who) // contract.NUM_SCALE
+        mana = body_needs.mana(handle, beat.who) // contract.NUM_SCALE
+        hit_num = max(0, 2 * hit_max - hit)
+        mana_num = max(0, 2 * mana_max - mana)
         delta = (jittered * hit_num * mana_num) // denom
     if delta:
         handle.add(_LEVEL, delta, beat.who)
@@ -185,11 +169,6 @@ def premise_le_20(view: contract.ReadView, who: str) -> int:
 
 def premise_le_79(view: contract.ReadView, who: str) -> int:
     """判断角色饥饿度是否不超过 79%（满足返回 1，否则返回 0）。"""
-    return int(_premise_level(view, who) <= LE_79_LIMIT)
-
-
-def premise_is_full(view: contract.ReadView, who: str) -> int:
-    """判断角色是否因饥饿度不超过 79% 而处于饱腹阻断状态（满足返回 1，否则返回 0）。"""
     return int(_premise_level(view, who) <= LE_79_LIMIT)
 
 
@@ -238,7 +217,7 @@ def hungry_status_tag(
     view: contract.ReadView, context: status_tag_registry.StatusTagContext
 ) -> status_tag_registry.StatusTag:
     """生成角色头部饥饿状态标识，玩家或用餐时段 NPC 达阈值时显示 <饿>，其余保留提示。"""
-    hungry = premise_ge_80(view, context.who) and (
+    hungry = premise_is_ge_80(view, context.who) and (
         context.is_player or _at_meal_hour(context.action_start)
     )
     text = _(" <饿>") if hungry else ""
@@ -383,7 +362,7 @@ action_effect_registry.register_effect(
     owner=PLUGIN.id,
 )
 action_effect_registry.register_effect(
-    EAT_PHASE_KEY,
+    _EAT_PHASE.key,
     _set_eat_phase_effect,
     owner=PLUGIN.id,
 )
@@ -400,7 +379,7 @@ for _eat_effect_id, _eat_phase_target in (
 for _premise_name, _premise_handler in (
     (PREMISE_LE_20, premise_le_20),
     (PREMISE_LE_79, premise_le_79),
-    (PREMISE_IS_FULL, premise_is_full),
+    (PREMISE_IS_FULL, premise_le_79),
     (PREMISE_GE_80, premise_ge_80),
     (PREMISE_IS_GE_80, premise_is_ge_80),
     (PREMISE_EAT_PHASE_1, premise_eat_phase_1),
@@ -431,57 +410,13 @@ __all__ = (
     "EAT_PHASE_EAT",
     "EAT_PHASE_GET_FOOD",
     "EAT_PHASE_IDLE",
-    "EAT_PHASE_KEY",
-    "EAT_PHASE_TO_0_EFFECT_ID",
-    "EAT_PHASE_TO_1_EFFECT_ID",
-    "EAT_PHASE_TO_2_EFFECT_ID",
-    "EAT_PHASE_WEIGHT",
-    "FEED_EFFECT_ID",
-    "GE_80_BASE",
-    "GE_80_WEIGHT",
-    "GROWTH_BEAT_NAME",
     "HUNGER_MAX",
     "HUNGER_MIN",
-    "HUNGER_PER_MINUTE",
-    "JITTER_HIGH",
-    "JITTER_LOW",
-    "JITTER_TAG",
-    "KEY",
-    "LEGACY_EAT_FOOD_FIELD",
-    "LEGACY_FLAGS_KEY",
-    "LE_20_LIMIT",
-    "LE_79_LIMIT",
-    "ON_LINE_HOOK_NAME",
-    "ON_LINE_PHASE",
     "PLUGIN",
-    "PREMISE_EAT_ACTIVE",
-    "PREMISE_EAT_PHASE_1",
-    "PREMISE_EAT_PHASE_2",
-    "PREMISE_GE_80",
-    "PREMISE_IS_FULL",
-    "PREMISE_IS_GE_80",
-    "PREMISE_LE_20",
-    "PREMISE_LE_79",
-    "SATE_EFFECT_ID",
-    "STATUS_TAG_GROUP",
-    "STATUS_TAG_NAME",
-    "STATUS_TAG_ORDER",
-    "TARGET_SATE_EFFECT_ID",
     "eat_phase",
     "feed",
-    "growth_beat",
-    "hungry_status_tag",
-    "jitter_growth",
     "level",
     "migrate_legacy_save",
-    "premise_eat_active",
-    "premise_eat_phase_1",
-    "premise_eat_phase_2",
-    "premise_ge_80",
-    "premise_is_full",
-    "premise_is_ge_80",
-    "premise_le_20",
-    "premise_le_79",
     "sate",
     "set_eat_phase",
     "set_level",

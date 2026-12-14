@@ -276,7 +276,7 @@ class HungerPluginSlice3bTest(FastTestCase):
         view = contract.TriggerView(
             self.live,
             reads=reads,
-            watch=contract.compile_watch((hunger_plugin.EAT_PHASE_KEY,)),
+            watch=contract.compile_watch((hunger.EAT_PHASE_KEY,)),
             strict_watch=True,
         )
         self.assertEqual(hunger_plugin.eat_phase(view, "1"), 2)
@@ -359,9 +359,9 @@ class HungerPluginSlice3bTest(FastTestCase):
         self.assertFalse(debug_chara_edit.edit(20, 1, [10, 5], 0))
         self.assertEqual(hunger.get_eat_phase(1), 2)
         self.assertTrue(debug_chara_edit.edit(20, 99, [10, 2], 0))
-        self.assertEqual(_store.get("99", hunger_plugin.EAT_PHASE_KEY), 2)
+        self.assertEqual(_store.get("99", hunger.EAT_PHASE_KEY), 2)
         self.assertTrue(debug_chara_edit.edit(20, 99, [10, 0], 0))
-        self.assertEqual(_store.get("99", hunger_plugin.EAT_PHASE_KEY), 0)
+        self.assertEqual(_store.get("99", hunger.EAT_PHASE_KEY), 0)
         with mock.patch.object(contract, "active_plugins", return_value=()):
             self.assertNotIn(
                 "[010]:吃饭状态", debug_chara_view.SCREENS[20][1](1)[0]
@@ -391,7 +391,7 @@ class HungerPluginSlice3bTest(FastTestCase):
         for bad in (True, "1", None):
             with self.assertRaises(TypeError):
                 action_effect_registry.run_effect(
-                    hunger_plugin.EAT_PHASE_KEY,
+                    hunger.EAT_PHASE_KEY,
                     handle,
                     action_effect_registry.ActionEffectContext(
                         who="1", payload=bad
@@ -442,7 +442,7 @@ class HungerPluginSlice3bTest(FastTestCase):
             self.assertEqual([w.check_id for w in warnings], ["OBS-12"])
             self.assertEqual(
                 check_observable.check_observable_12(
-                    CheckContext(_state({hunger_plugin.EAT_PHASE_KEY: 1}))
+                    CheckContext(_state({hunger.EAT_PHASE_KEY: 1}))
                 ),
                 [],
             )

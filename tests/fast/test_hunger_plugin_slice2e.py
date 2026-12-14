@@ -113,14 +113,11 @@ class HungerSlice2eTest(FastTestCase):
                 self.assertEqual(
                     hunger_plugin.hungry_status_tag(view, context), expected
                 )
+        lunch = status_tag_registry.StatusTagContext("1", action_start=12 * 60)
         hunger.set(1, num.Num(240 * 8000))
-        self.assertEqual(
-            hunger_plugin.hungry_status_tag(
-                view,
-                status_tag_registry.StatusTagContext("1", action_start=12 * 60),
-            ).text,
-            "",
-        )
+        self.assertEqual(hunger_plugin.hungry_status_tag(view, lunch), hungry)
+        hunger.set(1, num.Num(240 * 7900))
+        self.assertEqual(hunger_plugin.hungry_status_tag(view, lunch), off_meal)
 
     def test_sate_effects_dispatch_through_legacy_table(self) -> None:
         """核对结算效果 34 与 35 经结算表派发并在时长大于零时清空饥饿度。"""
@@ -145,7 +142,7 @@ class HungerSlice2eTest(FastTestCase):
         view = contract.TriggerView(
             self.live,
             reads=reads,
-            watch=contract.compile_watch((hunger_plugin.KEY,)),
+            watch=contract.compile_watch((hunger.KEY,)),
             strict_watch=True,
         )
         self.assertEqual(hunger_plugin.level(view, "1"), num.from_int(120))
