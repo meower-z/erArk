@@ -294,3 +294,37 @@ class ActionEffectSessionIntegrationTest(FastTestCase):
                 return None
 
         self.assertIs(constant.settle_behavior_effect_data.get(1), before_one)
+
+    def test_handle_event_data_skips_unregistered_effect(self) -> None:
+        """事件引用未注册的行为效果编号时，handle_event_data 跳过该项并继续执行其余已注册效果。"""
+        self.world.chara(0, "博士")
+        self.world.chara(1, "甲")
+        hits: list[int] = []
+
+        @settle_behavior.add_settle_behavior_effect(self.TEST_LEGACY_ID)
+        def _registered_effect(
+            character_id: int,
+            _add_time: int,
+            _change: game_type.CharacterStatusChange,
+            _now: object,
+        ) -> None:
+            hits.append(character_id)
+
+        ev = types.SimpleNamespace(
+            effect=[
+                "998999",
+                "unregistered_plugin.effect",
+                str(self.TEST_LEGACY_ID),
+            ]
+        )
+        with kernel_data.scratch():
+            behave(1, behavior_id="rest")
+            with mock.patch.dict(game_config.config_event, {"skip_ev": ev}):
+                settle_behavior.handle_event_data(
+                    "skip_ev",
+                    1,
+                    5,
+                    game_type.CharacterStatusChange(),
+                    game_time.now(),
+                )
+        self.assertEqual(hits, [1])

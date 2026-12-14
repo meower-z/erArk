@@ -710,9 +710,9 @@ def handle_event_data(
                 effect_key: int | str = (
                     int(effect) if effect.isdigit() else effect
                 )
-                constant.settle_behavior_effect_data[effect_key](
-                    character_id, add_time, change_data, now_time
-                )
+                handler = constant.settle_behavior_effect_data.get(effect_key)
+                if handler is not None:
+                    handler(character_id, add_time, change_data, now_time)
     return change_data
 
 
