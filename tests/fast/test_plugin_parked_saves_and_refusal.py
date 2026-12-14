@@ -137,13 +137,13 @@ class PluginParkedSavesAndRefusalTest(FastTestCase):
 
         def migrate(ctx: plugin_migrations.ClaimContext) -> None:
             for who in ctx.characters():
-                if ctx.has_field(lvl.key, who):
+                if ctx.has_field(lvl, who):
                     continue
                 raw = ctx.get_legacy("legacy.needs", who)
                 if isinstance(raw, Mapping) and "h" in raw:
                     raw_h = raw["h"]
                     assert isinstance(raw_h, int)
-                    ctx.set_field(lvl.key, min(max(raw_h, 10), 100), who)
+                    ctx.set_field(lvl, min(max(raw_h, 10), 100), who)
 
         migrations = {p.id: migrate}
 

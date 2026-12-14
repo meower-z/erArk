@@ -118,6 +118,12 @@ def _reconcile_roster_data(
     _store.reconcile_world(world, _has_identity)
 
 
+def _plugin_claim_pre(world: core.World, why: Mapping[str, core.JSON]) -> None:
+    """读档导入前先校验在编与离场双处重键，再执行活跃契约插件的旧档键认领迁移"""
+    _store.reconcile_world(world)
+    plugin_migrations.run_claim_and_adopt(world)
+
+
 def _plugin_claim_adopt(
     world: core.World, why: Mapping[str, core.JSON]
 ) -> None:
@@ -141,6 +147,7 @@ def _settle_player_target(
 
 
 STEPS: tuple[ResetStep, ...] = (
+    ResetStep("plugin_claim_pre", frozenset({"load"}), _plugin_claim_pre),
     ResetStep("install_save", frozenset({"load"}), _install_save),
     ResetStep("exact_stats", frozenset({"load"}), _exact_stats),
     ResetStep("new_round", frozenset({"new_round"}), _new_round),
@@ -150,12 +157,12 @@ STEPS: tuple[ResetStep, ...] = (
     ResetStep(
         "reconcile_projected", frozenset({"load"}), _reconcile_roster_data
     ),
-    ResetStep("repairs", frozenset({"load"}), _repairs_registered),
     ResetStep(
         "plugin_claim_adopt",
         frozenset({"load", "new_round", "new_game"}),
         _plugin_claim_adopt,
     ),
+    ResetStep("repairs", frozenset({"load"}), _repairs_registered),
     ResetStep(
         "reconcile_roster_data",
         frozenset({"load", "new_round", "new_game"}),

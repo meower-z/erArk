@@ -103,9 +103,8 @@ class PluginSession:
         self,
         active_ids: tuple[str, ...],
         importer: Callable[[str], ModuleType],
-    ) -> tuple[tuple[contract.Plugin, ...], dict[str, tuple[str, ...]]]:
+    ) -> tuple[contract.Plugin, ...]:
         found: list[contract.Plugin] = []
-        legacy_reads: dict[str, tuple[str, ...]] = {}
         for pid in active_ids:
             manifest = self._catalog.get(pid)
             if (
@@ -126,9 +125,7 @@ class PluginSession:
                     f"plugin {pid!r} entry declared mismatched id {obj.id!r}"
                 )
             found.append(obj)
-            if manifest.legacy_reads:
-                legacy_reads[pid] = manifest.legacy_reads
-        return tuple(found), legacy_reads
+        return tuple(found)
 
     def enter_session(
         self,
@@ -148,17 +145,13 @@ class PluginSession:
             importer=importer,
         )
         active_all = self._registry.active_plugin_ids(effective)
-        contract_plugins, legacy_reads = self._resolve_contract_plugins(
-            active_all, importer
-        )
+        contract_plugins = self._resolve_contract_plugins(active_all, importer)
         prev_selection = self._active_selection
         self._active_selection = effective
         try:
             core.load(modules)
             if contract_plugins or contract.active_plugins():
-                contract.mount_plugins(
-                    contract_plugins, legacy_reads=legacy_reads
-                )
+                contract.mount_plugins(contract_plugins)
         except BaseException:
             self._active_selection = prev_selection
             raise

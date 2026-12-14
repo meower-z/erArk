@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 from Script.Kernel import core, schema
-from Script.Modules.domains import _store, needs
+from Script.Modules.domains import _store, h_meters
 from tests.fast.kernel_toys import KernelTestCase, Toy, game
 
 
@@ -163,14 +163,14 @@ class WorldBoundaryTest(KernelTestCase):
         commits = []
 
         def watch(view: core.ReadOnlyWorldView) -> None:
-            reads.append(view.get_struct_field("1", needs.KEY, "hit"))
+            reads.append(view.get_struct_field("1", h_meters.KEY, "eja"))
 
         @core.event(toy.name("watch"), watch)
         @toy.own
         def observe(_data: object) -> core.Effects:
             return ()
 
-        @core.on_world_commit(tables=(needs.KEY, "count"))
+        @core.on_world_commit(tables=(h_meters.KEY, "count"))
         @toy.own
         def record(w, feed, roster, cause):
             commits.append((cause, w.get_table(None, "count")))
@@ -186,12 +186,12 @@ class WorldBoundaryTest(KernelTestCase):
         def act(_act: core.Action) -> core.Effects:
             w = core.world()
             self.assertTrue(_store.absent_at_boundary(None, "count"))
-            w.set_struct_field("1", needs.KEY, "hit", 6)
-            w.set_struct_field("1", needs.KEY, "hit", 4)
-            self.assertFalse(_store.absent_at_boundary("1", needs.KEY))
+            w.set_struct_field("1", h_meters.KEY, "eja", 6)
+            w.set_struct_field("1", h_meters.KEY, "eja", 4)
+            self.assertFalse(_store.absent_at_boundary("1", h_meters.KEY))
             return (core.StateChange(None, "count", None, 1),)
 
-        self.start(game(0, {"1": 0}, {"1": {needs.KEY: {"hit": 4}}}), toy)
+        self.start(game(0, {"1": 0}, {"1": {h_meters.KEY: {"eja": 4}}}), toy)
         with (
             patch.object(
                 core.World, "snapshot_with_index", side_effect=AssertionError
@@ -214,7 +214,7 @@ class WorldBoundaryTest(KernelTestCase):
     def test_rewinding_a_snapshot_keeps_live_struct_fields(self) -> None:
         toy = Toy()
 
-        @core.on_world_commit(tables=(needs.KEY,))
+        @core.on_world_commit(tables=(h_meters.KEY,))
         @toy.own
         def record(*args):
             pass
@@ -222,15 +222,15 @@ class WorldBoundaryTest(KernelTestCase):
         @toy.action("act")
         def act(_act: core.Action) -> core.Effects:
             w = core.world()
-            if not w.has_table("1", needs.KEY):
-                w.set_struct_field("1", needs.KEY, "hit", 4)
+            if not w.has_table("1", h_meters.KEY):
+                w.set_struct_field("1", h_meters.KEY, "eja", 4)
                 return ()
-            w.set_struct_field("1", needs.KEY, "tired", 7)
-            old = core.value(core.state(), "1", needs.KEY)
-            self.assertEqual(old, core.frozen_data({"hit": 4}))
+            w.set_struct_field("1", h_meters.KEY, "semen", 7)
+            old = core.value(core.state(), "1", h_meters.KEY)
+            self.assertEqual(old, core.frozen_data({"eja": 4}))
             self.assertEqual(
-                w.get_table("1", needs.KEY),
-                core.frozen_data({"hit": 4, "tired": 7}),
+                w.get_table("1", h_meters.KEY),
+                core.frozen_data({"eja": 4, "semen": 7}),
             )
             return ()
 
@@ -241,7 +241,7 @@ class WorldBoundaryTest(KernelTestCase):
         core.step()
         core.step()
         self.assertEqual(
-            core.world().get_struct_field("1", needs.KEY, "tired"), 7
+            core.world().get_struct_field("1", h_meters.KEY, "semen"), 7
         )
 
     def test_first_read_after_write_sees_pre_action_and_reused_row(
@@ -266,16 +266,16 @@ class WorldBoundaryTest(KernelTestCase):
             w.add_character("3")
             w.set_index("lookup", "3")
             w.set_table(None, "flag", 2)
-            w.set_struct_field("1", needs.KEY, "hit", 8)
+            w.set_struct_field("1", h_meters.KEY, "eja", 8)
             before = core.state()
             snapshots.append(before)
             self.assertEqual(before.data["flag"], 1)
             self.assertEqual(before.index["lookup"], "2")
             self.assertEqual(set(before.characters), {"1", "2"})
             self.assertEqual(core.value(before, "2", "bag"), (1, 2))
-            self.assertEqual(core.value(before, "1", needs.KEY), None)
+            self.assertEqual(core.value(before, "1", h_meters.KEY), None)
             self.assertTrue(before.characters["1"].action.end_settled)
-            self.assertTrue(_store.absent_at_boundary("1", needs.KEY))
+            self.assertTrue(_store.absent_at_boundary("1", h_meters.KEY))
             live = core.live_state()
             self.assertEqual(live.data["flag"], 2)
             self.assertEqual(live.index["lookup"], "3")

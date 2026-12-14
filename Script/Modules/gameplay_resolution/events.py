@@ -34,14 +34,15 @@ _: FunctionType = get_text._
 """ 翻译api """
 
 _BECOME_TIRED_TABLES: tuple[str, ...] = (
-    needs.KEY,
+    needs.KEYS["hit"],
     flags.KEY,
     activity.DEAD,
     modes.TIME_STOP,
     time_hooks.SETTLED_DAY,
 )
 _PLAYER_SPENT_TABLES: tuple[str, ...] = (
-    needs.KEY,
+    needs.KEYS["hit"],
+    needs.KEYS["sanity"],
     activity.TARGET,
     modes.GROUP_SEX,
     flags.KEY,
@@ -58,12 +59,14 @@ _PLAYER_SPENT_TABLES: tuple[str, ...] = (
 )
 _H_END_TABLES: tuple[str, ...] = (
     *_PLAYER_SPENT_TABLES,
+    needs.KEYS["tired"],
     npc_constraints.KEY,
     activity.DEAD,
 )
 _STOP_FOLLOWING_TABLES: tuple[str, ...] = (
     flags.KEY,
-    needs.KEY,
+    needs.KEYS["hit"],
+    needs.KEYS["tired"],
     npc_constraints.KEY,
     activity.BEHAVIOR,
     activity.DEAD,
@@ -73,6 +76,7 @@ _STOP_FOLLOWING_TABLES: tuple[str, ...] = (
 )
 _H_LEFT_BEHIND_TABLES: tuple[str, ...] = (
     *_PLAYER_SPENT_TABLES,
+    needs.KEYS["tired"],
     npc_constraints.KEY,
     activity.POSITION,
     activity.DEAD,

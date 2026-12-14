@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any, cast
 
-from Script.Kernel._contract_errors import (
-    EMPTY_LEGACY_READS,
-    normalize_legacy_reads,
-)
 from Script.Kernel._contract_fields import IndexDef
 from Script.Kernel._contract_indexes import (
     order_indexes,
@@ -21,7 +17,6 @@ from Script.Kernel._contract_plugin import (
 )
 from Script.Kernel._contract_view import TriggerView, WatchSet
 from Script.Kernel._contract_write import WriteHandle
-from Script.Kernel._world_boundary import Boundary
 from Script.Kernel._world_draft import in_pick_draft
 from Script.Kernel.schema import default_schema
 from Script.Kernel.state import Action
@@ -39,7 +34,6 @@ class ContractRuntime:
     def __init__(self) -> None:
         self._plugins: tuple[Plugin, ...] = ()
         self._by_id: dict[str, Plugin] = {}
-        self._legacy_reads: dict[str, frozenset[str]] = {}
         self._commands: dict[str, CommandDef] = {}
         self._indexes: list[tuple[IndexDef, WatchSet]] = []
         self._mounted_actions: list[str] = []
@@ -64,10 +58,6 @@ class ContractRuntime:
         """按 plugin_id 查询当前会话挂载的契约插件"""
         return self._by_id.get(plugin_id)
 
-    def legacy_reads_of(self, plugin_id: str) -> frozenset[str]:
-        """返回当前会话挂载插件获准读取的过渡遗留表键集合"""
-        return self._legacy_reads.get(plugin_id, EMPTY_LEGACY_READS)
-
     def index(self, key: str) -> IndexDef | None:
         return next((idx for idx, _ in self._indexes if idx.key == key), None)
 
@@ -78,9 +68,7 @@ class ContractRuntime:
     def _handle(self, core: Any, owner: str) -> WriteHandle:
         return WriteHandle(
             core.world(),
-            core._context.boundary,
             plugin_id=owner,
-            legacy_reads=self.legacy_reads_of(owner),
         )
 
     def _ensure_time_hook(self) -> None:
@@ -109,7 +97,6 @@ class ContractRuntime:
         self._mounted_events.clear()
         self._plugins = ()
         self._by_id.clear()
-        self._legacy_reads.clear()
         self._commands.clear()
         self._indexes.clear()
 
@@ -117,8 +104,7 @@ class ContractRuntime:
         self,
         core: Any,
         plugins: Sequence[Plugin],
-        legacy_reads: Mapping[str, Iterable[str]] | None = None,
-    ) -> tuple[list[tuple[IndexDef, WatchSet]], dict[str, frozenset[str]]]:
+    ) -> list[tuple[IndexDef, WatchSet]]:
         seen_ids: set[str] = set()
         seen_actions: set[str] = set()
         seen_commands: set[str] = set()
@@ -156,35 +142,17 @@ class ContractRuntime:
             for idx_def in plugin._indexes.values():
                 _claim_unique(idx_def.key, seen_indexes, "index")
                 raw_indexes.append(idx_def)
-        normalized_reads: dict[str, frozenset[str]] = {}
-        if legacy_reads is not None:
-            if not isinstance(legacy_reads, Mapping):
-                raise TypeError(
-                    f"legacy_reads must be a mapping, got {type(legacy_reads).__name__}"
-                )
-            for pid, keys in legacy_reads.items():
-                if pid not in seen_ids:
-                    raise ValueError(
-                        f"legacy_reads references unmounted plugin {pid!r}"
-                    )
-                normalized = normalize_legacy_reads(keys)
-                if normalized:
-                    normalized_reads[pid] = normalized
-        return order_indexes(raw_indexes), normalized_reads
+        return order_indexes(raw_indexes)
 
     def mount_plugins(
         self,
         plugins: Sequence[Plugin],
-        *,
-        legacy_reads: Mapping[str, Iterable[str]] | None = None,
     ) -> None:
         """在空闲态按拓扑序原子挂载契约插件并重建 Schema 与内核登记表"""
         from Script.Kernel import core
 
         core._require_idle("mount_plugins")
-        ordered_indexes, normalized_reads = self._validate_mount(
-            core, plugins, legacy_reads
-        )
+        ordered_indexes = self._validate_mount(core, plugins)
         if in_pick_draft():
             raise RuntimeError("mount_plugins() inside a pick draft")
         specs_by_owner = {p.id: p.table_specs() for p in plugins}
@@ -195,7 +163,6 @@ class ContractRuntime:
         self._clear_mounted(core)
         self._plugins = tuple(plugins)
         self._by_id = {p.id: p for p in plugins}
-        self._legacy_reads = normalized_reads
         self._indexes = ordered_indexes
         core_mod = core.__name__
         for plugin in plugins:
@@ -228,13 +195,11 @@ class ContractRuntime:
             world = cast(World, rw._world)
             tv = TriggerView(
                 world,
-                Boundary(world),
                 sub=world.sub,
                 reads=rw._reads,
                 watch=defn.watch,
                 strict_watch=self._strict_watch,
                 plugin_id=defn.owner,
-                legacy_reads=self.legacy_reads_of(defn.owner),
             )
             return defn.trigger(tv, *rest)
 
@@ -275,12 +240,11 @@ class ContractRuntime:
             world,
             changed_slots,
             force_rebuild=force_rebuild,
-            legacy_reads=self._legacy_reads,
         )
 
     def verify_index_parity(self, world: World) -> None:
         """校验每个挂载插件的派生索引当前值与 build(view) 规范全量结果一致"""
-        verify_index_list(self._indexes, world, legacy_reads=self._legacy_reads)
+        verify_index_list(self._indexes, world)
 
     def run_command(self, name: str, args: Any = None) -> None:
         from Script.Kernel import core

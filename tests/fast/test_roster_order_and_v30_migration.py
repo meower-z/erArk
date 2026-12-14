@@ -122,11 +122,11 @@ class V30OffstageMigrationMergeTest(FastTestCase):
             payload["version"] = 30
             payload["data"]["roster.active"] = [2]
             char_data = payload["characters"]["1"]["data"]
-            char_data.pop(needs.KEY, None)
+            char_data.pop(needs.LEGACY_KEY, None)
             char_data[dirty.KEY] = {"mouth": 7}
             char_data["open"] = True
             offstage = payload["data"].setdefault(_store.OFFSTAGE, {})
-            offstage["1"] = {needs.KEY: {"hunger": 55}}
+            offstage["1"] = {needs.LEGACY_KEY: {"hunger": 55}}
 
         self._rewrite(make_disjoint)
         save_handle.input_load_save(self.SLOT)
@@ -144,9 +144,11 @@ class V30OffstageMigrationMergeTest(FastTestCase):
         def make_conflict(payload: dict[str, Any]) -> None:
             payload["version"] = 30
             payload["data"]["roster.active"] = [2]
-            payload["characters"]["1"]["data"][needs.KEY] = {"hunger": 10}
+            payload["characters"]["1"]["data"][needs.LEGACY_KEY] = {
+                "hunger": 10
+            }
             offstage_map = payload["data"].setdefault(_store.OFFSTAGE, {})
-            offstage_map["1"] = {needs.KEY: {"hunger": 55}}
+            offstage_map["1"] = {needs.LEGACY_KEY: {"hunger": 55}}
 
         self._rewrite(make_conflict)
         before = core.world().snapshot_with_index()

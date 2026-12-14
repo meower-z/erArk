@@ -1,13 +1,13 @@
 """
-角色的生理需求与体力等数值：角色的键 body.needs
-===============================================
+角色的生理需求与体力等数值：平铺角色键 body_needs.<stat>
+=======================================================
 值的各项见 Needs：疲劳、尿意、乳汁，体力、气力、理智与它们的上限，愤怒、熟睡、欲望、醉酒。
-角色没有这一项时读默认值 DEFAULT（全 0）。
-本模块经 domains._store 直接按列读写实时 World 的结构体字段。
+各字段由 plugins/body_needs 逐项声明为平铺角色标量表，缺失时读默认值 0。
 全局键 needs.sleep_noise 记睡中被吵醒、还没结算的角色：{被吵醒的角色id的字符串: 产生动静的角色id}，没有这一项时为空。
 """
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any, Literal, TypedDict, Unpack, cast, overload
 
 from Script.Core import num
@@ -16,8 +16,8 @@ from Script.Kernel import core, schema, state as kernel_state
 from Script.Modules.domains import _store, identity, modes
 from Script.Modules.save_load import pickled, reset
 
-KEY = "body.needs"
-""" 生理需求在角色数据里的键 """
+LEGACY_KEY = "body.needs"
+""" 旧存档里打包生理需求映射表的遗留键名 """
 NOISE = "needs.sleep_noise"
 """ 睡中被吵醒、还没结算的角色的全局键 """
 
@@ -102,43 +102,19 @@ DEFAULT: Needs = {
     "desire": 0,
     "drunk": Num(0),
 }
-""" 角色没有 body.needs 时读到的值 """
+""" 角色缺少平铺需求字段时读到的默认值 """
 
-
-_DEFAULT_MAP = kernel_state.frozen_data(cast(Mapping[str, core.JSON], DEFAULT))
-""" 角色没有 body.needs 时读到的持久化映射默认值 """
-
-schema.declare_struct(
-    KEY,
-    "character",
-    {
-        "tired": schema.Num(0, scale=num.SCALE),
-        "urine": schema.Num(0, scale=num.SCALE),
-        "milk": schema.Num(0, scale=num.SCALE),
-        "hit": schema.Num(0, scale=num.SCALE),
-        "hit_max": schema.Int(0),
-        "mana": schema.Num(0, scale=num.SCALE),
-        "mana_max": schema.Int(0),
-        "sanity": schema.Num(0, scale=num.SCALE),
-        "sanity_max": schema.Int(0),
-        "angry": schema.Int(0),
-        "sleep": schema.Num(0, scale=num.SCALE),
-        "desire": schema.Int(0),
-        "drunk": schema.Num(0, scale=num.SCALE),
-    },
-    default=_DEFAULT_MAP,
-    sparse=False,
-    fold=True,
+KEYS: Mapping[str, str] = MappingProxyType(
+    {stat: f"body_needs.{stat}" for stat in DEFAULT}
 )
+""" 生理需求项名到平铺角色表键名（body_needs.<stat>）的只读映射 """
+
+ALL_KEYS: tuple[str, ...] = tuple(KEYS.values())
+""" 全部 13 项生理需求平铺表键名元组 """
+
 schema.declare_family(
     NOISE, "global", schema.Int(0), default=kernel_state.EMPTY_DATA, sparse=True
 )
-
-
-_FIELDS = {
-    name: _store.Field(KEY, name, default)
-    for name, default in _DEFAULT_MAP.items()
-}
 
 
 def of(cid: int, game: _store.StateView | None = None) -> Needs:
@@ -148,9 +124,16 @@ def of(cid: int, game: _store.StateView | None = None) -> Needs:
     cid -- 角色id
     game -- 给出时只读这个状态视图，没有时读实时 World
     Return arguments:
-    Needs -- 生理需求，没有这一项时为 DEFAULT
+    Needs -- 生理需求，缺项取 DEFAULT 对应 0
     """
-    return cast(Needs, _store.get(str(cid), KEY, game))
+    who = str(cid)
+    return cast(
+        Needs,
+        {
+            stat: _store.get(who, key, game, default=0)
+            for stat, key in KEYS.items()
+        },
+    )
 
 
 @overload
@@ -170,8 +153,8 @@ def get(cid: int, stat: str, game: _store.StateView | None = None) -> int: ...
 
 
 def get(cid: int, stat: str, game: _store.StateView | None = None) -> int:
-    """读取角色的单项生理需求（实时 World / 只读视图按列直读）"""
-    return cast(int, _FIELDS[stat].get(str(cid), game))
+    """读取角色的单项生理需求（直读对应平铺标量表）"""
+    return cast(int, _store.get(str(cid), KEYS[stat], game, default=0))
 
 
 @overload
@@ -214,14 +197,14 @@ def add(
     min -- 下限，None 时不夹
     """
     who = str(cid)
-    field = _FIELDS[stat]
-    prev = cast(int, field.get(who))
+    key = KEYS[stat]
+    prev = cast(int, _store.get(who, key, default=0))
     value = prev + by
     if max is not None and value > max:
         value = max
     if min is not None and value < min:
         value = min
-    field.set(who, value)
+    _store.put(who, key, value, default=0)
 
 
 def set(cid: int, **values: Unpack[NeedsUpdate]) -> None:
@@ -232,8 +215,8 @@ def set(cid: int, **values: Unpack[NeedsUpdate]) -> None:
     values -- 需求项到新值
     """
     who = str(cid)
-    for stat, val in cast(Mapping[str, int], values).items():
-        _store.set_field(who, KEY, _FIELDS.get(stat, stat), val)
+    for stat, val in cast(Mapping[str, core.JSON], values).items():
+        _store.put(who, KEYS[stat], val, default=0)
 
 
 def noise_woken() -> dict[int, int]:
@@ -312,14 +295,12 @@ def repair_need_bounds() -> None:
     if modes.debug():
         return
     for cid in identity.ids():
-        stats = cast(Mapping[str, object], of(cid))
-        if not isinstance(stats, Mapping):
-            continue
+        who = str(cid)
         updates: dict[str, Num] = {}
         for field, upper in _NEED_UPPER_BOUNDS:
-            if field not in stats:
+            value = _store.stored_value(who, KEYS[field])
+            if value is None:
                 continue
-            value = stats[field]
             if type(value) is int:
                 if 0 <= value <= upper:
                     continue
@@ -336,10 +317,7 @@ def repair_angry_lower_bound() -> None:
     if modes.debug():
         return
     for cid in identity.ids():
-        stats = cast(Mapping[str, object], of(cid))
-        if not isinstance(stats, Mapping) or "angry" not in stats:
-            continue
-        value = stats["angry"]
-        if type(value) is int and value >= 0:
+        value = _store.stored_value(str(cid), KEYS["angry"])
+        if value is None or (type(value) is int and value >= 0):
             continue
         set(cid, angry=0)

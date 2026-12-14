@@ -523,7 +523,7 @@ def check_observable_07(
     "OBS-08",
     "醉酒型无意识H不得在醉酒值耗尽后残留",
     _LIVE,
-    (flags.KEY, needs.KEY),
+    (flags.KEY, needs.KEYS["drunk"]),
     (modes.DEBUG, modes.TIME_STOP),
     identity_fields=True,
 )
@@ -590,7 +590,7 @@ def check_observable_09(
             relations.assistant_services.key,
             flags.KEY,
             activity.BEHAVIOR,
-            needs.KEY,
+            needs.KEYS["sleep"],
         ),
         (modes.DEBUG, modes.TIME_STOP, identity.KEY),
         roster=True,

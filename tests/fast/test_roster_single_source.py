@@ -235,9 +235,9 @@ class RosterSaveMigrationTest(FastTestCase):
             payload["version"] = 30
             payload.pop("plugins", None)
             payload["data"]["roster.active"] = [0, 2]
-            payload["data"][_store.OFFSTAGE]["2"].setdefault(needs.KEY, {})[
-                "hunger"
-            ] = 66
+            payload["data"][_store.OFFSTAGE]["2"].setdefault(
+                needs.LEGACY_KEY, {}
+            )["hunger"] = 66
 
         self._rewrite(make_drifted_v30)
         save_handle.input_load_save(self.SLOT)

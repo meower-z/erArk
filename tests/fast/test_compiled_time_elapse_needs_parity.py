@@ -129,7 +129,7 @@ class CompiledTimeElapseNeedsParityTest(FastTestCase):
             beat = clock_beat_registry.CharacterBeat(
                 str(cid), start, end, active_min, False
             )
-            handle = contract.WriteHandle(core.world(), st_at_end)
+            handle = contract.WriteHandle(core.world())
             realtime_settle.character_aotu_change_value(
                 cid, game_time.at(end), game_time.at(start)
             )

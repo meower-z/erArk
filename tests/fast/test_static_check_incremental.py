@@ -64,15 +64,17 @@ class IncrementalEquivalenceTest(FastTestCase):
         rep_tick = verify(g1, "clock_tick")
         self.assertGreater(len(rep_tick.skipped_ids), 200)
 
-        n1 = cast(Mapping[str, core.JSON], g1.characters["1"].data[needs.KEY])
-        g2 = set_char_key(
-            g1, 1, needs.KEY, kernel_state.map_set(n1, "urine", -3)
-        )
+        g2 = set_char_key(g1, 1, needs.KEYS["urine"], -3)
         rep_needs = verify(g2, "char_needs_error")
         self.assertGreater(len(rep_needs.skipped_ids), 200)
         self.assertIn("NUM-28", {f.check_id for f in rep_needs.errors})
 
-        g3 = set_char_key(g2, 1, needs.KEY, g1.characters["1"].data[needs.KEY])
+        g3 = set_char_key(
+            g2,
+            1,
+            needs.KEYS["urine"],
+            g1.characters["1"].data[needs.KEYS["urine"]],
+        )
         verify(g3, "char_needs_repaired")
 
         g4 = set_char_key(
@@ -190,16 +192,7 @@ class IncrementalLatencyBudgetTest(FastTestCase):
 
         snap1 = replace(snap0, clock=clock + 5)
         for cid in range(1, 6):
-            ch_needs = cast(
-                Mapping[str, core.JSON],
-                snap1.characters[str(cid)].data[needs.KEY],
-            )
-            snap1 = set_char_key(
-                snap1,
-                cid,
-                needs.KEY,
-                kernel_state.map_set(ch_needs, "tired", 20 + cid),
-            )
+            snap1 = set_char_key(snap1, cid, needs.KEYS["tired"], 20 + cid)
             snap1 = set_char_key(
                 snap1,
                 cid,

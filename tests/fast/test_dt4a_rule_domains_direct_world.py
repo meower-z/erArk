@@ -170,13 +170,14 @@ class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
         self.assertEqual(fridge.table(fridge.MILK, snap), {1: 40})
 
         with w.transaction():
-            rev_before = w.table_rev(needs.KEY)
+            tired_key = needs.KEYS["tired"]
+            rev_before = w.table_rev(tired_key)
             needs.add(1, "tired", Num(-100_000), min=Num(0))
             self.assertEqual(needs.get(1, "tired"), 0)
-            self.assertGreater(w.table_rev(needs.KEY), rev_before)
-            rev_clamped = w.table_rev(needs.KEY)
+            self.assertGreater(w.table_rev(tired_key), rev_before)
+            rev_clamped = w.table_rev(tired_key)
             needs.add(1, "tired", Num(-10), min=Num(0))
-            self.assertEqual(w.table_rev(needs.KEY), rev_clamped)
+            self.assertEqual(w.table_rev(tired_key), rev_clamped)
 
     def test_all_ten_domains_read_write_readonly_views_and_errors(self) -> None:
         """覆盖 10 个领域在 World、ReadOnlyWorldView 与 GameState 上的读写、夹紧与异常语义"""
@@ -366,7 +367,7 @@ class Dt4aRuleDomainsDirectWorldTest(FastTestCase):
 
         self.addCleanup(restore_store)
         kernel_project.auto_commit_outside_step(
-            outside_step_keys() | {needs.KEY, h_meters.KEY}
+            outside_step_keys() | {*needs.ALL_KEYS, h_meters.KEY}
         )
 
         status.set(1, 0, num.from_int(5))

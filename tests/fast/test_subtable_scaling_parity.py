@@ -31,7 +31,6 @@ _CHAR_MAP_KEYS = (
     status.KEY,
     inventory.ITEMS,
     abilities.TALENT,
-    needs.KEY,
     h_meters.KEY,
     flags.KEY,
     body_manage.KEY,
@@ -53,7 +52,7 @@ _RULE_KEYS = (
     status.KEY,
     inventory.ITEMS,
     *abilities.PICKLED.values(),
-    needs.KEY,
+    *needs.ALL_KEYS,
     h_meters.KEY,
     tallies.KEY,
     economy.INCOME,
@@ -280,7 +279,7 @@ class SubtableScalingAndParityTest(KernelTestCase):
             for k, r0, r1 in zip(keys, rev_before, rev_after, strict=True)
             if r1 != r0
         }
-        self.assertEqual(changed_keys, {status.KEY, needs.KEY})
+        self.assertEqual(changed_keys, {status.KEY, needs.KEYS["tired"]})
         self.assertIs(type(status.of(1, after)[0]), int)
         self.assertIs(type(needs.of(1, after)["tired"]), int)
         self.assertEqual(status.of(1, after)[0], num.from_ratio(1, 2))

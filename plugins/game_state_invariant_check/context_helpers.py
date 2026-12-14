@@ -239,7 +239,13 @@ class CharViewsMixin:
         return val if type(val) is int else default
 
     def needs_raw(self: Any, cid: int) -> Mapping[str, Any]:
-        return cast(Mapping[str, Any], self.char_raw(cid, needs.KEY))
+        cmap = self.char_map(cid)
+        if cmap is None:
+            return needs.DEFAULT
+        return {
+            stat: (val if (val := cmap.get(key)) is not None else 0)
+            for stat, key in needs.KEYS.items()
+        }
 
     def h_meters_raw(self: Any, cid: int) -> Mapping[str, Any]:
         return cast(Mapping[str, Any], self.char_raw(cid, h_meters.KEY))

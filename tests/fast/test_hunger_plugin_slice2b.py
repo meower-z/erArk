@@ -14,7 +14,11 @@ from unittest import mock
 
 from immutables import Map
 
-from plugins import clock_beat_registry, hunger as hunger_plugin
+from plugins import (
+    body_needs as body_needs_plugin,
+    clock_beat_registry,
+    hunger as hunger_plugin,
+)
 from Script.Core import constant, num
 from Script.Design import character_behavior, game_time
 from Script.Kernel import contract, core, schema
@@ -33,13 +37,12 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     def _restore_session(
         self,
         prev_plugins: tuple[contract.Plugin, ...],
-        prev_reads: dict[str, frozenset[str]],
     ) -> None:
         clock_beat_registry.unregister_beat("test.slice2b.alpha")
         clock_beat_registry.unregister_beat("test.slice2b.zeta")
         core.load(())
         if prev_plugins:
-            contract.mount_plugins(prev_plugins, legacy_reads=prev_reads)
+            contract.mount_plugins(prev_plugins)
 
     def test_synthetic_view_jitter_matches_keyed_rng_and_ignores_global_random(
         self,
@@ -108,10 +111,7 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
             self.world.chara(cid, f"干员{cid}")
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
         contract.mount_plugins(
-            (*extra_plugins, hunger_plugin.PLUGIN),
-            legacy_reads={
-                hunger_plugin.PLUGIN.id: (hunger_plugin.NEEDS_LEGACY_KEY,)
-            },
+            (*extra_plugins, body_needs_plugin.PLUGIN, hunger_plugin.PLUGIN)
         )
 
         characters = Map(
@@ -203,8 +203,7 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     ) -> None:
         """开关或重排无关插件及增删其他角色时，饥饿增长与无关全局 random 抽样均互不偏移"""
         prev = contract.active_plugins()
-        prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
-        self.addCleanup(self._restore_session, prev, prev_reads)
+        self.addCleanup(self._restore_session, prev)
 
         alpha = contract.Plugin("alpha_noise")
         zeta = contract.Plugin("zeta_noise")
@@ -282,8 +281,7 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     ) -> None:
         """同分钟前置事件或新增角色步数抬高 sub 后，下一步 TimeElapse 仍以 sub=0 隔离饥饿浮动"""
         prev = contract.active_plugins()
-        prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
-        self.addCleanup(self._restore_session, prev, prev_reads)
+        self.addCleanup(self._restore_session, prev)
 
         global_ev = contract.Plugin("slice2b_global_ev")
         global_fired = global_ev.global_field(
@@ -364,18 +362,12 @@ class HungerKeyedRngSlice2bTest(FastTestCase):
     def test_time_stop_hunger_roll_isolated_and_varies_by_sub(self) -> None:
         """时停名义结算经键控随机流抽饥饿浮动，不消耗全局 random 且随步次 sub 独立演化"""
         prev = contract.active_plugins()
-        prev_reads = {p.id: contract.legacy_reads_of(p.id) for p in prev}
-        self.addCleanup(self._restore_session, prev, prev_reads)
+        self.addCleanup(self._restore_session, prev)
 
         base = game_time.minutes(datetime.datetime(2019, 3, 1, 10, 0))
         self.world.chara(0, "博士")
         core.load(backend_load_order.BACKEND_LOAD_ORDER)
-        contract.mount_plugins(
-            (hunger_plugin.PLUGIN,),
-            legacy_reads={
-                hunger_plugin.PLUGIN.id: (hunger_plugin.NEEDS_LEGACY_KEY,)
-            },
-        )
+        contract.mount_plugins((body_needs_plugin.PLUGIN, hunger_plugin.PLUGIN))
 
         def _run_time_stop_step(
             sub_seed: int,

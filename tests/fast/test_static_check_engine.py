@@ -107,23 +107,21 @@ def build_bulk_game(
         {str(k): 0 for k in status_cfg} if isinstance(status_cfg, dict) else {}
     )
     cloth_default = kernel_state.frozen(_store.default_for(wardrobe.KEY))
-    needs_default = kernel_state.frozen_data(
-        {
-            "tired": num.from_int(10),
-            "urine": num.Num(0),
-            "milk": num.Num(0),
-            "hit": num.from_int(500),
-            "hit_max": 1000,
-            "mana": num.from_int(500),
-            "mana_max": 1000,
-            "sanity": num.from_int(50),
-            "sanity_max": 100,
-            "angry": 0,
-            "sleep": num.Num(0),
-            "desire": 0,
-            "drunk": num.Num(0),
-        }
-    )
+    needs_default: dict[str, core.JSON] = {
+        "tired": num.from_int(10),
+        "urine": num.Num(0),
+        "milk": num.Num(0),
+        "hit": num.from_int(500),
+        "hit_max": 1000,
+        "mana": num.from_int(500),
+        "mana_max": 1000,
+        "sanity": num.from_int(50),
+        "sanity_max": 100,
+        "angry": 0,
+        "sleep": num.Num(0),
+        "desire": 0,
+        "drunk": num.Num(0),
+    }
     beh_default = kernel_state.frozen_data(
         {
             "behavior_id": "share_blankly",
@@ -140,7 +138,7 @@ def build_bulk_game(
             abilities.TALENT: talent_map,
             status.KEY: status_map,
             wardrobe.KEY: cloth_default,
-            needs.KEY: needs_default,
+            **{needs.KEYS[k]: v for k, v in needs_default.items()},
             hunger.KEY: num.from_int(100),
             activity.BEHAVIOR: beh_default,
             activity.POSITION: pos_default,
@@ -252,15 +250,9 @@ class PureContractAndSeverityTest(FastTestCase):
 
         clock = game_time.minutes(datetime.datetime(2020, 9, 10, 10, 0))
         base = build_bulk_game(clock, active_count=2, offstage_count=0)
-        base_needs = cast(
-            Mapping[str, core.JSON], base.characters["1"].data[needs.KEY]
-        )
 
         warn_only = set_char_key(
-            base,
-            1,
-            needs.KEY,
-            kernel_state.map_set(base_needs, "urine", num.from_int(350)),
+            base, 1, needs.KEYS["urine"], num.from_int(350)
         )
         rep_warn = check_state(warn_only, check_ids=("NUM-28", "NUM-29"))
         self.assertTrue(rep_warn.ok)
@@ -268,9 +260,7 @@ class PureContractAndSeverityTest(FastTestCase):
         self.assertEqual([f.check_id for f in rep_warn.warnings], ["NUM-29"])
         self.assertFalse(rep_warn.warnings[0].message.startswith("[warning] "))
 
-        err_state = set_char_key(
-            base, 1, needs.KEY, kernel_state.map_set(base_needs, "urine", -5)
-        )
+        err_state = set_char_key(base, 1, needs.KEYS["urine"], -5)
         rep_err = check_state(err_state, check_ids=("NUM-28", "NUM-29"))
         self.assertFalse(rep_err.ok)
         self.assertEqual([f.check_id for f in rep_err.errors], ["NUM-28"])
@@ -303,12 +293,7 @@ class PureContractAndSeverityTest(FastTestCase):
         base = build_bulk_game(clock, active_count=4, offstage_count=2)
         snaps = [replace(base, clock=clock + i * 5) for i in range(4)]
         snaps[1] = set_char_key(snaps[1], 1, activity.TARGET, 88888)
-        n2 = cast(
-            Mapping[str, core.JSON], snaps[2].characters["2"].data[needs.KEY]
-        )
-        snaps[2] = set_char_key(
-            snaps[2], 2, needs.KEY, kernel_state.map_set(n2, "urine", -1)
-        )
+        snaps[2] = set_char_key(snaps[2], 2, needs.KEYS["urine"], -1)
         expected = [
             check_state(s, include_external_config=False).failures
             for s in snaps

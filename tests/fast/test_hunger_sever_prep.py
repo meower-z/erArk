@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 import contextlib
-from typing import Any, cast
+from typing import Any
 
 from Script.Config import character_config
 from Script.Core import num, old_chara_to_new
@@ -234,14 +234,16 @@ class HungerSeverPrepTest(FastTestCase):
             adopt_legacy.adopt_v0(loaded)
             self.assertFalse(hasattr(npc_on, "hunger_point"))
             self.assertEqual(
-                cast(dict[str, Any], needs.of(1))["hunger"], num.exact(12.5)
+                _store.stored_value("1", needs.LEGACY_KEY),
+                core.frozen_data({"hunger": num.exact(12.5)}),
             )
             self.assertEqual(
-                cast(dict[str, Any], needs.of(2))["hunger"], num.from_int(33)
+                _store.stored_value("2", needs.LEGACY_KEY),
+                core.frozen_data({"hunger": num.from_int(33)}),
             )
             plugin_migrations.run_claim_and_adopt(core.world())
-            self.assertNotIn("hunger", needs.of(1))
-            self.assertNotIn("hunger", needs.of(2))
+            self.assertIsNone(_store.stored_value("1", needs.LEGACY_KEY))
+            self.assertIsNone(_store.stored_value("2", needs.LEGACY_KEY))
             self.assertEqual(
                 _store.stored_value("1", "hunger.level"), num.exact(12.5)
             )
@@ -266,8 +268,8 @@ class HungerSeverPrepTest(FastTestCase):
                 )
                 plugin_migrations.run_claim_and_adopt(core.world())
                 self.assertEqual(
-                    cast(dict[str, Any], needs.of(1))["hunger"],
-                    num.from_int(45),
+                    _store.stored_value("1", needs.LEGACY_KEY),
+                    core.frozen_data({"hunger": num.from_int(45)}),
                 )
                 self.assertIsNone(_store.stored_value("1", "hunger.level"))
 

@@ -376,7 +376,6 @@ class SaveCodecTest(FastTestCase):
             flags.KEY,
             h_meters.KEY,
             inventory.ITEMS,
-            needs.KEY,
             status.KEY,
         )
         global_keys = (

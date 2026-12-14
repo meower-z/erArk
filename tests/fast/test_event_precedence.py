@@ -14,7 +14,7 @@
 
 import datetime
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 from unittest import mock
 
 from immutables import Map
@@ -61,9 +61,10 @@ def state(clock: int, ticked: int, settled_day: int) -> core.GameState:
                             key: _store.get(who, key, core.world())
                             for key in activity.KEYS
                         },
-                        needs.KEY: cast(
-                            core.JSON, needs.of(int(who), core.world())
-                        ),
+                        **{
+                            key: _store.get(who, key, core.world(), default=0)
+                            for key in needs.ALL_KEYS
+                        },
                         flags.KEY: _store.get(who, flags.KEY, core.world()),
                     }
                 ),
@@ -348,9 +349,12 @@ class PrecedenceTest(FastTestCase):
                                 key: _store.get(who, key, core.world())
                                 for key in activity.KEYS
                             },
-                            needs.KEY: cast(
-                                core.JSON, needs.of(int(who), core.world())
-                            ),
+                            **{
+                                key: _store.get(
+                                    who, key, core.world(), default=0
+                                )
+                                for key in needs.ALL_KEYS
+                            },
                             flags.KEY: _store.get(who, flags.KEY, core.world()),
                         }
                     ),

@@ -16,25 +16,26 @@ def world_with_character(reg: schema.Schema) -> core.World:
 class BoundDomainFieldsTest(FastTestCase):
     def test_positions_follow_layout_and_live_values(self) -> None:
         registry = schema.Schema()
-        registry.declare_struct(
-            needs.KEY, "character", {"hit_max": schema.Int(17)}
+        registry.declare_scalar(
+            needs.KEYS["hit_max"], "character", schema.Int(17)
         )
         registry.declare_family(abilities.TALENT, "character", schema.Int(0))
         first = world_with_character(registry)
         first.set_family_entry("1", abilities.TALENT, "7", 31)
         held = abilities.talent(1, first)
-        self.assertEqual(needs.get(1, "hit_max", first), 17)
+        self.assertEqual(needs.get(1, "hit_max", first), 0)
+        self.assertEqual(first.get_table("1", needs.KEYS["hit_max"]), 17)
         self.assertEqual(held[7], 31)
 
         registry.declare_scalar("a", "character", schema.Int(23))
         registry.declare_family("b", "character", schema.Int(0))
         second = world_with_character(registry)
-        second.set_struct_field("1", needs.KEY, "hit_max", 42)
+        second.set_table("1", needs.KEYS["hit_max"], 42)
         second.set_family_entry("1", "b", "7", 88)
         second.set_family_entry("1", abilities.TALENT, "7", 65)
         self.assertEqual(needs.get(1, "hit_max", second), 42)
         self.assertEqual(abilities.talent(1, second)[7], 65)
-        first.set_struct_field("1", needs.KEY, "hit_max", 2**75)
+        first.set_table("1", needs.KEYS["hit_max"], 2**75)
         first.set_family_entry("1", abilities.TALENT, "7", 51)
         self.assertEqual(needs.get(1, "hit_max", first), 2**75)
         self.assertEqual(held[7], 51)
@@ -98,11 +99,14 @@ class BoundDomainFieldsTest(FastTestCase):
         with w.transaction():
             table[2] = 4
             needs.set(1, hit_max=56)
-            before = w.table_revisions((needs.KEY, abilities.TALENT))
+            before = w.table_revisions(
+                (needs.KEYS["hit_max"], abilities.TALENT)
+            )
             needs.set(1, hit_max=56)
             table[2] = 4
             self.assertEqual(
-                before, w.table_revisions((needs.KEY, abilities.TALENT))
+                before,
+                w.table_revisions((needs.KEYS["hit_max"], abilities.TALENT)),
             )
             reads: set[world_views.Slot] = set()
             view = w.read_only_view(reads=reads)
@@ -111,7 +115,7 @@ class BoundDomainFieldsTest(FastTestCase):
                 self.assertEqual(needs.get(1, "hit_max"), 56)
                 self.assertEqual(activity.duration(1), 0)
             self.assertIn(("c", "1", abilities.TALENT), reads)
-            self.assertIn(("cf", "1", needs.KEY, "hit_max"), reads)
+            self.assertIn(("c", "1", needs.KEYS["hit_max"]), reads)
             self.assertIn(("cf", "1", activity.BEHAVIOR, "duration"), reads)
             with w.read_only_guard():
                 with self.assertRaises(core.ReadOnlyViolationError):

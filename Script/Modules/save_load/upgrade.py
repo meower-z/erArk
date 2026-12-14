@@ -113,8 +113,8 @@ def fill_v2_needs(data: dict[str, Any]) -> dict[str, Any]:
     tables = [c["data"] for c in data["characters"].values()]
     tables.extend(data["data"].get(_store.OFFSTAGE, {}).values())
     for table in tables:
-        if needs.KEY in table:
-            table[needs.KEY] = {**added, **table[needs.KEY]}
+        if needs.LEGACY_KEY in table:
+            table[needs.LEGACY_KEY] = {**added, **table[needs.LEGACY_KEY]}
     return data
 
 

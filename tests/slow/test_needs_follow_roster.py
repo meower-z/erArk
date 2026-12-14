@@ -67,7 +67,7 @@ class NeedsFollowRosterTest(SlowTestCase):
         kernel_data.put(roster.add, self.cid)
         self.wait()
         state = core.world().snapshot_with_index()
-        self.assertIn(needs.KEY, state.characters[who].data)
+        self.assertIn(needs.KEYS["milk"], state.characters[who].data)
         self.assertNotIn(who, state.data.get(_store.OFFSTAGE, {}))
         self.assertEqual(needs.of(self.cid)["milk"], MILK)
 

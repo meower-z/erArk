@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Any
 
-from plugins import action_effect_registry, clock_beat_registry
+from plugins import action_effect_registry, body_needs, clock_beat_registry
 from Script.Kernel import contract
 
 HUNGER_MIN: int = 0
@@ -19,8 +20,6 @@ JITTER_LOW: int = 80
 """ 饥饿增长随机浮动整百分比下限 """
 JITTER_HIGH: int = 120
 """ 饥饿增长随机浮动整百分比上限 """
-NEEDS_LEGACY_KEY: str = "body.needs"
-""" 过渡期经 manifest legacy_reads 只读访问的生理需求旧表键名 """
 GROWTH_BEAT_NAME: str = "hunger.growth"
 """ 饥饿增长在 clock_beat_registry 中的节拍名称 """
 FEED_EFFECT_ID: str = "hunger.feed"
@@ -72,11 +71,6 @@ def set_level(handle: contract.WriteHandle, who: str, value: int) -> None:
     handle.set(_LEVEL, value, who)
 
 
-def _int_field(mapping: Mapping[str, object], key: str) -> int:
-    val = mapping.get(key, 0)
-    return val if type(val) is int else 0
-
-
 def jitter_growth(
     base: int, view: contract.ReadView | contract.SyntheticView, who: str
 ) -> int:
@@ -90,24 +84,45 @@ def growth_beat(
 ) -> None:
     if beat.active_minutes <= 0:
         return
-    raw_needs = handle.read_legacy(NEEDS_LEGACY_KEY, beat.who)
     base = beat.active_minutes * HUNGER_PER_MINUTE
     jittered = jitter_growth(base, handle, beat.who)
     delta = jittered
-    if isinstance(raw_needs, Mapping):
-        hit_max = _int_field(raw_needs, "hit_max")
-        mana_max = _int_field(raw_needs, "mana_max")
-        denom = hit_max * mana_max
-        if denom > 0:
-            hit_num = 2 * hit_max - (
-                _int_field(raw_needs, "hit") // contract.NUM_SCALE
-            )
-            mana_num = 2 * mana_max - (
-                _int_field(raw_needs, "mana") // contract.NUM_SCALE
-            )
-            delta = (jittered * hit_num * mana_num) // denom
+    hit_max = body_needs.hit_max(handle, beat.who)
+    mana_max = body_needs.mana_max(handle, beat.who)
+    denom = hit_max * mana_max
+    if denom > 0:
+        hit_num = 2 * hit_max - (
+            body_needs.hit(handle, beat.who) // contract.NUM_SCALE
+        )
+        mana_num = 2 * mana_max - (
+            body_needs.mana(handle, beat.who) // contract.NUM_SCALE
+        )
+        delta = (jittered * hit_num * mana_num) // denom
     if delta:
         handle.add(_LEVEL, delta, beat.who)
+
+
+def migrate_legacy_save(ctx: Any) -> None:
+    """迁移旧存档 body.needs['hunger'] 至 hunger.level 并夹紧已有越界或非法值"""
+    for who in ctx.characters():
+        has_level = ctx.has_field(_LEVEL, who)
+        needs = ctx.get_legacy(body_needs.LEGACY_TABLE_KEY, who)
+        raw = ctx.get_field(_LEVEL, who) if has_level else None
+        if isinstance(needs, Mapping) and "hunger" in needs:
+            if not has_level:
+                raw = needs["hunger"]
+            ctx.delete_legacy_fields(
+                body_needs.LEGACY_TABLE_KEY, ("hunger",), who
+            )
+        elif not has_level:
+            continue
+        level_val = (
+            min(max(raw, HUNGER_MIN), HUNGER_MAX)
+            if type(raw) is int
+            else HUNGER_MIN
+        )
+        if not has_level or type(raw) is not int or level_val != raw:
+            ctx.set_field(_LEVEL, level_val, who)
 
 
 def _feed_effect(
@@ -143,12 +158,12 @@ __all__ = (
     "JITTER_LOW",
     "JITTER_TAG",
     "KEY",
-    "NEEDS_LEGACY_KEY",
     "PLUGIN",
     "feed",
     "growth_beat",
     "jitter_growth",
     "level",
+    "migrate_legacy_save",
     "sate",
     "set_level",
 )

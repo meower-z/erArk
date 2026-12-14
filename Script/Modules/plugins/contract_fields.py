@@ -2,7 +2,7 @@
 插件清单契约扩展字段解析与校验
 ==============================
 纯标准库实现，解析并严格校验 plugin.toml 中新增的契约字段：
-schema_version、[python].entry、[premises] 关闭态默认值、legacy_reads 与 actions。
+schema_version、[python].entry、[premises] 关闭态默认值与 actions。
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ def parse_premises(raw: object, source: Path | None = None) -> PremiseMap:
 def parse_contract_key_list(
     table: Mapping[str, object], key: str, source: Path
 ) -> tuple[str, ...]:
-    """校验 legacy_reads 或 actions 字符串键列表（去重、非空键名）"""
+    """校验 actions 等契约字符串键列表（去重、非空键名）"""
     raw = table.get(key)
     if raw is None:
         return ()
