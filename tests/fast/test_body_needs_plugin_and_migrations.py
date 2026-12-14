@@ -295,6 +295,25 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
         self.assertTrue(ctx.has_field(global_cap))
         self.assertEqual(ctx.get_field(global_cap), 4)
 
+    def test_claim_context_put_entry_writes_global_map(self) -> None:
+        """ClaimContext.put_entry 校验 GlobalMap 与值类型并写入单条映射记录。"""
+        demo = contract.Plugin("demo_claim_map")
+        shelf = demo.global_map("shelf", contract.ValueKind.INT, 0)
+        per_char = demo.character_map("per", contract.ValueKind.INT, 0)
+        contract.mount_plugins((demo,))
+        world = _make_world({"0": {}})
+        ctx = plugin_migrations.ClaimContext(world)
+
+        ctx.put_entry(shelf, "a", 3)
+        self.assertEqual(dict(cast(Any, ctx.get_legacy(shelf.key))), {"a": 3})
+        with self.assertRaises(TypeError):
+            ctx.put_entry(shelf, "b", "bad")
+        with self.assertRaises(TypeError):
+            ctx.put_entry(cast(Any, per_char), "a", 1)
+        with self.assertRaises(TypeError):
+            ctx.put_entry(cast(Any, "demo_claim_map.shelf"), "a", 1)
+        self.assertEqual(dict(cast(Any, ctx.get_legacy(shelf.key))), {"a": 3})
+
     def test_item_2_legacy_read_surface_deleted(self) -> None:
         """Item 2：View.read_legacy、UndeclaredLegacyReadError、legacy_reads_of 与 manifest.legacy_reads 已删除"""
         self.assertFalse(hasattr(contract, "UndeclaredLegacyReadError"))
