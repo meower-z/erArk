@@ -129,13 +129,17 @@ class CanteenPluginTest(FastTestCase):
     def test_buy_food_hidden_in_take_food_area_when_canteen_disabled(
         self,
     ) -> None:
-        """食堂关闭时取餐区隐藏 buy_food，餐馆、地摊小贩与启用后的取餐区保持可用。"""
+        """食堂关闭时取餐区隐藏 buy_food，共享 in_food_shop/not_in_food_shop 与餐馆小贩不受影响。"""
         self.assertEqual(
             handle_instruct.PANEL_INSTRUCTS[constant.Instruct.BUY_FOOD],
             constant.Panel.FOOD_SHOP,
         )
+        buy_premises = constant.instruct_premise_data[
+            constant.Instruct.BUY_FOOD
+        ]
+        self.assertIn(constant_promise.Premise.IN_FOOD_SHOP, buy_premises)
         self.assertIn(
-            constant.Instruct.BUY_FOOD, constant.instruct_premise_data
+            constant_promise.Premise.NOT_IN_CLOSED_CANTEEN, buy_premises
         )
         take_food = map_handle.get_map_system_path_for_str(
             constant.place_data["Take_Food_Area"][0]
@@ -159,60 +163,37 @@ class CanteenPluginTest(FastTestCase):
                 )[0]
             )
 
-        activity.set_position(0, take_food)
-        self.assertEqual(
-            handle_premise.handle_premise(
-                constant_promise.Premise.IN_FOOD_SHOP, 0
-            ),
-            1,
-        )
-        self.assertEqual(
-            handle_premise.handle_premise(
-                constant_promise.Premise.NOT_IN_FOOD_SHOP, 0
-            ),
-            0,
-        )
-        self.assertTrue(can_buy())
-
-        with _canteen_premise_closed():
+        def check(in_shop: int, not_closed: int, expected: bool) -> None:
             self.assertEqual(
                 handle_premise.handle_premise(
                     constant_promise.Premise.IN_FOOD_SHOP, 0
                 ),
-                0,
+                in_shop,
             )
             self.assertEqual(
                 handle_premise.handle_premise(
                     constant_promise.Premise.NOT_IN_FOOD_SHOP, 0
                 ),
-                1,
+                1 - in_shop,
             )
-            self.assertFalse(can_buy())
-
-            for open_shop in (restaurant, stall):
-                activity.set_position(0, open_shop)
-                self.assertEqual(
-                    handle_premise.handle_premise(
-                        constant_promise.Premise.IN_FOOD_SHOP, 0
-                    ),
-                    1,
-                )
-                self.assertEqual(
-                    handle_premise.handle_premise(
-                        constant_promise.Premise.NOT_IN_FOOD_SHOP, 0
-                    ),
-                    0,
-                )
-                self.assertTrue(can_buy())
-
-            activity.set_position(0, dining_hall)
             self.assertEqual(
                 handle_premise.handle_premise(
-                    constant_promise.Premise.IN_FOOD_SHOP, 0
+                    constant_promise.Premise.NOT_IN_CLOSED_CANTEEN, 0
                 ),
-                0,
+                not_closed,
             )
-            self.assertFalse(can_buy())
+            self.assertIs(can_buy(), expected)
+
+        activity.set_position(0, take_food)
+        check(1, 1, True)
+
+        with _canteen_premise_closed():
+            check(1, 0, False)
+            for open_shop in (restaurant, stall):
+                activity.set_position(0, open_shop)
+                check(1, 1, True)
+            activity.set_position(0, dining_hall)
+            check(0, 1, False)
 
     def test_index_orders_shelves_and_foods(self) -> None:
         """派生索引按食谱编号、品质、自制优先与 uid 排序并保留售罄空架。"""

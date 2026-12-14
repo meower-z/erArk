@@ -26,6 +26,7 @@ from Script.Design.handle_premise.handle_premise_assistant import *
 from Script.Design.handle_premise.handle_premise_body_manage import *
 from Script.Design.handle_premise.handle_premise_work import *
 from Script.Design.handle_premise.handle_premise_food import *
+from Script.Design.handle_premise.handle_premise_canteen import *
 from Script.Design.handle_premise.premise_registry import (
     add_premise,
     resolve_premise,
