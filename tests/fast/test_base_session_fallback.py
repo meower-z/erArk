@@ -34,7 +34,10 @@ from Script.Modules.plugins import (
     PythonComponent,
 )
 from Script.Modules.plugins import session as plugin_session
-from Script.Modules.plugins.session import mounted_catalog
+from Script.Modules.plugins.session import (
+    active_plugin_module,
+    mounted_catalog,
+)
 from tests.fast.kernel_toys import KernelTestCase, Toy
 
 
@@ -230,3 +233,56 @@ class BaseSessionFallbackTest(KernelTestCase):
             self.assertIs(mounted_catalog(), MANIFESTS)
             contract.mount_plugins((plugin,))
             self.assertIs(mounted_catalog(), custom_cat)
+
+    def test_active_plugin_module_resolves_mounted_entry_without_importing(
+        self,
+    ) -> None:
+        """active_plugin_module 仅返回已挂载插件的已载入入口模块，未挂载时返回 None 且零导入。"""
+        mod_name = "tests.fast._active_plugin_module_probe"
+        fake_mod = ModuleType(mod_name)
+        plugin = contract.Plugin("active_mod_probe")
+        fake_mod.__dict__["PLUGIN"] = plugin
+        tmpdir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest = PluginManifest(
+            "active_mod_probe",
+            "0.1.0",
+            "Probe",
+            tmpdir,
+            kind="gameplay",
+            default_enabled=True,
+            python=PythonComponent(
+                package=mod_name,
+                entry=f"{mod_name}:PLUGIN",
+            ),
+        )
+        cat = ManifestCatalog((manifest,))
+        reg = PluginRegistry()
+        spec = manifest.to_optional_spec()
+        assert spec is not None
+        reg.register(spec)
+        base = Toy()
+        session = PluginSession(
+            registry=reg, store=PluginStore(tmpdir / "p.json"), catalog=cat
+        )
+        self.addCleanup(contract.mount_plugins, ())
+        self.addCleanup(sys.modules.pop, mod_name, None)
+
+        self.assertIsNone(active_plugin_module("active_mod_probe"))
+        self.assertNotIn(mod_name, sys.modules)
+
+        def importer(name: str) -> ModuleType:
+            if name == mod_name:
+                sys.modules[mod_name] = fake_mod
+                return fake_mod
+            return sys.modules[name]
+
+        session.enter_session(
+            (base.module,),
+            PluginSelection(enabled={"active_mod_probe": True}),
+            importer=importer,
+        )
+        self.assertIs(active_plugin_module("active_mod_probe"), fake_mod)
+        self.assertIsNone(active_plugin_module("unknown_plugin"))
+
+        contract.mount_plugins(())
+        self.assertIsNone(active_plugin_module("active_mod_probe"))

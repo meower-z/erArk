@@ -53,7 +53,11 @@ from Script.Modules.plugins.registry import (
     register,
     resolve_dag,
 )
-from Script.Modules.plugins.session import SESSION, PluginSession
+from Script.Modules.plugins.session import (
+    SESSION,
+    PluginSession,
+    active_plugin_module,
+)
 from Script.Modules.plugins.store import (
     DEFAULT_FILENAME,
     SCHEMA_VERSION,
@@ -103,6 +107,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "SESSION",
     "STORE",
+    "active_plugin_module",
     "default_plugins_dir",
     "discover_plugins",
     "dump_selection",

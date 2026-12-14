@@ -34,6 +34,21 @@ def mounted_catalog() -> ManifestCatalog:
     return catalog if plugins == contract.active_plugins() else MANIFESTS
 
 
+def active_plugin_module(plugin_id: str) -> ModuleType | None:
+    """返回当前已挂载契约插件的入口模块；插件未挂载或未载入时返回 None，绝不导入禁用插件"""
+    if contract.active_plugin(plugin_id) is None:
+        return None
+    manifest = mounted_catalog().get(plugin_id)
+    if manifest is None or manifest.python is None:
+        return None
+    mod_name = (
+        manifest.python.entry.split(":", 1)[0]
+        if manifest.python.entry is not None
+        else manifest.python.package
+    )
+    return sys.modules.get(mod_name)
+
+
 class PluginSession:
     """协调登记表、持久化选择与内核启动期一次性装载的控制器"""
 
