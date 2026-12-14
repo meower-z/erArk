@@ -56,7 +56,10 @@ GE_80_BASE: int = 240 * 8000
 GE_80_WEIGHT: int = 5
 STATUS_TAG_NAME: str = "hunger.hungry"
 STATUS_TAG_ORDER: int = 40
-STATUS_TAG_GROUP: str = "meal"
+STATUS_TAG_GROUP: str = "vitals"
+""" 头部饥饿状态标识的显示分组名 """
+_MEAL_HOURS: frozenset[int] = frozenset({6, 7, 8, 11, 12, 13, 16, 17, 18})
+""" NPC 显示饥饿标识的用餐小时集合 """
 ON_LINE_HOOK_NAME: str = "hunger.on_line"
 """ 角色上线时归零饥饿度的生命周期钩子名 """
 ON_LINE_PHASE: str = "on_line"
@@ -226,11 +229,19 @@ def premise_eat_active(view: contract.ReadView, who: str) -> int:
     return int(_premise_eat_phase(view, who) >= EAT_PHASE_GET_FOOD)
 
 
+def _at_meal_hour(action_start: int | None) -> bool:
+    """判断行动开始时间是否处于用餐小时内。"""
+    return action_start is not None and action_start // 60 % 24 in _MEAL_HOURS
+
+
 def hungry_status_tag(
     view: contract.ReadView, context: status_tag_registry.StatusTagContext
 ) -> status_tag_registry.StatusTag:
-    """生成角色头部饥饿状态标识，饥饿达到阈值时附带 <饿> 文本。"""
-    text = _(" <饿>") if premise_ge_80(view, context.who) else ""
+    """生成角色头部饥饿状态标识，玩家或用餐时段 NPC 达阈值时显示 <饿>，其余保留提示。"""
+    hungry = premise_ge_80(view, context.who) and (
+        context.is_player or _at_meal_hour(context.action_start)
+    )
+    text = _(" <饿>") if hungry else ""
     return status_tag_registry.StatusTag(
         text, "beige", _("肚子饿了，想要吃点东西")
     )

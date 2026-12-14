@@ -82,24 +82,37 @@ class HungerSlice2eTest(FastTestCase):
         self.assertEqual(hunger_plugin.premise_is_ge_80(view, "999"), 1)
 
     def test_status_tag_entry_and_text(self) -> None:
-        """核对饥饿状态标识的分组排序与文本输出。"""
+        """核对饥饿状态标识的分组排序，以及玩家与 NPC 用餐/非用餐时段的文本输出。"""
         entries = {
             entry.name: entry for entry in status_tag_registry.active_tags()
         }
         entry = entries[hunger_plugin.STATUS_TAG_NAME]
         self.assertEqual(entry.owner, hunger_plugin.PLUGIN.id)
         self.assertEqual(entry.order, 40)
-        self.assertEqual(entry.display_group, "meal")
+        self.assertEqual(entry.display_group, "vitals")
         view = contract.ReadView(self.live)
         hunger.set(1, num.from_int(240))
-        self.assertEqual(
-            hunger_plugin.hungry_status_tag(
-                view, status_tag_registry.StatusTagContext("1")
-            ),
-            status_tag_registry.StatusTag(
-                " <饿>", "beige", "肚子饿了，想要吃点东西"
-            ),
+        ctx = status_tag_registry.StatusTagContext
+        hungry = status_tag_registry.StatusTag(
+            " <饿>", "beige", "肚子饿了，想要吃点东西"
         )
+        off_meal = status_tag_registry.StatusTag(
+            "", "beige", "肚子饿了，想要吃点东西"
+        )
+        cases = (
+            (ctx("1", action_start=12 * 60), hungry),
+            (ctx("1", action_start=3 * 1440 + 18 * 60 + 59), hungry),
+            (ctx("1", action_start=10 * 60), off_meal),
+            (ctx("1", action_start=19 * 60), off_meal),
+            (ctx("1"), off_meal),
+            (ctx("1", is_player=True, action_start=10 * 60), hungry),
+            (ctx("1", is_player=True), hungry),
+        )
+        for context, expected in cases:
+            with self.subTest(context=context):
+                self.assertEqual(
+                    hunger_plugin.hungry_status_tag(view, context), expected
+                )
         hunger.set(1, num.Num(240 * 8000))
         self.assertEqual(
             hunger_plugin.hungry_status_tag(
