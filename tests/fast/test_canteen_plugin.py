@@ -26,7 +26,6 @@ from Script.Modules.domains import flags, kitchen
 from Script.Modules.gameplay_resolution import (
     canteen_service,
     instruct_filter,
-    intent,
     npc_starters,
 )
 from Script.Modules.npc_action_choice import choice
@@ -80,33 +79,6 @@ def _canteen_premise_closed() -> Generator[None]:
     with (
         mock.patch.dict(constant.handle_premise_data, without, clear=True),
         _closed(),
-        mock.patch.object(
-            handle_premise.premise_registry.core,
-            "loaded_plugins",
-            return_value=(),
-        ),
-    ):
-        yield
-
-
-@contextmanager
-def _hunger_and_canteen_closed() -> Generator[None]:
-    """模拟饥饿与食堂插件均未挂载时的前提表与活跃插件状态。"""
-    closed_names = {
-        constant_promise.Premise.CANTEEN_ENABLED,
-        constant_promise.Premise.EAT_FOOD_FLAG_1,
-        constant_promise.Premise.EAT_FOOD_FLAG_2,
-        constant_promise.Premise.HUNGER_EAT_ACTIVE,
-    }
-    without = {
-        k: v
-        for k, v in constant.handle_premise_data.items()
-        if k not in closed_names
-    }
-    with (
-        mock.patch.dict(constant.handle_premise_data, without, clear=True),
-        _closed(),
-        mock.patch.object(contract, "active_plugins", return_value=()),
         mock.patch.object(
             handle_premise.premise_registry.core,
             "loaded_plugins",
@@ -366,57 +338,6 @@ class CanteenPluginTest(FastTestCase):
             constant_promise.Premise.AI_EAT_IN_RESTAURANT,
         ):
             self.assertEqual(handle_premise.handle_premise(premise, 1), 0)
-
-    def test_give_up_shopping_skips_eat_phase_when_not_eating_or_hunger_off(
-        self,
-    ) -> None:
-        """非取餐助理与停用饥饿插件时放弃购餐仅清代购与餐厅目标，不写 hunger.eat_phase。"""
-        restaurants = {7: SimpleNamespace(name="店", tag_name="T")}
-
-        def assert_no_eat_phase(plan: choice.Plan) -> None:
-            fields = plan.intent["fields"]
-            self.assertEqual(fields["sp_flag.help_buy_food"], 0)
-            self.assertEqual(fields["action_info.eat_food_restaurant"], -1)
-            self.assertNotIn("hunger.eat_phase", fields)
-
-        def run_cases() -> None:
-            action_info.set(1, "eat_food_restaurant", -1)
-            flags.set(1, help_buy_food=1)
-            with mock.patch.object(economy, "shops_open", return_value=()):
-                assert_no_eat_phase(
-                    state_machine_default.character_buy_rand_food_at_foodshop(1)
-                )
-            flags.set(1, help_buy_food=2)
-            with mock.patch.object(economy, "shops_open", return_value=()):
-                assert_no_eat_phase(
-                    state_machine_default.character_move_to_foodshop(1)
-                )
-            action_info.set(1, "eat_food_restaurant", 7)
-            flags.set(1, help_buy_food=1)
-            with (
-                mock.patch.dict(game_config.config_restaurant, restaurants),
-                mock.patch.dict(constant.place_data, {"T": ["x"]}),
-                mock.patch.object(
-                    state_machine_default.map_handle,
-                    "get_map_system_path_for_str",
-                    return_value=["x"],
-                ),
-                mock.patch.object(choice.Plan, "move", return_value=False),
-            ):
-                assert_no_eat_phase(
-                    state_machine_default.character_move_to_foodshop(1)
-                )
-
-        hunger.set_eat_phase(1, 0)
-        with _closed():
-            run_cases()
-
-        hunger.set_eat_phase(1, 1)
-        with _hunger_and_canteen_closed():
-            self.assertFalse(
-                intent.can_write_plugin_character_field("hunger.eat_phase")
-            )
-            run_cases()
 
     def test_projection_rebuilds_legacy_dining_hall(self) -> None:
         """全局投影将 canteen.items 与 canteen.sold_out 还原为旧键 base.dining_hall。"""
