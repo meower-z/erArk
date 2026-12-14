@@ -80,7 +80,7 @@ class StoreExplicitNoneTest(FastTestCase):
                 self.assertTrue(ctx.has_field(mood, "2"))
                 self.assertFalse(ctx.has_field(mood, "1"))
 
-                snap = core.game()
+                snap = core.live_state()
                 self.assertTrue(_store.has_table(None, flag.key, snap))
                 self.assertTrue(_store.has_table("1", deadline.key, snap))
                 self.assertTrue(_store.has_table("2", mood.key, snap))
@@ -123,10 +123,13 @@ class StoreExplicitNoneTest(FastTestCase):
             self.world.chara(0, "博士")
             self.world.chara(1, "在编干员")
             self.world.chara(2, "离场干员")
-            with kernel_data.scratch():
+            with kernel_data.writing():
                 roster.remove(2)
                 _store.put("1", deadline.key, None)
                 _store.put("2", deadline.key, None)
+            self.assertFalse(_store.has_character("2"))
+            self.assertTrue(_store.has_table("1", deadline.key))
+            self.assertTrue(_store.has_table("2", deadline.key))
             self.assertEqual(
                 _store.absent_at_boundary("1", deadline.key),
                 _store.absent_at_boundary("2", deadline.key),
