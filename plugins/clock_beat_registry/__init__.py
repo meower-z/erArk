@@ -125,6 +125,12 @@ class BeatRegistry:
         for entry in self._active:
             entry.handler(handle.for_plugin(entry.owner), beat)
 
+    def discard_owners(self, stale: Callable[[str], bool]) -> None:
+        """注销全部满足 stale(owner) 的节拍登记项"""
+        for entry in self.active_beats():
+            if stale(entry.owner):
+                self.unregister(entry.name)
+
 
 _REGISTRY = BeatRegistry()
 
@@ -133,6 +139,7 @@ unregister_beat = _REGISTRY.unregister
 active_beats = _REGISTRY.active_beats
 beat_names = _REGISTRY.beat_names
 run_character_beat = _REGISTRY.run_character_beat
+discard_owners = _REGISTRY.discard_owners
 
 __all__ = (
     "BeatEntry",
@@ -141,6 +148,7 @@ __all__ = (
     "CharacterBeat",
     "active_beats",
     "beat_names",
+    "discard_owners",
     "overlap_minutes",
     "register_beat",
     "run_character_beat",

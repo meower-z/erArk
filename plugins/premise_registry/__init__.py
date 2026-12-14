@@ -166,6 +166,12 @@ class PremiseRegistry:
             entry.name,
         )
 
+    def discard_owners(self, stale: Callable[[str], bool]) -> None:
+        """注销全部满足 stale(owner) 的前提登记项"""
+        for entry in self.active_premises():
+            if stale(entry.owner):
+                self.unregister(entry.name)
+
 
 _REGISTRY = PremiseRegistry()
 
@@ -177,6 +183,7 @@ active_premises = _REGISTRY.active_premises
 premise_names = _REGISTRY.premise_names
 collect_premise = _REGISTRY.collect_premise
 on_change = _REGISTRY.on_change
+discard_owners = _REGISTRY.discard_owners
 
 __all__ = (
     "PremiseEntry",
@@ -185,6 +192,7 @@ __all__ = (
     "TARGET_PREFIX",
     "active_premises",
     "collect_premise",
+    "discard_owners",
     "get_premise",
     "has_premise",
     "on_change",

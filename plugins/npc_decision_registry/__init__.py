@@ -38,6 +38,7 @@ builder_ids = _REGISTRY.builder_ids
 evaluate_rule = _REGISTRY.evaluate_rule
 collect_tier_candidates = _REGISTRY.collect_tier_candidates
 collect_decision = _REGISTRY.collect_decision
+discard_owners = _REGISTRY.discard_owners
 
 __all__ = (
     "CandidateEvaluator",
@@ -53,6 +54,7 @@ __all__ = (
     "builder_ids",
     "collect_decision",
     "collect_tier_candidates",
+    "discard_owners",
     "evaluate_rule",
     "get_builder",
     "get_rule",

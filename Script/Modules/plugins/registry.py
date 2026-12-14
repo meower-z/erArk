@@ -303,6 +303,12 @@ class PluginRegistry:
         """按登记顺序返回全部已登记的可选插件清单"""
         return tuple(self._specs.values())
 
+    def base(self) -> PluginRegistry:
+        """返回仅包含常驻插件登记项的副本，供基础会话回退使用"""
+        base = PluginRegistry()
+        base._always_on = dict(self._always_on)
+        return base
+
     def _dag_nodes(self, selection: PluginSelection) -> dict[str, DagNode]:
         nodes: dict[str, DagNode] = {
             pid: DagNode(pid, e.kind, e.dependencies, True, False)
