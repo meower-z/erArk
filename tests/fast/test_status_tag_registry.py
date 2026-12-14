@@ -330,7 +330,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         with kernel_data.scratch() as world:
             contract.WriteHandle(world).set(flag, True, "1")
             tags = status_tag_service.status_tags(1)
-            self.assertEqual(len(tags), 18)
+            self.assertEqual(len(tags), 19)
             self.assertEqual(
                 tags[names.index("test_tag_plugin.marker")],
                 status_tag_registry.StatusTag(" <标>", "coral", "测试标识"),
@@ -340,7 +340,7 @@ class StatusTagSessionIntegrationTest(FastTestCase):
         self.assertNotIn(
             "test_tag_plugin.marker", status_tag_registry.tag_names()
         )
-        self.assertEqual(len(status_tag_service.status_tags(1)), 17)
+        self.assertEqual(len(status_tag_service.status_tags(1)), 18)
 
     def test_status_tags_filters_display_groups_and_localizes_safely(
         self,
