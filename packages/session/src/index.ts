@@ -1,0 +1,326 @@
+import { type Assembly, type Contribution, contribute, definePoint, type Point } from "@erark/base";
+import {
+  type ActionDef,
+  type AnyField,
+  type AnyIndex,
+  type AnyMap,
+  type ClampTime,
+  type CommandDef,
+  createKernel,
+  type DecideNpc,
+  type EntityId,
+  type EventDef,
+  freezeJson,
+  type Json,
+  type Kernel,
+  type RawGameState,
+  type ReadView,
+  type TurnReport,
+  type WriteHandle,
+} from "@erark/kernel";
+import type {
+  Choice,
+  ClientMsg,
+  DeltaEntry,
+  Frame,
+  Snapshot,
+  StoryPacket,
+  SummaryPacket,
+  TurnPacket,
+  ViewKey,
+} from "@erark/protocol";
+
+export type TimeFn = (w: WriteHandle, from: number, to: number) => void;
+export type NewGameHook = (w: WriteHandle) => void;
+export type ViewBuilder<T extends Json = Json> = (r: ReadView) => T;
+export type Instruction =
+  | {
+      readonly id: string;
+      readonly label: string;
+      readonly kind?: "action";
+      readonly action: string;
+      readonly args?: Json;
+    }
+  | {
+      readonly id: string;
+      readonly label: string;
+      readonly kind: "command";
+      readonly command: string;
+      readonly params?: Json;
+    };
+export type InstructionProvider = (r: ReadView) => readonly Instruction[];
+export interface StatReading {
+  readonly target: string;
+  readonly targetName: string;
+  readonly stat: string;
+  readonly label: string;
+  readonly value: number;
+}
+export type StatCollector = (r: ReadView) => readonly StatReading[];
+export interface NarrateContext {
+  readonly instruction: Instruction;
+  readonly report: TurnReport;
+  readonly beforeNow: number;
+  readonly afterNow: number;
+  readonly deltas: readonly DeltaEntry[];
+}
+export type Narrator = (r: ReadView, ctx: NarrateContext) => StoryPacket | readonly StoryPacket[] | null | undefined;
+export interface SessionOptions {
+  readonly assembly: Assembly;
+  readonly playerId?: EntityId;
+  readonly seed?: bigint;
+}
+export interface RpcResult {
+  readonly status: 200 | 409;
+  readonly frame: Frame;
+}
+
+export const FIELDS: Point<AnyField> = definePoint<AnyField>("kernel.fields");
+export const MAPS: Point<AnyMap> = definePoint<AnyMap>("kernel.maps");
+export const INDEXES: Point<AnyIndex> = definePoint<AnyIndex>("kernel.indexes");
+export const ACTIONS: Point<ActionDef> = definePoint<ActionDef>("kernel.actions");
+export const COMMANDS: Point<CommandDef> = definePoint<CommandDef>("kernel.commands");
+export const EVENTS: Point<EventDef> = definePoint<EventDef>("kernel.events");
+export const ON_TIME_ELAPSE: Point<TimeFn> = definePoint<TimeFn>("kernel.on_time_elapse");
+export const CLAMP_TIME_ELAPSE: Point<ClampTime> = definePoint<ClampTime>("kernel.clamp_time_elapse");
+export const DECIDE_NPC: Point<DecideNpc> = definePoint<DecideNpc>("kernel.decide_npc");
+export const NEW_GAME: Point<NewGameHook> = definePoint<NewGameHook>("session.new_game");
+export const VIEWS: Point<ViewBuilder> = definePoint<ViewBuilder>("session.views");
+export const INSTRUCTIONS: Point<InstructionProvider> = definePoint<InstructionProvider>("session.instructions");
+export const STATS: Point<StatCollector> = definePoint<StatCollector>("session.stats");
+export const NARRATE: Point<Narrator> = definePoint<Narrator>("session.narrate");
+
+export function contributeView<T extends Json>(key: ViewKey<T>, build: ViewBuilder<T>): Contribution<ViewBuilder> {
+  return contribute(VIEWS, key.id, build);
+}
+
+interface Entry<T> {
+  readonly owner: string;
+  readonly key: string;
+  readonly value: T;
+}
+
+function checkKey(pid: string, key: string, pointId: string): void {
+  if (key !== pid && !key.startsWith(`${pid}.`)) {
+    throw new Error(`Plugin "${pid}" contributed key "${key}" to "${pointId}" without "${pid}." prefix`);
+  }
+}
+
+function checkDesc(pid: string, key: string, id: string, pointId: string, owner?: string): void {
+  checkKey(pid, key, pointId);
+  if (!id.startsWith(`${pid}.`)) {
+    throw new Error(`Plugin "${pid}" contributed "${id}" to "${pointId}" without "${pid}." prefix`);
+  }
+  if (owner !== undefined && owner !== pid) {
+    throw new Error(`Plugin "${pid}" contributed "${id}" to "${pointId}" with mismatched owner "${owner}"`);
+  }
+}
+
+function collect<T>(
+  assembly: Assembly,
+  point: Point<T>,
+  validate: (pid: string, key: string, pointId: string, value: NoInfer<T>) => void,
+): readonly Entry<T>[] {
+  const out: Entry<T>[] = [];
+  for (const plugin of assembly.plugins) {
+    for (const c of plugin.contributions ?? []) {
+      if (c.point !== point) continue;
+      const value = c.value as T;
+      validate(plugin.id, c.key, point.id, value);
+      out.push({ owner: plugin.id, key: c.key, value });
+    }
+  }
+  return Object.freeze(out);
+}
+
+function collectStats(r: ReadView, collectors: readonly Entry<StatCollector>[]): Map<string, StatReading> {
+  const out = new Map<string, StatReading>();
+  for (const { owner, value } of collectors) {
+    for (const reading of value(r.forPlugin(owner))) {
+      if (!Number.isFinite(reading.value)) throw new TypeError(`Non-finite stat ${reading.target}:${reading.stat}`);
+      const key = `${reading.target}\0${reading.stat}`;
+      if (out.has(key)) throw new Error(`Duplicate stat reading for ${reading.target}:${reading.stat}`);
+      out.set(key, reading);
+    }
+  }
+  return out;
+}
+
+function diffStats(before: ReadonlyMap<string, StatReading>, after: ReadonlyMap<string, StatReading>): DeltaEntry[] {
+  const deltas: DeltaEntry[] = [];
+  for (const [key, cur] of after) {
+    const prev = before.get(key);
+    if (prev !== undefined && prev.value !== cur.value) {
+      deltas.push({
+        target: cur.target,
+        targetName: cur.targetName,
+        stat: cur.stat,
+        label: cur.label,
+        before: prev.value,
+        after: cur.value,
+        delta: cur.value - prev.value,
+      });
+    }
+  }
+  return deltas;
+}
+
+function normalizeStories(raw: StoryPacket | readonly StoryPacket[] | null | undefined): StoryPacket[] {
+  if (raw === null || raw === undefined) return [];
+  return (Array.isArray(raw) ? raw : [raw]).map((item) => {
+    const frozen = freezeJson(item as unknown as Json) as unknown as StoryPacket;
+    if (frozen.kind !== "story" || ((frozen.notice?.length ?? 0) === 0 && (frozen.story?.length ?? 0) === 0)) {
+      throw new Error("NARRATE must return a StoryPacket with non-empty notice or story");
+    }
+    return frozen;
+  });
+}
+
+export class Session {
+  readonly enabledPlugins: readonly string[];
+  readonly #kernel: Kernel;
+  readonly #views: readonly Entry<ViewBuilder>[];
+  readonly #instructions: readonly Entry<InstructionProvider>[];
+  readonly #stats: readonly Entry<StatCollector>[];
+  readonly #narrators: readonly Entry<Narrator>[];
+  readonly #history: TurnPacket[] = [];
+  #rev = 0;
+  #crashed = false;
+  #snapshot: Snapshot;
+  #available = new Map<string, Instruction>();
+
+  constructor(options: SessionOptions) {
+    const { assembly } = options;
+    const desc =
+      (checkOwner: boolean) =>
+      (pid: string, key: string, pointId: string, v: { readonly id: string; readonly owner?: string }) =>
+        checkDesc(pid, key, v.id, pointId, checkOwner ? v.owner : undefined);
+    const deciders = collect(assembly, DECIDE_NPC, checkKey);
+    const decideNpc: DecideNpc | undefined =
+      deciders.length === 0
+        ? undefined
+        : (r, actor) => {
+            for (const { owner, value } of deciders) {
+              const call = value(r.forPlugin(owner), actor);
+              if (call !== null) return call;
+            }
+            return null;
+          };
+
+    this.enabledPlugins = Object.freeze(assembly.plugins.map((p) => p.id));
+    this.#views = collect(assembly, VIEWS, (pid, key, pointId) => checkDesc(pid, key, key, pointId));
+    this.#instructions = collect(assembly, INSTRUCTIONS, checkKey);
+    this.#stats = collect(assembly, STATS, checkKey);
+    this.#narrators = collect(assembly, NARRATE, checkKey);
+    this.#kernel = createKernel({
+      playerId: options.playerId ?? "player",
+      ...(options.seed === undefined ? {} : { seed: options.seed }),
+      fields: collect(assembly, FIELDS, desc(false)).map((e) => e.value),
+      maps: collect(assembly, MAPS, desc(false)).map((e) => e.value),
+      indexes: collect(assembly, INDEXES, desc(true)).map((e) => e.value),
+      actions: collect(assembly, ACTIONS, desc(true)).map((e) => e.value),
+      commands: collect(assembly, COMMANDS, desc(true)).map((e) => e.value),
+      events: collect(assembly, EVENTS, desc(true)).map((e) => e.value),
+      onTimeElapse: collect(assembly, ON_TIME_ELAPSE, checkKey).map(({ owner, value }) => ({ owner, run: value })),
+      clampTimeElapse: collect(assembly, CLAMP_TIME_ELAPSE, checkKey).map((e) => e.value),
+      ...(decideNpc === undefined ? {} : { decideNpc }),
+    });
+    this.#kernel.setup(collect(assembly, NEW_GAME, checkKey).map(({ owner, value }) => ({ owner, run: value })));
+    const initial = this.#buildSnapshot(0);
+    this.#snapshot = initial.snapshot;
+    this.#available = initial.available;
+  }
+
+  get crashed(): boolean {
+    return this.#crashed || this.#kernel.crashed;
+  }
+
+  get snapshot(): Snapshot {
+    return this.#snapshot;
+  }
+
+  get history(): readonly TurnPacket[] {
+    return Object.freeze([...this.#history]);
+  }
+
+  #buildSnapshot(rev: number): { readonly snapshot: Snapshot; readonly available: Map<string, Instruction> } {
+    return this.#kernel.read("session", (r) => {
+      const views: Record<string, Json> = {};
+      for (const { owner, key, value } of this.#views) views[key] = freezeJson(value(r.forPlugin(owner)));
+      const available = new Map<string, Instruction>();
+      const choices: Choice[] = [];
+      for (const { owner, value } of this.#instructions) {
+        for (const inst of value(r.forPlugin(owner))) {
+          if (available.has(inst.id)) throw new Error(`Duplicate instruction id "${inst.id}"`);
+          available.set(inst.id, inst);
+          choices.push(Object.freeze({ id: inst.id, label: inst.label }));
+        }
+      }
+      return {
+        snapshot: Object.freeze({ rev, now: r.clock, views: Object.freeze(views), choices: Object.freeze(choices) }),
+        available,
+      };
+    });
+  }
+
+  #frame(packets: readonly TurnPacket[], offset: number): Frame {
+    return Object.freeze({ enabledPlugins: this.enabledPlugins, snapshot: this.#snapshot, packets, offset });
+  }
+
+  handle(msg: ClientMsg): RpcResult {
+    if (this.crashed) throw new Error("session is crashed");
+    if (msg.t === "hello") return Object.freeze({ status: 200, frame: this.#frame(this.history, 0) });
+    const inst = msg.rev === this.#rev ? this.#available.get(msg.choice) : undefined;
+    if (inst === undefined) return Object.freeze({ status: 409, frame: this.#frame(this.history, 0) });
+    try {
+      const before = this.#kernel.read("session", (r) => ({ now: r.clock, stats: collectStats(r, this.#stats) }));
+      const report =
+        inst.kind === "command"
+          ? this.#kernel.runCommand(inst.command, inst.params ?? null)
+          : this.#kernel.play({ action: inst.action, ...(inst.args === undefined ? {} : { args: inst.args }) });
+      const turnPackets = this.#kernel.read("session", (r) => {
+        const afterNow = r.clock;
+        const deltas = diffStats(before.stats, collectStats(r, this.#stats));
+        const ctx: NarrateContext = Object.freeze({
+          instruction: inst,
+          report,
+          beforeNow: before.now,
+          afterNow,
+          deltas: Object.freeze(deltas),
+        });
+        const packets: TurnPacket[] = [];
+        for (const { owner, value } of this.#narrators)
+          packets.push(...normalizeStories(value(r.forPlugin(owner), ctx)));
+        if (deltas.length > 0) {
+          const summary: SummaryPacket = { kind: "summary", now: afterNow, deltas };
+          packets.push(freezeJson(summary as unknown as Json) as unknown as SummaryPacket);
+        }
+        return Object.freeze(packets);
+      });
+      const next = this.#buildSnapshot(this.#rev + 1);
+      const offset = this.#history.length;
+      this.#history.push(...turnPackets);
+      this.#rev += 1;
+      this.#snapshot = next.snapshot;
+      this.#available = next.available;
+      return Object.freeze({ status: 200, frame: this.#frame(turnPackets, offset) });
+    } catch (err) {
+      this.#crashed = true;
+      throw err;
+    }
+  }
+
+  exportState(): RawGameState {
+    if (this.crashed) throw new Error("session is crashed");
+    return this.#kernel.exportState();
+  }
+
+  verifyIndexes(): void {
+    if (this.crashed) throw new Error("session is crashed");
+    this.#kernel.verifyIndexes();
+  }
+}
+
+export function createSession(options: SessionOptions): Session {
+  return new Session(options);
+}
