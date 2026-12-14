@@ -25,6 +25,15 @@ interface Binding {
 
 const BINDINGS = new WeakMap<TriggerView, Binding>();
 
+export function scoped<V, R>(make: (scope: Scope) => V, fn: (view: V) => R): R {
+  const scope: Scope = { open: true };
+  try {
+    return fn(make(scope));
+  } finally {
+    scope.open = false;
+  }
+}
+
 function bound(view: TriggerView, minLevel: 0 | 1 | 2): Binding {
   const binding = BINDINGS.get(view);
   if (binding === undefined || !binding.scope.open) throw new Error("kernel view used after its scope ended");

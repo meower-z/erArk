@@ -83,7 +83,7 @@ test("setup runs init hooks at sub 0, boots events and lets NPCs pick", () => {
   };
   const { kernel, trace, hooks } = build({ events: [boot] });
   const report = kernel.setup(hooks);
-  assert.deepEqual(trace, ["init@0.0", "start:amiya@0.2"]);
+  assert.deepEqual(trace, ["init@0.0", "start:amiya@0.3"]);
   assert.deepEqual(report.started, [{ who: "amiya", activity: { action: "world.wait", args: 3, start: 0, end: 3 } }]);
   assert.equal(
     kernel.read("world", (r) => r.getGlobal(TICKS)),
@@ -99,10 +99,10 @@ test("play runs every actor on one clock until the player is idle", () => {
   trace.length = 0;
   const report = kernel.play({ action: "world.wait", args: 5 });
   assert.deepEqual(trace, [
-    "start:doctor@0.2",
+    "start:doctor@0.4",
     "elapse:0-3@3.0",
     "end:amiya@3.1",
-    "start:amiya@3.2",
+    "start:amiya@3.3",
     "elapse:3-5@5.0",
     "end:doctor@5.1",
   ]);
@@ -350,6 +350,60 @@ test("time elapse draws at (T, 0) and the next step at (T, 1) use distinct deter
   assert.equal(a.raw.sub, 2);
   assert.deepEqual(run(7n), a);
   assert.notDeepEqual(run(8n).rolls, a.rolls);
+});
+
+test("every init hook, time hook and event trigger gets a view that closes when it returns", () => {
+  const leaked: WriteHandle[] = [];
+  let seen: ReadView | undefined;
+  const hooks = (owner: string) => [
+    { owner, run: (w: WriteHandle) => void leaked.push(w) },
+    { owner, run: () => assert.throws(() => leaked.at(-1)?.setGlobal(TICKS, 9), /scope ended/) },
+  ];
+  const watcher = (id: string): EventDef => ({
+    id,
+    owner: "world",
+    priority: 0,
+    scope: "per-actor",
+    watch: [ALARM],
+    trigger(v) {
+      if (seen !== undefined) assert.throws(() => seen?.clock, /scope ended/);
+      seen = v as ReadView;
+      return false;
+    },
+    handle() {},
+  });
+  const { kernel } = build({
+    onTimeElapse: hooks("clock"),
+    events: [watcher("world.a"), watcher("world.b")],
+    decideNpc: () => null,
+  });
+  kernel.setup([...hooks("world"), { owner: "world", run: (w) => w.addActor("kal") }]);
+  kernel.play({ action: "world.shout" });
+  assert.equal(leaked.length, 2);
+  assert.equal(
+    kernel.read("world", (r) => r.getGlobal(TICKS)),
+    0,
+  );
+});
+
+test("an action draws its duration and its start effect from distinct streams", () => {
+  const draws: bigint[] = [];
+  const { kernel } = build({
+    actions: [
+      {
+        id: "world.dice",
+        owner: "world",
+        duration: (r) => draws.push(r.rng("roll").nextU64()),
+        start: (w) => void draws.push(w.rng("roll").nextU64()),
+        end() {},
+      },
+    ],
+    decideNpc: () => null,
+  });
+  kernel.setup();
+  kernel.play({ action: "world.dice" });
+  assert.equal(draws.length, 2);
+  assert.notEqual(draws[0], draws[1]);
 });
 
 test("raw state round-trips mid-game and restore rejects states the kernel cannot run", () => {

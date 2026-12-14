@@ -1,6 +1,6 @@
 import { checkId, checkPluginId, type EntityId, type WatchTarget } from "./fields.ts";
 import { compareKeys } from "./json.ts";
-import { TriggerView, type WriteHandle } from "./views.ts";
+import { scoped, TriggerView, type WriteHandle } from "./views.ts";
 import { isTarget, type World } from "./world.ts";
 
 interface EventBase {
@@ -67,25 +67,24 @@ export class EventPlan {
     world.journal = new Map();
   }
 
+  #test(event: EventDef, fn: (v: TriggerView) => boolean): boolean {
+    return scoped((scope) => new TriggerView(this.#world, scope, event.owner), fn);
+  }
+
   #first(live: Set<EventDef>): Hit | undefined {
-    const scope = { open: true };
-    try {
-      for (const event of this.#ordered) {
-        if (!live.has(event)) continue;
-        const v = new TriggerView(this.#world, scope, event.owner);
-        if (event.scope === "global") {
-          if (event.trigger(v)) return { event, handle: (w) => event.handle(w) };
-        } else {
-          for (const actor of v.actors()) {
-            if (event.trigger(v, actor)) return { event, handle: (w) => event.handle(w, actor) };
-          }
+    for (const event of this.#ordered) {
+      if (!live.has(event)) continue;
+      if (event.scope === "global") {
+        if (this.#test(event, (v) => event.trigger(v))) return { event, handle: (w) => event.handle(w) };
+      } else {
+        for (const actor of this.#world.actorList()) {
+          if (this.#test(event, (v) => event.trigger(v, actor)))
+            return { event, handle: (w) => event.handle(w, actor) };
         }
-        live.delete(event);
       }
-      return undefined;
-    } finally {
-      scope.open = false;
+      live.delete(event);
     }
+    return undefined;
   }
 
   drain(boot: boolean, step: Step): void {

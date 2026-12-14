@@ -4,7 +4,7 @@ import type { IndexPlan } from "./indexes.ts";
 import { freezeJson, type Json } from "./json.ts";
 import { exportWorld, type RawGameState, restoreWorld } from "./raw.ts";
 import { openWorld, type StoreSpec } from "./store.ts";
-import { ReadView, type Scope, TriggerView, WriteHandle } from "./views.ts";
+import { ReadView, scoped, TriggerView, WriteHandle } from "./views.ts";
 import { type Activity, World } from "./world.ts";
 
 export interface ActionCall {
@@ -162,23 +162,23 @@ export class Kernel {
     return def;
   }
 
-  #scoped<V, R>(make: (world: World, scope: Scope) => V, fn: (v: V) => R): R {
-    const scope: Scope = { open: true };
-    try {
-      return fn(make(this.#world, scope));
-    } finally {
-      scope.open = false;
-    }
+  #write(owner: string, fn: (w: WriteHandle) => void): void {
+    scoped((scope) => new WriteHandle(this.#world, scope, owner), fn);
+  }
+
+  #commit(): void {
+    this.#indexes.refresh();
+    this.#world.setSub(this.#world.sub + 1);
   }
 
   #step = (owner: string, fn: (w: WriteHandle) => void): void => {
-    this.#scoped((world, scope) => new WriteHandle(world, scope, owner), fn);
-    this.#indexes.refresh();
-    this.#world.setSub(this.#world.sub + 1);
+    this.#write(owner, fn);
+    this.#commit();
   };
 
-  #run(owner: string, fn: (w: WriteHandle) => void, boot = false): void {
-    this.#step(owner, fn);
+  #run(body: () => void, boot = false): void {
+    body();
+    this.#commit();
     this.#events.drain(boot, this.#step);
   }
 
@@ -186,19 +186,22 @@ export class Kernel {
     const world = this.#world;
     const def = this.#action(call.action);
     const args = freezeJson(call.args ?? null);
-    const duration = this.#scoped(
-      (w, scope) => new ReadView(w, scope, def.owner),
+    const duration = scoped(
+      (scope) => new ReadView(world, scope, def.owner),
       (r) => def.duration(r, who, args),
     );
     if (!Number.isSafeInteger(duration) || duration < 1) {
       throw new RangeError(`action ${def.id} duration must be an integer >= 1: ${duration}`);
     }
-    this.#run(def.owner, (w) => {
-      world.setActivity(who, { action: def.id, args, start: world.clock, end: world.clock + duration });
-      const activity = world.actions.get(who) as Activity;
-      this.#started.push(Object.freeze({ who, activity }));
-      def.start?.(w, who, activity);
-    });
+    world.setSub(world.sub + 1);
+    this.#run(() =>
+      this.#write(def.owner, (w) => {
+        world.setActivity(who, { action: def.id, args, start: world.clock, end: world.clock + duration });
+        const activity = world.actions.get(who) as Activity;
+        this.#started.push(Object.freeze({ who, activity }));
+        def.start?.(w, who, activity);
+      }),
+    );
   }
 
   #pickNpcs(untilPlayerIdle: boolean): void {
@@ -208,8 +211,8 @@ export class Kernel {
     for (const who of world.actorList()) {
       if (untilPlayerIdle && !world.actions.has(world.playerId)) return;
       if (who === world.playerId || !world.actors.has(who) || world.actions.has(who)) continue;
-      const call = this.#scoped(
-        (w, scope) => new ReadView(w, scope),
+      const call = scoped(
+        (scope) => new ReadView(world, scope),
         (r) => decide(r, who),
       );
       if (call !== null) this.#begin(who, call);
@@ -221,8 +224,8 @@ export class Kernel {
     const from = world.clock;
     let to = Math.min(...[...world.actions.values()].map((act) => act.end));
     for (const clamp of this.#clamps) {
-      const next = this.#scoped(
-        (w, scope) => new TriggerView(w, scope),
+      const next = scoped(
+        (scope) => new TriggerView(world, scope),
         (v) => clamp(v, from, to),
       );
       if (!Number.isSafeInteger(next) || next <= from || next > to) {
@@ -230,11 +233,11 @@ export class Kernel {
       }
       to = next;
     }
-    this.#run("kernel", (w) => {
+    this.#run(() => {
       world.setClock(to);
       world.setSub(0);
       this.#indexes.refresh();
-      for (const hook of this.#elapse) hook.run(w.forPlugin(hook.owner), from, to);
+      for (const hook of this.#elapse) this.#write(hook.owner, (w) => hook.run(w, from, to));
     });
   }
 
@@ -245,11 +248,13 @@ export class Kernel {
       const activity = world.actions.get(who);
       if (activity === undefined || activity.end > world.clock) continue;
       const def = this.#action(activity.action);
-      this.#run(def.owner, (w) => {
-        world.setActivity(who, undefined);
-        this.#settled.push(Object.freeze({ who, activity }));
-        def.end(w, who, activity);
-      });
+      this.#run(() =>
+        this.#write(def.owner, (w) => {
+          world.setActivity(who, undefined);
+          this.#settled.push(Object.freeze({ who, activity }));
+          def.end(w, who, activity);
+        }),
+      );
     }
   }
 
@@ -261,13 +266,9 @@ export class Kernel {
       },
       () => {
         this.#ready = true;
-        this.#run(
-          "kernel",
-          (w) => {
-            for (const hook of ordered) hook.run(w.forPlugin(hook.owner));
-          },
-          true,
-        );
+        this.#run(() => {
+          for (const hook of ordered) this.#write(hook.owner, (w) => hook.run(w));
+        }, true);
         this.#pickNpcs(false);
       },
     );
@@ -303,14 +304,14 @@ export class Kernel {
       () => {
         const command = this.#command(id);
         const frozen = freezeJson(params);
-        this.#run(command.owner, (w) => command.run(w, frozen));
+        this.#run(() => this.#write(command.owner, (w) => command.run(w, frozen)));
       },
     );
   }
 
   read<R>(pluginId: string, fn: (r: ReadView) => R): R {
     checkPluginId(pluginId);
-    return this.#guard(() => this.#scoped((world, scope) => new ReadView(world, scope, pluginId), fn));
+    return this.#guard((world) => scoped((scope) => new ReadView(world, scope, pluginId), fn));
   }
 
   exportState(): RawGameState {
