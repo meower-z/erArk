@@ -14,7 +14,6 @@ from Script.Modules.plugins.session import mounted_catalog
 type FieldDescriptor = contract.CharacterField | contract.GlobalField
 type Migration = Callable[[ClaimContext], None]
 
-_MIGRATIONS: dict[str, Migration] = {}
 _VALIDATION_WORLD: core.World | None = None
 _VALIDATION_WHO = "_"
 _MIGRATION_ATTR = "migrate_legacy_save"
@@ -144,26 +143,9 @@ class ClaimContext:
             self.delete_legacy(key, who)
 
 
-def register_migration(plugin_id: str, fn: Migration) -> Migration:
-    """按插件 id 登记旧存档认领迁移函数（同名重复登记覆盖前者）"""
-    if type(plugin_id) is not str or not plugin_id:
-        raise TypeError(f"plugin_id must be non-empty str, got {plugin_id!r}")
-    if not callable(fn):
-        raise TypeError(f"migration for {plugin_id!r} must be callable")
-    _MIGRATIONS[plugin_id] = fn
-    return fn
-
-
-def unregister_migration(plugin_id: str) -> None:
-    """移除指定插件 id 的显式旧存档认领迁移函数"""
-    _MIGRATIONS.pop(plugin_id, None)
-
-
 def _discover_migration(
     plugin_id: str, catalog: ManifestCatalog
 ) -> Migration | None:
-    if registered := _MIGRATIONS.get(plugin_id):
-        return registered
     manifest = catalog.get(plugin_id)
     if (
         manifest is None

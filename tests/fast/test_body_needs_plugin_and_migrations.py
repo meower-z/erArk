@@ -3,9 +3,9 @@ plugins/body_needs 平铺字段、旧档迁移与 save_load 迁移注册/校验�
 ===================================================================
 验证：
 - plugins/body_needs 声明 13 项平铺角色标量表且描述符全部模块私有；
-- 公开读写接口（get/set_stat/add_stat 及分项读写函数）行为与类型校验正确；
+- 公开读写接口（分项读写函数）行为与类型校验正确；
 - 一次性 body.needs 拆平迁移覆盖在编与离场角色、支持与 hunger 共存或独立运行且幂等；
-- #1860：plugin_migrations 无硬编码业务插件，支持通用 register_migration/unregister_migration；
+- #1860：plugin_migrations 无硬编码业务插件，通过显式映射与清单发现分发迁移；
 - #1863：ClaimContext 对角色与全局字段执行完整描述符类型、作用域与数值上下界校验；
 - Item 2：contract 与清单中已彻底移除 read_legacy、legacy_reads 与 UndeclaredLegacyReadError。
 """
@@ -66,6 +66,7 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
                 if stat in body_needs.NUM_STATS
                 else schema.ColumnKind.INT
             )
+            assert spec.column is not None
             self.assertIs(spec.column.kind, expected_kind)
 
         world = _make_world({"0": {}, "1": {}})
@@ -101,18 +102,6 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
         self.assertEqual(body_needs.sleep(view, "1"), num.from_int(40))
         self.assertEqual(body_needs.desire(view, "1"), 7)
         self.assertEqual(body_needs.drunk(view, "1"), num.from_int(25))
-
-        body_needs.add_stat(
-            handle,
-            "1",
-            "tired",
-            num.from_int(200),
-            min_value=0,
-            max_value=num.from_int(160),
-        )
-        self.assertEqual(body_needs.get(view, "1", "tired"), num.from_int(160))
-        body_needs.set_stat(handle, "1", "angry", 9)
-        self.assertEqual(body_needs.get(view, "1", "angry"), 9)
 
     def test_one_shot_body_needs_flattening_with_and_without_hunger(
         self,
@@ -179,17 +168,16 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
         )
         self.assertFalse(w_both.has_table("0", needs.LEGACY_KEY))
 
-    def test_issue_1860_generic_migration_registration_and_no_hardcoding(
+    def test_issue_1860_generic_migration_dispatch_and_no_hardcoding(
         self,
     ) -> None:
-        """#1860：plugin_migrations 通过通用注册表分发迁移且不硬编码任何业务插件"""
+        """#1860：plugin_migrations 通过显式映射与清单发现分发迁移，且不硬编码任何业务插件"""
         self.assertFalse(
             (
                 pathlib.Path(ROOT)
                 / "Script/Modules/save_load/migrate_hunger.py"
             ).exists()
         )
-        self.assertEqual(plugin_migrations._MIGRATIONS, {})
         self.assertNotIn("migrate_hunger", vars(plugin_migrations))
         self.assertNotIn("body_needs", vars(plugin_migrations))
         self.assertNotIn("hunger", vars(plugin_migrations))
@@ -208,17 +196,18 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
                     ctx.set_field(score, raw, who)
                     ctx.delete_legacy("legacy.demo", who)
 
-        plugin_migrations.register_migration(demo.id, migrate_demo)
-        self.addCleanup(plugin_migrations.unregister_migration, demo.id)
-
         world = _make_world(
             {"0": {"legacy.demo": 42}}, {"8": {"legacy.demo": 7}}
         )
-        plugin_migrations.run_claim_and_adopt(world)
+        plugin_migrations.run_claim_and_adopt(
+            world, migrations={demo.id: migrate_demo}
+        )
         self.assertEqual(seen, [])
 
         contract.mount_plugins((demo,))
-        plugin_migrations.run_claim_and_adopt(world)
+        plugin_migrations.run_claim_and_adopt(
+            world, migrations={demo.id: migrate_demo}
+        )
         self.assertEqual(seen, [("0", "8")])
         self.assertEqual(world.get_table("0", score.key), 42)
         self.assertFalse(world.has_table("0", "legacy.demo"))
@@ -226,15 +215,19 @@ class BodyNeedsPluginAndMigrationsTest(KernelTestCase):
         self.assertEqual(off["8"][score.key], 7)
         self.assertNotIn("legacy.demo", off["8"])
 
-        plugin_migrations.unregister_migration(demo.id)
-        seen.clear()
-        plugin_migrations.run_claim_and_adopt(world)
-        self.assertEqual(seen, [])
+    def test_plugin_claim_pre_detects_duplicate_legacy_key_in_offstage(
+        self,
+    ) -> None:
+        """同一角色在 characters 与 roster.offstage 同含 body.needs 时，plugin_claim_pre 报错而非静默丢弃"""
+        from Script.Modules.save_load import reset
 
-        with self.assertRaises(TypeError):
-            plugin_migrations.register_migration("", migrate_demo)
-        with self.assertRaises(TypeError):
-            plugin_migrations.register_migration("x", cast(Any, "not-callable"))
+        contract.mount_plugins((body_needs.PLUGIN,))
+        world = _make_world(
+            {"1": {needs.LEGACY_KEY: core.frozen_data({"tired": 10_000})}},
+            {"1": {needs.LEGACY_KEY: core.frozen_data({"tired": 20_000})}},
+        )
+        with self.assertRaisesRegex(RuntimeError, "1's data is in two places"):
+            reset._plugin_claim_pre(world, {"cause": "load"})
 
     def test_issue_1863_claim_context_validates_fields_bounds_and_scopes(
         self,

@@ -346,7 +346,7 @@ class HungerSlice2dRuntimeTest(FastTestCase):
         self.assertEqual(seen, [(0, 0)])
         self.assertEqual(hunger.get(1), num.Num(0))
 
-    def test_growth_beat_uses_pre_write_boundary_across_rest_sleep_drunk_and_semen(
+    def test_growth_beat_reads_live_needs_after_legacy_settle_across_rest_sleep_drunk_and_semen(
         self,
     ) -> None:
         base = self._prepare_elapse_world((1, 2, 3, 4, 5, 6, 7), save_seed=4242)
@@ -388,7 +388,17 @@ class HungerSlice2dRuntimeTest(FastTestCase):
             pct = contract.KeyedRng.derived(
                 4242, end, 0, "hunger", "jitter", str(cid)
             ).randint(80, 120)
-            return (37_500 * pct // 100) * 150 * 160 // 10_000
+            after_needs = needs.of(cid, after)
+            hit_max = after_needs["hit_max"]
+            mana_max = after_needs["mana_max"]
+            hit_num = 2 * hit_max - (
+                int(after_needs["hit"]) // contract.NUM_SCALE
+            )
+            mana_num = 2 * mana_max - (
+                int(after_needs["mana"]) // contract.NUM_SCALE
+            )
+            denom = hit_max * mana_max
+            return (37_500 * pct // 100) * hit_num * mana_num // denom
 
         for cid in (1, 2, 3):
             self.assertEqual(

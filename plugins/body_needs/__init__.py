@@ -2,25 +2,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any
 
 from Script.Kernel import contract
-
-type StatName = Literal[
-    "tired",
-    "urine",
-    "milk",
-    "hit",
-    "hit_max",
-    "mana",
-    "mana_max",
-    "sanity",
-    "sanity_max",
-    "angry",
-    "sleep",
-    "desire",
-    "drunk",
-]
 
 LEGACY_TABLE_KEY: str = "body.needs"
 """ 旧存档中存放打包生理需求字典的表键名 """
@@ -110,11 +94,6 @@ def _read(
     return raw if type(raw) is int else 0
 
 
-def get(view: contract.BaseView, who: str, stat: str) -> int:
-    """从只读契约视图按字段名读取角色单一项生理需求"""
-    return _read(view, _FIELD_MAP[stat], who)
-
-
 def tired(view: contract.BaseView, who: str) -> int:
     return _read(view, _NEED_TIRED, who)
 
@@ -165,32 +144,6 @@ def desire(view: contract.BaseView, who: str) -> int:
 
 def drunk(view: contract.BaseView, who: str) -> int:
     return _read(view, _NEED_DRUNK, who)
-
-
-def set_stat(
-    handle: contract.WriteHandle, who: str, stat: str, value: int
-) -> None:
-    """按字段名即时写入角色单一项生理需求"""
-    handle.set(_FIELD_MAP[stat], value, who)
-
-
-def add_stat(
-    handle: contract.WriteHandle,
-    who: str,
-    stat: str,
-    delta: int,
-    *,
-    min_value: int | None = None,
-    max_value: int | None = None,
-) -> None:
-    """按字段名累加并按可选上下界夹紧写入角色生理需求"""
-    field = _FIELD_MAP[stat]
-    value = _read(handle, field, who) + delta
-    if max_value is not None and value > max_value:
-        value = max_value
-    if min_value is not None and value < min_value:
-        value = min_value
-    handle.set(field, value, who)
 
 
 def set_tired(handle: contract.WriteHandle, who: str, value: int) -> None:
@@ -267,12 +220,9 @@ __all__ = (
     "NUM_STATS",
     "PLUGIN",
     "STAT_NAMES",
-    "StatName",
-    "add_stat",
     "angry",
     "desire",
     "drunk",
-    "get",
     "hit",
     "hit_max",
     "mana",
@@ -292,7 +242,6 @@ __all__ = (
     "set_sanity",
     "set_sanity_max",
     "set_sleep",
-    "set_stat",
     "set_tired",
     "set_urine",
     "sleep",

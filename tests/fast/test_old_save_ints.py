@@ -23,6 +23,7 @@ from Script.Core import game_type, save_handle
 from Script.Design import game_time
 from Script.Kernel import core
 from Script.Modules.domains import (
+    _store,
     dirty,
     h_meters,
     hunger,
