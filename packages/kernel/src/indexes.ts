@@ -76,9 +76,11 @@ export class IndexPlan {
 
   #view<R>(fn: (v: TriggerView) => R): R {
     const scope = { open: true };
-    const result = fn(new TriggerView(this.#world, scope));
-    scope.open = false;
-    return result;
+    try {
+      return fn(new TriggerView(this.#world, scope));
+    } finally {
+      scope.open = false;
+    }
   }
 
   rebuildAll(): void {
@@ -86,10 +88,16 @@ export class IndexPlan {
     world.pendingIndex = new Map();
     world.indexValues = new Map();
     this.#running = true;
-    for (const { def } of this.#planned) {
-      world.indexValues.set(def.id, freezeJson(this.#view((v) => def.build(v))));
+    try {
+      for (const { def } of this.#planned) {
+        world.indexValues.set(def.id, freezeJson(this.#view((v) => def.build(v))));
+      }
+    } catch (err) {
+      world.crashed = true;
+      throw err;
+    } finally {
+      this.#running = false;
     }
-    this.#running = false;
   }
 
   refresh(): void {
@@ -98,20 +106,26 @@ export class IndexPlan {
     this.#running = true;
     const pending = world.pendingIndex;
     world.pendingIndex = new Map();
-    for (const { def, sources } of this.#planned) {
-      const changed = new Set<DirtyChange>();
-      for (const change of pending.values()) if (sources.has(change.target)) changed.add(change);
-      if (changed.size === 0) continue;
-      const prev = world.indexValues.get(def.id) as Json;
-      const update = def.update;
-      const next = freezeJson(
-        this.#view((v) => (update === undefined ? def.build(v) : update.call(def, v, prev, changed))),
-      );
-      if (sameJson(prev, next)) continue;
-      world.indexValues.set(def.id, next);
-      world.markIndex(def, pending);
+    try {
+      for (const { def, sources } of this.#planned) {
+        const changed = new Set<DirtyChange>();
+        for (const change of pending.values()) if (sources.has(change.target)) changed.add(change);
+        if (changed.size === 0) continue;
+        const prev = world.indexValues.get(def.id) as Json;
+        const update = def.update;
+        const next = freezeJson(
+          this.#view((v) => (update === undefined ? def.build(v) : update.call(def, v, prev, changed))),
+        );
+        if (sameJson(prev, next)) continue;
+        world.indexValues.set(def.id, next);
+        world.markIndex(def, pending);
+      }
+    } catch (err) {
+      world.crashed = true;
+      throw err;
+    } finally {
+      this.#running = false;
     }
-    this.#running = false;
   }
 
   verify(): void {

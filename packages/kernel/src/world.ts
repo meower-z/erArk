@@ -72,6 +72,7 @@ export class World {
   pendingIndex = new Map<string, DirtyChange>();
   journal = new Map<string, DirtyChange>();
   interrupted: Interrupted[] = [];
+  crashed = false;
   refresh: () => void = () => {};
   #actorList: readonly EntityId[] | undefined;
 
@@ -105,8 +106,9 @@ export class World {
     this.journal.set(key, change);
   }
 
-  #node(target: Stored, path: readonly string[], leaf: boolean): Node | Json | undefined {
-    if (path.length !== DEPTH[this.require(target).kind] - (leaf ? 0 : 1)) {
+  #node(target: Stored, kind: Stored["kind"], path: readonly string[], leaf: boolean): Node | Json | undefined {
+    const registered = this.require(target);
+    if (registered.kind !== kind || path.length !== DEPTH[kind] - (leaf ? 0 : 1)) {
       throw new TypeError(`${target.kind} ${target.id} used through the wrong accessor`);
     }
     let node: Node | Json | undefined = this.tables.get(target.id);
@@ -114,21 +116,21 @@ export class World {
     return node;
   }
 
-  read(target: Stored, path: readonly string[]): Json | undefined {
-    const node = this.#node(target, path, true);
+  read(target: Stored, kind: Stored["kind"], path: readonly string[]): Json | undefined {
+    const node = this.#node(target, kind, path, true);
     return node instanceof Map ? undefined : node;
   }
 
-  entries(target: Stored, path: readonly string[]): (readonly [string, Json])[] {
-    const node = this.#node(target, path, false);
+  entries(target: Stored, kind: Stored["kind"], path: readonly string[]): (readonly [string, Json])[] {
+    const node = this.#node(target, kind, path, false);
     if (!(node instanceof Map)) return [];
     return ([...node] as [string, Json][]).sort((a, b) => compareKeys(a[0], b[0]));
   }
 
-  write(target: Stored, path: readonly string[], value: Json): void {
+  write(target: Stored, kind: Stored["kind"], path: readonly string[], value: Json): void {
     for (const step of path) checkName(step, `${target.id} key`);
     const next = freezeJson(value);
-    const prev = this.read(target, path);
+    const prev = this.read(target, kind, path);
     if (prev !== undefined && sameJson(prev, next)) return;
     let node = this.tables;
     let key = target.id;
@@ -143,8 +145,8 @@ export class World {
     this.mark(changeOf(target, path));
   }
 
-  erase(target: Stored, path: readonly string[]): void {
-    if (this.read(target, path) === undefined) return;
+  erase(target: Stored, kind: Stored["kind"], path: readonly string[]): void {
+    if (this.read(target, kind, path) === undefined) return;
     const trail: [Node, string][] = [];
     let node = this.tables;
     for (const key of [target.id, ...path]) {
@@ -160,14 +162,20 @@ export class World {
   }
 
   lookup(index: AnyIndex): Json {
+    if (index.kind !== "index")
+      throw new TypeError(`${String((index as { kind?: unknown }).kind)} ${index.id} is not an index`);
     this.require(index);
     this.refresh();
+    if (!this.indexValues.has(index.id)) throw new Error(`index ${index.id} is not initialized`);
     return this.indexValues.get(index.id) as Json;
   }
 
   setClock(clock: number): void {
     if (!Number.isSafeInteger(clock) || clock < this.clock) throw new RangeError(`clock cannot move to ${clock}`);
     if (clock === this.clock) return;
+    for (const [who, act] of this.actions) {
+      if (clock > act.end) throw new RangeError(`clock ${clock} passes ${who} activity end ${act.end}`);
+    }
     this.clock = clock;
     this.mark(Object.freeze({ target: WATCH_CLOCK }));
   }
@@ -212,6 +220,9 @@ export class World {
       this.actions.delete(who);
     } else {
       const next = checkActivity(activity);
+      if (next.start > this.clock || next.end <= this.clock) {
+        throw new RangeError(`activity for ${who} must span clock ${this.clock}`);
+      }
       if (prev !== undefined && sameJson(prev, next)) return;
       this.actions.set(who, next);
     }

@@ -174,15 +174,63 @@ test("views die with their scope and scopes cannot nest", () => {
   });
 });
 
-test("an exception inside a scope latches the store", () => {
+test("an exception inside a write latches the store, closes leaked views, and validation errors do not brick it", () => {
   const store = makeStore();
+  let leaked: WriteHandle | undefined;
   assert.throws(() =>
-    store.write("world", () => {
+    store.write("world", (w) => {
+      leaked = w;
       throw new Error("boom");
     }),
   );
+  assert.throws(() => leaked?.setGlobal(DAY, 2), /scope ended/);
   assert.throws(() => store.read("world", () => 0), /busy or crashed/);
   assert.throws(() => store.exportState(), /busy or crashed/);
+
+  const healthy = makeStore();
+  assert.throws(() => healthy.setClock(-1), RangeError);
+  assert.throws(() => healthy.setSub(-1), RangeError);
+  assert.throws(() => healthy.setActivity("ghost", activity(0, 1)), /not an actor/);
+  assert.throws(() => healthy.restoreState([] as Json), TypeError);
+  assert.equal(healthy.clock, 0);
+  healthy.write("world", (w) => w.setGlobal(DAY, 2));
+  assert.equal(
+    healthy.read("world", (r) => r.getGlobal(DAY)),
+    2,
+  );
+});
+
+test("explicit null values override non-null initial values on global and entity fields", () => {
+  const g = globalField<number | null>("null.global", 7);
+  const e = entityField<string | null>("null.entity", "init");
+  const store = new Store({ playerId: "p", fields: [g, e] });
+  store.write("null", (w) => {
+    w.setGlobal(g, null);
+    w.setEntity(e, "p", null);
+    assert.equal(w.getGlobal(g), null);
+    assert.equal(w.getEntity(e, "p"), null);
+  });
+  store.takeChanges();
+  store.write("null", (w) => {
+    w.setGlobal(g, 7);
+    assert.equal(w.getGlobal(g), 7);
+  });
+  assert.deepEqual(describe(store.takeChanges()), ["null.global||"]);
+});
+
+test("runtime accessor checks distinguish entityField vs globalMap and block prototype capability escalation", () => {
+  const store = makeStore();
+  store.read("world", (r) => {
+    assert.throws(() => r.getGlobalMap(FAVOR as never, "doctor"), /wrong accessor/);
+    assert.throws(() => r.getEntity(NOTES as never, "k"), /wrong accessor/);
+    assert.throws(() => r.lookup(FAVOR as never), /not an index/);
+    assert.throws(() => Reflect.apply(WriteHandleClass.prototype.setGlobal, r, [DAY, 9]), /lacks capability/);
+    assert.throws(() => WriteHandleClass.prototype.forPlugin.call(r, "talk"), /lacks capability/);
+  });
+  store.trigger((v) => {
+    assert.throws(() => ReadViewClass.prototype.rng.call(v, "x"), /lacks capability/);
+    assert.throws(() => ReadViewClass.prototype.forPlugin.call(v, "talk"), /lacks capability/);
+  });
 });
 
 test("rng streams depend on plugin, tag, who, clock and sub", () => {

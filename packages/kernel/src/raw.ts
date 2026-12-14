@@ -36,6 +36,11 @@ function plain(node: Node | Json): Json {
 }
 
 export function exportWorld(world: World): RawGameState {
+  for (const [who, act] of world.actions) {
+    if (act.start > world.clock || act.end <= world.clock) {
+      throw new Error(`cannot export state while ${who} has an unsettled due action at clock ${world.clock}`);
+    }
+  }
   const sections: { [name: string]: { [id: string]: Json } } = {};
   for (const name of Object.keys(SECTIONS)) sections[name] = {};
   const sectionOf = Object.fromEntries(Object.entries(SECTIONS).map(([name, kind]) => [kind, name]));

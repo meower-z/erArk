@@ -98,3 +98,18 @@ test("restoreState rejects malformed state", () => {
   assert.throws(() => makeStore().restoreState(Number.NaN), TypeError);
   assert.throws(() => makeStore().restoreState([] as Json), TypeError);
 });
+
+test("activity and clock invariants prevent un-restorable exports", () => {
+  const store = makeStore();
+  store.write("world", (w) => w.addActor("amiya"));
+  assert.throws(() => store.setActivity("amiya", activity(2, 5)), RangeError);
+  store.setActivity("amiya", activity(0, 5));
+  assert.throws(() => store.setClock(6), RangeError);
+  store.setClock(5);
+  assert.throws(() => store.exportState(), /unsettled due action/);
+  store.setActivity("amiya", undefined);
+  const raw = store.exportState();
+  const target = makeStore();
+  target.restoreState(raw);
+  assert.deepEqual(target.exportState(), raw);
+});

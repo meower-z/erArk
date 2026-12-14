@@ -40,25 +40,32 @@ export class Store {
   }
 
   #idle(): World {
-    if (this.#busy) throw new Error("kernel store is busy or crashed");
+    if (this.#world.crashed || this.#busy) throw new Error("kernel store is busy or crashed");
     return this.#world;
   }
 
-  #guard<R>(fn: (world: World) => R): R {
+  #guard<R>(fn: (world: World) => R, latchOnThrow = false): R {
     const world = this.#idle();
     this.#busy = true;
-    const result = fn(world);
-    this.#busy = false;
-    return result;
+    try {
+      return fn(world);
+    } catch (err) {
+      if (latchOnThrow) world.crashed = true;
+      throw err;
+    } finally {
+      this.#busy = false;
+    }
   }
 
-  #scoped<V, R>(make: (world: World, scope: Scope) => V, fn: (view: V) => R): R {
+  #scoped<V, R>(make: (world: World, scope: Scope) => V, fn: (view: V) => R, latchOnThrow = false): R {
     return this.#guard((world) => {
       const scope: Scope = { open: true };
-      const result = fn(make(world, scope));
-      scope.open = false;
-      return result;
-    });
+      try {
+        return fn(make(world, scope));
+      } finally {
+        scope.open = false;
+      }
+    }, latchOnThrow);
   }
 
   get clock(): number {
@@ -100,7 +107,7 @@ export class Store {
 
   write<R>(pluginId: string, fn: (w: WriteHandle) => R): R {
     checkPluginId(pluginId);
-    return this.#scoped((world, scope) => new WriteHandle(world, scope, pluginId), fn);
+    return this.#scoped((world, scope) => new WriteHandle(world, scope, pluginId), fn, true);
   }
 
   refreshIndexes(): void {

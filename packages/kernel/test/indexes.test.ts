@@ -99,6 +99,41 @@ test("verifyIndexes catches an update that drifts from build", () => {
   const store = new Store({ playerId: "p", fields: [COUNTER], indexes: [drifting] });
   store.write("drift", (w) => w.setGlobal(COUNTER, 1));
   assert.throws(() => store.verifyIndexes(), /drift.value drifted/);
+  assert.equal(
+    store.read("drift", (r) => r.getGlobal(COUNTER)),
+    1,
+  );
+});
+
+test("index crash latches the store even if caught in caller, and unbuilt index lookup throws", () => {
+  const TRIGGER = globalField<number>("boom.trigger", 0);
+  let explode = false;
+  const unstable = defineIndex<number>({
+    id: "boom.idx",
+    owner: "boom",
+    sources: [TRIGGER],
+    build(v) {
+      if (explode) throw new Error("index boom");
+      return v.getGlobal(TRIGGER);
+    },
+  });
+  const store = new Store({ playerId: "p", fields: [TRIGGER], indexes: [unstable] });
+  explode = true;
+  store.write("boom", (w) => {
+    w.setGlobal(TRIGGER, 1);
+    assert.throws(() => w.lookup(unstable), /index boom/);
+    assert.throws(() => w.getGlobal(TRIGGER), /crashed/);
+  });
+  assert.throws(() => store.read("boom", () => 0), /busy or crashed/);
+
+  const later = defineIndex<number>({ id: "order.later", owner: "order", sources: [TRIGGER], build: () => 1 });
+  const early = defineIndex<number>({
+    id: "order.early",
+    owner: "order",
+    sources: [TRIGGER],
+    build: (v) => v.lookup(later),
+  });
+  assert.throws(() => new Store({ playerId: "p", fields: [TRIGGER], indexes: [early, later] }), /not initialized/);
 });
 
 test("index definitions are validated at definition and startup", () => {
