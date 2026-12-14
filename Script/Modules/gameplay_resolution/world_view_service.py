@@ -8,11 +8,25 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import cast
 
+from plugins import action_effect_registry
 from Script.Config import game_config
 from Script.Core import constant, game_type
 from Script.Design import attr_text, map_handle
-from Script.Modules.domains import activity, bookmarks, scene_state
+from Script.Kernel import contract, core
+from Script.Modules.domains import _store, activity, scene_state
+
+BOOKMARKS_PLUGIN_ID = "map_bookmarks"
+"""地图收藏插件标识"""
+BOOKMARKS_INDEX = "map_bookmarks.list"
+"""地图收藏只读索引标识"""
+BOOKMARK_ADD_EFFECT = "map_bookmarks.add"
+"""添加收藏地点的行动效果标识"""
+BOOKMARK_REMOVE_EFFECT = "map_bookmarks.remove"
+"""取消收藏地点的行动效果标识"""
+BOOKMARK_RESET_EFFECT = "map_bookmarks.reset"
+"""重置默认收藏地点的行动效果标识"""
 
 
 class CellKind(Enum):
@@ -215,6 +229,35 @@ def scene_entries(now_map: list[str]) -> list[SceneEntry]:
     return entries
 
 
+def _bookmarks_on() -> bool:
+    """判断地图收藏插件是否处于启用状态"""
+    return contract.active_plugin(BOOKMARKS_PLUGIN_ID) is not None
+
+
+def bookmarked_places() -> list[list[str]]:
+    """读取当前全部收藏地点路径；插件关闭时返回空列表"""
+    if not _bookmarks_on():
+        return []
+    raw = contract.ReadView(core.world()).lookup(BOOKMARKS_INDEX)
+    return [list(place) for place in cast(tuple[tuple[str, ...], ...], raw)]
+
+
+def _run_bookmark_effect(effect_id: str, payload: object) -> None:
+    """在地图收藏插件启用且效果已登记时派发指定收藏效果"""
+    if not _bookmarks_on() or not action_effect_registry.has_effect(effect_id):
+        return
+    action_effect_registry.run_effect(
+        effect_id,
+        contract.WriteHandle(_store.writable_world()),
+        action_effect_registry.ActionEffectContext(who="0", payload=payload),
+    )
+
+
+def reset_bookmarks() -> None:
+    """将收藏地点重置为插件默认列表；插件关闭时不做修改"""
+    _run_bookmark_effect(BOOKMARK_RESET_EFFECT, None)
+
+
 def bookmark_entries() -> list[Bookmark]:
     """
     返回全部已收藏地点的条目列表，并标出与玩家当前位置一致的条目。
@@ -228,7 +271,7 @@ def bookmark_entries() -> list[Bookmark]:
             label=map_handle.get_map_system_path_str_for_list(place),
             here=place == position,
         )
-        for place in bookmarks.places()
+        for place in bookmarked_places()
     ]
 
 
@@ -238,7 +281,7 @@ def here_bookmarked() -> bool:
     Return arguments:
     bool -- 已收藏时为 True，否则为 False
     """
-    return activity.position(0) in bookmarks.places()
+    return activity.position(0) in bookmarked_places()
 
 
 def bookmark_here(collect: bool) -> None:
@@ -247,7 +290,7 @@ def bookmark_here(collect: bool) -> None:
     Keyword arguments:
     collect -- bool，为 True 时加入收藏，为 False 时取消收藏
     """
-    if collect:
-        bookmarks.add(activity.position(0))
-    else:
-        bookmarks.remove(activity.position(0))
+    _run_bookmark_effect(
+        BOOKMARK_ADD_EFFECT if collect else BOOKMARK_REMOVE_EFFECT,
+        tuple(activity.position(0)),
+    )

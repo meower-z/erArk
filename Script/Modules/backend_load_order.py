@@ -11,7 +11,7 @@ from types import ModuleType
 
 from Script.Modules.domains import abilities, achievement, action_info, activity
 from Script.Modules.domains import body_manage, chara_life, chara_profile
-from Script.Modules.domains import bookmarks, commission, country, diplomacy
+from Script.Modules.domains import commission, country, diplomacy
 from Script.Modules.domains import dirty, dormitory, economy, education
 from Script.Modules.domains import entertainment, facility, first_record, flags
 from Script.Modules.domains import fridge, growth, h_meters, h_state, history
@@ -73,7 +73,6 @@ INNER_BACKEND_ORDER: tuple[ModuleType, ...] = (
     playthrough,
     country,
     modes,
-    bookmarks,
     achievement,
     history,
     plan,

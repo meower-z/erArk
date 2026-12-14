@@ -135,10 +135,23 @@ def _canteen_legacy_globals(fields: Mapping[str, Any]) -> dict[str, Any]:
     return {DINING_HALL_KEY: hall} if hall else {}
 
 
+BOOKMARKS_KEY = "map.bookmarks"
+"""旧版收藏地点全局键"""
+MAP_BOOKMARKS_KEY = "map_bookmarks.places"
+"""地图收藏插件的全局字段键"""
+
+
+def _bookmarks_legacy_globals(fields: Mapping[str, Any]) -> dict[str, Any]:
+    """将 map_bookmarks.places 投影回旧键 map.bookmarks 供步进对照比较"""
+    places = fields.get(MAP_BOOKMARKS_KEY)
+    return {BOOKMARKS_KEY: places} if places else {}
+
+
 PLUGIN_PROJECTIONS = {
     "hunger": PluginProjection(characters=_HUNGER_FIELDS),
     "body_needs": PluginProjection(characters=_BODY_NEEDS_FIELDS),
     "canteen": PluginProjection(legacy_globals=_canteen_legacy_globals),
+    "map_bookmarks": PluginProjection(legacy_globals=_bookmarks_legacy_globals),
 }
 
 CHARACTER_PROJECTIONS = tuple(

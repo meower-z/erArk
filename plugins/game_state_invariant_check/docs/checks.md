@@ -303,7 +303,7 @@ H 状态、群交模式、逆推、隐奸。
 | PLACE-11 | 房间容量档位枚举合法 | room_area只能是0/1/2/3（对应满员判定的10/50/100/9999四档） |
 | PLACE-12 | 移动路径字段必须是现有场景 | behavior.move_src/move_target/move_final_target 只要非空，就必须拼成 constant.scene_data 的合法键 |
 | PLACE-13 | 移动历史长度与内容合法 | action_info.past_move_position_list最多10条，每条都必须是合法场景路径 |
-| PLACE-14 | 收藏地点必须是合法场景 | 收藏地点（map.bookmarks）的每一项都是场景路径列表且存在于 constant.scene_data，否则地图收藏面板点一下就会跳进不存在的场景 |
+| PLACE-14 | 收藏地点必须是合法场景 | 收藏地点（map_bookmarks.places）的每一项都是场景路径列表且存在于 constant.scene_data，否则地图收藏面板点一下就会跳进不存在的场景 |
 | PLACE-15 | 宿舍字段必须是合法场景或哨兵值 | LIVE 域内角色的 dormitory（场景路径字符串）只允许是 constant.scene_data 的键，或未分配哨兵 ""/"无" |
 | PLACE-16 | 交互对象id必须存在 | 每个角色的交互对象id（activity.target）必须存在于角色身份表（identity.characters） |
 | PLACE-17 | H状态角色的交互对象必须同场 | LIVE域内处于sp_flag.is_h的角色，其交互对象必须存在且与自己position相同 |

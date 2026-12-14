@@ -13,11 +13,11 @@ from unittest import mock
 from Script.Config import game_config
 from Script.Core import constant, flow_handle
 from Script.Design import map_handle
-from Script.Modules.domains import bookmarks, scene_state
+from Script.Modules.domains import scene_state
 from Script.Modules.gameplay_resolution import world_view_service as svc
 from Script.UI.Moudle import draw, view
 from Script.UI.Panel import see_map_panel
-from tests import kernel_data
+from tests import bookmarks, kernel_data
 from tests.fast.base import FastTestCase
 from tests.ui_free_subprocess import BLOCKED, run_ui_free
 
@@ -305,7 +305,9 @@ map_config.init_map_data(edges=False)
 from Script.Core import constant
 from Script.Design import map_handle
 from Script.Kernel import core
-from Script.Modules.domains import activity, bookmarks, chara_life, identity
+from Script.Kernel import contract
+from Script.Modules.domains import activity, chara_life, identity
+from plugins import map_bookmarks
 from Script.Modules.domains import roster, scene_state
 from Script.Modules.gameplay_resolution import world_view_service as svc
 dorm = ["宿舍", "1区"]
@@ -315,6 +317,7 @@ facility = next(s for s in sorted(constant.scene_data, key=str)
     if constant.scene_data[s].scene_name in game_config.config_facility_open_name_set)
 facility_path = map_handle.get_map_system_path_for_str(facility)
 facility_map = map_handle.get_map_for_path(facility_path)
+contract.mount_plugins((map_bookmarks.PLUGIN,))
 core.reset_state(core.GameState(0, MappingProxyType({}), MappingProxyType({})))
 with core.world().speculate():
     for cid, name in ((0, "doctor"), (1, "npc")):
@@ -324,7 +327,7 @@ with core.world().speculate():
     activity.set_position(0, start)
     activity.set_position(1, dorm + ["103"])
     scene_state.set_close_flag(key(dorm + ["102"]), 1)
-    bookmarks.add(["中枢", "0"])
+    map_bookmarks.add(contract.WriteHandle(core.world()), ["中枢", "0"])
     view = svc.map_view(dorm, 129)
     kinds = {c.text: [c.kind.value, c.style] for row in view.rows for c in row
         if c.text in ("101", "102", "103", "104")}
@@ -351,7 +354,7 @@ with core.world().speculate():
     svc.bookmark_here(True)
     out["marked"] = [svc.here_bookmarked(), [b.here for b in svc.bookmark_entries()]]
     svc.bookmark_here(False)
-    out["unmarked"] = [svc.here_bookmarked(), bookmarks.places()]
+    out["unmarked"] = [svc.here_bookmarked(), svc.bookmarked_places()]
 payload.update(out)
 """
 """在拦截界面、结算与 Tk 模块的独立子进程中载入地图，并运行地图查看服务各公开函数的脚本。"""

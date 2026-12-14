@@ -5,12 +5,13 @@ from types import FunctionType
 from Script.Core import constant, constant_promise, get_text
 from Script.Design import map_handle
 from Script.Config import game_config
-from Script.Modules.domains import bookmarks, maintenance, identity, modes
+from Script.Modules.domains import maintenance, identity, modes
 from Script.Design.handle_premise import state_views
 from Script.Design.handle_premise.premise_registry import add_premise
 from Script.Modules.domains import action_info, activity, chara_life
 from Script.Modules.domains import entertainment, location, relations
 from Script.Modules.domains import room_interaction, scene_state
+from Script.Modules.gameplay_resolution import world_view_service
 
 _: FunctionType = get_text._
 """ 翻译api """
@@ -905,7 +906,7 @@ def handle_place_in_collection_list(character_id: int) -> int:
     int -- 权重
     """
     now_position = activity.position(character_id)
-    if now_position in bookmarks.places():
+    if now_position in world_view_service.bookmarked_places():
         return 1
     return 0
 

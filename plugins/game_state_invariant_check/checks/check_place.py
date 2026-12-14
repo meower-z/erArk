@@ -9,14 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 import os
-from typing import Any
+from typing import Any, cast
 
 from Script.Core import constant
 from Script.Modules.domains import (
     abilities,
     action_info,
     activity,
-    bookmarks,
     chara_life,
     education,
     facility,
@@ -53,6 +52,7 @@ _WT = chara_life.work_type.key
 _AID = relations.assistant_character_id.key
 _ASVC = relations.assistant_services.key
 _ID = identity.KEY
+_BOOKMARKS = "map_bookmarks.places"
 
 
 def _deps(
@@ -367,18 +367,19 @@ def check_past_move_position_list_valid(
 @register_check(
     "PLACE-14",
     "收藏地点必须是合法场景",
-    deps=_deps(S.GLOBAL, glob=(bookmarks.KEY,), player=(_POS,)),
+    deps=_deps(S.GLOBAL, glob=(_BOOKMARKS,), player=(_POS,)),
 )
 def check_collect_position_list_valid(
     ctx: CheckContext | None = None,
 ) -> list[CheckFailure]:
-    """校验收藏地点 map.bookmarks 的每一项都是 constant.scene_data 中的合法场景路径。"""
+    """校验收藏地点 map_bookmarks.places 的每一项都是 constant.scene_data 中的合法场景路径。"""
     c = resolve_ctx(ctx)
-    collect = bookmarks.places(c.game)
+    raw = cast(tuple[tuple[str, ...], ...], c.global_stored(_BOOKMARKS) or ())
+    collect = [list(p) for p in raw]
     bad = [p for p in collect if not _valid_scene_path(p, constant.scene_data)]
     if not bad:
         return []
-    msg = f"map.bookmarks中存在非法场景路径: {bad}；完整列表长度={len(collect)}，玩家当前position={c.position(0)}"
+    msg = f"map_bookmarks.places中存在非法场景路径: {bad}；完整列表长度={len(collect)}，玩家当前position={c.position(0)}"
     return [make_failure("PLACE-14", "收藏地点必须是合法场景", msg)]
 
 

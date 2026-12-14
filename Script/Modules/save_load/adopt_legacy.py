@@ -9,6 +9,7 @@ import math
 from typing import Any, cast
 
 from Script.Core import game_type, num
+from Script.Kernel import core
 from Script.Modules.domains import (
     _store,
     economy,
@@ -18,7 +19,7 @@ from Script.Modules.domains import (
     pregnancy,
     work,
 )
-from Script.Modules.save_load import settings
+from Script.Modules.save_load import pickled, settings
 
 V0_NEEDS = {
     "tired_point": "tired",
@@ -413,3 +414,18 @@ def adopt_economy(loaded_dict: dict[str, Any]) -> None:
     table = found.get("resource_type_auto_trade_setting", {})
     for rid, setting in table.items():
         economy.set_auto_trade(rid, setting)
+
+
+PICKLED_BOOKMARKS = "collect_position_list"
+"""旧版 pickle 存档中的收藏地点属性名"""
+LEGACY_BOOKMARKS_KEY = "map.bookmarks"
+"""供地图收藏插件认领迁移的旧全局键"""
+
+
+def adopt_bookmarks(loaded_dict: dict[str, Any], version: int) -> int:
+    """取出旧存档的 collect_position_list 写入旧键 map.bookmarks，返回补齐或替换计数"""
+    found, count = pickled.take(loaded_dict, {PICKLED_BOOKMARKS: []}, version)
+    if stored := found.get(PICKLED_BOOKMARKS):
+        value = tuple(tuple(place) for place in stored)
+        _store.put(None, LEGACY_BOOKMARKS_KEY, cast(core.JSON, value))
+    return count
