@@ -3056,11 +3056,10 @@ def _open_restaurant_ids() -> list[int]:
 
 
 def _give_up_shopping(plan: choice.Plan) -> None:
-    """无可用购餐去处时清除代购标记或结束本轮寻食阶段。"""
-    if plan.get("sp_flag.help_buy_food"):
-        plan.set("sp_flag.help_buy_food", 0)
-    else:
-        plan.set("hunger.eat_phase", 2)
+    """无可用购餐去处时清除代购标记、重置餐厅目标并结束本轮寻食阶段。"""
+    plan.set("sp_flag.help_buy_food", 0)
+    plan.set("action_info.eat_food_restaurant", -1)
+    plan.set("hunger.eat_phase", 2)
 
 
 def _reroute_from_canteen(plan: choice.Plan) -> bool:

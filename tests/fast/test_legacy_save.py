@@ -7,6 +7,7 @@ from tests.step_oracle_projections import (
     PLUGIN_PROJECTIONS,
     PluginProjection,
     StructFieldProjection,
+    project_global_mapping,
 )
 
 
@@ -68,3 +69,16 @@ class LegacySaveTest(FastTestCase):
             doc["plugins"],
             {"demo": {"version": 3, "data": {"global": {"demo.x": 1}}}},
         )
+
+    def test_global_projection_folds_only_declared_plugins(self) -> None:
+        projection = PluginProjection(
+            legacy_globals=lambda fields: {"stock": fields["demo.shop.items"]},
+        )
+        data = {"demo.shop.items": {"1": 4}, "demo.x": 1}
+
+        with mock.patch.dict(PLUGIN_PROJECTIONS, {"demo.shop": projection}):
+            out = project_global_mapping(data)
+
+        self.assertEqual(out, {"stock": {"1": 4}, "demo.x": 1})
+        unchanged = {"demo.x": 1}
+        self.assertIs(project_global_mapping(unchanged), unchanged)

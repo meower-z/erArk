@@ -274,16 +274,30 @@ def project_action_data(action_data: Any) -> Any:
     return out
 
 
-def project_global_mapping(data: Mapping[Any, Any]) -> Mapping[Any, Any]:
-    """投影全局映射中的食堂插件键与离场角色键名，保持迁移前后摘要一致"""
-    if CANTEEN_ITEMS_KEY in data or CANTEEN_SOLD_OUT_KEY in data:
-        out = {
+def _project_plugin_globals(data: Mapping[Any, Any]) -> Mapping[Any, Any]:
+    out: dict[Any, Any] | None = None
+    for plugin_id, projection in PLUGIN_PROJECTIONS.items():
+        if projection.legacy_globals is None:
+            continue
+        prefix = f"{plugin_id}."
+        owned = {
             k: v
             for k, v in data.items()
-            if k not in (CANTEEN_ITEMS_KEY, CANTEEN_SOLD_OUT_KEY)
+            if isinstance(k, str) and k.startswith(prefix)
         }
-        out.update(_canteen_legacy_globals(data))
-        data = out
+        if not owned:
+            continue
+        if out is None:
+            out = dict(data)
+        for key in owned:
+            del out[key]
+        out.update(projection.legacy_globals(owned))
+    return data if out is None else out
+
+
+def project_global_mapping(data: Mapping[Any, Any]) -> Mapping[Any, Any]:
+    """投影全局映射中的插件键与离场角色键名，保持迁移前后摘要一致。"""
+    data = _project_plugin_globals(data)
     raw_offstage = data.get(OFFSTAGE_KEY)
     if not isinstance(raw_offstage, Mapping):
         return data

@@ -16,6 +16,7 @@ from Script.Kernel.state import Action, ActionStatus
 from Script.Modules.domains import _store, action_info, economy, inventory
 from Script.Modules.domains import flags, kitchen
 from Script.Modules.gameplay_resolution import canteen_service, npc_starters
+from Script.Modules.npc_action_choice import choice
 from Script.Modules.plugins import (
     ManifestCatalog,
     PluginSelection,
@@ -190,7 +191,7 @@ class CanteenPluginTest(FastTestCase):
         self.assertEqual(fields["hunger.eat_phase"], 2)
 
     def test_closed_canteen_buy_reroutes_or_gives_up(self) -> None:
-        """食堂关闭时购餐改派营业餐厅，无餐厅营业则放弃代购或结束寻食。"""
+        """食堂关闭时购餐改派营业餐厅，无餐厅营业则清除代购与餐厅目标并结束寻食。"""
         action_info.set(1, "eat_food_restaurant", -1)
         hunger.set_eat_phase(1, 1)
         restaurants = {7: SimpleNamespace(name="店")}
@@ -212,8 +213,41 @@ class CanteenPluginTest(FastTestCase):
             mock.patch.object(economy, "shops_open", return_value=()),
         ):
             plan = state_machine_default.character_buy_rand_food_at_foodshop(1)
-        self.assertEqual(plan.intent["fields"]["sp_flag.help_buy_food"], 0)
-        self.assertNotIn("hunger.eat_phase", plan.intent["fields"])
+        fields = plan.intent["fields"]
+        self.assertEqual(fields["sp_flag.help_buy_food"], 0)
+        self.assertEqual(fields["action_info.eat_food_restaurant"], -1)
+        self.assertEqual(fields["hunger.eat_phase"], 2)
+
+    def test_closed_canteen_failed_move_ends_shopping(self) -> None:
+        """食堂关闭且前往餐厅寻路失败时清除代购与餐厅目标并结束寻食，不再命中购餐前提。"""
+        action_info.set(1, "eat_food_restaurant", 7)
+        hunger.set_eat_phase(1, 1)
+        flags.set(1, help_buy_food=1)
+        restaurants = {7: SimpleNamespace(name="店", tag_name="T")}
+        with (
+            _closed(),
+            mock.patch.dict(game_config.config_restaurant, restaurants),
+            mock.patch.dict(constant.place_data, {"T": ["x"]}),
+            mock.patch.object(
+                state_machine_default.map_handle,
+                "get_map_system_path_for_str",
+                return_value=["x"],
+            ),
+            mock.patch.object(choice.Plan, "move", return_value=False),
+        ):
+            plan = state_machine_default.character_move_to_foodshop(1)
+        fields = plan.intent["fields"]
+        self.assertEqual(fields["sp_flag.help_buy_food"], 0)
+        self.assertEqual(fields["action_info.eat_food_restaurant"], -1)
+        self.assertEqual(fields["hunger.eat_phase"], 2)
+        flags.set(1, help_buy_food=0)
+        action_info.set(1, "eat_food_restaurant", -1)
+        hunger.set_eat_phase(1, 2)
+        for premise in (
+            constant_promise.Premise.NORMAL_1267,
+            constant_promise.Premise.AI_EAT_IN_RESTAURANT,
+        ):
+            self.assertEqual(handle_premise.handle_premise(premise, 1), 0)
 
     def test_projection_rebuilds_legacy_dining_hall(self) -> None:
         """全局投影将 canteen.items 与 canteen.sold_out 还原为旧键 base.dining_hall。"""
