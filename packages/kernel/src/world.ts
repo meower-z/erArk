@@ -53,8 +53,13 @@ export function checkActivity(activity: Activity): Activity {
     throw new TypeError("activity must have exactly action, args, start and end");
   }
   checkName(frozen.action, "activity action");
-  if (!Number.isSafeInteger(frozen.start) || !Number.isSafeInteger(frozen.end) || frozen.start >= frozen.end) {
-    throw new RangeError("activity needs integer start < end");
+  if (
+    !Number.isSafeInteger(frozen.start) ||
+    !Number.isSafeInteger(frozen.end) ||
+    frozen.start < 0 ||
+    frozen.start >= frozen.end
+  ) {
+    throw new RangeError("activity needs integers 0 <= start < end");
   }
   return frozen;
 }

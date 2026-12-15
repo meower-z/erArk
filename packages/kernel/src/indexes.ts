@@ -1,6 +1,6 @@
 import { type AnyIndex, checkId, checkPluginId, type DirtyChange, type WatchTarget } from "./fields.ts";
 import { freezeJson, type Json, sameJson } from "./json.ts";
-import { TriggerView } from "./views.ts";
+import { scoped, TriggerView } from "./views.ts";
 import { isTarget, type World } from "./world.ts";
 
 export interface IndexDef<T extends Json> extends AnyIndex {
@@ -10,10 +10,22 @@ export interface IndexDef<T extends Json> extends AnyIndex {
 
 export type IndexSpec<T extends Json> = Omit<IndexDef<T>, "kind">;
 
-export function defineIndex<T extends Json>(spec: IndexSpec<T>): IndexDef<T> {
+export function checkIndex(
+  spec: Omit<AnyIndex, "kind"> & { readonly build?: unknown; readonly update?: unknown },
+): void {
   checkId(spec.id, "index");
   checkPluginId(spec.owner);
-  if (spec.sources.length === 0) throw new TypeError(`index ${spec.id} needs at least one source`);
+  if (!Array.isArray(spec.sources) || spec.sources.length === 0) {
+    throw new TypeError(`index ${spec.id} needs at least one source`);
+  }
+  if (typeof spec.build !== "function") throw new TypeError(`index ${spec.id} needs a build function`);
+  if (spec.update !== undefined && typeof spec.update !== "function") {
+    throw new TypeError(`index ${spec.id} update must be a function`);
+  }
+}
+
+export function defineIndex<T extends Json>(spec: IndexSpec<T>): IndexDef<T> {
+  checkIndex(spec);
   const def: IndexDef<T> = {
     kind: "index",
     id: spec.id,
@@ -74,15 +86,6 @@ export class IndexPlan {
     world.refresh = () => this.refresh();
   }
 
-  #view<R>(fn: (v: TriggerView) => R): R {
-    const scope = { open: true };
-    try {
-      return fn(new TriggerView(this.#world, scope));
-    } finally {
-      scope.open = false;
-    }
-  }
-
   rebuildAll(): void {
     const world = this.#world;
     world.pendingIndex = new Map();
@@ -90,7 +93,15 @@ export class IndexPlan {
     this.#running = true;
     try {
       for (const { def } of this.#planned) {
-        world.indexValues.set(def.id, freezeJson(this.#view((v) => def.build(v))));
+        world.indexValues.set(
+          def.id,
+          freezeJson(
+            scoped(
+              (scope) => new TriggerView(world, scope),
+              (v) => def.build(v),
+            ),
+          ),
+        );
       }
     } catch (err) {
       world.crashed = true;
@@ -114,7 +125,10 @@ export class IndexPlan {
         const prev = world.indexValues.get(def.id) as Json;
         const update = def.update;
         const next = freezeJson(
-          this.#view((v) => (update === undefined ? def.build(v) : update.call(def, v, prev, changed))),
+          scoped(
+            (scope) => new TriggerView(world, scope),
+            (v) => (update === undefined ? def.build(v) : update.call(def, v, prev, changed)),
+          ),
         );
         if (sameJson(prev, next)) continue;
         world.indexValues.set(def.id, next);
@@ -131,7 +145,12 @@ export class IndexPlan {
   verify(): void {
     this.refresh();
     for (const { def } of this.#planned) {
-      const expected = freezeJson(this.#view((v) => def.build(v)));
+      const expected = freezeJson(
+        scoped(
+          (scope) => new TriggerView(this.#world, scope),
+          (v) => def.build(v),
+        ),
+      );
       const actual = this.#world.indexValues.get(def.id) as Json;
       if (!sameJson(actual, expected)) {
         throw new Error(`index ${def.id} drifted: ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`);

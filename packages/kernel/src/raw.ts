@@ -46,7 +46,7 @@ export function exportWorld(world: World): RawGameState {
   const sectionOf = Object.fromEntries(Object.entries(SECTIONS).map(([name, kind]) => [kind, name]));
   for (const [id, node] of [...world.tables].sort((a, b) => compareKeys(a[0], b[0]))) {
     const kind = world.registry.get(id)?.kind as Stored["kind"];
-    (sections[sectionOf[kind] as Section] as { [id: string]: Json })[id] = plain(node);
+    (sections[sectionOf[kind] as Section] as { [key: string]: Json })[id] = plain(node);
   }
   return freezeJson({
     seed: world.seed.toString(),
