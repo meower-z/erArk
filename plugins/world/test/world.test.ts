@@ -72,6 +72,7 @@ test("world read helpers expose room, actor, and index queries for downstream pl
     readonly amiyaName: string;
     readonly officeActors: readonly string[];
     readonly corridorActors: readonly string[];
+    readonly inheritedActors: readonly string[];
     readonly officeNpcs: readonly string[];
     readonly allNpcs: readonly string[];
     readonly together: boolean;
@@ -87,6 +88,7 @@ test("world read helpers expose room, actor, and index queries for downstream pl
           amiyaName: nameOf(r, AMIYA_ID),
           officeActors: [...actorsInRoom(r, OFFICE_ID)],
           corridorActors: [...actorsInRoom(r, CORRIDOR_ID)],
+          inheritedActors: ["toString", "constructor", "__proto__"].flatMap((id) => [...npcsInRoom(r, id)]),
           officeNpcs: [...npcsInRoom(r, OFFICE_ID)],
           allNpcs: [...npcs(r)],
           together: sameRoom(r, r.playerId, AMIYA_ID),
@@ -106,6 +108,7 @@ test("world read helpers expose room, actor, and index queries for downstream pl
     amiyaName: "阿米娅",
     officeActors: [AMIYA_ID, "player"],
     corridorActors: [],
+    inheritedActors: [],
     officeNpcs: [AMIYA_ID],
     allNpcs: [AMIYA_ID],
     together: true,
@@ -115,6 +118,7 @@ test("world read helpers expose room, actor, and index queries for downstream pl
     amiyaName: "阿米娅",
     officeActors: [AMIYA_ID],
     corridorActors: ["player"],
+    inheritedActors: [],
     officeNpcs: [AMIYA_ID],
     allNpcs: [AMIYA_ID],
     together: false,

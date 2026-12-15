@@ -64,7 +64,8 @@ export function nameOf(v: TriggerView, who: EntityId): string {
 }
 
 export function actorsInRoom(v: TriggerView, roomId: string): readonly EntityId[] {
-  return v.lookup(ENTITIES_IN_ROOM)[roomId] ?? EMPTY_ACTORS;
+  const byRoom = v.lookup(ENTITIES_IN_ROOM);
+  return Object.hasOwn(byRoom, roomId) ? (byRoom[roomId] ?? EMPTY_ACTORS) : EMPTY_ACTORS;
 }
 
 export function npcsInRoom(v: TriggerView, roomId: string): readonly EntityId[] {
