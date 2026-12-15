@@ -12,18 +12,21 @@ import {
   replayPager,
   skipPager,
 } from "./pager.ts";
-import { applyFrame, type RpcTransport, selectEnabledPlugins } from "./rpc.ts";
+import { applyFrame, type RpcTransport, selectEnabledPlugins, shouldReplayActFrame } from "./rpc.ts";
 
 export const PANELS: Point<ComponentType> = definePoint<ComponentType>("web.panels");
 
 export interface Game {
   readonly snapshot: Snapshot;
   readonly packets: readonly TurnPacket[];
-  readonly pager: PagerState;
   readonly waiting: boolean;
   readonly crashed: boolean;
   readonly assembly: Assembly;
   readonly act: (choiceId: string) => void;
+}
+
+export interface PagerContextValue {
+  readonly pager: PagerState;
   readonly reconcile: (metrics: PagerMetrics) => void;
   readonly proceed: (viewportHeight: number, unreadHeight: number) => void;
   readonly skip: () => void;
@@ -37,6 +40,7 @@ export interface GameProviderProps {
 }
 
 const GameContext = createContext<Game | null>(null);
+const PagerContext = createContext<PagerContextValue | null>(null);
 
 export function CrashBanner({ message = "后端已停止运行" }: { readonly message?: string }) {
   return (
@@ -44,18 +48,6 @@ export function CrashBanner({ message = "后端已停止运行" }: { readonly me
       {message}
     </div>
   );
-}
-
-export function SectionRule({ title }: { readonly title: string }) {
-  return (
-    <div class="er-section-rule">
-      <span class="er-section-rule-title">{title}</span>
-    </div>
-  );
-}
-
-export function DividerRule() {
-  return <hr class="er-divider" />;
 }
 
 class CrashBoundary extends Component<{ readonly children: ComponentChildren }, { readonly crashed: boolean }> {
@@ -122,7 +114,6 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
       if (cur.frame === null || cur.waiting || cur.crashed || cur.pager.slot !== "panel") return;
       const session = sessionRef.current;
       const sentRev = cur.frame.snapshot.rev;
-      const prevCount = cur.packets.length;
       stateRef.current = { ...cur, waiting: true };
       setState((s) => ({ ...s, waiting: true }));
       send({ t: "act", rev: sentRev, choice: choiceId }).then(
@@ -130,8 +121,9 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
           if (sessionRef.current !== session) return;
           setState((s) => {
             const nextPackets = applyFrame(s.packets, frame);
-            const isResync = frame.offset === 0 && (prevCount > 0 || frame.snapshot.rev !== sentRev + 1);
-            const nextPager = isResync ? replayPager(nextPackets) : receiveTurn(s.pager, frame.packets);
+            const nextPager = shouldReplayActFrame(s.packets.length, sentRev, frame)
+              ? replayPager(nextPackets)
+              : receiveTurn(s.pager, frame.packets);
             return { frame, packets: nextPackets, pager: nextPager, waiting: false, crashed: false };
           });
         },
@@ -175,28 +167,23 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
         ? {
             snapshot: state.frame.snapshot,
             packets: state.packets,
-            pager: state.pager,
             waiting: state.waiting,
             crashed: state.crashed,
             assembly: resolvedAssembly,
             act,
-            reconcile,
-            proceed,
-            skip,
           }
         : null,
-    [
-      state.frame,
-      state.packets,
-      state.pager,
-      state.waiting,
-      state.crashed,
-      resolvedAssembly,
-      act,
+    [state.frame, state.packets, state.waiting, state.crashed, resolvedAssembly, act],
+  );
+
+  const pagerContext = useMemo<PagerContextValue>(
+    () => ({
+      pager: state.pager,
       reconcile,
       proceed,
       skip,
-    ],
+    }),
+    [state.pager, reconcile, proceed, skip],
   );
 
   if (game === null) {
@@ -208,13 +195,23 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
       </main>
     );
   }
-  return <GameContext.Provider value={game}>{children}</GameContext.Provider>;
+  return (
+    <GameContext.Provider value={game}>
+      <PagerContext.Provider value={pagerContext}>{children}</PagerContext.Provider>
+    </GameContext.Provider>
+  );
 }
 
 export function useGame(): Game {
   const game = useContext(GameContext);
   if (game === null) throw new Error("useGame() must be called inside GameProvider");
   return game;
+}
+
+export function usePager(): PagerContextValue {
+  const ctx = useContext(PagerContext);
+  if (ctx === null) throw new Error("usePager() must be called inside GameProvider");
+  return ctx;
 }
 
 export function useView<T extends Json>(key: ViewKey<T>): T {

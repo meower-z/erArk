@@ -83,7 +83,7 @@ async function buildPanelHarness(): Promise<{ readonly dir: string; readonly dis
     join(dir, "entry.tsx"),
     `import { contribute, definePlugin } from "@erark/base";
 import { defineView } from "@erark/protocol";
-import { createRpcTransport, GameProvider, GameShell, PANELS, useView } from "@erark/web-kit";
+import { createRpcTransport, DividerRule, GameProvider, GameShell, PANELS, SectionRule, useView } from "@erark/web-kit";
 import { render } from "preact";
 
 const TEST_VIEW = defineView<{ readonly heading: string; readonly detail: string }>("test.panel");
@@ -91,8 +91,9 @@ function SamplePanel() {
   const d = useView(TEST_VIEW);
   return (
     <div data-testid="sample-panel">
-      <h2 style={{ margin: "0 0 0.25rem", fontSize: "1.125rem", fontWeight: 600 }}>{d.heading}</h2>
+      <SectionRule title={d.heading} />
       <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.9375rem" }}>{d.detail}</p>
+      <DividerRule />
     </div>
   );
 }
@@ -346,6 +347,23 @@ test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabled
 
   await page.goto(server.url, { waitUntil: "networkidle" });
   assert.match((await page.getByTestId("sample-panel").textContent()) ?? "", /阶段甲/);
+  const ruleMetrics = await page.evaluate(() => {
+    const rule = document.querySelector(".er-section-rule");
+    const divider = document.querySelector(".er-divider");
+    if (!rule || !divider) throw new Error("Missing SectionRule or DividerRule");
+    return {
+      title: rule.textContent?.trim(),
+      ruleWidth: rule.getBoundingClientRect().width,
+      dividerTag: divider.tagName,
+      dividerWidth: divider.getBoundingClientRect().width,
+      dividerBorderTop: Number.parseFloat(getComputedStyle(divider).borderTopWidth),
+    };
+  });
+  assert.equal(ruleMetrics.title, "阶段甲");
+  assert.ok(ruleMetrics.ruleWidth > 200);
+  assert.equal(ruleMetrics.dividerTag, "HR");
+  assert.ok(ruleMetrics.dividerWidth > 200);
+  assert.ok(ruleMetrics.dividerBorderTop >= 1);
   await page.getByRole("button", { name: "进入下一阶段" }).click();
   await page.locator('.er-cue[data-active="true"]').waitFor();
   await page.locator(".er-viewport").click({ button: "right" });

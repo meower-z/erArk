@@ -11,8 +11,20 @@ import {
   shouldPinTop,
   type ViewMode,
 } from "./pager.ts";
-import { CrashBanner, PANELS, useGame, usePoint } from "./provider.tsx";
+import { CrashBanner, PANELS, useGame, usePager, usePoint } from "./provider.tsx";
 import { formatGameTime } from "./rpc.ts";
+
+export function SectionRule({ title }: { readonly title: string }) {
+  return (
+    <div class="er-section-rule">
+      <span class="er-section-rule-title">{title}</span>
+    </div>
+  );
+}
+
+export function DividerRule() {
+  return <hr class="er-divider" />;
+}
 
 function renderPieces(pieces: readonly NarrativePiece[]) {
   return pieces.map((p, i) =>
@@ -76,7 +88,7 @@ export function Scrollback({
   readonly viewportHeight?: number;
   readonly unreadRef?: { current: HTMLDivElement | null };
 } = {}) {
-  const { pager } = useGame();
+  const { pager } = usePager();
   const hasContent = pager.historyRounds.length > 0 || pager.activePackets.length > 0 || pager.slot === "spacer";
   return (
     <div class="er-scrollback" role="log" aria-live="polite">
@@ -162,7 +174,8 @@ function isFinePointer(): boolean {
 }
 
 export function GameShell() {
-  const { snapshot, pager, waiting, crashed, act, reconcile, proceed, skip } = useGame();
+  const { snapshot, waiting, crashed, act } = useGame();
+  const { pager, reconcile, proceed, skip } = usePager();
   const viewportRef = useRef<HTMLDivElement>(null);
   const unreadRef = useRef<HTMLDivElement>(null);
   const probeRef = useRef<HTMLDivElement>(null);
@@ -315,7 +328,7 @@ export function GameShell() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "PageUp" || e.key === "PageDown") {
         const vp = viewportRef.current;
         if (vp !== null) {
@@ -344,6 +357,7 @@ export function GameShell() {
 
   const onInputKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Enter") {
         e.preventDefault();
         const trimmed = input.trim();

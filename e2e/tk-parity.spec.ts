@@ -208,6 +208,19 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
   assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 1);
   assert.equal(await input.inputValue(), "");
 
+  const imeIgnored = await page.evaluate(() => {
+    const el = document.querySelector(".er-input");
+    if (!el) throw new Error("Missing input");
+    const composingEnter = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, cancelable: true });
+    const ctrlSpace = new KeyboardEvent("keydown", { key: " ", ctrlKey: true, cancelable: true });
+    el.dispatchEvent(composingEnter);
+    el.dispatchEvent(ctrlSpace);
+    return { composingPrevented: composingEnter.defaultPrevented, ctrlPrevented: ctrlSpace.defaultPrevented };
+  });
+  assert.equal(imeIgnored.composingPrevented, false);
+  assert.equal(imeIgnored.ctrlPrevented, false);
+  assert.equal(await page.locator('.er-packet[data-packet="summary"]').count(), 0);
+
   await input.press("Enter");
   await page.locator('.er-packet[data-packet="summary"]').waitFor();
   assert.equal(await page.locator(".er-tail").count(), 0);
@@ -216,8 +229,17 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
   await page.locator(".er-tail").waitFor();
   assert.equal(await page.locator('.er-cue[data-active="false"]').count(), 1);
 
+  await input.press("Meta+ArrowUp");
+  assert.equal(await input.inputValue(), "");
+  await input.press("Control+ArrowUp");
+  assert.equal(await input.inputValue(), "");
+  await input.press("Alt+ArrowUp");
+  assert.equal(await input.inputValue(), "");
   await input.press("ArrowUp");
   assert.equal(await input.inputValue(), "0");
+  await input.press("Control+Enter");
+  assert.equal(await input.inputValue(), "0");
+  assert.equal(await page.locator('.er-tail[data-rev="1"]').count(), 1);
   await input.press("ArrowDown");
   assert.equal(await input.inputValue(), "");
 
@@ -331,5 +353,70 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
   await checkLayout(mobile);
 
   assert.deepEqual(consoleErrors, []);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("Tk-parity shell reconciles 409 resync from empty history and overlapping frames via replayPager", async (t) => {
+  const choices = [
+    { id: "resync_empty", label: "空历史冲突同步" },
+    { id: "overlap", label: "重叠帧同步" },
+  ];
+  const p1: StoryPacket = {
+    kind: "story",
+    facts: { now: 5, actor: "p1", action: "test.remote" },
+    story: [{ kind: "text", text: "其他客户端已完成的第一回合。" }],
+  };
+  const p2: StoryPacket = {
+    kind: "story",
+    facts: { now: 10, actor: "p1", action: "test.second" },
+    story: [{ kind: "text", text: "第二回合内容。" }],
+  };
+  const p3: StoryPacket = {
+    kind: "story",
+    facts: { now: 15, actor: "p1", action: "test.third" },
+    story: [{ kind: "text", text: "第三回合覆盖内容。" }],
+  };
+
+  const server = await startMockWebServer((msg) => {
+    if (msg.t === "hello") {
+      return {
+        status: 200,
+        body: { enabledPlugins: [], snapshot: { rev: 0, now: 0, views: {}, choices }, packets: [], offset: 0 },
+      };
+    }
+    if (msg.choice === "resync_empty") {
+      return {
+        status: 409,
+        body: { enabledPlugins: [], snapshot: { rev: 1, now: 5, views: {}, choices }, packets: [p1, p2], offset: 0 },
+      };
+    }
+    return {
+      status: 200,
+      body: { enabledPlugins: [], snapshot: { rev: 2, now: 15, views: {}, choices }, packets: [p2, p3], offset: 1 },
+    };
+  });
+  t.after(() => server.close());
+
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 600 } })).newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
+
+  await page.goto(server.url, { waitUntil: "networkidle" });
+  await page.locator('.er-tail[data-rev="0"]').waitFor();
+
+  await page.getByRole("button", { name: "空历史冲突同步" }).click();
+  await page.locator('.er-tail[data-rev="1"]').waitFor();
+  assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 0);
+  assert.equal(await page.locator(".er-packet").count(), 2);
+
+  await page.getByRole("button", { name: "重叠帧同步" }).click();
+  await page.locator('.er-tail[data-rev="2"]').waitFor();
+  assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 0);
+  assert.equal(await page.locator(".er-packet").count(), 3);
+  const text = (await page.locator(".er-scrollback").textContent()) ?? "";
+  assert.equal(text.split("第二回合内容。").length - 1, 1);
+  assert.match(text, /第三回合覆盖内容。/);
   assert.deepEqual(pageErrors, []);
 });
