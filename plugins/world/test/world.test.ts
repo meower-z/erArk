@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
-import { createSession, STATS } from "@erark/session";
+import type { EntityField } from "@erark/kernel";
+import { createSession, FIELDS, ON_TIME_ELAPSE, STATS } from "@erark/session";
 import {
   AMIYA_ID,
   actorsInRoom,
@@ -137,4 +138,40 @@ test("world rejects unreachable move targets and stale choices", () => {
   const badChoice = session.handle({ t: "act", rev: 0, choice: "world.move.office" });
   assert.equal(badChoice.status, 409);
   assert.equal(session.snapshot.now, 0);
+});
+
+test("world.move completes without crashing if the player relocates mid-move", () => {
+  let locationField: EntityField<string> | undefined;
+  const relocator = definePlugin({
+    id: "relocator",
+    requires: [worldPlugin],
+    contributions: [
+      contribute(ON_TIME_ELAPSE, "relocator.move", (w) => {
+        if (locationField !== undefined) w.setEntity(locationField, w.playerId, "corridor");
+      }),
+    ],
+  });
+  const assembly = assemble([worldPlugin, relocator]);
+  const rawLocation = assembly.get(FIELDS, "world.location");
+  assert.equal(rawLocation?.kind, "entityField");
+  locationField = rawLocation as EntityField<string>;
+
+  const session = createSession({ assembly });
+  const moved = session.handle({ t: "act", rev: 0, choice: "world.move.corridor" });
+  assert.equal(moved.status, 200);
+  assert.equal(session.crashed, false);
+  assert.equal(moved.frame.snapshot.now, 5);
+  assert.deepEqual(moved.frame.snapshot.views[SCENE_VIEW.id], {
+    roomId: "corridor",
+    roomName: "罗德岛走廊",
+    characters: [],
+  } satisfies SceneView);
+  assert.deepEqual(moved.frame.packets, [
+    {
+      kind: "story",
+      facts: { now: 5, actor: "player", action: "world.move", room: "corridor" },
+      notice: [{ kind: "text", text: "来到了罗德岛走廊。" }],
+    },
+  ]);
+  session.verifyIndexes();
 });

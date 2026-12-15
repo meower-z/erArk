@@ -7,8 +7,8 @@ import {
   FAVORABILITY_VIEW,
   favorabilityPlugin,
 } from "@erark/plugin-favorability";
-import { AMIYA_ID, CORRIDOR_ID, OFFICE_ID, worldPlugin } from "@erark/plugin-world";
-import { createSession, INSTRUCTIONS } from "@erark/session";
+import { AMIYA_ID, CORRIDOR_ID, locationOf, OFFICE_ID, SCENE_VIEW, worldPlugin } from "@erark/plugin-world";
+import { createSession, DECIDE_NPC, INSTRUCTIONS } from "@erark/session";
 import { TALK_ACTION, talkPlugin } from "../index.ts";
 
 const TALK_AMIYA = `${TALK_ACTION}.${AMIYA_ID}`;
@@ -92,4 +92,47 @@ test("talk.talk rejects invalid targets", () => {
     assert.throws(() => session.handle({ t: "act", rev: 0, choice: "probe.bad" }), /talk/);
     assert.equal(session.crashed, true);
   }
+});
+
+test("talk.talk completes without crashing if the target leaves the room mid-talk", () => {
+  const mover = definePlugin({
+    id: "mover",
+    requires: [worldPlugin, talkPlugin],
+    contributions: [
+      contribute(DECIDE_NPC, "mover.leave", (r, actor) =>
+        actor === "amiya" && locationOf(r, actor) === "office"
+          ? { action: "world.move", args: { to: "corridor" } }
+          : null,
+      ),
+    ],
+  });
+  const session = createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, talkPlugin, mover]) });
+  const res = session.handle({ t: "act", rev: 0, choice: "talk.talk.amiya" });
+  assert.equal(res.status, 200);
+  assert.equal(session.crashed, false);
+  assert.equal(res.frame.snapshot.now, 10);
+  assert.deepEqual(res.frame.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 1 });
+  assert.deepEqual(res.frame.snapshot.views[SCENE_VIEW.id], {
+    roomId: "office",
+    roomName: "博士办公室",
+    characters: [],
+  });
+  assert.equal(res.frame.packets.length, 2);
+  assert.equal(res.frame.packets[0]?.kind, "story");
+  assert.deepEqual(res.frame.packets[1], {
+    kind: "summary",
+    now: 10,
+    deltas: [
+      {
+        target: "amiya",
+        targetName: "阿米娅",
+        stat: FAVORABILITY_STAT,
+        label: FAVORABILITY_LABEL,
+        before: 0,
+        after: 1,
+        delta: 1,
+      },
+    ],
+  });
+  session.verifyIndexes();
 });
