@@ -154,7 +154,7 @@ test("world runs cleanly in the browser with zero rooms when rhodes_island is to
   assert.deepEqual(pageErrors, []);
 });
 
-test("world CHARACTER_BADGES and web-kit CLOCK_HEADER extension points render downstream components", async (t) => {
+test("world CHARACTER_BADGES extension point renders downstream character badges", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "erark-world-badge-e2e-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const distDir = join(dir, "dist");
@@ -169,22 +169,16 @@ test("world CHARACTER_BADGES and web-kit CLOCK_HEADER extension points render do
     join(dir, "entry.tsx"),
     `import { assemble, contribute, definePlugin } from "@erark/base";
 import { CHARACTER_BADGES, type CharacterBadgeProps, worldWebPlugin } from "@erark/plugin-world/web";
-import { CLOCK_HEADER, createRpcTransport, GameProvider, GameShell, useGame } from "@erark/web-kit";
+import { createRpcTransport, GameProvider, GameShell } from "@erark/web-kit";
 import { render } from "preact";
 
 function SampleBadge({ character }: CharacterBadgeProps) {
   return <span data-testid="badge">{character.id}:ok</span>;
 }
-function SampleClock() {
-  return <span data-testid="clock">clock@{useGame().snapshot.now}</span>;
-}
 const extra = definePlugin({
   id: "extra",
   requires: [worldWebPlugin],
-  contributions: [
-    contribute(CHARACTER_BADGES, "extra.badge", SampleBadge),
-    contribute(CLOCK_HEADER, "extra.clock", SampleClock),
-  ],
+  contributions: [contribute(CHARACTER_BADGES, "extra.badge", SampleBadge)],
 });
 const assembly = assemble([worldWebPlugin, extra]);
 render(<GameProvider send={createRpcTransport("./rpc")} assembly={assembly}><GameShell /></GameProvider>, document.getElementById("app")!);
@@ -234,6 +228,4 @@ render(<GameProvider send={createRpcTransport("./rpc")} assembly={assembly}><Gam
   await page.goto(running.url, { waitUntil: "networkidle" });
   await page.getByTestId("badge").waitFor();
   assert.equal(await page.getByTestId("badge").textContent(), "amiya:ok");
-  assert.equal(await page.locator(".er-clock").textContent(), "clock@0");
-  assert.equal(await page.locator(".er-clock time").count(), 0);
 });

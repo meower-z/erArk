@@ -24,7 +24,7 @@ const tinyMap = definePlugin({
   id: "tiny",
   requires: [worldPlugin],
   contributions: [
-    contribute(ROOMS, "tiny.office", { id: "office", name: "博士办公室", exits: ["corridor"], tags: ["start"] }),
+    contribute(ROOMS, "tiny.office", { id: "office", name: "博士办公室", exits: ["corridor"] }),
     contribute(ROOMS, "tiny.corridor", { id: "corridor", name: "罗德岛走廊", exits: ["office"] }),
     contribute(CHARACTERS, "tiny.amiya", { id: "amiya", name: "阿米娅", startRoom: "office" }),
   ],
@@ -218,7 +218,7 @@ test("world runs cleanly with zero registered rooms", () => {
 test("world indexes actors in rooms whose ids shadow Object.prototype keys", () => {
   const map = mapPlugin(
     [
-      { id: "constructor", name: "构造间", exits: ["toString"], tags: ["start"] },
+      { id: "constructor", name: "构造间", exits: ["toString"] },
       { id: "toString", name: "字符间", exits: ["constructor"] },
     ],
     [{ id: "amiya", name: "阿米娅", startRoom: "constructor" }],
@@ -240,18 +240,18 @@ test("world indexes actors in rooms whose ids shadow Object.prototype keys", () 
   session.verifyIndexes();
 });
 
-test("resolveWorld memoizes one catalog per assembly and answers room, tag, and character queries", () => {
+test("resolveWorld memoizes one catalog per assembly and answers room and character queries", () => {
   const assembly = worldOf(
     mapPlugin(
       [
         { id: "a", name: "甲", exits: ["b", "c"] },
-        { id: "b", name: "乙", exits: ["a", "d"], tags: ["start", "rest"] },
-        { id: "c", name: "丙", exits: ["a", "d"], tags: ["rest"] },
+        { id: "b", name: "乙", exits: ["a", "d"] },
+        { id: "c", name: "丙", exits: ["a", "d"] },
         { id: "d", name: "丁", exits: ["b", "c", "e"] },
         { id: "e", name: "戊", exits: [] },
         { id: "f", name: "己", exits: ["a"] },
       ],
-      [{ id: "npc", name: "路人", startRoom: "c", homeRoom: "d", talkLines: ["你好。"] }],
+      [{ id: "npc", name: "路人", startRoom: "c", talkLines: ["你好。"] }],
     ),
   );
   const world = resolveWorld(assembly);
@@ -259,38 +259,23 @@ test("resolveWorld memoizes one catalog per assembly and answers room, tag, and 
   assert.notEqual(resolveWorld(assemble([worldPlugin])), world);
   assert.deepEqual([...world.rooms.keys()], ["a", "b", "c", "d", "e", "f"]);
   assert.equal(world.playerName, "博士");
-  assert.equal(world.playerStartRoom, "b");
+  assert.equal(world.playerStartRoom, "a");
   assert.equal(world.roomDef("c")?.name, "丙");
   assert.equal(world.roomDef("zzz"), undefined);
   assert.equal(world.roomName("d"), "丁");
   assert.equal(world.roomName("zzz"), "zzz");
   assert.deepEqual(world.exitsFrom("a"), ["b", "c"]);
   assert.deepEqual(world.exitsFrom("zzz"), []);
-  assert.equal(world.roomHasTag("c", "rest"), true);
-  assert.equal(world.roomHasTag("a", "rest"), false);
-  assert.equal(world.roomHasTag("zzz", "rest"), false);
-  assert.deepEqual(world.roomsWithTag("rest"), ["b", "c"]);
-  assert.deepEqual(world.roomsWithTag("none"), []);
-  assert.equal(world.nextStepToward("a", "d"), "b");
-  assert.equal(world.nextStepToward("a", "e"), "b");
-  assert.equal(world.nextStepToward("c", "e"), "d");
-  assert.equal(world.nextStepToward("f", "e"), "a");
-  assert.equal(world.nextStepToward("a", "c"), "c");
-  assert.equal(world.nextStepToward("a", "a"), undefined);
-  assert.equal(world.nextStepToward("e", "a"), undefined);
-  assert.equal(world.nextStepToward("a", "f"), undefined);
-  assert.equal(world.nextStepToward("a", "zzz"), undefined);
-  assert.equal(world.characterDef("npc")?.homeRoom, "d");
+  assert.equal(world.characterDef("npc")?.startRoom, "c");
   assert.equal(world.characterDef("ghost"), undefined);
 });
 
-test("resolveWorld picks the player start from PLAYER_START, then the start tag, then the first room", () => {
+test("resolveWorld picks the player start from the last PLAYER_START, then the first room", () => {
   const rooms: readonly RoomDef[] = [
     { id: "a", name: "甲", exits: ["b"] },
-    { id: "b", name: "乙", exits: ["a"], tags: ["start"] },
+    { id: "b", name: "乙", exits: ["a"] },
   ];
-  assert.equal(resolveWorld(worldOf(mapPlugin(rooms))).playerStartRoom, "b");
-  assert.equal(resolveWorld(worldOf(mapPlugin([{ id: "a", name: "甲", exits: [] }]))).playerStartRoom, "a");
+  assert.equal(resolveWorld(worldOf(mapPlugin(rooms))).playerStartRoom, "a");
   const overridden = resolveWorld(
     worldOf(mapPlugin(rooms, [], [{ name: "旅人", startRoom: "b" }, { startRoom: "a" }, { name: "访客" }])),
   );
@@ -301,11 +286,10 @@ test("resolveWorld picks the player start from PLAYER_START, then the start tag,
   assert.equal((session.snapshot.views[SCENE_VIEW.id] as SceneView).roomId, "a");
 });
 
-test("resolveWorld fails loudly on invalid rooms, characters, schedules, and player starts", () => {
+test("resolveWorld fails loudly on invalid rooms, characters, and player starts", () => {
   const room = (id: string, exits: readonly string[] = []): RoomDef => ({ id, name: id, exits });
   const ok = [room("a", ["b"]), room("b", ["a"])];
   const npc = (extra: Partial<CharacterDef>): CharacterDef => ({ id: "npc", name: "路人", startRoom: "a", ...extra });
-  const slot = { startMinute: 0, endMinute: 60, room: "a", activity: "值守" };
   const cases: readonly (readonly [PluginDef, RegExp])[] = [
     [mapPlugin([room("")]), /room id/],
     [mapPlugin([{ id: "a", name: " 甲", exits: [] }]), /room name/],
@@ -317,13 +301,6 @@ test("resolveWorld fails loudly on invalid rooms, characters, schedules, and pla
     [mapPlugin(ok, [npc({ name: "" })]), /character name/],
     [mapPlugin(ok, [npc({}), npc({})]), /Duplicate character id "npc"/],
     [mapPlugin(ok, [npc({ startRoom: "zzz" })]), /unknown room "zzz"/],
-    [mapPlugin(ok, [npc({ homeRoom: "zzz" })]), /unknown room "zzz"/],
-    [mapPlugin(ok, [npc({ schedule: [{ ...slot, room: "zzz" }] })]), /unknown room "zzz"/],
-    [mapPlugin(ok, [npc({ schedule: [{ ...slot, startMinute: -1 }] })]), /invalid schedule slot/],
-    [mapPlugin(ok, [npc({ schedule: [{ ...slot, startMinute: 60 }] })]), /invalid schedule slot/],
-    [mapPlugin(ok, [npc({ schedule: [{ ...slot, endMinute: 1441 }] })]), /invalid schedule slot/],
-    [mapPlugin(ok, [npc({ schedule: [{ ...slot, endMinute: Number.NaN }] })]), /invalid schedule slot/],
-    [mapPlugin(ok, [npc({ schedule: [{ ...slot, activity: " " }] })]), /schedule activity/],
     [mapPlugin(ok, [], [{ startRoom: "zzz" }]), /unknown room "zzz"/],
     [mapPlugin(ok, [], [{ name: "" }]), /player name/],
   ];

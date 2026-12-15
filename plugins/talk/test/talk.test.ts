@@ -17,7 +17,7 @@ const tinyMap = definePlugin({
   id: "tiny",
   requires: [worldPlugin],
   contributions: [
-    contribute(ROOMS, "tiny.office", { id: "office", name: "博士办公室", exits: ["corridor"], tags: ["start"] }),
+    contribute(ROOMS, "tiny.office", { id: "office", name: "博士办公室", exits: ["corridor"] }),
     contribute(ROOMS, "tiny.corridor", { id: "corridor", name: "罗德岛走廊", exits: ["office"] }),
     contribute(CHARACTERS, "tiny.amiya", {
       id: "amiya",

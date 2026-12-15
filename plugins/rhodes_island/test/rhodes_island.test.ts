@@ -21,44 +21,29 @@ function act(session: Session, choice: string) {
   return res;
 }
 
-test("rhodes_island registers the 4-room core map with tags and BFS routes", () => {
+test("rhodes_island registers the 4-room core map and starts the player in the dorm", () => {
   const world = resolveWorld(assemble([worldPlugin, rhodesIslandPlugin]));
   assert.deepEqual(
-    [...world.rooms.values()].map((r) => [r.id, r.name, r.exits, r.tags]),
+    [...world.rooms.values()].map((r) => [r.id, r.name, r.exits]),
     [
-      ["dorm", "博士宿舍", ["corridor"], ["start", "sleep", "rest"]],
-      ["corridor", "罗德岛走廊", ["dorm", "office", "canteen"], []],
-      ["office", "博士办公室", ["corridor"], ["rest", "work"]],
-      ["canteen", "罗德岛食堂", ["corridor"], ["rest", "meal"]],
+      ["dorm", "博士宿舍", ["corridor"]],
+      ["corridor", "罗德岛走廊", ["dorm", "office", "canteen"]],
+      ["office", "博士办公室", ["corridor"]],
+      ["canteen", "罗德岛食堂", ["corridor"]],
     ],
   );
   assert.equal(world.playerName, "博士");
   assert.equal(world.playerStartRoom, "dorm");
-  assert.deepEqual(world.roomsWithTag("rest"), ["dorm", "office", "canteen"]);
-  assert.deepEqual(world.roomsWithTag("sleep"), ["dorm"]);
-  assert.deepEqual(world.roomsWithTag("work"), ["office"]);
-  assert.deepEqual(world.roomsWithTag("meal"), ["canteen"]);
-  assert.equal(world.nextStepToward("dorm", "canteen"), "corridor");
-  assert.equal(world.nextStepToward("canteen", "office"), "corridor");
-  assert.equal(world.nextStepToward("corridor", "dorm"), "dorm");
-  assert.equal(world.nextStepToward("office", "office"), undefined);
 });
 
-test("rhodes_island registers Amiya and Kal'tsit with day-covering schedules and distinct talk lines", () => {
+test("rhodes_island registers Amiya and Kal'tsit with distinct talk lines", () => {
   const world = resolveWorld(assemble([worldPlugin, rhodesIslandPlugin]));
   assert.deepEqual([...world.characters.keys()], ["amiya", "kaltsit"]);
   const amiya = world.characterDef("amiya");
   const kaltsit = world.characterDef("kaltsit");
-  assert.deepEqual([amiya?.name, amiya?.startRoom, amiya?.homeRoom], ["阿米娅", "canteen", "office"]);
-  assert.deepEqual([kaltsit?.name, kaltsit?.startRoom, kaltsit?.homeRoom], ["凯尔希", "office", "office"]);
-  for (const def of [amiya, kaltsit]) {
-    const slots = def?.schedule ?? [];
-    assert.equal(slots.length, 8);
-    assert.equal(slots[0]?.startMinute, 0);
-    assert.equal(slots.at(-1)?.endMinute, 1440);
-    for (let i = 1; i < slots.length; i += 1) assert.equal(slots[i]?.startMinute, slots[i - 1]?.endMinute);
-    assert.equal(def?.talkLines?.length, 3);
-  }
+  assert.deepEqual([amiya?.name, amiya?.startRoom], ["阿米娅", "canteen"]);
+  assert.deepEqual([kaltsit?.name, kaltsit?.startRoom], ["凯尔希", "office"]);
+  for (const def of [amiya, kaltsit]) assert.equal(def?.talkLines?.length, 3);
   assert.equal(new Set([...(amiya?.talkLines ?? []), ...(kaltsit?.talkLines ?? [])]).size, 6);
 });
 

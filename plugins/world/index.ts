@@ -12,7 +12,6 @@ export {
   ROOMS,
   type RoomDef,
   resolveWorld,
-  type ScheduleSlot,
   type WorldCatalog,
 } from "./catalog.ts";
 export { SCENE_VIEW, type SceneCharacter, type SceneView } from "./shared.ts";

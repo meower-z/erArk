@@ -1,5 +1,4 @@
 export {
-  CLOCK_HEADER,
   CrashBanner,
   type Game,
   GameProvider,

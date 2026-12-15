@@ -11,7 +11,7 @@ import {
   shouldPinTop,
   type ViewMode,
 } from "./pager.ts";
-import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePager, usePoint } from "./provider.tsx";
+import { CrashBanner, PANELS, useGame, usePager, usePoint } from "./provider.tsx";
 import { formatGameTime } from "./rpc.ts";
 
 export function SectionRule({ title }: { readonly title: string }) {
@@ -148,10 +148,11 @@ export function Choices() {
 export function TailPanel() {
   const { snapshot, crashed } = useGame();
   const panels = usePoint(PANELS);
-  const Clock = usePoint(CLOCK_HEADER).at(-1)?.[1];
   return (
     <section class="er-tail" data-rev={snapshot.rev}>
-      <header class="er-clock">{Clock ? <Clock /> : <time>{formatGameTime(snapshot.now)}</time>}</header>
+      <header class="er-clock">
+        <time>{formatGameTime(snapshot.now)}</time>
+      </header>
       {crashed ? (
         <CrashBanner />
       ) : (
