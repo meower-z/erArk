@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@erark/base": "workspace:*",
+    "@erark/plugin-favorability": "workspace:*",
     "@erark/plugin-world": "workspace:*",
     "@erark/web-kit": "workspace:*",
     "preact": "10.29.8"
