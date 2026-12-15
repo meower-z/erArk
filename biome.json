@@ -1,5 +1,156 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "formatter": { "indentStyle": "space", "lineWidth": 120 }
+  "files": { "maxSize": 20481 },
+  "formatter": { "indentStyle": "space", "lineWidth": 120 },
+  "linter": {
+    "enabled": true,
+    "domains": {
+      "project": "recommended",
+      "types": "recommended",
+      "test": "recommended"
+    },
+    "rules": {
+      "preset": "recommended",
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "noUnusedPrivateClassMembers": "error",
+        "noUnusedFunctionParameters": "error",
+        "useImportExtensions": "error",
+        "noUndeclaredDependencies": "error",
+        "noPrivateImports": "error"
+      },
+      "suspicious": {
+        "noExplicitAny": "error",
+        "noEvolvingTypes": "error",
+        "noShadow": "error",
+        "noImportCycles": "error",
+        "noConsole": "error"
+      },
+      "style": {
+        "noNonNullAssertion": "error",
+        "useImportType": "error",
+        "useExportType": "error",
+        "useNodejsImportProtocol": "error",
+        "useReadonlyClassProperties": "error",
+        "useDefaultSwitchClause": "error"
+      },
+      "nursery": {
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["packages/base/src/**", "packages/kernel/src/**", "packages/protocol/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@erark/**", "node:*", "node:*/**", "preact", "preact/**", "..", "../**"],
+                    "message": "Layer 0 packages (base, kernel, protocol) must remain zero-dependency and runtime-neutral."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/web/src/**", "packages/web-kit/src/**", "plugins/*/web.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@erark/kernel",
+                      "@erark/session",
+                      "@erark/server",
+                      "node:*",
+                      "node:*/**",
+                      "..",
+                      "../**",
+                      "./index",
+                      "./index.*"
+                    ],
+                    "message": "Browser code must not import server, kernel, session, Node built-ins, or parent/index modules."
+                  },
+                  {
+                    "group": [
+                      "@erark/plugin-*",
+                      "@erark/plugin-*/**",
+                      "!@erark/plugin-*/web",
+                      "!@erark/plugin-*/shared"
+                    ],
+                    "message": "Browser code may only import /web or /shared entrypoints from plugins."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/server/src/**", "packages/session/src/**", "plugins/*/index.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "preact",
+                      "preact/**",
+                      "@erark/web-kit",
+                      "@erark/web",
+                      "@erark/plugin-*/web",
+                      "..",
+                      "../**",
+                      "./web",
+                      "./web.*"
+                    ],
+                    "message": "Server code must not import Preact, web packages, plugin /web modules, or parent modules."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["plugins/*/shared.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**", "!@erark/protocol", "!@erark/plugin-*/shared"],
+                    "message": "Shared plugin modules may only import @erark/protocol or another plugin's /shared entrypoint."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

@@ -320,8 +320,8 @@ test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabled
   t.after(() => browser.close());
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
-  const checkLayout = async (page: import("playwright-core").Page) => {
-    const m = await page.evaluate(() => ({
+  const checkLayout = async (target: import("playwright-core").Page) => {
+    const m = await target.evaluate(() => ({
       overflow: document.documentElement.scrollWidth > window.innerWidth,
       minFont: Math.min(
         ...Array.from(document.querySelectorAll("body *"))

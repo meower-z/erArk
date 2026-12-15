@@ -7,7 +7,7 @@
     "node": ">=24.16.0"
   },
   "scripts": {
-    "lint": "biome check",
+    "lint": "biome check --error-on-warnings",
     "format": "biome check --write",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json && tsc -p e2e/tsconfig.json",
     "test": "node --test",
