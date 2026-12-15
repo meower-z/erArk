@@ -14,13 +14,9 @@ function FavorabilityBadge({ character }: CharacterBadgeProps) {
     <span
       class="er-favorability-badge"
       data-stat="favorability"
-      style={{
-        fontSize: "0.875rem",
-        color: "var(--text-muted)",
-        fontVariantNumeric: "tabular-nums",
-      }}
+      style={{ color: "var(--accent-pink)", fontVariantNumeric: "tabular-nums" }}
     >
-      {FAVORABILITY_LABEL} {value}
+      {`${FAVORABILITY_LABEL} ${value}`}
     </span>
   );
 }
