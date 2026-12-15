@@ -1,0 +1,12 @@
+{
+  "name": "@erark/session",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@erark/base": "workspace:*",
+    "@erark/kernel": "workspace:*",
+    "@erark/protocol": "workspace:*"
+  }
+}

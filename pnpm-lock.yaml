@@ -21,6 +21,18 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  apps/server:
+    dependencies:
+      '@erark/base':
+        specifier: workspace:*
+        version: link:../../packages/base
+      '@erark/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@erark/session':
+        specifier: workspace:*
+        version: link:../../packages/session
+
   apps/web:
     dependencies:
       '@erark/base':
@@ -42,6 +54,18 @@ importers:
   packages/kernel: {}
 
   packages/protocol: {}
+
+  packages/session:
+    dependencies:
+      '@erark/base':
+        specifier: workspace:*
+        version: link:../base
+      '@erark/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@erark/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/web-kit:
     dependencies:
