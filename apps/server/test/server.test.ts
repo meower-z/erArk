@@ -23,14 +23,10 @@ function makeSamplePlugin() {
         w.addActor("e1");
       }),
       contribute(ACTIONS, "sample.step", {
-        id: "sample.step",
-        owner: "sample",
         duration: () => 5,
         end: () => {},
       }),
       contribute(ACTIONS, "sample.fail", {
-        id: "sample.fail",
-        owner: "sample",
         duration: () => 1,
         end: () => {
           throw new Error("kernel fail");

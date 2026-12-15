@@ -19,9 +19,8 @@ export function addFavorability(w: WriteHandle, who: EntityId, delta: number): n
   }
   const current = favorabilityOf(w, who);
   if (delta === 0) return current;
-  const raw = current + delta;
-  if (!Number.isFinite(raw)) throw new RangeError(`Favorability overflow for "${who}"`);
-  const next = raw === 0 ? 0 : raw;
+  const next = current + delta;
+  if (!Number.isFinite(next)) throw new RangeError(`Favorability overflow for "${who}"`);
   w.setEntity(FAVORABILITY, who, next);
   return next;
 }

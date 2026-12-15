@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
-import { AMIYA_ID, CORRIDOR_ID, OFFICE_ID, worldPlugin } from "@erark/plugin-world";
+import { worldPlugin } from "@erark/plugin-world";
 import { ACTIONS, COMMANDS, createSession, INSTRUCTIONS } from "@erark/session";
 import * as favorabilityExports from "../index.ts";
 import {
@@ -24,23 +24,19 @@ function makeProbePlugin(
     requires: [worldPlugin, favorabilityPlugin],
     contributions: [
       contribute(ACTIONS, "probe.delta", {
-        id: "probe.delta",
-        owner: "probe",
         duration: () => 5,
         end: (w, _who, activity) => {
           const delta = typeof activity.args === "number" ? activity.args : 0;
-          const next = addFavorability(w, AMIYA_ID, delta);
+          const next = addFavorability(w, "amiya", delta);
           onRead?.(next);
-          assert.equal(favorabilityOf(w, AMIYA_ID), next);
+          assert.equal(favorabilityOf(w, "amiya"), next);
         },
       }),
       contribute(COMMANDS, "probe.check_errors", {
-        id: "probe.check_errors",
-        owner: "probe",
         run: (w) => {
           const cases: readonly (readonly ["nan" | "inf" | "player" | "missing", () => void])[] = [
-            ["nan", () => addFavorability(w, AMIYA_ID, Number.NaN)],
-            ["inf", () => addFavorability(w, AMIYA_ID, Number.POSITIVE_INFINITY)],
+            ["nan", () => addFavorability(w, "amiya", Number.NaN)],
+            ["inf", () => addFavorability(w, "amiya", Number.POSITIVE_INFINITY)],
             ["player", () => addFavorability(w, w.playerId, 1)],
             ["missing", () => addFavorability(w, "ghost", 1)],
           ];
@@ -73,20 +69,20 @@ test("favorability initializes NPC view at 0 and emits no summary on unchanged t
   assert.equal(initial.status, 200);
   assert.deepEqual(initial.frame.enabledPlugins, ["world", "favorability"]);
   assert.deepEqual(initial.frame.snapshot.views[FAVORABILITY_VIEW.id], {
-    [AMIYA_ID]: 0,
+    amiya: 0,
   } satisfies FavorabilityView);
 
-  const moved = session.handle({ t: "act", rev: 0, choice: `world.move.${CORRIDOR_ID}` });
+  const moved = session.handle({ t: "act", rev: 0, choice: "world.move.corridor" });
   assert.equal(moved.status, 200);
   assert.equal(
     moved.frame.packets.some((p) => p.kind === "summary"),
     false,
   );
   assert.deepEqual(moved.frame.snapshot.views[FAVORABILITY_VIEW.id], {
-    [AMIYA_ID]: 0,
+    amiya: 0,
   } satisfies FavorabilityView);
 
-  const returned = session.handle({ t: "act", rev: 1, choice: `world.move.${OFFICE_ID}` });
+  const returned = session.handle({ t: "act", rev: 1, choice: "world.move.office" });
   assert.equal(returned.status, 200);
   assert.equal(
     returned.frame.packets.some((p) => p.kind === "summary"),
@@ -101,14 +97,14 @@ test("addFavorability updates NPC favorability, emits automatic SummaryPacket de
 
   const r1 = session.handle({ t: "act", rev: 0, choice: "probe.plus2" });
   assert.equal(r1.status, 200);
-  assert.deepEqual(r1.frame.snapshot.views[FAVORABILITY_VIEW.id], { [AMIYA_ID]: 2 });
+  assert.deepEqual(r1.frame.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 2 });
   assert.deepEqual(r1.frame.packets, [
     {
       kind: "summary",
       now: 5,
       deltas: [
         {
-          target: AMIYA_ID,
+          target: "amiya",
           targetName: "阿米娅",
           stat: FAVORABILITY_STAT,
           label: FAVORABILITY_LABEL,
@@ -122,14 +118,14 @@ test("addFavorability updates NPC favorability, emits automatic SummaryPacket de
 
   const r2 = session.handle({ t: "act", rev: 1, choice: "probe.minus3" });
   assert.equal(r2.status, 200);
-  assert.deepEqual(r2.frame.snapshot.views[FAVORABILITY_VIEW.id], { [AMIYA_ID]: -1 });
+  assert.deepEqual(r2.frame.snapshot.views[FAVORABILITY_VIEW.id], { amiya: -1 });
   assert.deepEqual(r2.frame.packets, [
     {
       kind: "summary",
       now: 10,
       deltas: [
         {
-          target: AMIYA_ID,
+          target: "amiya",
           targetName: "阿米娅",
           stat: FAVORABILITY_STAT,
           label: FAVORABILITY_LABEL,
@@ -144,7 +140,7 @@ test("addFavorability updates NPC favorability, emits automatic SummaryPacket de
   const r3 = session.handle({ t: "act", rev: 2, choice: "probe.zero" });
   assert.equal(r3.status, 200);
   assert.deepEqual(r3.frame.packets, []);
-  assert.deepEqual(r3.frame.snapshot.views[FAVORABILITY_VIEW.id], { [AMIYA_ID]: -1 });
+  assert.deepEqual(r3.frame.snapshot.views[FAVORABILITY_VIEW.id], { amiya: -1 });
 
   const r4 = session.handle({ t: "act", rev: 3, choice: "probe.neg_zero" });
   assert.equal(r4.status, 200);
