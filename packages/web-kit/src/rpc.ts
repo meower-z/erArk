@@ -1,7 +1,7 @@
 import type { PluginDef } from "@erark/base";
-import type { ClientMsg, Frame, TurnPacket } from "@erark/protocol";
+import type { ClientMsg, Frame, RpcResult, TurnPacket } from "@erark/protocol";
 
-export type RpcTransport = (msg: ClientMsg) => Promise<Frame>;
+export type RpcTransport = (msg: ClientMsg) => Promise<RpcResult>;
 
 function isFrame(v: unknown): v is Frame {
   if (typeof v !== "object" || v === null) return false;
@@ -28,14 +28,12 @@ function isFrame(v: unknown): v is Frame {
   );
 }
 
-const resyncFrames = new WeakSet<Frame>();
-
-export function isResyncFrame(frame: Frame): boolean {
-  return resyncFrames.has(frame);
-}
-
-export function shouldReplayActFrame(prevCount: number, sentRev: number, frame: Frame): boolean {
-  return isResyncFrame(frame) || frame.offset < prevCount || (frame.offset === 0 && frame.snapshot.rev !== sentRev + 1);
+export function shouldReplayActFrame(prevCount: number, sentRev: number, reply: RpcResult): boolean {
+  return (
+    reply.status === 409 ||
+    reply.frame.offset < prevCount ||
+    (reply.frame.offset === 0 && reply.frame.snapshot.rev !== sentRev + 1)
+  );
 }
 
 export function createRpcTransport(url = "./rpc"): RpcTransport {
@@ -45,11 +43,11 @@ export function createRpcTransport(url = "./rpc"): RpcTransport {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(msg),
     });
-    if (!res.ok && res.status !== 409) throw new Error(`RPC failed with HTTP ${res.status}`);
+    const { status } = res;
+    if (status !== 200 && status !== 409) throw new Error(`RPC failed with HTTP ${status}`);
     const data: unknown = await res.json();
     if (!isFrame(data)) throw new Error("Invalid frame payload");
-    if (res.status === 409) resyncFrames.add(data);
-    return data;
+    return { status, frame: data };
   };
 }
 
@@ -67,15 +65,7 @@ export function selectEnabledPlugins(
   available: readonly PluginDef[],
   enabledIds: readonly string[],
 ): readonly PluginDef[] {
-  const byId = new Map<string, PluginDef>();
-  for (const plugin of available) {
-    if (byId.has(plugin.id)) throw new Error(`Duplicate web plugin id "${plugin.id}"`);
-    byId.set(plugin.id, plugin);
-  }
-  return enabledIds.flatMap((id) => {
-    const plugin = byId.get(id);
-    return plugin ? [plugin] : [];
-  });
+  return enabledIds.flatMap((id) => available.filter((plugin) => plugin.id === id));
 }
 
 export function formatGameTime(minutes: number): string {

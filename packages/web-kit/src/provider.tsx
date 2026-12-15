@@ -98,7 +98,7 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
     stateRef.current = INITIAL_PROVIDER_STATE;
     setState(INITIAL_PROVIDER_STATE);
     send({ t: "hello" }).then(
-      (frame) => {
+      ({ frame }) => {
         if (sessionRef.current !== session) return;
         const packets = applyFrame([], frame);
         const packetTurns = applyPacketTurns([], frame);
@@ -121,12 +121,13 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
       stateRef.current = { ...cur, waiting: true };
       setState((s) => ({ ...s, waiting: true }));
       send({ t: "act", rev: sentRev, choice: choiceId }).then(
-        (frame) => {
+        (reply) => {
           if (sessionRef.current !== session) return;
+          const { frame } = reply;
           setState((s) => {
             const packets = applyFrame(s.packets, frame);
             const packetTurns = applyPacketTurns(s.packetTurns, frame);
-            const pager = shouldReplayActFrame(s.packets.length, sentRev, frame)
+            const pager = shouldReplayActFrame(s.packets.length, sentRev, reply)
               ? replayPager(packets, packetTurns)
               : receiveTurn(s.pager, frame.packets);
             return { frame, packets, packetTurns, pager, waiting: false, crashed: false };

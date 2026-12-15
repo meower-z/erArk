@@ -8,7 +8,7 @@ import {
   applyPacketTurns,
   createRpcTransport,
   formatGameTime,
-  isResyncFrame,
+  type RpcTransport,
   selectEnabledPlugins,
   shouldReplayActFrame,
 } from "../src/rpc.ts";
@@ -68,9 +68,9 @@ test("applyFrame replays full history at offset 0 and appends idempotently at po
   assert.deepEqual(turnsOmitted, [undefined, undefined]);
 });
 
-test("createRpcTransport handles 200 frames, 409 resync frames, and throws on 500 or invalid payloads", async () => {
+test("createRpcTransport handles 200 frames, 409 resync frames, and throws on unexpected status or invalid payloads", async () => {
   const received: unknown[] = [];
-  let mode: "ok" | "conflict" | "error" | "bad_json" | "bad_turns" = "ok";
+  let mode: "ok" | "conflict" | "created" | "error" | "bad_json" | "bad_turns" = "ok";
 
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -98,6 +98,11 @@ test("createRpcTransport handles 200 frames, 409 resync frames, and throws on 50
       );
       return;
     }
+    if (mode === "created") {
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify(makeFrame({ packets: [story1], packetTurns: [1], offset: 0 })));
+      return;
+    }
     if (mode === "bad_turns") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(makeFrame({ packets: [story1, story2], packetTurns: [1], offset: 0 })));
@@ -118,18 +123,21 @@ test("createRpcTransport handles 200 frames, 409 resync frames, and throws on 50
   const transport = createRpcTransport(`http://127.0.0.1:${address.port}/rpc`);
 
   try {
-    const f1 = await transport({ t: "hello" });
-    assert.equal(f1.snapshot.rev, 1);
-    assert.equal(f1.packets.length, 1);
-    assert.equal(isResyncFrame(f1), false);
-    assert.equal(shouldReplayActFrame(0, 0, f1), false);
+    const r1 = await transport({ t: "hello" });
+    assert.equal(r1.status, 200);
+    assert.equal(r1.frame.snapshot.rev, 1);
+    assert.equal(r1.frame.packets.length, 1);
+    assert.equal(shouldReplayActFrame(0, 0, r1), false);
 
     mode = "conflict";
-    const f2 = await transport({ t: "act", rev: 1, choice: "c1" });
-    assert.equal(f2.snapshot.rev, 4);
-    assert.equal(f2.packets.length, 2);
-    assert.equal(isResyncFrame(f2), true);
-    assert.equal(shouldReplayActFrame(0, 3, f2), true);
+    const r2 = await transport({ t: "act", rev: 1, choice: "c1" });
+    assert.equal(r2.status, 409);
+    assert.equal(r2.frame.snapshot.rev, 4);
+    assert.equal(r2.frame.packets.length, 2);
+    assert.equal(shouldReplayActFrame(0, 3, r2), true);
+
+    mode = "created";
+    await assert.rejects(() => transport({ t: "hello" }), /HTTP 201/);
 
     mode = "error";
     await assert.rejects(() => transport({ t: "act", rev: 4, choice: "c1" }), /HTTP 500/);
@@ -168,7 +176,8 @@ test("selectEnabledPlugins filters web plugins by enabledPlugins and preserves D
     [["a", "A"]],
   );
 
-  assert.throws(() => selectEnabledPlugins([base, duplicate], ["core"]), /Duplicate web plugin id/);
+  assert.throws(() => assemble(selectEnabledPlugins([base, duplicate], ["core"])), /Duplicate plugin id/);
+  assert.throws(() => assemble(selectEnabledPlugins([base], ["core", "core"])), /Duplicate plugin id/);
 });
 
 test("shouldReplayActFrame handles 409 resync from empty history and overlapping offsets", async () => {
@@ -185,35 +194,72 @@ test("shouldReplayActFrame handles 409 resync from empty history and overlapping
 
   try {
     const conflictFromEmpty = await transport({ t: "act", rev: 0, choice: "c1" });
-    assert.equal(isResyncFrame(conflictFromEmpty), true);
+    assert.equal(conflictFromEmpty.status, 409);
     assert.equal(shouldReplayActFrame(0, 0, conflictFromEmpty), true);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
   }
 
-  const normalFirst = makeFrame({ snapshot: { rev: 1, now: 5, views: {}, choices: [] }, packets: [story1], offset: 0 });
+  const normalFirst = {
+    status: 200 as const,
+    frame: makeFrame({ snapshot: { rev: 1, now: 5, views: {}, choices: [] }, packets: [story1], offset: 0 }),
+  };
   assert.equal(shouldReplayActFrame(0, 0, normalFirst), false);
 
-  const normalAppend = makeFrame({
-    snapshot: { rev: 2, now: 15, views: {}, choices: [] },
-    packets: [story2],
-    offset: 2,
-  });
+  const normalAppend = {
+    status: 200 as const,
+    frame: makeFrame({
+      snapshot: { rev: 2, now: 15, views: {}, choices: [] },
+      packets: [story2],
+      offset: 2,
+    }),
+  };
   assert.equal(shouldReplayActFrame(2, 1, normalAppend), false);
 
-  const overlapping = makeFrame({
-    snapshot: { rev: 2, now: 15, views: {}, choices: [] },
-    packets: [summary1, story2],
-    offset: 1,
-  });
+  const overlapping = {
+    status: 200 as const,
+    frame: makeFrame({
+      snapshot: { rev: 2, now: 15, views: {}, choices: [] },
+      packets: [summary1, story2],
+      offset: 1,
+    }),
+  };
   assert.equal(shouldReplayActFrame(2, 1, overlapping), true);
 
-  const fullOverwrite = makeFrame({
-    snapshot: { rev: 2, now: 15, views: {}, choices: [] },
-    packets: [story1, story2],
-    offset: 0,
-  });
+  const fullOverwrite = {
+    status: 200 as const,
+    frame: makeFrame({
+      snapshot: { rev: 2, now: 15, views: {}, choices: [] },
+      packets: [story1, story2],
+      offset: 0,
+    }),
+  };
   assert.equal(shouldReplayActFrame(2, 1, fullOverwrite), true);
+});
+
+test("shouldReplayActFrame preserves 409 resync when wrapper transports clone the reply", async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(409, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify(makeFrame({ snapshot: { rev: 1, now: 5, views: {}, choices: [] }, packets: [story1], offset: 0 })),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert(address !== null && typeof address !== "string");
+  const baseTransport = createRpcTransport(`http://127.0.0.1:${address.port}/rpc`);
+  const structuredCloneTransport: RpcTransport = async (msg) => structuredClone(await baseTransport(msg));
+  const spreadCloneTransport: RpcTransport = async (msg) => ({ ...(await baseTransport(msg)) });
+
+  try {
+    const deepCloned = await structuredCloneTransport({ t: "act", rev: 0, choice: "c1" });
+    assert.equal(shouldReplayActFrame(0, 0, deepCloned), true);
+
+    const shallowCloned = await spreadCloneTransport({ t: "act", rev: 0, choice: "c1" });
+    assert.equal(shouldReplayActFrame(0, 0, shallowCloned), true);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
 });
 
 test("formatGameTime formats minutes into day and 24-hour clock", () => {
