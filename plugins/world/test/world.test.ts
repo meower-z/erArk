@@ -134,7 +134,7 @@ test("world read helpers expose room, actor, and index queries for downstream pl
 
   assert.equal(snapshots.length, 2);
   assert.deepEqual(snapshots[0], {
-    playerName: "博士",
+    playerName: "player",
     amiyaName: "阿米娅",
     playerRoom: "office",
     inheritedActors: [],
@@ -144,7 +144,7 @@ test("world read helpers expose room, actor, and index queries for downstream pl
     together: true,
   });
   assert.deepEqual(snapshots[1], {
-    playerName: "博士",
+    playerName: "player",
     amiyaName: "阿米娅",
     playerRoom: "corridor",
     inheritedActors: [],
@@ -240,7 +240,7 @@ test("world indexes actors in rooms whose ids shadow Object.prototype keys", () 
   session.verifyIndexes();
 });
 
-test("resolveWorld memoizes one catalog per assembly and answers room and character queries", () => {
+test("resolveWorld memoizes one catalog per assembly and collects rooms and characters", () => {
   const assembly = worldOf(
     mapPlugin(
       [
@@ -258,16 +258,10 @@ test("resolveWorld memoizes one catalog per assembly and answers room and charac
   assert.equal(resolveWorld(assembly), world);
   assert.notEqual(resolveWorld(assemble([worldPlugin])), world);
   assert.deepEqual([...world.rooms.keys()], ["a", "b", "c", "d", "e", "f"]);
-  assert.equal(world.playerName, "博士");
+  assert.equal(world.playerName, "");
   assert.equal(world.playerStartRoom, "a");
-  assert.equal(world.roomDef("c")?.name, "丙");
-  assert.equal(world.roomDef("zzz"), undefined);
-  assert.equal(world.roomName("d"), "丁");
-  assert.equal(world.roomName("zzz"), "zzz");
-  assert.deepEqual(world.exitsFrom("a"), ["b", "c"]);
-  assert.deepEqual(world.exitsFrom("zzz"), []);
-  assert.equal(world.characterDef("npc")?.startRoom, "c");
-  assert.equal(world.characterDef("ghost"), undefined);
+  assert.deepEqual(world.rooms.get("a")?.exits, ["b", "c"]);
+  assert.equal(world.characters.get("npc")?.startRoom, "c");
 });
 
 test("resolveWorld picks the player start from the last PLAYER_START, then the first room", () => {

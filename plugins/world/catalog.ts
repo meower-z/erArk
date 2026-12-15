@@ -24,18 +24,12 @@ export interface WorldCatalog {
   readonly characters: ReadonlyMap<EntityId, CharacterDef>;
   readonly playerName: string;
   readonly playerStartRoom: string;
-  roomDef(id: string): RoomDef | undefined;
-  roomName(id: string): string;
-  exitsFrom(id: string): readonly string[];
-  characterDef(id: EntityId): CharacterDef | undefined;
 }
 
 export const ROOMS: Point<RoomDef> = definePoint<RoomDef>("world.rooms");
 export const CHARACTERS: Point<CharacterDef> = definePoint<CharacterDef>("world.characters");
 export const PLAYER_START: Point<PlayerStartDef> = definePoint<PlayerStartDef>("world.player_start");
 
-const DEFAULT_PLAYER_NAME = "博士";
-const EMPTY: readonly string[] = Object.freeze([]);
 const CATALOGS = new WeakMap<Assembly, WorldCatalog>();
 
 function assertToken(value: unknown, label: string): void {
@@ -77,7 +71,7 @@ function collectCharacters(assembly: Assembly, rooms: ReadonlyMap<string, RoomDe
 function buildCatalog(assembly: Assembly): WorldCatalog {
   const rooms = collectRooms(assembly);
   const characters = collectCharacters(assembly, rooms);
-  let playerName = DEFAULT_PLAYER_NAME;
+  let playerName = "";
   let startRoom: string | undefined;
   for (const [key, start] of assembly.entries(PLAYER_START)) {
     if (start.name !== undefined) {
@@ -95,10 +89,6 @@ function buildCatalog(assembly: Assembly): WorldCatalog {
     characters,
     playerName,
     playerStartRoom: startRoom ?? rooms.keys().next().value ?? "",
-    roomDef: (id: string) => rooms.get(id),
-    roomName: (id: string) => rooms.get(id)?.name ?? id,
-    exitsFrom: (id: string) => rooms.get(id)?.exits ?? EMPTY,
-    characterDef: (id: EntityId) => characters.get(id),
   });
 }
 

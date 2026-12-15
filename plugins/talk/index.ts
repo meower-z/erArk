@@ -54,7 +54,7 @@ export const talkPlugin: PluginDef = definePlugin({
       const target = talkTarget(settled.activity.args);
       if (typeof target !== "string") return null;
       const targetName = nameOf(r, target);
-      const lines = resolveWorld(assembly).characterDef(target)?.talkLines ?? [];
+      const lines = resolveWorld(assembly).characters.get(target)?.talkLines ?? [];
       const favorability = assembly.plugins.includes(favorabilityPlugin) ? favorabilityOf(r, target) : 1;
       return {
         kind: "story",

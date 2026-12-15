@@ -5,7 +5,7 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
   id: "rhodes_island",
   requires: [worldPlugin],
   contributions: [
-    contribute(PLAYER_START, "rhodes_island.start", { startRoom: "dorm" }),
+    contribute(PLAYER_START, "rhodes_island.start", { name: "博士", startRoom: "dorm" }),
     contribute(ROOMS, "rhodes_island.dorm", {
       id: "dorm",
       name: "博士宿舍",

@@ -39,8 +39,8 @@ test("rhodes_island registers the 4-room core map and starts the player in the d
 test("rhodes_island registers Amiya and Kal'tsit with distinct talk lines", () => {
   const world = resolveWorld(assemble([worldPlugin, rhodesIslandPlugin]));
   assert.deepEqual([...world.characters.keys()], ["amiya", "kaltsit"]);
-  const amiya = world.characterDef("amiya");
-  const kaltsit = world.characterDef("kaltsit");
+  const amiya = world.characters.get("amiya");
+  const kaltsit = world.characters.get("kaltsit");
   assert.deepEqual([amiya?.name, amiya?.startRoom], ["阿米娅", "canteen"]);
   assert.deepEqual([kaltsit?.name, kaltsit?.startRoom], ["凯尔希", "office"]);
   for (const def of [amiya, kaltsit]) assert.equal(def?.talkLines?.length, 3);
