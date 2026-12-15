@@ -1,26 +1,24 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { defineIndex, type EntityId, entityField, type Json, type TriggerView, WATCH_ROSTER } from "@erark/kernel";
 import { ACTIONS, contributeView, FIELDS, INDEXES, INSTRUCTIONS, NARRATE, NEW_GAME } from "@erark/session";
+import { resolveWorld, type WorldCatalog } from "./catalog.ts";
 import { SCENE_VIEW, type SceneView } from "./shared.ts";
 
+export {
+  CHARACTERS,
+  type CharacterDef,
+  PLAYER_START,
+  type PlayerStartDef,
+  ROOMS,
+  type RoomDef,
+  resolveWorld,
+  type ScheduleSlot,
+  type WorldCatalog,
+} from "./catalog.ts";
 export { SCENE_VIEW, type SceneCharacter, type SceneView } from "./shared.ts";
 
-interface RoomDef {
-  readonly id: string;
-  readonly name: string;
-  readonly exits: readonly string[];
-}
-
-const AMIYA_ID: EntityId = "amiya";
-const OFFICE_ID = "office";
-
-const ROOMS: Readonly<Record<string, RoomDef>> = Object.freeze({
-  office: Object.freeze({ id: "office", name: "博士办公室", exits: Object.freeze(["corridor"]) }),
-  corridor: Object.freeze({ id: "corridor", name: "罗德岛走廊", exits: Object.freeze(["office"]) }),
-});
-
 const EMPTY_ACTORS: readonly EntityId[] = Object.freeze([]);
-const EMPTY_EXITS: readonly string[] = Object.freeze([]);
+const UNSET_SCENE: SceneView = Object.freeze({ roomId: "", roomName: "未设定", characters: Object.freeze([]) });
 
 const LOCATION = entityField<string>("world.location", "");
 const NAME = entityField<string>("world.name", "");
@@ -41,18 +39,6 @@ const ENTITIES_IN_ROOM = defineIndex<Record<string, readonly EntityId[]>>({
     return byRoom;
   },
 });
-
-function roomDef(roomId: string): RoomDef | undefined {
-  return Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : undefined;
-}
-
-function roomName(roomId: string): string {
-  return roomDef(roomId)?.name ?? roomId;
-}
-
-function exitsFrom(roomId: string): readonly string[] {
-  return roomDef(roomId)?.exits ?? EMPTY_EXITS;
-}
 
 export function locationOf(v: TriggerView, who: EntityId): string {
   return v.getEntity(LOCATION, who);
@@ -80,7 +66,7 @@ export function sameRoom(v: TriggerView, a: EntityId, b: EntityId): boolean {
   return room.length > 0 && room === locationOf(v, b);
 }
 
-function parseMoveTarget(args: Json): string {
+function parseMoveTarget(world: WorldCatalog, args: Json): string {
   const to =
     typeof args === "object" && args !== null && !Array.isArray(args)
       ? (args as { readonly [key: string]: Json }).to
@@ -88,20 +74,22 @@ function parseMoveTarget(args: Json): string {
   if (typeof to !== "string") {
     throw new TypeError("world.move requires { to: string }");
   }
-  const room = roomDef(to);
+  const room = world.roomDef(to);
   if (room === undefined) throw new RangeError(`Unknown room "${to}"`);
   return room.id;
 }
 
-function assertReachable(v: TriggerView, actor: EntityId, to: string): void {
+function assertReachable(world: WorldCatalog, v: TriggerView, actor: EntityId, to: string): void {
   const from = locationOf(v, actor);
-  if (!exitsFrom(from).includes(to)) {
+  if (!world.exitsFrom(from).includes(to)) {
     throw new RangeError(`Cannot move "${actor}" from "${from}" to "${to}"`);
   }
 }
 
-function buildSceneView(v: TriggerView): SceneView {
-  const room = roomDef(locationOf(v, v.playerId));
+function buildSceneView(v: TriggerView, world: WorldCatalog): SceneView {
+  const roomId = locationOf(v, v.playerId);
+  if (roomId === "") return UNSET_SCENE;
+  const room = world.roomDef(roomId);
   if (room === undefined) throw new Error(`Player "${v.playerId}" is not in a known room`);
   return {
     roomId: room.id,
@@ -116,41 +104,47 @@ export const worldPlugin: PluginDef = definePlugin({
     contribute(FIELDS, "world.location", LOCATION),
     contribute(FIELDS, "world.name", NAME),
     contribute(INDEXES, "world.entities_in_room", ENTITIES_IN_ROOM),
-    contribute(NEW_GAME, "world.init", (w) => {
-      w.addActor(AMIYA_ID);
-      w.setEntity(NAME, w.playerId, "博士");
-      w.setEntity(NAME, AMIYA_ID, "阿米娅");
-      w.setEntity(LOCATION, w.playerId, OFFICE_ID);
-      w.setEntity(LOCATION, AMIYA_ID, OFFICE_ID);
+    contribute(NEW_GAME, "world.init", (w, assembly) => {
+      const world = resolveWorld(assembly);
+      w.setEntity(NAME, w.playerId, world.playerName);
+      w.setEntity(LOCATION, w.playerId, world.playerStartRoom);
+      for (const character of world.characters.values()) {
+        w.addActor(character.id);
+        w.setEntity(NAME, character.id, character.name);
+        w.setEntity(LOCATION, character.id, character.startRoom);
+      }
     }),
     contribute(ACTIONS, "world.move", {
-      duration: (r, actor, args) => {
-        assertReachable(r, actor, parseMoveTarget(args));
+      duration: (r, actor, args, assembly) => {
+        const world = resolveWorld(assembly);
+        assertReachable(world, r, actor, parseMoveTarget(world, args));
         return 5;
       },
-      end: (w, actor, activity) => {
-        w.setEntity(LOCATION, actor, parseMoveTarget(activity.args));
+      end: (w, actor, activity, assembly) => {
+        w.setEntity(LOCATION, actor, parseMoveTarget(resolveWorld(assembly), activity.args));
       },
     }),
-    contribute(INSTRUCTIONS, "world.move", (r) =>
-      exitsFrom(locationOf(r, r.playerId)).map((to) => ({
+    contribute(INSTRUCTIONS, "world.move", (r, assembly) => {
+      const world = resolveWorld(assembly);
+      return world.exitsFrom(locationOf(r, r.playerId)).map((to) => ({
         id: `world.move.${to}`,
-        label: `前往${roomName(to)}`,
+        label: `前往${world.roomName(to)}`,
         action: "world.move",
         args: { to },
-      })),
-    ),
-    contribute(NARRATE, "world.move", (r, ctx) => {
+      }));
+    }),
+    contribute(NARRATE, "world.move", (r, ctx, assembly) => {
       const settled = ctx.report.settled.find((s) => s.who === r.playerId && s.activity.action === "world.move");
       if (settled === undefined) return null;
-      const to = parseMoveTarget(settled.activity.args);
+      const world = resolveWorld(assembly);
+      const to = parseMoveTarget(world, settled.activity.args);
       return {
         kind: "story",
         facts: { now: ctx.afterNow, actor: r.playerId, action: "world.move", room: to },
-        notice: [{ kind: "text", text: `来到了${roomName(to)}。` }],
+        notice: [{ kind: "text", text: `来到了${world.roomName(to)}。` }],
       };
     }),
-    contributeView(SCENE_VIEW, buildSceneView),
+    contributeView(SCENE_VIEW, (r, assembly) => buildSceneView(r, resolveWorld(assembly))),
   ],
 });
 
