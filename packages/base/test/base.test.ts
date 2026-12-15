@@ -271,3 +271,60 @@ test("assembly hides mutable maps behind frozen closure methods and keys by poin
     (owned[0] as { owner: string }).owner = "forged";
   }, TypeError);
 });
+
+test("copies, prototype wrappers, and proxies of points and contributions are rejected (#1938)", () => {
+  const p = definePoint<string>("forge.point");
+  const valid = contribute(p, "ok", "v");
+  const clones = <T extends object>(x: T): unknown[] => [
+    { ...x },
+    Object.assign({}, x),
+    Object.create(x),
+    structuredClone(x),
+    JSON.parse(JSON.stringify(x)),
+    new Proxy(x, {}),
+  ];
+
+  for (const fake of clones(p)) {
+    assert.throws(() => contribute(fake as Point<string>, "k", "v"), /Invalid point/);
+  }
+  for (const fake of clones(valid)) {
+    const contributions = [fake as Contribution];
+    assert.throws(() => definePlugin({ id: "forged", contributions }), /Invalid contribution/);
+    assert.throws(() => assemble([{ id: "forged", contributions }]), /Invalid contribution/);
+  }
+  assert.equal(assemble([definePlugin({ id: "real", contributions: [valid] })]).get(p, "ok"), "v");
+});
+
+test("definePlugin reads each field once in order and returns the exact contributions it validated", () => {
+  const p = definePoint<string>("read.point");
+  const valid = contribute(p, "k", "v");
+  const forged = { ...valid };
+  let elementReads = 0;
+  const contributions: Contribution[] = [];
+  Object.defineProperty(contributions, 0, {
+    enumerable: true,
+    get: () => (elementReads++ === 0 ? valid : forged),
+  });
+  const reads: string[] = [];
+  const def = {
+    get id() {
+      reads.push("id");
+      return "getter_plugin";
+    },
+    get requires() {
+      reads.push("requires");
+      return [];
+    },
+    get contributions() {
+      reads.push("contributions");
+      return contributions;
+    },
+  };
+
+  const plugin = definePlugin(def);
+
+  assert.deepEqual(reads, ["id", "requires", "contributions"]);
+  assert.equal(plugin.id, "getter_plugin");
+  assert.equal(plugin.contributions?.[0], valid);
+  assert.equal(assemble([plugin]).get(p, "k"), "v");
+});
