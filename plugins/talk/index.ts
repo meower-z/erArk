@@ -72,3 +72,5 @@ export const talkPlugin: PluginDef = definePlugin({
     }),
   ],
 });
+
+export default talkPlugin;

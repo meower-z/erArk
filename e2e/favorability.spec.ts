@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { chromium, type Page } from "playwright-core";
 import { startServer } from "../apps/server/src/server.ts";
-import { contribute, definePlugin } from "../packages/base/src/index.ts";
-import { ACTIONS, INSTRUCTIONS } from "../packages/session/src/index.ts";
+import { assemble, contribute, definePlugin } from "../packages/base/src/index.ts";
+import { ACTIONS, createSession, INSTRUCTIONS } from "../packages/session/src/index.ts";
 import { addFavorability, favorabilityPlugin } from "../plugins/favorability/index.ts";
 import { AMIYA_ID, worldPlugin } from "../plugins/world/index.ts";
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = resolve(import.meta.dirname, "..");
 
 function launchBrowser() {
   const executablePath = process.env.CHROMIUM_PATH;
@@ -102,8 +108,7 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
   });
 
   const running = await startServer({
-    plugins: [worldPlugin, favorabilityPlugin, probe],
-    enabledIds: ["world", "favorability", "probe"],
+    session: createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, probe]) }),
   });
   t.after(() => running.close());
 
@@ -179,4 +184,61 @@ test("toggling favorability off in plugins.json cleanly removes its view and web
 
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
+});
+
+test("web plugin discovery fails loudly when a plugins/*/web.tsx default export id differs from its folder", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "erark-web-discovery-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const appDir = join(dir, "apps/web");
+  const distDir = join(appDir, "dist");
+  const webRequire = createRequire(resolve(REPO_ROOT, "apps/web/package.json"));
+
+  await mkdir(join(appDir, "src"), { recursive: true });
+  await mkdir(join(dir, "plugins/world"), { recursive: true });
+  for (const file of ["index.html", "src/main.tsx", "src/style.css"]) {
+    await copyFile(resolve(REPO_ROOT, "apps/web", file), join(appDir, file));
+  }
+  await writeFile(
+    join(dir, "plugins/world/web.tsx"),
+    'export default { id: "other", requires: [], contributions: [] };\n',
+  );
+  await writeFile(
+    join(dir, "vite.config.mjs"),
+    `export default {
+  root: ${JSON.stringify(appDir)},
+  base: "./",
+  esbuild: { jsx: "automatic", jsxImportSource: "preact" },
+  resolve: {
+    alias: {
+      "@erark/base": ${JSON.stringify(resolve(REPO_ROOT, "packages/base/src/index.ts"))},
+      "@erark/protocol": ${JSON.stringify(resolve(REPO_ROOT, "packages/protocol/src/index.ts"))},
+      "@erark/web-kit": ${JSON.stringify(resolve(REPO_ROOT, "packages/web-kit/src/index.tsx"))},
+      "preact/hooks": ${JSON.stringify(webRequire.resolve("preact/hooks"))},
+      "preact/jsx-runtime": ${JSON.stringify(webRequire.resolve("preact/jsx-runtime"))},
+      "preact": ${JSON.stringify(webRequire.resolve("preact"))},
+    },
+  },
+  build: { outDir: ${JSON.stringify(distDir)}, emptyOutDir: true },
+};
+`,
+  );
+  await execFileAsync(
+    "pnpm",
+    ["--filter", "@erark/web", "exec", "vite", "build", "--config", join(dir, "vite.config.mjs")],
+    { cwd: REPO_ROOT },
+  );
+
+  const running = await startServer({ distDir });
+  t.after(() => running.close());
+
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
+  await page.goto(running.url, { waitUntil: "networkidle" });
+
+  assert.equal(pageErrors.length, 1);
+  assert.match(pageErrors[0] ?? "", /\.\.\/plugins\/world\/web\.tsx: default export id must match folder/);
+  assert.equal(await page.locator(".er-choice").count(), 0);
 });

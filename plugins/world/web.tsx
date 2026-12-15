@@ -59,3 +59,5 @@ export const worldWebPlugin: PluginDef = definePlugin({
   id: "world",
   contributions: [contribute(PANELS, "world.scene", ScenePanel)],
 });
+
+export default worldWebPlugin;
