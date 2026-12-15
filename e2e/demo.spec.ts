@@ -212,7 +212,8 @@ test("full two-room Amiya demo meets the 5-point Tk-parity layout and pacing on 
   });
   assert.deepEqual(inverted, { fg: "rgb(0, 0, 0)", bg: "rgb(200, 200, 200)" });
   await page.locator(".er-viewport").click({ position: { x: 8, y: 8 } });
-  await page.locator('.er-badge[data-active="false"]').waitFor({ state: "hidden" });
+  await page.locator('.er-badge[data-active="false"]').waitFor({ state: "attached" });
+  assert.equal(await page.locator(".er-badge").evaluate((b) => getComputedStyle(b).visibility), "hidden");
   assert.deepEqual(await counts(page), { tail: 0, spacer: 1, cue: 1, summary: 1, panelInScrollback: 0 });
 
   await page.evaluate(() => {
