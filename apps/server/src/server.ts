@@ -86,8 +86,8 @@ export function createSessionFromConfig(options: SessionConfigOptions = {}): Ses
   });
 }
 
-function replyJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+function replyJson(res: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
+  res.writeHead(status, { ...headers, "content-type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));
 }
 
@@ -120,11 +120,15 @@ function parseClientMsg(raw: string): ClientMsg | null {
 async function readBody(req: IncomingMessage): Promise<string | null> {
   const chunks: Buffer[] = [];
   let total = 0;
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > MAX_BODY_BYTES) return null;
+    if (total > MAX_BODY_BYTES) break;
     chunks.push(buf);
+  }
+  if (total > MAX_BODY_BYTES) {
+    req.resume();
+    return null;
   }
   return Buffer.concat(chunks).toString("utf8");
 }
@@ -143,7 +147,7 @@ export function createRequestHandler(
       const contentType = (req.headers["content-type"] ?? "").split(";", 1)[0]?.trim().toLowerCase();
       if (contentType !== "application/json") return replyJson(res, 415, { error: "unsupported media type" });
       const raw = await readBody(req);
-      if (raw === null) return replyJson(res, 413, { error: "request body too large" });
+      if (raw === null) return replyJson(res, 413, { error: "request body too large" }, { connection: "close" });
       const msg = parseClientMsg(raw);
       if (msg === null) return replyJson(res, 400, { error: "invalid rpc message" });
       try {

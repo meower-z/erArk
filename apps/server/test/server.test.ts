@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
+import { Agent, request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import test from "node:test";
 import { promisify } from "node:util";
-import { contribute, definePlugin } from "@erark/base";
+import { assemble, contribute, definePlugin } from "@erark/base";
 import type { Frame } from "@erark/protocol";
-import { ACTIONS, INSTRUCTIONS, NARRATE, NEW_GAME, STATS } from "@erark/session";
+import { ACTIONS, createSession, INSTRUCTIONS, NARRATE, NEW_GAME, STATS } from "@erark/session";
 import { runCli } from "../src/cli.ts";
 import { createSessionFromConfig, DEFAULT_CONFIG_PATH, loadEnabledPluginIds, startServer } from "../src/server.ts";
 
@@ -172,4 +172,142 @@ test("CLI driver executes choices, reports 409 resync, and runs standalone smoke
   const { stdout } = await child;
   assert.match(stdout, /\[rev=0 now=0\]/);
   assert.match(stdout, /1\. /);
+});
+
+interface RawResponse {
+  readonly status: number;
+  readonly headers: IncomingHttpHeaders;
+  readonly body: string;
+}
+
+function padJson(msg: unknown, targetBytes: number): string {
+  const base = JSON.stringify(msg);
+  assert.ok(Buffer.byteLength(base) <= targetBytes);
+  return base + " ".repeat(targetBytes - Buffer.byteLength(base));
+}
+
+function sendRpc(
+  port: number,
+  agent: Agent,
+  payload: string,
+  options: { readonly contentType?: string; readonly finish?: boolean } = {},
+): Promise<RawResponse> {
+  const { contentType = "application/json", finish = true } = options;
+  return new Promise<RawResponse>((ok, fail) => {
+    let settled = false;
+    let gotResponse = false;
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        agent,
+        path: "/rpc",
+        method: "POST",
+        headers: {
+          "content-type": contentType,
+          ...(finish ? { "content-length": String(Buffer.byteLength(payload)) } : {}),
+        },
+      },
+      (res) => {
+        gotResponse = true;
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("error", (err) => done(() => fail(err)));
+        res.on("end", () => {
+          const body = Buffer.concat(chunks).toString("utf8");
+          if (!finish) req.destroy();
+          done(() => ok({ status: res.statusCode ?? 0, headers: res.headers, body }));
+        });
+      },
+    );
+    const timer = setTimeout(() => {
+      req.destroy();
+      done(() => fail(new Error("Timed out waiting for /rpc response")));
+    }, 2_000);
+    req.on("error", (err) => {
+      if (!gotResponse) done(() => fail(err));
+    });
+    if (finish) {
+      req.end(payload);
+    } else {
+      req.write(payload);
+    }
+  });
+}
+
+function assertTooLarge413(res: RawResponse): void {
+  assert.equal(res.status, 413);
+  assert.equal(res.headers["content-type"], "application/json; charset=utf-8");
+  assert.equal(res.headers.connection, "close");
+  assert.deepEqual(JSON.parse(res.body), { error: "request body too large" });
+}
+
+test("POST /rpc enforces 65,536 B body limit with immediate 413 without mutating session", async (t) => {
+  const session = createSession({ assembly: assemble([makeSamplePlugin()]) });
+  const running = await startServer({ session });
+  const agent = new Agent({ keepAlive: true });
+  let abortedBeforeReply = 0;
+  running.server.on("request", (req, res) => {
+    req.on("aborted", () => {
+      if (!res.headersSent) abortedBeforeReply += 1;
+    });
+  });
+  t.after(async () => {
+    agent.destroy();
+    await running.close();
+  });
+
+  const actMsg = { t: "act", rev: 0, choice: "step" };
+
+  await t.test("accepts 65,535 B and 65,536 B JSON bodies", async () => {
+    for (const size of [65_535, 65_536]) {
+      const okRes = await sendRpc(running.port, agent, padJson({ t: "hello" }, size));
+      assert.equal(okRes.status, 200);
+      const frame = JSON.parse(okRes.body) as Frame;
+      assert.equal(frame.snapshot.rev, 0);
+    }
+  });
+
+  await t.test("rejects 65,537 B JSON body with 413 and connection: close", async () => {
+    assertTooLarge413(await sendRpc(running.port, agent, padJson(actMsg, 65_537)));
+    assert.equal(abortedBeforeReply, 0);
+    assert.equal(session.snapshot.rev, 0);
+  });
+
+  await t.test("rejects 256 KiB complete POST with 413", async () => {
+    assertTooLarge413(await sendRpc(running.port, agent, padJson(actMsg, 256 * 1024)));
+    assert.equal(abortedBeforeReply, 0);
+    assert.equal(session.snapshot.rev, 0);
+  });
+
+  await t.test("rejects 70 KiB unfinished streaming upload immediately with 413", async () => {
+    assertTooLarge413(await sendRpc(running.port, agent, padJson(actMsg, 70 * 1024), { finish: false }));
+    assert.equal(abortedBeforeReply, 0);
+    assert.equal(session.snapshot.rev, 0);
+  });
+
+  await t.test("returns 415 control for non-JSON oversized body", async () => {
+    const nonJsonRes = await sendRpc(running.port, agent, padJson(actMsg, 70 * 1024), { contentType: "text/plain" });
+    assert.equal(nonJsonRes.status, 415);
+    assert.deepEqual(JSON.parse(nonJsonRes.body), { error: "unsupported media type" });
+    assert.equal(session.snapshot.rev, 0);
+  });
+
+  await t.test("leaves session unchanged and serves subsequent valid /rpc", async () => {
+    const helloAfter = await sendRpc(running.port, agent, JSON.stringify({ t: "hello" }));
+    assert.equal(helloAfter.status, 200);
+    assert.equal((JSON.parse(helloAfter.body) as Frame).snapshot.rev, 0);
+
+    const actAfter = await sendRpc(running.port, agent, JSON.stringify(actMsg));
+    assert.equal(actAfter.status, 200);
+    const actFrame = JSON.parse(actAfter.body) as Frame;
+    assert.equal(actFrame.snapshot.rev, 1);
+    assert.equal(actFrame.packets.length, 2);
+  });
 });
