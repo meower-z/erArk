@@ -197,6 +197,11 @@ export function GameShell() {
     if (isFinePointer()) inputRef.current?.focus({ preventScroll: true });
   }, []);
 
+  const setMode = useCallback((mode: ViewMode) => {
+    viewModeRef.current = mode;
+    setViewMode(mode);
+  }, []);
+
   const alignViewport = useCallback((mode: ViewMode, cur: PagerState) => {
     const vp = viewportRef.current;
     if (vp === null) return;
@@ -241,8 +246,7 @@ export function GameShell() {
       prevRevRef.current = snapshot.rev;
       if (viewMode !== "follow") {
         mode = "follow";
-        viewModeRef.current = "follow";
-        setViewMode("follow");
+        setMode("follow");
       }
     }
     if (pager.settling) {
@@ -259,24 +263,30 @@ export function GameShell() {
       return;
     }
     alignViewport(mode, pager);
-  }, [pager, snapshot.rev, viewMode, viewportHeight, reconcile, alignViewport]);
+  }, [pager, snapshot.rev, viewMode, viewportHeight, reconcile, alignViewport, setMode]);
 
   useEffect(() => {
     if (pager.slot === "panel" && !waiting && !crashed) focusInput();
   }, [pager.slot, waiting, crashed, snapshot.rev, focusInput]);
 
   const follow = useCallback(() => {
-    viewModeRef.current = "follow";
-    setViewMode("follow");
+    setMode("follow");
     alignViewport("follow", pagerRef.current);
     focusInput();
-  }, [alignViewport, focusInput]);
+  }, [alignViewport, focusInput, setMode]);
 
   const advance = useCallback(() => {
     const vp = viewportRef.current;
     const unreadEl = unreadRef.current;
     proceed(vp?.clientHeight ?? 0, unreadEl ? unreadEl.getBoundingClientRect().height : 0);
   }, [proceed]);
+
+  const continueOrFollow = useCallback((): boolean => {
+    if (viewModeRef.current === "browsing") follow();
+    else if (pagerRef.current.paused) advance();
+    else return false;
+    return true;
+  }, [follow, advance]);
 
   const onScroll = useCallback(() => {
     const vp = viewportRef.current;
@@ -288,10 +298,8 @@ export function GameShell() {
     }
     expectedScrollRef.current = null;
     const atBottom = vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 2;
-    const nextMode: ViewMode = atBottom && !pinnedRef.current ? "follow" : "browsing";
-    viewModeRef.current = nextMode;
-    setViewMode((prev) => (prev === nextMode ? prev : nextMode));
-  }, []);
+    setMode(atBottom && !pinnedRef.current ? "follow" : "browsing");
+  }, [setMode]);
 
   useEffect(() => {
     const vp = viewportRef.current;
@@ -304,17 +312,12 @@ export function GameShell() {
       const rect = vp.getBoundingClientRect();
       if (e.clientX >= rect.left + vp.clientWidth || e.clientY >= rect.top + vp.clientHeight) return;
       if (window.getSelection()?.toString()) return;
-      if (viewModeRef.current === "browsing") {
-        follow();
-        return;
-      }
       focusInput();
-      if (pagerRef.current.paused) advance();
+      continueOrFollow();
     };
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
-      viewModeRef.current = "follow";
-      setViewMode("follow");
+      setMode("follow");
       skip();
       focusInput();
     };
@@ -324,7 +327,7 @@ export function GameShell() {
       vp.removeEventListener("click", onClick);
       vp.removeEventListener("contextmenu", onContextMenu);
     };
-  }, [follow, focusInput, advance, skip]);
+  }, [continueOrFollow, focusInput, setMode, skip]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -343,17 +346,11 @@ export function GameShell() {
       if (active instanceof Element && active.closest("input, textarea, select, button, a, [contenteditable='true']")) {
         return;
       }
-      if (viewModeRef.current === "browsing") {
-        e.preventDefault();
-        follow();
-      } else if (pagerRef.current.paused) {
-        e.preventDefault();
-        advance();
-      }
+      if (continueOrFollow()) e.preventDefault();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [follow, advance]);
+  }, [continueOrFollow]);
 
   const onInputKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -362,8 +359,7 @@ export function GameShell() {
         e.preventDefault();
         const trimmed = input.trim();
         if (trimmed === "") {
-          if (viewModeRef.current === "browsing") follow();
-          else if (pagerRef.current.paused) advance();
+          continueOrFollow();
           return;
         }
         if (pagerRef.current.slot !== "panel" || waiting || crashed || !/^\d+$/.test(trimmed)) return;
@@ -371,15 +367,12 @@ export function GameShell() {
         if (choice === undefined) return;
         historyRef.current = rememberInput(historyRef.current, trimmed);
         setInput("");
-        viewModeRef.current = "follow";
-        setViewMode("follow");
+        setMode("follow");
         act(choice.id);
         return;
       }
-      if (e.key === " " && input === "" && (viewModeRef.current === "browsing" || pagerRef.current.paused)) {
+      if (e.key === " " && input === "" && continueOrFollow()) {
         e.preventDefault();
-        if (viewModeRef.current === "browsing") follow();
-        else advance();
         return;
       }
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -389,7 +382,7 @@ export function GameShell() {
         if (next.text !== null) setInput(next.text);
       }
     },
-    [act, advance, crashed, follow, input, snapshot.choices, waiting],
+    [act, continueOrFollow, crashed, input, setMode, snapshot.choices, waiting],
   );
 
   const probePacket = pager.settling ? nextMergeCandidate(pager) : null;
