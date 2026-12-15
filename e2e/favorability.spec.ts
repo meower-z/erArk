@@ -57,10 +57,14 @@ test("favorability badge renders on default startup and stays layout-safe on des
   await checkLayout(page);
 
   await page.getByRole("button", { name: "前往罗德岛走廊" }).click();
+  await page.locator('.er-cue[data-active="true"]').waitFor();
+  await page.locator(".er-viewport").click();
   await page.locator('.er-scene[data-room="corridor"]').waitFor();
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
 
   await page.getByRole("button", { name: "前往博士办公室" }).click();
+  await page.locator('.er-cue[data-active="true"]').waitFor();
+  await page.locator(".er-viewport").click();
   await page.locator('.er-scene[data-room="office"]').waitFor();
   assert.equal(await badge.textContent(), "好感度 0");
 
@@ -119,6 +123,8 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
 
   await page.getByRole("button", { name: "增进交流" }).click();
   await page.locator('.er-packet[data-packet="summary"]').waitFor();
+  await page.locator(".er-viewport").click();
+  await page.locator(".er-tail").waitFor();
   assert.equal(await badge.textContent(), "好感度 2");
   const firstSummary = (await page.locator('.er-packet[data-packet="summary"]').first().textContent()) ?? "";
   assert.match(firstSummary, /阿米娅 好感度/);
@@ -127,6 +133,8 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
 
   await page.getByRole("button", { name: "冷场离开" }).click();
   await page.locator('.er-packet[data-packet="summary"]').nth(1).waitFor();
+  await page.locator(".er-viewport").click();
+  await page.locator(".er-tail").waitFor();
   assert.equal(await badge.textContent(), "好感度 1");
   const secondSummary = (await page.locator('.er-packet[data-packet="summary"]').nth(1).textContent()) ?? "";
   assert.match(secondSummary, /阿米娅 好感度/);
@@ -164,6 +172,8 @@ test("toggling favorability off in plugins.json cleanly removes its view and web
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
 
   await page.getByRole("button", { name: "前往罗德岛走廊" }).click();
+  await page.locator('.er-cue[data-active="true"]').waitFor();
+  await page.locator(".er-viewport").click();
   await page.locator('.er-scene[data-room="corridor"]').waitFor();
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
 

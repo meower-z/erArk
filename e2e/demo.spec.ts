@@ -29,7 +29,11 @@ async function checkLayout(page: Page) {
 
 async function talk(page: Page, turn: number) {
   await page.getByRole("button", { name: "与阿米娅交谈" }).click();
+  await page.locator('.er-cue[data-active="true"]').waitFor();
+  await page.locator(".er-viewport").click();
   await page.locator('.er-packet[data-packet="summary"]').nth(turn).waitFor();
+  await page.locator(".er-viewport").click();
+  await page.locator(".er-tail").waitFor();
   return {
     story: (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
     summary: (await page.locator('.er-packet[data-packet="summary"]').nth(turn).textContent()) ?? "",
@@ -67,11 +71,15 @@ test("full two-room Amiya demo: move, talk, favorability, story and summary on d
   assert.match(first.summary, /0 → 1/);
 
   await page.getByRole("button", { name: "前往罗德岛走廊" }).click();
+  await page.locator('.er-cue[data-active="true"]').waitFor();
+  await page.locator(".er-viewport").click();
   await page.locator('.er-scene[data-room="corridor"]').waitFor();
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:15");
   assert.equal(await page.getByRole("button", { name: "与阿米娅交谈" }).count(), 0);
 
   await page.getByRole("button", { name: "前往博士办公室" }).click();
+  await page.locator('.er-cue[data-active="true"]').waitFor();
+  await page.locator(".er-viewport").click();
   await page.locator('.er-scene[data-room="office"]').waitFor();
 
   const second = await talk(page, 1);

@@ -1,0 +1,228 @@
+import { type Assembly, assemble, definePoint, type PluginDef, type Point } from "@erark/base";
+import type { Frame, Json, Snapshot, TurnPacket, ViewKey } from "@erark/protocol";
+import { Component, type ComponentChildren, type ComponentType, createContext } from "preact";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  createPagerState,
+  type PagerMetrics,
+  type PagerState,
+  proceedPager,
+  receiveTurn,
+  reconcilePager,
+  replayPager,
+  skipPager,
+} from "./pager.ts";
+import { applyFrame, type RpcTransport, selectEnabledPlugins } from "./rpc.ts";
+
+export const PANELS: Point<ComponentType> = definePoint<ComponentType>("web.panels");
+
+export interface Game {
+  readonly snapshot: Snapshot;
+  readonly packets: readonly TurnPacket[];
+  readonly pager: PagerState;
+  readonly waiting: boolean;
+  readonly crashed: boolean;
+  readonly assembly: Assembly;
+  readonly act: (choiceId: string) => void;
+  readonly reconcile: (metrics: PagerMetrics) => void;
+  readonly proceed: (viewportHeight: number, unreadHeight: number) => void;
+  readonly skip: () => void;
+}
+
+export interface GameProviderProps {
+  readonly send: RpcTransport;
+  readonly plugins?: readonly PluginDef[];
+  readonly assembly?: Assembly;
+  readonly children: ComponentChildren;
+}
+
+const GameContext = createContext<Game | null>(null);
+
+export function CrashBanner({ message = "后端已停止运行" }: { readonly message?: string }) {
+  return (
+    <div class="er-crash" role="alert">
+      {message}
+    </div>
+  );
+}
+
+export function SectionRule({ title }: { readonly title: string }) {
+  return (
+    <div class="er-section-rule">
+      <span class="er-section-rule-title">{title}</span>
+    </div>
+  );
+}
+
+export function DividerRule() {
+  return <hr class="er-divider" />;
+}
+
+class CrashBoundary extends Component<{ readonly children: ComponentChildren }, { readonly crashed: boolean }> {
+  override state = { crashed: false };
+  static override getDerivedStateFromError() {
+    return { crashed: true };
+  }
+  render() {
+    return this.state.crashed ? (
+      <main class="er-app">
+        <div class="er-viewport">
+          <div class="er-stream">
+            <CrashBanner message="界面发生错误" />
+          </div>
+        </div>
+      </main>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+export function GameProvider(props: GameProviderProps) {
+  return (
+    <CrashBoundary>
+      <GameProviderInner {...props} />
+    </CrashBoundary>
+  );
+}
+
+function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }: GameProviderProps) {
+  const [state, setState] = useState<{
+    readonly frame: Frame | null;
+    readonly packets: readonly TurnPacket[];
+    readonly pager: PagerState;
+    readonly waiting: boolean;
+    readonly crashed: boolean;
+  }>({ frame: null, packets: [], pager: createPagerState(), waiting: true, crashed: false });
+  const sessionRef = useRef(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  useEffect(() => {
+    const session = ++sessionRef.current;
+    const init = { frame: null, packets: [], pager: createPagerState(), waiting: true, crashed: false };
+    stateRef.current = init;
+    setState(init);
+    send({ t: "hello" }).then(
+      (frame) => {
+        if (sessionRef.current !== session) return;
+        const packets = applyFrame([], frame);
+        setState({ frame, packets, pager: replayPager(packets), waiting: false, crashed: false });
+      },
+      () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
+    );
+    return () => {
+      sessionRef.current += 1;
+    };
+  }, [send]);
+
+  const act = useCallback(
+    (choiceId: string) => {
+      const cur = stateRef.current;
+      if (cur.frame === null || cur.waiting || cur.crashed || cur.pager.slot !== "panel") return;
+      const session = sessionRef.current;
+      const sentRev = cur.frame.snapshot.rev;
+      const prevCount = cur.packets.length;
+      stateRef.current = { ...cur, waiting: true };
+      setState((s) => ({ ...s, waiting: true }));
+      send({ t: "act", rev: sentRev, choice: choiceId }).then(
+        (frame) => {
+          if (sessionRef.current !== session) return;
+          setState((s) => {
+            const nextPackets = applyFrame(s.packets, frame);
+            const isResync = frame.offset === 0 && (prevCount > 0 || frame.snapshot.rev !== sentRev + 1);
+            const nextPager = isResync ? replayPager(nextPackets) : receiveTurn(s.pager, frame.packets);
+            return { frame, packets: nextPackets, pager: nextPager, waiting: false, crashed: false };
+          });
+        },
+        () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
+      );
+    },
+    [send],
+  );
+
+  const reconcile = useCallback((metrics: PagerMetrics) => {
+    setState((s) => {
+      const next = reconcilePager(s.pager, metrics);
+      return next === s.pager ? s : { ...s, pager: next };
+    });
+  }, []);
+
+  const proceed = useCallback((viewportHeight: number, unreadHeight: number) => {
+    setState((s) => {
+      const next = proceedPager(s.pager, viewportHeight, unreadHeight);
+      return next === s.pager ? s : { ...s, pager: next };
+    });
+  }, []);
+
+  const skip = useCallback(() => {
+    setState((s) => {
+      const next = skipPager(s.pager);
+      return next === s.pager ? s : { ...s, pager: next };
+    });
+  }, []);
+
+  const enabledKey = state.frame === null ? null : JSON.stringify(state.frame.enabledPlugins);
+  const resolvedAssembly = useMemo(() => {
+    if (fixedAssembly !== undefined) return fixedAssembly;
+    if (enabledKey === null) return null;
+    return assemble(selectEnabledPlugins(plugins ?? [], JSON.parse(enabledKey) as readonly string[]));
+  }, [fixedAssembly, plugins, enabledKey]);
+
+  const game = useMemo<Game | null>(
+    () =>
+      state.frame && resolvedAssembly
+        ? {
+            snapshot: state.frame.snapshot,
+            packets: state.packets,
+            pager: state.pager,
+            waiting: state.waiting,
+            crashed: state.crashed,
+            assembly: resolvedAssembly,
+            act,
+            reconcile,
+            proceed,
+            skip,
+          }
+        : null,
+    [
+      state.frame,
+      state.packets,
+      state.pager,
+      state.waiting,
+      state.crashed,
+      resolvedAssembly,
+      act,
+      reconcile,
+      proceed,
+      skip,
+    ],
+  );
+
+  if (game === null) {
+    return (
+      <main class="er-app">
+        <div class="er-viewport">
+          <div class="er-stream">{state.crashed ? <CrashBanner /> : <p class="er-status">正在连接…</p>}</div>
+        </div>
+      </main>
+    );
+  }
+  return <GameContext.Provider value={game}>{children}</GameContext.Provider>;
+}
+
+export function useGame(): Game {
+  const game = useContext(GameContext);
+  if (game === null) throw new Error("useGame() must be called inside GameProvider");
+  return game;
+}
+
+export function useView<T extends Json>(key: ViewKey<T>): T {
+  const { views } = useGame().snapshot;
+  if (!Object.hasOwn(views, key.id)) throw new Error(`Missing view "${key.id}" in snapshot`);
+  return views[key.id] as T;
+}
+
+export function usePoint<T>(point: Point<T>): readonly (readonly [key: string, value: T])[] {
+  return useGame().assembly.entries(point);
+}
