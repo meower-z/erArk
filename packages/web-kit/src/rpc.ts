@@ -24,6 +24,16 @@ function isFrame(v: unknown): v is Frame {
   );
 }
 
+const resyncFrames = new WeakSet<Frame>();
+
+export function isResyncFrame(frame: Frame): boolean {
+  return resyncFrames.has(frame);
+}
+
+export function shouldReplayActFrame(prevCount: number, sentRev: number, frame: Frame): boolean {
+  return isResyncFrame(frame) || frame.offset < prevCount || (frame.offset === 0 && frame.snapshot.rev !== sentRev + 1);
+}
+
 export function createRpcTransport(url = "./rpc"): RpcTransport {
   return async (msg) => {
     const res = await fetch(url, {
@@ -34,6 +44,7 @@ export function createRpcTransport(url = "./rpc"): RpcTransport {
     if (!res.ok && res.status !== 409) throw new Error(`RPC failed with HTTP ${res.status}`);
     const data: unknown = await res.json();
     if (!isFrame(data)) throw new Error("Invalid frame payload");
+    if (res.status === 409) resyncFrames.add(data);
     return data;
   };
 }

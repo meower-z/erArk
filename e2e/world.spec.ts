@@ -59,6 +59,8 @@ test("world plugin runs end-to-end with real server and web dist across rooms an
   await checkLayout(page);
 
   await page.getByRole("button", { name: "前往罗德岛走廊" }).click();
+  await page.locator('.er-cue[data-active="true"]').waitFor();
+  await page.locator(".er-viewport").click();
   await page.locator('.er-scene[data-room="corridor"]').waitFor();
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
   const corridorText = (await page.locator(".er-scene").textContent()) ?? "";
@@ -67,6 +69,8 @@ test("world plugin runs end-to-end with real server and web dist across rooms an
   assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /来到了罗德岛走廊。/);
 
   await page.getByRole("button", { name: "前往博士办公室" }).click();
+  await page.locator('.er-cue[data-active="true"]').waitFor();
+  await page.locator(".er-viewport").click();
   await page.locator('.er-scene[data-room="office"]').waitFor();
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:10");
   assert.match((await page.locator(".er-scene").textContent()) ?? "", /阿米娅/);
