@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
-import { worldPlugin } from "@erark/plugin-world";
+import { CHARACTERS, ROOMS, worldPlugin } from "@erark/plugin-world";
 import { ACTIONS, COMMANDS, createSession, INSTRUCTIONS } from "@erark/session";
 import * as favorabilityExports from "../index.ts";
 import {
@@ -14,6 +14,16 @@ import {
   favorabilityPlugin,
 } from "../index.ts";
 import * as sharedExports from "../shared.ts";
+
+const tinyMap = definePlugin({
+  id: "tiny",
+  requires: [worldPlugin],
+  contributions: [
+    contribute(ROOMS, "tiny.office", { id: "office", name: "博士办公室", exits: ["corridor"], tags: ["start"] }),
+    contribute(ROOMS, "tiny.corridor", { id: "corridor", name: "罗德岛走廊", exits: ["office"] }),
+    contribute(CHARACTERS, "tiny.amiya", { id: "amiya", name: "阿米娅", startRoom: "office" }),
+  ],
+});
 
 function makeProbePlugin(
   onRead?: (value: number) => void,
@@ -62,12 +72,12 @@ function makeProbePlugin(
 }
 
 test("favorability initializes NPC view at 0 and emits no summary on unchanged turns", () => {
-  const session = createSession({ assembly: assemble([worldPlugin, favorabilityPlugin]) });
+  const session = createSession({ assembly: assemble([worldPlugin, tinyMap, favorabilityPlugin]) });
   session.verifyIndexes();
 
   const initial = session.handle({ t: "hello" });
   assert.equal(initial.status, 200);
-  assert.deepEqual(initial.frame.enabledPlugins, ["world", "favorability"]);
+  assert.deepEqual(initial.frame.enabledPlugins, ["world", "tiny", "favorability"]);
   assert.deepEqual(initial.frame.snapshot.views[FAVORABILITY_VIEW.id], {
     amiya: 0,
   } satisfies FavorabilityView);
@@ -93,7 +103,7 @@ test("favorability initializes NPC view at 0 and emits no summary on unchanged t
 test("addFavorability updates NPC favorability, emits automatic SummaryPacket deltas, and ignores zero deltas", () => {
   const observed: number[] = [];
   const probe = makeProbePlugin((v) => observed.push(v));
-  const session = createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, probe]) });
+  const session = createSession({ assembly: assemble([worldPlugin, tinyMap, favorabilityPlugin, probe]) });
 
   const r1 = session.handle({ t: "act", rev: 0, choice: "probe.plus2" });
   assert.equal(r1.status, 200);
@@ -151,7 +161,7 @@ test("addFavorability updates NPC favorability, emits automatic SummaryPacket de
 test("addFavorability rejects non-finite deltas and non-NPC targets", () => {
   const errors = new Map<string, unknown>();
   const probe = makeProbePlugin(undefined, (kind, err) => errors.set(kind, err));
-  const session = createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, probe]) });
+  const session = createSession({ assembly: assemble([worldPlugin, tinyMap, favorabilityPlugin, probe]) });
 
   const res = session.handle({ t: "act", rev: 0, choice: "probe.errors" });
   assert.equal(res.status, 200);

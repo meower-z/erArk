@@ -11,7 +11,8 @@ import { startServer } from "../apps/server/src/server.ts";
 import { assemble, contribute, definePlugin } from "../packages/base/src/index.ts";
 import { ACTIONS, createSession, INSTRUCTIONS } from "../packages/session/src/index.ts";
 import { addFavorability, favorabilityPlugin } from "../plugins/favorability/index.ts";
-import { worldPlugin } from "../plugins/world/index.ts";
+import { rhodesIslandPlugin } from "../plugins/rhodes_island/index.ts";
+import { PLAYER_START, worldPlugin } from "../plugins/world/index.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -40,6 +41,19 @@ async function checkLayout(page: Page) {
   assert.ok(m.minBtn >= 44);
 }
 
+async function move(page: Page, name: string, room: string) {
+  const rev = Number(await page.locator(".er-tail").getAttribute("data-rev"));
+  await page.getByRole("button", { name }).click();
+  const next = page.locator(`.er-tail[data-rev="${rev + 1}"]`);
+  const cue = page.locator('.er-cue[data-active="true"]');
+  for (;;) {
+    await next.or(cue).first().waitFor();
+    if ((await next.count()) > 0) break;
+    await page.locator(".er-viewport").click();
+  }
+  await page.locator(`.er-scene[data-room="${room}"]`).waitFor();
+}
+
 test("favorability badge renders on default startup and stays layout-safe on desktop and mobile", async (t) => {
   const running = await startServer();
   t.after(() => running.close());
@@ -56,23 +70,21 @@ test("favorability badge renders on default startup and stays layout-safe on des
   page.on("pageerror", (e) => pageErrors.push(String(e)));
 
   await page.goto(running.url, { waitUntil: "networkidle" });
-  await page.locator('.er-scene[data-room="office"]').waitFor();
+  await page.locator('.er-scene[data-room="dorm"]').waitFor();
+  assert.equal(await page.locator(".er-favorability-badge").count(), 0);
+  await checkLayout(page);
+
+  await move(page, "前往罗德岛走廊", "corridor");
+  await move(page, "前往罗德岛食堂", "canteen");
   const badge = page.locator('[data-actor="amiya"] .er-favorability-badge');
-  await badge.waitFor();
   assert.equal(await badge.textContent(), "好感度 0");
   await checkLayout(page);
 
-  await page.getByRole("button", { name: "前往罗德岛走廊" }).click();
-  await page.locator('.er-cue[data-active="true"]').waitFor();
-  await page.locator(".er-viewport").click();
-  await page.locator('.er-scene[data-room="corridor"]').waitFor();
+  await move(page, "前往罗德岛走廊", "corridor");
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
 
-  await page.getByRole("button", { name: "前往博士办公室" }).click();
-  await page.locator('.er-cue[data-active="true"]').waitFor();
-  await page.locator(".er-viewport").click();
-  await page.locator('.er-scene[data-room="office"]').waitFor();
-  assert.equal(await badge.textContent(), "好感度 0");
+  await move(page, "前往博士办公室", "office");
+  assert.equal(await page.locator('[data-actor="kaltsit"] .er-favorability-badge').textContent(), "好感度 0");
 
   const mobile = await (
     await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "dark" })
@@ -80,7 +92,7 @@ test("favorability badge renders on default startup and stays layout-safe on des
   mobile.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
   mobile.on("pageerror", (e) => pageErrors.push(String(e)));
   await mobile.goto(running.url, { waitUntil: "networkidle" });
-  await mobile.locator('[data-actor="amiya"] .er-favorability-badge').waitFor();
+  await mobile.locator('[data-actor="kaltsit"] .er-favorability-badge').waitFor();
   await checkLayout(mobile);
 
   assert.deepEqual(consoleErrors, []);
@@ -92,6 +104,7 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
     id: "probe",
     requires: [worldPlugin, favorabilityPlugin],
     contributions: [
+      contribute(PLAYER_START, "probe.start", { startRoom: "canteen" }),
       contribute(ACTIONS, "probe.adjust", {
         duration: () => 5,
         end: (w, _who, activity) => {
@@ -106,7 +119,7 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
   });
 
   const running = await startServer({
-    session: createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, probe]) }),
+    session: createSession({ assembly: assemble([worldPlugin, rhodesIslandPlugin, favorabilityPlugin, probe]) }),
   });
   t.after(() => running.close());
 
@@ -152,7 +165,7 @@ test("toggling favorability off in plugins.json cleanly removes its view and web
   const dir = await mkdtemp(join(tmpdir(), "erark-fav-toggle-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const configPath = join(dir, "plugins.json");
-  await writeFile(configPath, JSON.stringify({ enabled: ["world"] }));
+  await writeFile(configPath, JSON.stringify({ enabled: ["world", "rhodes_island"] }));
 
   const running = await startServer({ configPath });
   t.after(() => running.close());
@@ -167,18 +180,16 @@ test("toggling favorability off in plugins.json cleanly removes its view and web
   page.on("pageerror", (e) => pageErrors.push(String(e)));
 
   await page.goto(running.url, { waitUntil: "networkidle" });
-  await page.locator('.er-scene[data-room="office"]').waitFor();
+  await page.locator('.er-scene[data-room="dorm"]').waitFor();
+  await move(page, "前往罗德岛走廊", "corridor");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
+  await move(page, "前往罗德岛食堂", "canteen");
   const sceneText = (await page.locator(".er-scene").textContent()) ?? "";
-  assert.match(sceneText, /博士办公室/);
+  assert.match(sceneText, /罗德岛食堂/);
   assert.match(sceneText, /阿米娅/);
   assert.doesNotMatch(sceneText, /好感度/);
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
-
-  await page.getByRole("button", { name: "前往罗德岛走廊" }).click();
-  await page.locator('.er-cue[data-active="true"]').waitFor();
-  await page.locator(".er-viewport").click();
-  await page.locator('.er-scene[data-room="corridor"]').waitFor();
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
+  assert.equal(await page.getByRole("button", { name: "与阿米娅交谈" }).count(), 0);
 
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);

@@ -7,14 +7,33 @@ import {
   FAVORABILITY_VIEW,
   favorabilityPlugin,
 } from "@erark/plugin-favorability";
-import { locationOf, SCENE_VIEW, worldPlugin } from "@erark/plugin-world";
+import { CHARACTERS, locationOf, ROOMS, SCENE_VIEW, worldPlugin } from "@erark/plugin-world";
 import { createSession, DECIDE_NPC, INSTRUCTIONS } from "@erark/session";
 import { TALK_ACTION, talkPlugin } from "../index.ts";
 
 const TALK_AMIYA = `${TALK_ACTION}.amiya`;
 
+const tinyMap = definePlugin({
+  id: "tiny",
+  requires: [worldPlugin],
+  contributions: [
+    contribute(ROOMS, "tiny.office", { id: "office", name: "博士办公室", exits: ["corridor"], tags: ["start"] }),
+    contribute(ROOMS, "tiny.corridor", { id: "corridor", name: "罗德岛走廊", exits: ["office"] }),
+    contribute(CHARACTERS, "tiny.amiya", {
+      id: "amiya",
+      name: "阿米娅",
+      startRoom: "office",
+      talkLines: [
+        "博士，刚才整理完今天的日程，正好能和您多聊一会儿。",
+        "博士，罗德岛的大家都很放心您坐镇在这里呢。",
+        "博士，只要能和您这样聊聊天，再忙也不觉得累了。",
+      ],
+    }),
+  ],
+});
+
 function demoSession() {
-  return createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, talkPlugin]) });
+  return createSession({ assembly: assemble([worldPlugin, tinyMap, favorabilityPlugin, talkPlugin]) });
 }
 
 test("talking to Amiya takes 10 minutes, adds 1 favorability, and co-packages story with summary", () => {
@@ -88,7 +107,9 @@ test("talk.talk rejects invalid targets", () => {
         contribute(INSTRUCTIONS, "probe.bad", () => [{ id: "probe.bad", label: "bad", action: TALK_ACTION, args }]),
       ],
     });
-    const session = createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, talkPlugin, probe]) });
+    const session = createSession({
+      assembly: assemble([worldPlugin, tinyMap, favorabilityPlugin, talkPlugin, probe]),
+    });
     assert.throws(() => session.handle({ t: "act", rev: 0, choice: "probe.bad" }), /talk/);
     assert.equal(session.crashed, true);
   }
@@ -106,7 +127,7 @@ test("talk.talk completes without crashing if the target leaves the room mid-tal
       ),
     ],
   });
-  const session = createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, talkPlugin, mover]) });
+  const session = createSession({ assembly: assemble([worldPlugin, tinyMap, favorabilityPlugin, talkPlugin, mover]) });
   const res = session.handle({ t: "act", rev: 0, choice: "talk.talk.amiya" });
   assert.equal(res.status, 200);
   assert.equal(session.crashed, false);
@@ -135,4 +156,35 @@ test("talk.talk completes without crashing if the target leaves the room mid-tal
     ],
   });
   session.verifyIndexes();
+});
+
+test("talk falls back to a generic line for characters without talkLines and stays character-agnostic", () => {
+  const plain = definePlugin({
+    id: "plain",
+    requires: [worldPlugin],
+    contributions: [
+      contribute(ROOMS, "plain.hall", { id: "hall", name: "大厅", exits: [] }),
+      contribute(CHARACTERS, "plain.guest", { id: "guest", name: "访客", startRoom: "hall" }),
+      contribute(CHARACTERS, "plain.quiet", { id: "quiet", name: "沉默者", startRoom: "hall", talkLines: [] }),
+    ],
+  });
+  const session = createSession({ assembly: assemble([worldPlugin, plain, favorabilityPlugin, talkPlugin]) });
+  const choices = session.handle({ t: "hello" }).frame.snapshot.choices;
+  assert.deepEqual(
+    choices.map((c) => c.label),
+    ["与访客交谈", "与沉默者交谈"],
+  );
+  for (const [rev, target] of [
+    [0, "guest"],
+    [1, "quiet"],
+  ] as const) {
+    const res = session.handle({ t: "act", rev, choice: `${TALK_ACTION}.${target}` });
+    const story = res.frame.packets.find((p) => p.kind === "story");
+    assert.deepEqual(story?.story?.[0], {
+      kind: "speech",
+      speaker: target === "guest" ? "访客" : "沉默者",
+      text: "谢谢您抽空陪我聊一会儿，博士。",
+    });
+  }
+  assert.equal(session.crashed, false);
 });

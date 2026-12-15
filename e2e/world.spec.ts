@@ -8,6 +8,10 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { chromium, type Page } from "playwright-core";
 import { startServer } from "../apps/server/src/server.ts";
+import { assemble, contribute, definePlugin } from "../packages/base/src/index.ts";
+import { createSession } from "../packages/session/src/index.ts";
+import { rhodesIslandPlugin } from "../plugins/rhodes_island/index.ts";
+import { PLAYER_START, worldPlugin } from "../plugins/world/index.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -36,7 +40,23 @@ async function checkLayout(page: Page) {
   assert.ok(m.minBtn >= 44);
 }
 
-test("world plugin runs end-to-end with real server and web dist across rooms and viewports", async (t) => {
+async function choose(page: Page, name: string) {
+  const rev = Number(await page.locator(".er-tail").getAttribute("data-rev"));
+  await page.getByRole("button", { name }).click();
+  const next = page.locator(`.er-tail[data-rev="${rev + 1}"]`);
+  const cue = page.locator('.er-cue[data-active="true"]');
+  for (;;) {
+    await next.or(cue).first().waitFor();
+    if ((await next.count()) > 0) return;
+    await page.locator(".er-viewport").click();
+  }
+}
+
+async function sceneText(page: Page) {
+  return (await page.locator(".er-scene").textContent()) ?? "";
+}
+
+test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit across viewports", async (t) => {
   const running = await startServer();
   t.after(() => running.close());
 
@@ -52,28 +72,45 @@ test("world plugin runs end-to-end with real server and web dist across rooms an
   page.on("pageerror", (e) => pageErrors.push(String(e)));
 
   await page.goto(running.url, { waitUntil: "networkidle" });
-  await page.locator('.er-scene[data-room="office"]').waitFor();
+  await page.locator('.er-scene[data-room="dorm"]').waitFor();
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:00");
-  assert.match((await page.locator(".er-scene").textContent()) ?? "", /博士办公室/);
-  assert.match((await page.locator(".er-scene").textContent()) ?? "", /阿米娅/);
+  assert.match(await sceneText(page), /博士宿舍/);
+  assert.equal(await page.locator(".er-scene-empty").textContent(), "（这里没有其他角色）");
+  assert.deepEqual(await page.locator(".er-choice-label").allTextContents(), ["前往罗德岛走廊"]);
   await checkLayout(page);
 
-  await page.getByRole("button", { name: "前往罗德岛走廊" }).click();
-  await page.locator('.er-cue[data-active="true"]').waitFor();
-  await page.locator(".er-viewport").click();
+  await choose(page, "前往罗德岛走廊");
   await page.locator('.er-scene[data-room="corridor"]').waitFor();
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
-  const corridorText = (await page.locator(".er-scene").textContent()) ?? "";
-  assert.match(corridorText, /罗德岛走廊/);
-  assert.doesNotMatch(corridorText, /阿米娅/);
+  assert.deepEqual(await page.locator(".er-choice-label").allTextContents(), [
+    "前往博士宿舍",
+    "前往博士办公室",
+    "前往罗德岛食堂",
+  ]);
   assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /来到了罗德岛走廊。/);
 
-  await page.getByRole("button", { name: "前往博士办公室" }).click();
-  await page.locator('.er-cue[data-active="true"]').waitFor();
-  await page.locator(".er-viewport").click();
+  await choose(page, "前往罗德岛食堂");
+  await page.locator('.er-scene[data-room="canteen"]').waitFor();
+  assert.match(await sceneText(page), /罗德岛食堂/);
+  assert.match(await sceneText(page), /阿米娅/);
+  assert.doesNotMatch(await sceneText(page), /凯尔希/);
+  await choose(page, "与阿米娅交谈");
+  assert.match(
+    (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
+    /阿米娅：「博士，刚才整理完今天的日程，正好能和您多聊一会儿。」/,
+  );
+
+  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往博士办公室");
   await page.locator('.er-scene[data-room="office"]').waitFor();
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:10");
-  assert.match((await page.locator(".er-scene").textContent()) ?? "", /阿米娅/);
+  assert.match(await sceneText(page), /凯尔希/);
+  assert.doesNotMatch(await sceneText(page), /阿米娅/);
+  await choose(page, "与凯尔希交谈");
+  assert.match(
+    (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
+    /凯尔希：「博士，各部门的常规报告已经汇总完毕，没有异常情况。」/,
+  );
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:40");
 
   const mobile = await (
     await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "dark" })
@@ -88,7 +125,36 @@ test("world plugin runs end-to-end with real server and web dist across rooms an
   assert.deepEqual(pageErrors, []);
 });
 
-test("world CHARACTER_BADGES extension point renders downstream character badges", async (t) => {
+test("world runs cleanly in the browser with zero rooms when rhodes_island is toggled off", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "erark-world-empty-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const configPath = join(dir, "plugins.json");
+  await writeFile(configPath, JSON.stringify({ enabled: ["world", "favorability", "talk"] }));
+
+  const running = await startServer({ configPath });
+  t.after(() => running.close());
+
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
+
+  await page.goto(running.url, { waitUntil: "networkidle" });
+  await page.locator('.er-scene[data-room=""]').waitFor();
+  assert.equal(await page.locator(".er-scene-location").textContent(), "当前位置：未设定");
+  assert.equal(await page.locator(".er-scene-empty").textContent(), "（这里没有其他角色）");
+  assert.equal(await page.locator(".er-choice").count(), 0);
+  assert.equal(await page.locator(".er-favorability-badge").count(), 0);
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:00");
+
+  assert.deepEqual(consoleErrors, []);
+  assert.deepEqual(pageErrors, []);
+});
+
+test("world CHARACTER_BADGES and web-kit CLOCK_HEADER extension points render downstream components", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "erark-world-badge-e2e-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const distDir = join(dir, "dist");
@@ -103,16 +169,22 @@ test("world CHARACTER_BADGES extension point renders downstream character badges
     join(dir, "entry.tsx"),
     `import { assemble, contribute, definePlugin } from "@erark/base";
 import { CHARACTER_BADGES, type CharacterBadgeProps, worldWebPlugin } from "@erark/plugin-world/web";
-import { createRpcTransport, GameProvider, GameShell } from "@erark/web-kit";
+import { CLOCK_HEADER, createRpcTransport, GameProvider, GameShell, useGame } from "@erark/web-kit";
 import { render } from "preact";
 
 function SampleBadge({ character }: CharacterBadgeProps) {
   return <span data-testid="badge">{character.id}:ok</span>;
 }
+function SampleClock() {
+  return <span data-testid="clock">clock@{useGame().snapshot.now}</span>;
+}
 const extra = definePlugin({
   id: "extra",
   requires: [worldWebPlugin],
-  contributions: [contribute(CHARACTER_BADGES, "extra.badge", SampleBadge)],
+  contributions: [
+    contribute(CHARACTER_BADGES, "extra.badge", SampleBadge),
+    contribute(CLOCK_HEADER, "extra.clock", SampleClock),
+  ],
 });
 const assembly = assemble([worldWebPlugin, extra]);
 render(<GameProvider send={createRpcTransport("./rpc")} assembly={assembly}><GameShell /></GameProvider>, document.getElementById("app")!);
@@ -145,7 +217,15 @@ render(<GameProvider send={createRpcTransport("./rpc")} assembly={assembly}><Gam
     { cwd: REPO_ROOT },
   );
 
-  const running = await startServer({ distDir });
+  const canteenStart = definePlugin({
+    id: "e2e_start",
+    requires: [worldPlugin],
+    contributions: [contribute(PLAYER_START, "e2e_start.canteen", { startRoom: "canteen" })],
+  });
+  const running = await startServer({
+    distDir,
+    session: createSession({ assembly: assemble([worldPlugin, rhodesIslandPlugin, canteenStart]) }),
+  });
   t.after(() => running.close());
 
   const browser = await launchBrowser();
@@ -154,4 +234,6 @@ render(<GameProvider send={createRpcTransport("./rpc")} assembly={assembly}><Gam
   await page.goto(running.url, { waitUntil: "networkidle" });
   await page.getByTestId("badge").waitFor();
   assert.equal(await page.getByTestId("badge").textContent(), "amiya:ok");
+  assert.equal(await page.locator(".er-clock").textContent(), "clock@0");
+  assert.equal(await page.locator(".er-clock time").count(), 0);
 });

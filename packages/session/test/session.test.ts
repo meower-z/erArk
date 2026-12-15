@@ -294,3 +294,107 @@ test("layer 0 packages keep Json type and plugin-id validation in parity", () =>
     assert.equal(baseOk, kernelOk, `plugin-id parity mismatch for ${JSON.stringify(id)}`);
   }
 });
+
+test("every session hook receives the single startup assembly as its trailing argument", () => {
+  const seen = new Map<string, unknown>();
+  const see =
+    (hook: string) =>
+    (assembly: unknown): void => {
+      seen.set(hook, assembly);
+    };
+  const tick = globalField<number>("probe.tick", 0);
+  const probe = definePlugin({
+    id: "probe",
+    contributions: [
+      contribute(FIELDS, tick.id, tick),
+      contribute(NEW_GAME, "probe.init", (w, assembly) => {
+        see("new_game")(assembly);
+        w.addActor("npc");
+      }),
+      contribute(ACTIONS, "probe.act", {
+        duration: (_r, _actor, _args, assembly) => {
+          see("duration")(assembly);
+          return 5;
+        },
+        start: (_w, _actor, _act, assembly) => see("start")(assembly),
+        end: (w, _actor, _act, assembly) => {
+          see("end")(assembly);
+          w.setGlobal(tick, w.getGlobal(tick) + 1);
+        },
+      }),
+      contribute(COMMANDS, "probe.cmd", { run: (_w, _params, assembly) => see("run")(assembly) }),
+      contribute(EVENTS, "probe.global", {
+        priority: 1,
+        scope: "global",
+        watch: [tick],
+        trigger: (_v, assembly) => {
+          see("global_trigger")(assembly);
+          return !seen.has("global_handle");
+        },
+        handle: (_w, assembly) => see("global_handle")(assembly),
+      }),
+      contribute(EVENTS, "probe.actor", {
+        priority: 1,
+        scope: "per-actor",
+        watch: [tick],
+        trigger: (_v, _actor, assembly) => {
+          see("actor_trigger")(assembly);
+          return !seen.has("actor_handle");
+        },
+        handle: (_w, _actor, assembly) => see("actor_handle")(assembly),
+      }),
+      contribute(ON_TIME_ELAPSE, "probe.elapse", (_w, _from, _to, assembly) => see("on_time_elapse")(assembly)),
+      contribute(CLAMP_TIME_ELAPSE, "probe.clamp", (_v, _from, to, assembly) => {
+        see("clamp")(assembly);
+        return to;
+      }),
+      contribute(DECIDE_NPC, "probe.npc", (_r, _actor, assembly) => {
+        see("decide_npc")(assembly);
+        return null;
+      }),
+      contribute(VIEWS, "probe.view", (_r, assembly) => {
+        see("view")(assembly);
+        return null;
+      }),
+      contribute(INSTRUCTIONS, "probe.choices", (_r, assembly) => {
+        see("instructions")(assembly);
+        return [
+          { id: "act", label: "Act", action: "probe.act" },
+          { id: "cmd", label: "Cmd", kind: "command", command: "probe.cmd" },
+        ];
+      }),
+      contribute(STATS, "probe.stats", (_r, assembly) => {
+        see("stats")(assembly);
+        return [];
+      }),
+      contribute(NARRATE, "probe.narrate", (_r, _ctx, assembly) => {
+        see("narrate")(assembly);
+        return null;
+      }),
+    ],
+  });
+  const startup = assemble([probe]);
+  const session = createSession({ assembly: startup });
+  session.handle({ t: "act", rev: 0, choice: "act" });
+  session.handle({ t: "act", rev: 1, choice: "cmd" });
+  assert.equal(session.crashed, false);
+  assert.deepEqual([...seen.keys()].sort(), [
+    "actor_handle",
+    "actor_trigger",
+    "clamp",
+    "decide_npc",
+    "duration",
+    "end",
+    "global_handle",
+    "global_trigger",
+    "instructions",
+    "narrate",
+    "new_game",
+    "on_time_elapse",
+    "run",
+    "start",
+    "stats",
+    "view",
+  ]);
+  for (const value of seen.values()) assert.equal(value, startup);
+});
