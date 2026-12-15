@@ -69,3 +69,8 @@ export type Frame = {
   readonly packetTurns?: readonly number[];
   readonly offset: number;
 };
+
+export interface RpcResult {
+  readonly status: 200 | 409;
+  readonly frame: Frame;
+}

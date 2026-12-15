@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
-import { defineIndex, entityField, globalField, globalMap, WATCH_CLOCK } from "@erark/kernel";
-import { defineView } from "@erark/protocol";
+import { defineIndex, entityField, globalField, globalMap, type Json as KernelJson, WATCH_CLOCK } from "@erark/kernel";
+import { defineView, type Json as ProtocolJson } from "@erark/protocol";
 import {
   ACTIONS,
   CLAMP_TIME_ELAPSE,
@@ -236,4 +236,57 @@ test("session rejects plugin-ID prefix violations and owner mismatches at startu
     contributions: [contribute(VIEWS, "beta.view", () => null)],
   });
   assert.throws(() => createSession({ assembly: assemble([badView]) }), /without "alpha\." prefix/);
+});
+
+type AssertMutual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+
+test("layer 0 packages keep Json type and plugin-id validation in parity", () => {
+  const jsonParity: AssertMutual<KernelJson, ProtocolJson> = true;
+  assert.equal(jsonParity, true);
+
+  const cases: readonly (readonly [id: string, valid: boolean])[] = [
+    ["a", true],
+    ["z", true],
+    ["alpha", true],
+    ["a0", true],
+    ["a_1", true],
+    ["world_2", true],
+    ["", false],
+    [" ", false],
+    ["A", false],
+    ["Alpha", false],
+    ["0a", false],
+    ["_a", false],
+    ["a-b", false],
+    ["a.b", false],
+    ["a b", false],
+    [" a", false],
+    ["a ", false],
+    ["a\n", false],
+    ["a$", false],
+    ["../a", false],
+    ["α", false],
+  ];
+
+  for (const [id, valid] of cases) {
+    let baseOk = false;
+    try {
+      definePlugin({ id });
+      baseOk = true;
+    } catch {
+      baseOk = false;
+    }
+
+    let kernelOk = false;
+    try {
+      defineIndex({ id: "a.b", owner: id, sources: [WATCH_CLOCK], build: () => 0 });
+      kernelOk = true;
+    } catch {
+      kernelOk = false;
+    }
+
+    assert.equal(baseOk, valid, `@erark/base definePlugin mismatch for ${JSON.stringify(id)}`);
+    assert.equal(kernelOk, valid, `@erark/kernel defineIndex mismatch for ${JSON.stringify(id)}`);
+    assert.equal(baseOk, kernelOk, `plugin-id parity mismatch for ${JSON.stringify(id)}`);
+  }
 });

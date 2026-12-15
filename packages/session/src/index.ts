@@ -30,6 +30,7 @@ import type {
   ClientMsg,
   DeltaEntry,
   Frame,
+  RpcResult,
   Snapshot,
   StoryPacket,
   SummaryPacket,
@@ -76,10 +77,6 @@ export interface SessionOptions {
   readonly assembly: Assembly;
   readonly playerId?: EntityId;
   readonly seed?: bigint;
-}
-export interface RpcResult {
-  readonly status: 200 | 409;
-  readonly frame: Frame;
 }
 
 export const FIELDS: Point<AnyField> = definePoint<AnyField>("kernel.fields");
