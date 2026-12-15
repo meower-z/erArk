@@ -51,3 +51,5 @@ export const favorabilityPlugin: PluginDef = definePlugin({
     contributeView(FAVORABILITY_VIEW, buildFavorabilityView),
   ],
 });
+
+export default favorabilityPlugin;

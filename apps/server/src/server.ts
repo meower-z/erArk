@@ -1,14 +1,15 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { assemble, type PluginDef } from "@erark/base";
 import type { ClientMsg } from "@erark/protocol";
 import { createSession, type Session } from "@erark/session";
-import { plugins as defaultPlugins } from "./plugins.ts";
 
 export const DEFAULT_CONFIG_PATH: string = resolve(import.meta.dirname, "../../../config/plugins.json");
 export const DEFAULT_DIST_DIR: string = resolve(import.meta.dirname, "../../web/dist");
+export const PLUGINS_DIR: string = resolve(import.meta.dirname, "../../../plugins");
 
 const MAX_BODY_BYTES = 65536;
 const MIME: Readonly<Record<string, string>> = {
@@ -23,9 +24,7 @@ const MIME: Readonly<Record<string, string>> = {
 };
 
 export interface SessionConfigOptions {
-  readonly plugins?: readonly PluginDef[];
   readonly configPath?: string;
-  readonly enabledIds?: readonly string[];
   readonly playerId?: string;
   readonly seed?: bigint;
 }
@@ -41,7 +40,6 @@ export interface RunningServer {
   readonly server: Server;
   readonly url: string;
   readonly port: number;
-  readonly session: Session;
   readonly close: () => Promise<void>;
 }
 
@@ -60,27 +58,22 @@ export function loadEnabledPluginIds(configPath: string = DEFAULT_CONFIG_PATH): 
   return Object.freeze([...raw.enabled]);
 }
 
-export function selectEnabledPlugins(
-  available: readonly PluginDef[],
-  enabledIds: readonly string[],
-): readonly PluginDef[] {
-  const byId = new Map<string, PluginDef>();
-  for (const plugin of available) {
-    if (byId.has(plugin.id)) throw new Error(`Duplicate server plugin id "${plugin.id}"`);
-    byId.set(plugin.id, plugin);
-  }
-  return enabledIds.map((id) => {
-    const plugin = byId.get(id);
-    if (plugin === undefined) throw new Error(`Unknown enabled plugin "${id}"`);
-    return plugin;
-  });
+export function loadPlugins(configPath: string, pluginsDir: string = PLUGINS_DIR): Promise<PluginDef[]> {
+  const folders = readdirSync(pluginsDir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? [d.name] : []));
+  return Promise.all(
+    loadEnabledPluginIds(configPath).map(async (id) => {
+      if (!folders.includes(id)) throw new Error(`Unknown enabled plugin "${id}": no folder in "${pluginsDir}"`);
+      const url = pathToFileURL(resolve(pluginsDir, id, "index.ts")).href;
+      const plugin: PluginDef | undefined = (await import(url)).default;
+      if (plugin?.id !== id) throw new Error(`Plugin folder "${id}" must default-export a plugin with id "${id}"`);
+      return plugin;
+    }),
+  );
 }
 
-export function createSessionFromConfig(options: SessionConfigOptions = {}): Session {
-  const enabledIds = options.enabledIds ?? loadEnabledPluginIds(options.configPath ?? DEFAULT_CONFIG_PATH);
-  const assembly = assemble(selectEnabledPlugins(options.plugins ?? defaultPlugins, enabledIds));
+export async function createSessionFromConfig(options: SessionConfigOptions = {}): Promise<Session> {
   return createSession({
-    assembly,
+    assembly: assemble(await loadPlugins(options.configPath ?? DEFAULT_CONFIG_PATH)),
     ...(options.playerId === undefined ? {} : { playerId: options.playerId }),
     ...(options.seed === undefined ? {} : { seed: options.seed }),
   });
@@ -183,7 +176,7 @@ export function createRequestHandler(
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
-  const session = options.session ?? createSessionFromConfig(options);
+  const session = options.session ?? (await createSessionFromConfig(options));
   const handler = createRequestHandler(session, options.distDir ?? DEFAULT_DIST_DIR);
   const server = createServer((req, res) => {
     void handler(req, res).catch(() => {
@@ -207,7 +200,6 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     server,
     url: `http://${urlHost}:${addr.port}/`,
     port: addr.port,
-    session,
     close: () => new Promise<void>((ok, fail) => server.close((err) => (err ? fail(err) : ok()))),
   };
 }

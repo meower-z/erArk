@@ -10,9 +10,6 @@
   },
   "dependencies": {
     "@erark/base": "workspace:*",
-    "@erark/plugin-favorability": "workspace:*",
-    "@erark/plugin-talk": "workspace:*",
-    "@erark/plugin-world": "workspace:*",
     "@erark/protocol": "workspace:*",
     "@erark/session": "workspace:*"
   }

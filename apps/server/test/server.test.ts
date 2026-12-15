@@ -11,7 +11,7 @@ import { assemble, contribute, definePlugin } from "@erark/base";
 import type { Frame } from "@erark/protocol";
 import { ACTIONS, createSession, INSTRUCTIONS, NARRATE, NEW_GAME, STATS } from "@erark/session";
 import { runCli } from "../src/cli.ts";
-import { createSessionFromConfig, DEFAULT_CONFIG_PATH, loadEnabledPluginIds, startServer } from "../src/server.ts";
+import { createSessionFromConfig, DEFAULT_CONFIG_PATH, loadPlugins, startServer } from "../src/server.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -61,18 +61,12 @@ test("HTTP server serves static files with strict containment and handles POST /
 
   const distDir = join(root, "dist");
   const siblingDir = join(root, "dist-sibling");
-  const configPath = join(root, "plugins.json");
   await mkdir(distDir, { recursive: true });
   await mkdir(siblingDir, { recursive: true });
   await writeFile(join(distDir, "index.html"), "<!doctype html><h1>ok</h1>");
   await writeFile(join(siblingDir, "secret.txt"), "top-secret");
-  await writeFile(configPath, JSON.stringify({ enabled: ["sample"] }));
 
-  const running = await startServer({
-    plugins: [makeSamplePlugin()],
-    configPath,
-    distDir,
-  });
+  const running = await startServer({ session: createSession({ assembly: assemble([makeSamplePlugin()]) }), distDir });
   t.after(() => running.close());
 
   const home = await fetch(running.url);
@@ -140,18 +134,54 @@ test("HTTP server serves static files with strict containment and handles POST /
   assert.equal(afterCrash.status, 500);
 });
 
-test("config/plugins.json loads cleanly and unknown plugin IDs fail fast", () => {
-  const enabled = loadEnabledPluginIds(DEFAULT_CONFIG_PATH);
-  assert.ok(enabled.length >= 1);
-  assert.equal(createSessionFromConfig().snapshot.rev, 0);
-  assert.throws(
-    () => createSessionFromConfig({ plugins: [], enabledIds: ["missing"] }),
-    /Unknown enabled plugin "missing"/,
+test("plugins load from plugins/<id>/index.ts in config order and invalid entries fail fast", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "erark-plugins-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let n = 0;
+  const config = async (enabled: readonly string[]) => {
+    const configPath = join(root, `plugins-${n++}.json`);
+    await writeFile(configPath, JSON.stringify({ enabled }));
+    return configPath;
+  };
+
+  const frame = (await createSessionFromConfig()).handle({ t: "hello" }).frame;
+  assert.deepEqual(frame.enabledPlugins, ["world", "favorability", "talk"]);
+  assert.deepEqual(
+    (await loadPlugins(await config(["talk", "favorability", "world"]))).map((p) => p.id),
+    ["talk", "favorability", "world"],
+  );
+  const worldOnly = await createSessionFromConfig({ configPath: await config(["world"]) });
+  assert.deepEqual(worldOnly.handle({ t: "hello" }).frame.enabledPlugins, ["world"]);
+
+  await assert.rejects(loadPlugins(await config(["missing"])), /Unknown enabled plugin "missing"/);
+  await assert.rejects(
+    loadPlugins(await config(["../plugins/world"])),
+    /Unknown enabled plugin "\.\.\/plugins\/world"/,
+  );
+  await assert.rejects(
+    createSessionFromConfig({ configPath: await config(["world", "world"]) }),
+    /Duplicate plugin id "world"/,
+  );
+
+  const pluginsDir = join(root, "plugins");
+  await mkdir(join(pluginsDir, "alpha"), { recursive: true });
+  await mkdir(join(pluginsDir, "bare"), { recursive: true });
+  await writeFile(join(pluginsDir, "alpha", "index.ts"), 'export default { id: "beta" };\n');
+  await writeFile(join(pluginsDir, "bare", "index.ts"), "export const id = 1;\n");
+  await writeFile(join(pluginsDir, "loose"), "");
+  await assert.rejects(loadPlugins(await config(["loose"]), pluginsDir), /Unknown enabled plugin "loose"/);
+  await assert.rejects(
+    loadPlugins(await config(["alpha"]), pluginsDir),
+    /"alpha" must default-export a plugin with id "alpha"/,
+  );
+  await assert.rejects(
+    loadPlugins(await config(["bare"]), pluginsDir),
+    /"bare" must default-export a plugin with id "bare"/,
   );
 });
 
 test("CLI driver executes choices, reports 409 resync, and runs standalone smoke test", async () => {
-  const session = createSessionFromConfig({ plugins: [makeSamplePlugin()], enabledIds: ["sample"] });
+  const session = createSession({ assembly: assemble([makeSamplePlugin()]) });
   const output = new PassThrough();
   let captured = "";
   output.on("data", (chunk: Buffer) => {

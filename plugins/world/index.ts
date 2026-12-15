@@ -158,3 +158,5 @@ export const worldPlugin: PluginDef = definePlugin({
     contributeView(SCENE_VIEW, buildSceneView),
   ],
 });
+
+export default worldPlugin;

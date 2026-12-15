@@ -66,7 +66,7 @@ export async function runCli(
 
 const isEntry = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isEntry) {
-  const session = createSessionFromConfig({
+  const session = await createSessionFromConfig({
     configPath: process.env.ERARK_PLUGINS_CONFIG ?? DEFAULT_CONFIG_PATH,
   });
   await runCli(session, process.stdin, process.stdout);

@@ -26,15 +26,6 @@ importers:
       '@erark/base':
         specifier: workspace:*
         version: link:../../packages/base
-      '@erark/plugin-favorability':
-        specifier: workspace:*
-        version: link:../../plugins/favorability
-      '@erark/plugin-talk':
-        specifier: workspace:*
-        version: link:../../plugins/talk
-      '@erark/plugin-world':
-        specifier: workspace:*
-        version: link:../../plugins/world
       '@erark/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -47,12 +38,6 @@ importers:
       '@erark/base':
         specifier: workspace:*
         version: link:../../packages/base
-      '@erark/plugin-favorability':
-        specifier: workspace:*
-        version: link:../../plugins/favorability
-      '@erark/plugin-world':
-        specifier: workspace:*
-        version: link:../../plugins/world
       '@erark/web-kit':
         specifier: workspace:*
         version: link:../../packages/web-kit

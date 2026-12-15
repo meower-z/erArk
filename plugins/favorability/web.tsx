@@ -26,3 +26,5 @@ export const favorabilityWebPlugin: PluginDef = definePlugin({
   requires: [worldWebPlugin],
   contributions: [contribute(CHARACTER_BADGES, "favorability.badge", FavorabilityBadge)],
 });
+
+export default favorabilityWebPlugin;
