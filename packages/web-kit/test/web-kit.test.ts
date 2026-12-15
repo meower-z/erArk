@@ -9,6 +9,7 @@ import {
   createRpcTransport,
   formatGameTime,
   isResyncFrame,
+  type RpcTransport,
   selectEnabledPlugins,
   shouldReplayActFrame,
 } from "../src/rpc.ts";
@@ -214,6 +215,31 @@ test("shouldReplayActFrame handles 409 resync from empty history and overlapping
     offset: 0,
   });
   assert.equal(shouldReplayActFrame(2, 1, fullOverwrite), true);
+});
+
+test("shouldReplayActFrame preserves 409 resync when wrapper transports clone the reply", async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(409, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify(makeFrame({ snapshot: { rev: 1, now: 5, views: {}, choices: [] }, packets: [story1], offset: 0 })),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert(address !== null && typeof address !== "string");
+  const baseTransport = createRpcTransport(`http://127.0.0.1:${address.port}/rpc`);
+  const structuredCloneTransport: RpcTransport = async (msg) => structuredClone(await baseTransport(msg));
+  const spreadCloneTransport: RpcTransport = async (msg) => ({ ...(await baseTransport(msg)) });
+
+  try {
+    const deepCloned = await structuredCloneTransport({ t: "act", rev: 0, choice: "c1" });
+    assert.equal(shouldReplayActFrame(0, 0, deepCloned), true);
+
+    const shallowCloned = await spreadCloneTransport({ t: "act", rev: 0, choice: "c1" });
+    assert.equal(shouldReplayActFrame(0, 0, shallowCloned), true);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
 });
 
 test("formatGameTime formats minutes into day and 24-hour clock", () => {
