@@ -28,7 +28,7 @@ const ENTITIES_IN_ROOM = defineIndex<Record<string, readonly EntityId[]>>({
   owner: "world",
   sources: [LOCATION, WATCH_ROSTER],
   build(v) {
-    const byRoom: Record<string, EntityId[]> = {};
+    const byRoom = Object.create(null) as Record<string, EntityId[]>;
     for (const who of v.actors()) {
       const room = v.getEntity(LOCATION, who);
       if (room.length === 0) continue;

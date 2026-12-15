@@ -28,16 +28,16 @@ function speechFor(lines: readonly string[], favorability: number): string {
 
 export const talkPlugin: PluginDef = definePlugin({
   id: "talk",
-  requires: [worldPlugin, favorabilityPlugin],
+  requires: [worldPlugin],
   contributions: [
     contribute(ACTIONS, TALK_ACTION, {
       duration: (r, actor, args) => {
         parseTalkTarget(r, actor, args);
         return 10;
       },
-      end: (w, _actor, activity) => {
+      end: (w, _actor, activity, assembly) => {
         const t = talkTarget(activity.args);
-        if (typeof t === "string") addFavorability(w, t, 1);
+        if (typeof t === "string" && assembly.plugins.includes(favorabilityPlugin)) addFavorability(w, t, 1);
       },
     }),
     contribute(INSTRUCTIONS, TALK_ACTION, (r) =>
@@ -55,6 +55,7 @@ export const talkPlugin: PluginDef = definePlugin({
       if (typeof target !== "string") return null;
       const targetName = nameOf(r, target);
       const lines = resolveWorld(assembly).characterDef(target)?.talkLines ?? [];
+      const favorability = assembly.plugins.includes(favorabilityPlugin) ? favorabilityOf(r, target) : 1;
       return {
         kind: "story",
         facts: {
@@ -65,7 +66,7 @@ export const talkPlugin: PluginDef = definePlugin({
           room: locationOf(r, r.playerId),
         },
         notice: [{ kind: "text", text: `你与${targetName}交谈了一会儿。` }],
-        story: [{ kind: "speech", speaker: targetName, text: speechFor(lines, favorabilityOf(r, target)) }],
+        story: [{ kind: "speech", speaker: targetName, text: speechFor(lines, favorability) }],
       };
     }),
   ],

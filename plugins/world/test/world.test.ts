@@ -215,6 +215,31 @@ test("world runs cleanly with zero registered rooms", () => {
   session.verifyIndexes();
 });
 
+test("world indexes actors in rooms whose ids shadow Object.prototype keys", () => {
+  const map = mapPlugin(
+    [
+      { id: "constructor", name: "构造间", exits: ["toString"], tags: ["start"] },
+      { id: "toString", name: "字符间", exits: ["constructor"] },
+    ],
+    [{ id: "amiya", name: "阿米娅", startRoom: "constructor" }],
+  );
+  const session = createSession({ assembly: worldOf(map) });
+  assert.deepEqual(session.handle({ t: "hello" }).frame.snapshot.views[SCENE_VIEW.id], {
+    roomId: "constructor",
+    roomName: "构造间",
+    characters: [{ id: "amiya", name: "阿米娅" }],
+  } satisfies SceneView);
+  const moved = session.handle({ t: "act", rev: 0, choice: "world.move.toString" });
+  assert.equal(moved.status, 200);
+  assert.deepEqual(moved.frame.snapshot.views[SCENE_VIEW.id], {
+    roomId: "toString",
+    roomName: "字符间",
+    characters: [],
+  } satisfies SceneView);
+  assert.equal(session.crashed, false);
+  session.verifyIndexes();
+});
+
 test("resolveWorld memoizes one catalog per assembly and answers room, tag, and character queries", () => {
   const assembly = worldOf(
     mapPlugin(
