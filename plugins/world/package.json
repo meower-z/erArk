@@ -1,0 +1,19 @@
+{
+  "name": "@erark/plugin-world",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./shared": "./shared.ts",
+    "./web": "./web.tsx"
+  },
+  "dependencies": {
+    "@erark/base": "workspace:*",
+    "@erark/kernel": "workspace:*",
+    "@erark/protocol": "workspace:*",
+    "@erark/session": "workspace:*",
+    "@erark/web-kit": "workspace:*",
+    "preact": "10.29.8"
+  }
+}

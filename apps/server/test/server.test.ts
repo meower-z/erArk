@@ -141,7 +141,9 @@ test("HTTP server serves static files with strict containment and handles POST /
 });
 
 test("config/plugins.json loads cleanly and unknown plugin IDs fail fast", () => {
-  assert.deepEqual(loadEnabledPluginIds(DEFAULT_CONFIG_PATH), []);
+  const enabled = loadEnabledPluginIds(DEFAULT_CONFIG_PATH);
+  assert.ok(enabled.length >= 1);
+  assert.equal(createSessionFromConfig().snapshot.rev, 0);
   assert.throws(
     () => createSessionFromConfig({ plugins: [], enabledIds: ["missing"] }),
     /Unknown enabled plugin "missing"/,
@@ -169,5 +171,5 @@ test("CLI driver executes choices, reports 409 resync, and runs standalone smoke
   child.child.stdin?.end("q\n");
   const { stdout } = await child;
   assert.match(stdout, /\[rev=0 now=0\]/);
-  assert.match(stdout, /\(no choices\)/);
+  assert.match(stdout, /1\. /);
 });
