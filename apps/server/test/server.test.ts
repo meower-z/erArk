@@ -103,6 +103,13 @@ test("HTTP server serves static files with strict containment and handles POST /
       body: typeof body === "string" ? body : JSON.stringify(body),
     });
 
+  const badMedia = await fetch(`${running.url}rpc`, {
+    method: "POST",
+    headers: { "content-type": "text/plain" },
+    body: JSON.stringify({ t: "hello" }),
+  });
+  assert.equal(badMedia.status, 415);
+
   const bad = await post("{bad json");
   assert.equal(bad.status, 400);
 

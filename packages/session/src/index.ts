@@ -1,4 +1,11 @@
-import { type Assembly, type Contribution, contribute, definePoint, type Point } from "@erark/base";
+import {
+  type Assembly,
+  type Contribution,
+  contribute,
+  definePoint,
+  type OwnedContribution,
+  type Point,
+} from "@erark/base";
 import {
   type ActionDef,
   type AnyField,
@@ -94,12 +101,6 @@ export function contributeView<T extends Json>(key: ViewKey<T>, build: ViewBuild
   return contribute(VIEWS, key.id, build);
 }
 
-interface Entry<T> {
-  readonly owner: string;
-  readonly key: string;
-  readonly value: T;
-}
-
 function checkKey(pid: string, key: string, pointId: string): void {
   if (key !== pid && !key.startsWith(`${pid}.`)) {
     throw new Error(`Plugin "${pid}" contributed key "${key}" to "${pointId}" without "${pid}." prefix`);
@@ -120,20 +121,13 @@ function collect<T>(
   assembly: Assembly,
   point: Point<T>,
   validate: (pid: string, key: string, pointId: string, value: NoInfer<T>) => void,
-): readonly Entry<T>[] {
-  const out: Entry<T>[] = [];
-  for (const plugin of assembly.plugins) {
-    for (const c of plugin.contributions ?? []) {
-      if (c.point !== point) continue;
-      const value = c.value as T;
-      validate(plugin.id, c.key, point.id, value);
-      out.push({ owner: plugin.id, key: c.key, value });
-    }
-  }
-  return Object.freeze(out);
+): readonly OwnedContribution<T>[] {
+  const entries = assembly.contributions(point);
+  for (const { owner, key, value } of entries) validate(owner, key, point.id, value);
+  return entries;
 }
 
-function collectStats(r: ReadView, collectors: readonly Entry<StatCollector>[]): Map<string, StatReading> {
+function collectStats(r: ReadView, collectors: readonly OwnedContribution<StatCollector>[]): Map<string, StatReading> {
   const out = new Map<string, StatReading>();
   for (const { owner, value } of collectors) {
     for (const reading of value(r.forPlugin(owner))) {
@@ -179,10 +173,10 @@ function normalizeStories(raw: StoryPacket | readonly StoryPacket[] | null | und
 export class Session {
   readonly enabledPlugins: readonly string[];
   readonly #kernel: Kernel;
-  readonly #views: readonly Entry<ViewBuilder>[];
-  readonly #instructions: readonly Entry<InstructionProvider>[];
-  readonly #stats: readonly Entry<StatCollector>[];
-  readonly #narrators: readonly Entry<Narrator>[];
+  readonly #views: readonly OwnedContribution<ViewBuilder>[];
+  readonly #instructions: readonly OwnedContribution<InstructionProvider>[];
+  readonly #stats: readonly OwnedContribution<StatCollector>[];
+  readonly #narrators: readonly OwnedContribution<Narrator>[];
   readonly #history: TurnPacket[] = [];
   #rev = 0;
   #crashed = false;

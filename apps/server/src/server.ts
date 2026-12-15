@@ -140,6 +140,8 @@ export function createRequestHandler(
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
     if (pathname === "/rpc") {
       if (req.method !== "POST") return replyText(res, 405, "method not allowed", { allow: "POST" });
+      const contentType = (req.headers["content-type"] ?? "").split(";", 1)[0]?.trim().toLowerCase();
+      if (contentType !== "application/json") return replyJson(res, 415, { error: "unsupported media type" });
       const raw = await readBody(req);
       if (raw === null) return replyJson(res, 413, { error: "request body too large" });
       const msg = parseClientMsg(raw);
@@ -167,8 +169,9 @@ export function createRequestHandler(
       if (!realFile.startsWith(realPrefix)) return replyText(res, 403, "forbidden");
       const info = await stat(realFile);
       if (!info.isFile()) return replyText(res, 404, "not found");
+      const body = await readFile(realFile);
       res.writeHead(200, { "content-type": MIME[extname(realFile)] ?? "application/octet-stream" });
-      res.end(await readFile(realFile));
+      res.end(body);
     } catch {
       replyText(res, 404, "not found");
     }
@@ -186,14 +189,19 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   });
   const host = options.host ?? "127.0.0.1";
   await new Promise<void>((ok, fail) => {
+    const onListening = () => {
+      server.off("error", fail);
+      ok();
+    };
     server.once("error", fail);
-    server.listen(options.port ?? 0, host, ok);
+    server.listen(options.port ?? 0, host, onListening);
   });
   const addr = server.address();
   if (addr === null || typeof addr === "string") throw new Error("Server did not bind to an IP address");
+  const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   return {
     server,
-    url: `http://${host}:${addr.port}/`,
+    url: `http://${urlHost}:${addr.port}/`,
     port: addr.port,
     session,
     close: () => new Promise<void>((ok, fail) => server.close((err) => (err ? fail(err) : ok()))),
