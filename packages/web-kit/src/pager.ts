@@ -79,10 +79,21 @@ export function createPagerState(): PagerState {
   };
 }
 
-export function replayPager(packets: readonly TurnPacket[]): PagerState {
-  const visible = packets.filter((p) => packetBeat(p) !== null);
+export function replayPager(packets: readonly TurnPacket[], packetTurns?: readonly (number | undefined)[]): PagerState {
+  const historyRounds: TurnPacket[][] = [];
+  let currentTurn: number | undefined;
+  for (const [i, packet] of packets.entries()) {
+    if (packetBeat(packet) === null) continue;
+    const turn = packetTurns?.[i];
+    const last = historyRounds[historyRounds.length - 1];
+    if (last !== undefined && turn === currentTurn) last.push(packet);
+    else {
+      historyRounds.push([packet]);
+      currentTurn = turn;
+    }
+  }
   return {
-    historyRounds: visible.length > 0 ? [visible] : [],
+    historyRounds,
     activePackets: [],
     pendingPackets: [],
     unreadIndex: 0,

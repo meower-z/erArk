@@ -387,12 +387,24 @@ test("Tk-parity shell reconciles 409 resync from empty history and overlapping f
     if (msg.choice === "resync_empty") {
       return {
         status: 409,
-        body: { enabledPlugins: [], snapshot: { rev: 1, now: 5, views: {}, choices }, packets: [p1, p2], offset: 0 },
+        body: {
+          enabledPlugins: [],
+          snapshot: { rev: 1, now: 5, views: {}, choices },
+          packets: [p1, p2],
+          packetTurns: [1, 2],
+          offset: 0,
+        },
       };
     }
     return {
       status: 200,
-      body: { enabledPlugins: [], snapshot: { rev: 2, now: 15, views: {}, choices }, packets: [p2, p3], offset: 1 },
+      body: {
+        enabledPlugins: [],
+        snapshot: { rev: 2, now: 15, views: {}, choices },
+        packets: [p2, p3],
+        packetTurns: [2, 3],
+        offset: 1,
+      },
     };
   });
   t.after(() => server.close());
@@ -410,11 +422,13 @@ test("Tk-parity shell reconciles 409 resync from empty history and overlapping f
   await page.locator('.er-tail[data-rev="1"]').waitFor();
   assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 0);
   assert.equal(await page.locator(".er-packet").count(), 2);
+  assert.equal(await page.locator(".er-round").count(), 2);
 
   await page.getByRole("button", { name: "重叠帧同步" }).click();
   await page.locator('.er-tail[data-rev="2"]').waitFor();
   assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 0);
   assert.equal(await page.locator(".er-packet").count(), 3);
+  assert.equal(await page.locator(".er-round").count(), 3);
   const text = (await page.locator(".er-scrollback").textContent()) ?? "";
   assert.equal(text.split("第二回合内容。").length - 1, 1);
   assert.match(text, /第三回合覆盖内容。/);

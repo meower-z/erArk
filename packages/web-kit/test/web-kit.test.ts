@@ -5,6 +5,7 @@ import { assemble, contribute, definePlugin, definePoint } from "@erark/base";
 import type { Frame, StoryPacket, SummaryPacket } from "@erark/protocol";
 import {
   applyFrame,
+  applyPacketTurns,
   createRpcTransport,
   formatGameTime,
   isResyncFrame,
@@ -53,11 +54,23 @@ test("applyFrame replays full history at offset 0 and appends idempotently at po
 
   const resynced = applyFrame(appended, makeFrame({ offset: 0, packets: [story2] }));
   assert.deepEqual(resynced, [story2]);
+
+  const turns0 = applyPacketTurns([], makeFrame({ offset: 0, packets: [story1, summary1], packetTurns: [1, 1] }));
+  assert.deepEqual(turns0, [1, 1]);
+  const turns1 = applyPacketTurns(turns0, makeFrame({ offset: 2, packets: [story2], packetTurns: [2] }));
+  assert.deepEqual(turns1, [1, 1, 2]);
+  const turnsOverlap = applyPacketTurns(
+    turns1,
+    makeFrame({ offset: 1, packets: [summary1, story2], packetTurns: [1, 3] }),
+  );
+  assert.deepEqual(turnsOverlap, [1, 1, 3]);
+  const turnsOmitted = applyPacketTurns(turns1, makeFrame({ offset: 0, packets: [story1, story2] }));
+  assert.deepEqual(turnsOmitted, [undefined, undefined]);
 });
 
 test("createRpcTransport handles 200 frames, 409 resync frames, and throws on 500 or invalid payloads", async () => {
   const received: unknown[] = [];
-  let mode: "ok" | "conflict" | "error" | "bad_json" = "ok";
+  let mode: "ok" | "conflict" | "error" | "bad_json" | "bad_turns" = "ok";
 
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -68,16 +81,26 @@ test("createRpcTransport handles 200 frames, 409 resync frames, and throws on 50
 
     if (mode === "ok") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(makeFrame({ packets: [story1], offset: 0 })));
+      res.end(JSON.stringify(makeFrame({ packets: [story1], packetTurns: [1], offset: 0 })));
       return;
     }
     if (mode === "conflict") {
       res.writeHead(409, { "content-type": "application/json" });
       res.end(
         JSON.stringify(
-          makeFrame({ snapshot: { rev: 4, now: 20, views: {}, choices: [] }, packets: [story1, story2], offset: 0 }),
+          makeFrame({
+            snapshot: { rev: 4, now: 20, views: {}, choices: [] },
+            packets: [story1, story2],
+            packetTurns: [1, 4],
+            offset: 0,
+          }),
         ),
       );
+      return;
+    }
+    if (mode === "bad_turns") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(makeFrame({ packets: [story1, story2], packetTurns: [1], offset: 0 })));
       return;
     }
     if (mode === "bad_json") {
@@ -112,6 +135,9 @@ test("createRpcTransport handles 200 frames, 409 resync frames, and throws on 50
     await assert.rejects(() => transport({ t: "act", rev: 4, choice: "c1" }), /HTTP 500/);
 
     mode = "bad_json";
+    await assert.rejects(() => transport({ t: "hello" }), /Invalid frame payload/);
+
+    mode = "bad_turns";
     await assert.rejects(() => transport({ t: "hello" }), /Invalid frame payload/);
 
     assert.deepEqual(received[0], { t: "hello" });

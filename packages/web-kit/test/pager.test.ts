@@ -68,6 +68,18 @@ test("replayPager confirms history immediately and opens tail panel with zero pa
   assert.equal(replayed.paused, false);
   assert.equal(replayed.historyRounds.length, 1);
   assert.equal(replayed.historyRounds[0]?.length, 2);
+
+  const s1 = makeStory("第一回合");
+  const d1 = makeSummary(1);
+  const n2 = makeNotice("移动到走廊");
+  const n3 = makeNotice("回到办公室");
+  const blank: SummaryPacket = { kind: "summary", now: 12, deltas: [] };
+  const s4 = makeStory("第四回合");
+  const d4 = makeSummary(2);
+  const grouped = replayPager([s1, d1, n2, n3, blank, s4, d4], [1, 1, 2, 3, 3, 4, 4]);
+  assert.equal(grouped.slot, "panel");
+  assert.equal(grouped.paused, false);
+  assert.deepEqual(grouped.historyRounds, [[s1, d1], [n2], [n3], [s4, d4]]);
 });
 
 test("story and summary pause separately with idle slot on empty history and spacer on non-empty history", () => {
