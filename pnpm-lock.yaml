@@ -29,6 +29,9 @@ importers:
       '@erark/plugin-favorability':
         specifier: workspace:*
         version: link:../../plugins/favorability
+      '@erark/plugin-talk':
+        specifier: workspace:*
+        version: link:../../plugins/talk
       '@erark/plugin-world':
         specifier: workspace:*
         version: link:../../plugins/world
@@ -114,6 +117,24 @@ importers:
       preact:
         specifier: 10.29.8
         version: 10.29.8
+
+  plugins/talk:
+    dependencies:
+      '@erark/base':
+        specifier: workspace:*
+        version: link:../../packages/base
+      '@erark/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@erark/plugin-favorability':
+        specifier: workspace:*
+        version: link:../favorability
+      '@erark/plugin-world':
+        specifier: workspace:*
+        version: link:../world
+      '@erark/session':
+        specifier: workspace:*
+        version: link:../../packages/session
 
   plugins/world:
     dependencies:
