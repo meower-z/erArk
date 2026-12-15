@@ -11,6 +11,7 @@ import {
   globalMap,
   type KernelSpec,
   type ReadView,
+  type TriggerView,
   WATCH_ACTIONS,
   type WriteHandle,
 } from "@erark/kernel";
@@ -384,6 +385,42 @@ test("every init hook, time hook and event trigger gets a view that closes when 
     kernel.read("world", (r) => r.getGlobal(TICKS)),
     0,
   );
+});
+
+test("read-only callbacks, index builds and action ends get views that close when they return", () => {
+  const leaked: TriggerView[] = [];
+  const PEEK = defineIndex<number>({
+    id: "world.peek",
+    owner: "world",
+    sources: [TICKS],
+    build: (v) => leaked.push(v),
+  });
+  const { kernel, hooks } = build({
+    indexes: [BUSY, PEEK],
+    actions: [
+      {
+        id: "world.look",
+        owner: "world",
+        duration: (r) => leaked.push(r),
+        end: (w) => void leaked.push(w, w.forPlugin("talk")),
+      },
+    ],
+    clampTimeElapse: [
+      (v, _from, to) => {
+        leaked.push(v);
+        return to;
+      },
+    ],
+    decideNpc: (r) => {
+      leaked.push(r);
+      return null;
+    },
+  });
+  kernel.setup(hooks);
+  kernel.read("world", (r) => void leaked.push(r));
+  kernel.play({ action: "world.look" });
+  assert.ok(leaked.length >= 7);
+  for (const view of leaked) assert.throws(() => view.clock, /scope ended/);
 });
 
 test("an action draws its duration and its start effect from distinct streams", () => {

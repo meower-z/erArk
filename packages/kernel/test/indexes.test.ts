@@ -1,50 +1,49 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type DirtyChange, defineIndex, globalField, WATCH_CLOCK } from "@erark/kernel";
-import { Store } from "../src/store.ts";
-import { activity, BUSY, COUNTS, calls, DAY, FAVOR, LOCATION, makeStore, ROOMS } from "./fixture.ts";
+import { createKernel, type DirtyChange, defineIndex, globalField, type KernelSpec } from "@erark/kernel";
+import { BUSY, COUNTS, calls, DAY, FAVOR, harness, LOCATION, makeKernel, ROOMS } from "./fixture.ts";
+
+const open = (spec: Partial<KernelSpec>) => createKernel({ playerId: "p", actions: [], ...spec });
 
 test("indexes build at startup in dependency order and stay in parity", () => {
-  const store = makeStore();
-  store.trigger((v) => {
+  const { kernel } = makeKernel();
+  kernel.read("world", (v) => {
     assert.deepEqual(v.lookup(ROOMS), { office: ["doctor"] });
     assert.deepEqual(v.lookup(COUNTS), { office: 1 });
     assert.deepEqual(v.lookup(BUSY), []);
   });
-  store.verifyIndexes();
+  kernel.verifyIndexes();
 });
 
 test("lookups see writes made earlier in the same scope", () => {
-  const store = makeStore();
-  store.write("world", (w) => {
+  const h = makeKernel();
+  h.write((w) => {
     w.addActor("amiya");
     w.setEntity(LOCATION, "amiya", "hall");
     assert.deepEqual(w.lookup(ROOMS), { hall: ["amiya"], office: ["doctor"] });
     assert.deepEqual(w.lookup(COUNTS), { hall: 1, office: 1 });
   });
-  store.verifyIndexes();
+  h.kernel.verifyIndexes();
 });
 
 test("only indexes whose sources changed recompute, and unchanged values stop propagation", () => {
-  const store = makeStore();
-  store.takeChanges();
+  const h = makeKernel();
   const before = { ...calls };
-  store.write("favor", (w) => w.setEntity(FAVOR, "doctor", 5));
-  store.write("world", (w) => w.setGlobal(DAY, 3));
-  store.refreshIndexes();
+  h.write((w) => w.setEntity(FAVOR, "doctor", 5));
+  h.write((w) => w.setGlobal(DAY, 3));
   assert.deepEqual(calls, before);
 
-  store.write("world", (w) => w.setEntity(LOCATION, "nobody", "office"));
-  store.refreshIndexes();
+  h.write((w) => w.setEntity(LOCATION, "nobody", "office"));
   assert.equal(calls.rooms, before.rooms + 1);
   assert.equal(calls.counts, before.counts);
 
-  store.write("world", (w) => w.setEntity(LOCATION, "doctor", "hall"));
-  const changes = store.takeChanges();
+  h.takeChanges();
+  h.write((w) => w.setEntity(LOCATION, "doctor", "hall"));
+  const changes = h.takeChanges();
   assert.equal(calls.counts, before.counts + 1);
-  assert.ok([...changes].some((c) => c.target === COUNTS));
-  assert.ok(![...changes].some((c) => c.target === BUSY));
-  store.verifyIndexes();
+  assert.ok(changes.includes("world.counts||"));
+  assert.ok(!changes.includes("world.busy||"));
+  h.kernel.verifyIndexes();
 });
 
 test("update receives only the changes that match its sources", () => {
@@ -52,39 +51,46 @@ test("update receives only the changes that match its sources", () => {
   const probe = defineIndex<number>({
     id: "probe.count",
     owner: "probe",
-    sources: [WATCH_CLOCK, DAY],
-    build: (v) => v.clock,
-    update(v, _prev, changed) {
+    sources: [DAY, FAVOR],
+    build: () => 0,
+    update(_v, prev, changed) {
       seen.push([...changed]);
-      return v.clock;
+      return prev + 1;
     },
   });
-  const other = new Store({ playerId: "p", fields: [DAY, FAVOR], indexes: [probe] });
-  other.write("probe", (w) => w.setEntity(FAVOR, "p", 1));
-  other.setClock(4);
-  other.write("probe", (w) => w.setGlobal(DAY, 2));
-  other.refreshIndexes();
+  const h = harness({ playerId: "p", fields: [DAY, FAVOR, LOCATION], indexes: [probe] });
+  h.write((w) => {
+    w.setEntity(FAVOR, "p", 1);
+    w.setEntity(LOCATION, "p", "hall");
+    w.setGlobal(DAY, 2);
+  });
   assert.deepEqual(
     seen.map((batch) => batch.map((c) => c.target)),
-    [[WATCH_CLOCK, DAY]],
+    [[FAVOR, DAY]],
   );
-  other.trigger((v) => assert.equal(v.lookup(probe), 4));
+  h.kernel.read("probe", (v) => assert.equal(v.lookup(probe), 1));
 });
 
 test("incremental update stays equal to a full rebuild", () => {
-  const store = makeStore();
-  store.write("world", (w) => {
-    w.addActor("amiya");
-    w.addActor("kaltsit");
-  });
   const before = calls.busy;
-  store.setActivity("amiya", activity(0, 5));
-  store.setActivity("kaltsit", activity(0, 2));
-  store.trigger((v) => assert.deepEqual(v.lookup(BUSY), ["amiya", "kaltsit"]));
-  store.setActivity("kaltsit", undefined);
-  store.trigger((v) => assert.deepEqual(v.lookup(BUSY), ["amiya"]));
-  assert.equal(calls.busy, before + 2);
-  store.verifyIndexes();
+  const { kernel } = makeKernel(
+    7n,
+    { decideNpc: (r, who) => (r.clock === 0 ? { action: "world.wait", args: who === "amiya" ? 5 : 2 } : null) },
+    [
+      {
+        owner: "world",
+        run(w) {
+          w.addActor("amiya");
+          w.addActor("kaltsit");
+        },
+      },
+    ],
+  );
+  kernel.read("world", (v) => assert.deepEqual(v.lookup(BUSY), ["amiya", "kaltsit"]));
+  kernel.play({ action: "world.wait", args: 2 });
+  kernel.read("world", (v) => assert.deepEqual(v.lookup(BUSY), ["amiya"]));
+  assert.equal(calls.busy, before + 5);
+  kernel.verifyIndexes();
 });
 
 test("verifyIndexes catches an update that drifts from build", () => {
@@ -96,16 +102,16 @@ test("verifyIndexes catches an update that drifts from build", () => {
     build: (v) => v.getGlobal(COUNTER),
     update: (_v, prev) => prev + 2,
   });
-  const store = new Store({ playerId: "p", fields: [COUNTER], indexes: [drifting] });
-  store.write("drift", (w) => w.setGlobal(COUNTER, 1));
-  assert.throws(() => store.verifyIndexes(), /drift.value drifted/);
+  const h = harness({ playerId: "p", fields: [COUNTER], indexes: [drifting] });
+  h.write((w) => w.setGlobal(COUNTER, 1));
+  assert.throws(() => h.kernel.verifyIndexes(), /drift.value drifted/);
   assert.equal(
-    store.read("drift", (r) => r.getGlobal(COUNTER)),
+    h.kernel.read("drift", (r) => r.getGlobal(COUNTER)),
     1,
   );
 });
 
-test("index crash latches the store even if caught in caller, and unbuilt index lookup throws", () => {
+test("index crash latches the kernel even if caught in the callback, and unbuilt index lookup throws", () => {
   const TRIGGER = globalField<number>("boom.trigger", 0);
   let explode = false;
   const unstable = defineIndex<number>({
@@ -117,14 +123,19 @@ test("index crash latches the store even if caught in caller, and unbuilt index 
       return v.getGlobal(TRIGGER);
     },
   });
-  const store = new Store({ playerId: "p", fields: [TRIGGER], indexes: [unstable] });
+  const h = harness({ playerId: "p", fields: [TRIGGER], indexes: [unstable] });
   explode = true;
-  store.write("boom", (w) => {
-    w.setGlobal(TRIGGER, 1);
-    assert.throws(() => w.lookup(unstable), /index boom/);
-    assert.throws(() => w.getGlobal(TRIGGER), /crashed/);
-  });
-  assert.throws(() => store.read("boom", () => 0), /busy or crashed/);
+  assert.throws(
+    () =>
+      h.write((w) => {
+        w.setGlobal(TRIGGER, 1);
+        assert.throws(() => w.lookup(unstable), /index boom/);
+        assert.throws(() => w.getGlobal(TRIGGER), /crashed/);
+      }),
+    /kernel is crashed/,
+  );
+  assert.equal(h.kernel.crashed, true);
+  assert.throws(() => h.kernel.read("boom", () => 0), /crashed/);
 
   const later = defineIndex<number>({ id: "order.later", owner: "order", sources: [TRIGGER], build: () => 1 });
   const early = defineIndex<number>({
@@ -133,7 +144,7 @@ test("index crash latches the store even if caught in caller, and unbuilt index 
     sources: [TRIGGER],
     build: (v) => v.lookup(later),
   });
-  assert.throws(() => new Store({ playerId: "p", fields: [TRIGGER], indexes: [early, later] }), /not initialized/);
+  assert.throws(() => open({ fields: [TRIGGER], indexes: [early, later] }), /not initialized/);
 });
 
 test("index definitions are validated at definition and startup", () => {
@@ -143,10 +154,10 @@ test("index definitions are validated at definition and startup", () => {
   const a = defineIndex<number>({ id: "g.a", owner: "g", sources: [DAY], build: () => 1 });
   const b = defineIndex<number>({ id: "g.b", owner: "g", sources: [a], build: (v) => v.lookup(a) + 1 });
   assert.ok(Object.isFrozen(a) && Object.isFrozen(a.sources));
-  assert.throws(() => new Store({ playerId: "p", indexes: [a] }), /unregistered/);
-  assert.throws(() => new Store({ playerId: "p", fields: [DAY], indexes: [b] }), /unregistered/);
-  const store = new Store({ playerId: "p", fields: [DAY], indexes: [b, a] });
-  store.trigger((v) => assert.equal(v.lookup(b), 2));
+  assert.throws(() => open({ indexes: [a] }), /unregistered/);
+  assert.throws(() => open({ fields: [DAY], indexes: [b] }), /unregistered/);
+  const kernel = open({ fields: [DAY], indexes: [b, a] });
+  kernel.read("g", (v) => assert.equal(v.lookup(b), 2));
 });
 
 test("self and cyclic index dependencies are rejected", () => {
@@ -157,9 +168,6 @@ test("self and cyclic index dependencies are rejected", () => {
   loopSources.push(b);
   const selfLoop = { ...self, sources: [] as unknown[] };
   selfLoop.sources.push(selfLoop);
-  assert.throws(() => new Store({ playerId: "p", fields: [DAY], indexes: [selfLoop as never] }), /depends on itself/);
-  assert.throws(
-    () => new Store({ playerId: "p", fields: [DAY], indexes: [a as never, b as never] }),
-    /cyclic.*c\.a, c\.b/,
-  );
+  assert.throws(() => open({ fields: [DAY], indexes: [selfLoop as never] }), /depends on itself/);
+  assert.throws(() => open({ fields: [DAY], indexes: [a as never, b as never] }), /cyclic.*c\.a, c\.b/);
 });

@@ -1,9 +1,9 @@
 import { type EventDef, EventPlan } from "./events.ts";
-import { checkId, checkPluginId, type EntityId } from "./fields.ts";
-import type { IndexPlan } from "./indexes.ts";
+import { type AnyField, type AnyIndex, type AnyMap, checkId, checkPluginId, type EntityId } from "./fields.ts";
+import { checkIndex, IndexPlan } from "./indexes.ts";
 import { freezeJson, type Json } from "./json.ts";
 import { exportWorld, type RawGameState, restoreWorld } from "./raw.ts";
-import { openWorld, type StoreSpec } from "./store.ts";
+import { checkSeed } from "./rng.ts";
 import { ReadView, scoped, TriggerView, WriteHandle } from "./views.ts";
 import { type Activity, World } from "./world.ts";
 
@@ -39,7 +39,12 @@ export interface TimeHook {
 export type ClampTime = (v: TriggerView, from: number, to: number) => number;
 export type DecideNpc = (r: ReadView, actor: EntityId) => ActionCall | null;
 
-export interface KernelSpec extends StoreSpec {
+export interface KernelSpec {
+  readonly playerId: EntityId;
+  readonly seed?: bigint;
+  readonly fields?: readonly AnyField[];
+  readonly maps?: readonly AnyMap[];
+  readonly indexes?: readonly AnyIndex[];
   readonly actions: readonly ActionDef[];
   readonly commands?: readonly CommandDef[];
   readonly events?: readonly EventDef[];
@@ -57,6 +62,15 @@ export interface TurnReport {
   readonly started: readonly ActorActivity[];
   readonly settled: readonly ActorActivity[];
   readonly interrupted: readonly ActorActivity[];
+}
+
+function ofKinds<T extends { readonly kind: string }>(
+  items: readonly T[],
+  kinds: readonly string[],
+  what: string,
+): T[] {
+  for (const item of items) if (!kinds.includes(item.kind)) throw new TypeError(`${what} cannot hold a ${item.kind}`);
+  return [...items];
 }
 
 function byId<T extends { readonly id: string; readonly owner: string }>(
@@ -93,13 +107,20 @@ export class Kernel {
   #settled: ActorActivity[] = [];
 
   constructor(spec: KernelSpec) {
-    [this.#world, this.#indexes] = openWorld(spec);
+    const fields = ofKinds(spec.fields ?? [], ["globalField", "entityField"], "fields");
+    const maps = ofKinds(spec.maps ?? [], ["globalMap", "entityMap"], "maps");
+    const indexes = ofKinds(spec.indexes ?? [], ["index"], "indexes");
+    for (const index of indexes) checkIndex(index);
+    this.#world = new World(spec.playerId, [...fields, ...maps, ...indexes]);
+    this.#world.seed = checkSeed(spec.seed ?? 0n);
+    this.#indexes = new IndexPlan(this.#world, indexes);
     this.#events = new EventPlan(this.#world, spec.events ?? []);
     this.#actions = byId(spec.actions, "action");
     this.#commands = byId(spec.commands ?? [], "command");
     this.#elapse = owned(spec.onTimeElapse ?? []);
     this.#clamps = Object.freeze([...(spec.clampTimeElapse ?? [])]);
     this.#decide = spec.decideNpc;
+    this.#indexes.rebuildAll();
   }
 
   get crashed(): boolean {
@@ -164,6 +185,7 @@ export class Kernel {
 
   #write(owner: string, fn: (w: WriteHandle) => void): void {
     scoped((scope) => new WriteHandle(this.#world, scope, owner), fn);
+    if (this.#world.crashed) throw new Error("kernel is crashed");
   }
 
   #commit(): void {
@@ -171,7 +193,7 @@ export class Kernel {
     this.#world.setSub(this.#world.sub + 1);
   }
 
-  #step = (owner: string, fn: (w: WriteHandle) => void): void => {
+  readonly #step = (owner: string, fn: (w: WriteHandle) => void): void => {
     this.#write(owner, fn);
     this.#commit();
   };
