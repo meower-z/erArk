@@ -26,6 +26,9 @@ importers:
       '@erark/base':
         specifier: workspace:*
         version: link:../../packages/base
+      '@erark/plugin-favorability':
+        specifier: workspace:*
+        version: link:../../plugins/favorability
       '@erark/plugin-world':
         specifier: workspace:*
         version: link:../../plugins/world
@@ -41,6 +44,9 @@ importers:
       '@erark/base':
         specifier: workspace:*
         version: link:../../packages/base
+      '@erark/plugin-favorability':
+        specifier: workspace:*
+        version: link:../../plugins/favorability
       '@erark/plugin-world':
         specifier: workspace:*
         version: link:../../plugins/world
@@ -81,6 +87,30 @@ importers:
       '@erark/protocol':
         specifier: workspace:*
         version: link:../protocol
+      preact:
+        specifier: 10.29.8
+        version: 10.29.8
+
+  plugins/favorability:
+    dependencies:
+      '@erark/base':
+        specifier: workspace:*
+        version: link:../../packages/base
+      '@erark/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@erark/plugin-world':
+        specifier: workspace:*
+        version: link:../world
+      '@erark/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@erark/session':
+        specifier: workspace:*
+        version: link:../../packages/session
+      '@erark/web-kit':
+        specifier: workspace:*
+        version: link:../../packages/web-kit
       preact:
         specifier: 10.29.8
         version: 10.29.8
