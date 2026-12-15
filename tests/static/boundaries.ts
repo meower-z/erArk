@@ -4,13 +4,7 @@ import { isCallExpression, isStringLiteral, type Node, SyntaxKind } from "typesc
 import { API, type Project } from "typescript/unstable/sync";
 import { checkPluginDescriptorExports } from "./descriptor_check.ts";
 import { createOverlayFs, type OverlayFs } from "./overlay_fs.ts";
-import {
-  checkPluginsAndRegistries,
-  isDefinePluginCall,
-  type PluginEntryKind,
-  type PluginImportMap,
-  walkAst,
-} from "./plugin_check.ts";
+import { checkPluginsAndRegistries, type PluginEntryKind, type PluginImportMap, walkAst } from "./plugin_check.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const BASE_INDEX = resolve(ROOT, "packages/base/src/index.ts");
@@ -143,22 +137,11 @@ function checkImportFences(projects: readonly Project[], overlay: OverlayFs, vio
       const sf = project.program.getSourceFile(fileName);
       if (sf === undefined) continue;
       const r = rel(fileName);
-      const isPluginEntry =
-        layer.kind.startsWith("plugin-") &&
-        (r === `plugins/${layer.name}/index.ts` || r === `plugins/${layer.name}/web.tsx`);
       walkAst(sf, (node) => {
-        if (!isCallExpression(node)) return;
-        if (node.expression.kind === SyntaxKind.ImportKeyword) {
-          const first = node.arguments[0];
-          if (!first || !isStringLiteral(first)) {
-            violations.push(`${r}: dynamic import() must use a static string literal`);
-          }
-        } else if (
-          layer.kind.startsWith("plugin-") &&
-          !isPluginEntry &&
-          isDefinePluginCall(project.checker, BASE_INDEX, node)
-        ) {
-          violations.push(`${r}: definePlugin() is only allowed in plugin index.ts or web.tsx`);
+        if (!isCallExpression(node) || node.expression.kind !== SyntaxKind.ImportKeyword) return;
+        const first = node.arguments[0];
+        if (!first || !isStringLiteral(first)) {
+          violations.push(`${r}: dynamic import() must use a static string literal`);
         }
       });
       for (const imp of sf.imports) {

@@ -17,9 +17,17 @@ import {
   NodeFlags,
   type SourceFile,
 } from "typescript/unstable/ast";
-import type { Checker, Project, Symbol as TsSymbol } from "typescript/unstable/sync";
-import { unalias } from "./descriptor_check.ts";
+import type { Project, Symbol as TsSymbol } from "typescript/unstable/sync";
 import type { OverlayFs } from "./overlay_fs.ts";
+import {
+  type CanonicalDecl,
+  checkPluginFileReferencesAndDefs,
+  isDefinePluginCall,
+  walkAst,
+} from "./plugin_def_check.ts";
+import { unalias } from "./type_node_check.ts";
+
+export { isDefinePluginCall, walkAst };
 
 export type PluginEntryKind = "server" | "shared" | "web";
 export type PluginImportMap = Map<string, Map<string, Set<PluginEntryKind>>>;
@@ -35,16 +43,6 @@ export interface PluginCheckContext {
   readonly root: string;
   readonly baseIndex: string;
   readonly rel: (filePath: string) => string;
-}
-
-export function walkAst(node: Node, fn: (n: Node) => void): void {
-  fn(node);
-  node.forEachChild((c) => walkAst(c, fn));
-}
-
-export function isDefinePluginCall(checker: Checker, baseIndex: string, node: CallExpression): boolean {
-  const callee = unalias(checker, checker.getSymbolAtLocation(node.expression));
-  return callee?.name === "definePlugin" && callee.declarations.some((d) => resolve(d.path) === baseIndex);
 }
 
 function pluginFromDeclPath(rel: (p: string) => string, path: string, expected: "index.ts" | "web.tsx"): string | null {
@@ -84,11 +82,11 @@ function checkDefinePluginFile(
   requiredDeps: ReadonlySet<string>,
   pendingRequires: RequireRef[],
   violations: string[],
-): TsSymbol | undefined {
+): CanonicalDecl | undefined {
   const { checker } = project;
   const { baseIndex, rel } = ctx;
   let calls = 0;
-  let canonical: TsSymbol | undefined;
+  let canonical: CanonicalDecl | undefined;
   walkAst(sf, (node) => {
     if (!isCallExpression(node) || !isDefinePluginCall(checker, baseIndex, node)) return;
     calls += 1;
@@ -96,7 +94,7 @@ function checkDefinePluginFile(
     if (binding === undefined) {
       violations.push(`${rel(sf.fileName)}: definePlugin() must be initialized by a top-level const declaration`);
     } else if (calls === 1) {
-      canonical = binding;
+      canonical = { sym: binding, call: node };
     }
     const arg = node.arguments[0];
     if (!arg || !isObjectLiteralExpression(arg)) {
@@ -235,6 +233,7 @@ export function checkPluginsAndRegistries(
   const { root, rel } = ctx;
   const serverCanonical = new Map<string, TsSymbol>();
   const webCanonical = new Map<string, TsSymbol>();
+  const canonicalByFile = new Map<string, CanonicalDecl>();
   const serverRequires: RequireRef[] = [];
   const webRequires: RequireRef[] = [];
 
@@ -250,7 +249,7 @@ export function checkPluginsAndRegistries(
         ...(sharedMap?.keys() ?? []),
         ...(webMap?.keys() ?? []),
       ]);
-      const sym = checkDefinePluginFile(
+      const decl = checkDefinePluginFile(
         ctx,
         nodeProj,
         serverSf,
@@ -260,7 +259,10 @@ export function checkPluginsAndRegistries(
         serverRequires,
         violations,
       );
-      if (sym !== undefined) serverCanonical.set(name, sym);
+      if (decl !== undefined) {
+        serverCanonical.set(name, decl.sym);
+        canonicalByFile.set(resolve(serverSf.fileName), decl);
+      }
     }
 
     const webSf = webProj.program.getSourceFile(resolve(root, "plugins", name, "web.tsx"));
@@ -274,8 +276,26 @@ export function checkPluginsAndRegistries(
           }
         }
       }
-      const sym = checkDefinePluginFile(ctx, webProj, webSf, name, "web.tsx", required, webRequires, violations);
-      if (sym !== undefined) webCanonical.set(name, sym);
+      const decl = checkDefinePluginFile(ctx, webProj, webSf, name, "web.tsx", required, webRequires, violations);
+      if (decl !== undefined) {
+        webCanonical.set(name, decl.sym);
+        canonicalByFile.set(resolve(webSf.fileName), decl);
+      }
+    }
+  }
+
+  const seenPluginFiles = new Set<string>();
+  for (const project of [nodeProj, webProj]) {
+    for (const fileName of project.program.getSourceFileNames()) {
+      const abs = resolve(fileName);
+      if (seenPluginFiles.has(abs)) continue;
+      const m = /^plugins\/([^/]+)\/(.+)$/.exec(rel(abs));
+      if (!m?.[1] || !m[2] || m[2].startsWith("test/") || m[2].endsWith(".test.ts")) continue;
+      seenPluginFiles.add(abs);
+      const sf = project.program.getSourceFile(fileName);
+      if (sf === undefined) continue;
+      const isEntry = m[2] === "index.ts" || m[2] === "web.tsx";
+      checkPluginFileReferencesAndDefs(ctx, project, sf, isEntry, canonicalByFile.get(abs), violations);
     }
   }
 

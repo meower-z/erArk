@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runBoundaryCheck } from "./boundaries.ts";
 
+const has = (violations: readonly string[], ...parts: readonly string[]) =>
+  violations.some((v) => parts.every((p) => v.includes(p)));
+
 function virtualWorkspacePackages(): Record<string, string> {
   const files: Record<string, string> = {};
   for (const name of ["base", "kernel", "protocol", "session", "web-kit"]) {
@@ -66,27 +69,17 @@ test("boundary guard catches package and cross-target relative import violations
       `export const bad = [entityField, h, alphaPlugin];`,
     ].join("\n"),
   });
-  assert.ok(
-    violations.some((v) => v.includes("packages/kernel/src/index.ts") && v.includes('forbidden import "node:fs"')),
-  );
-  assert.ok(violations.some((v) => v.includes("packages/kernel/src/index.ts") && v.includes("escapes unit boundary")));
-  assert.ok(
-    violations.some(
-      (v) => v.includes("packages/session/src/index.ts") && v.includes('forbidden import "@erark/plugin-alpha"'),
-    ),
-  );
-  assert.ok(violations.some((v) => v.includes("plugins/alpha/index.ts") && v.includes("targets non-production file")));
-  assert.ok(
-    violations.some((v) => v.includes("plugins/alpha/web.tsx") && v.includes('forbidden import "@erark/kernel"')),
-  );
-  assert.ok(
-    violations.some(
-      (v) => v.includes("plugins/alpha/web.tsx") && v.includes('cross-target relative import "./helper"'),
-    ),
-  );
-  assert.ok(
-    violations.some((v) => v.includes("plugins/alpha/web.tsx") && v.includes('cross-target relative import "./index"')),
-  );
+  for (const [file, msg] of [
+    ["packages/kernel/src/index.ts", 'forbidden import "node:fs"'],
+    ["packages/kernel/src/index.ts", "escapes unit boundary"],
+    ["packages/session/src/index.ts", 'forbidden import "@erark/plugin-alpha"'],
+    ["plugins/alpha/index.ts", "targets non-production file"],
+    ["plugins/alpha/web.tsx", 'forbidden import "@erark/kernel"'],
+    ["plugins/alpha/web.tsx", 'cross-target relative import "./helper"'],
+    ["plugins/alpha/web.tsx", 'cross-target relative import "./index"'],
+  ] as const) {
+    assert.ok(has(violations, file, msg));
+  }
 });
 
 test("boundary guard checks all definePlugin calls, literal properties, and server-only shared deps", () => {
@@ -117,20 +110,10 @@ test("boundary guard checks all definePlugin calls, literal properties, and serv
       `export const second = definePlugin({ id: "shorthand", requires, ...opts });`,
     ].join("\n"),
   });
-  assert.ok(
-    violations.some(
-      (v) =>
-        v.includes("plugins/consumer/index.ts") &&
-        v.includes('imports plugin "srvonly" without listing it in requires'),
-    ),
-  );
-  assert.ok(!violations.some((v) => v.includes("plugins/consumer/web.tsx") && v.includes("srvonly")));
-  assert.ok(violations.some((v) => v.includes("plugins/shorthand/index.ts") && v.includes("must not use spread")));
-  assert.ok(
-    violations.some(
-      (v) => v.includes("plugins/shorthand/index.ts") && v.includes("definePlugin requires must use explicit literal"),
-    ),
-  );
+  assert.ok(has(violations, "plugins/consumer/index.ts", 'imports plugin "srvonly" without listing it in requires'));
+  assert.ok(!has(violations, "plugins/consumer/web.tsx", "srvonly"));
+  assert.ok(has(violations, "plugins/shorthand/index.ts", "must not use spread"));
+  assert.ok(has(violations, "plugins/shorthand/index.ts", "definePlugin requires must use explicit literal"));
 });
 
 test("boundary guard bans exporting kernel descriptors from plugin entrypoints while allowing internal modules", () => {
@@ -300,34 +283,20 @@ test("boundary guard rejects duplicate plugin instances and mismatched requires/
       `export const plugins: readonly PluginDef[] = [alpha, beta, gamma];`,
     ].join("\n"),
   });
-  assert.ok(
-    dupViolations.some(
-      (v) => v.includes("plugins/alpha/index.ts") && v.includes("expected exactly one definePlugin()"),
-    ),
-  );
-  assert.ok(
-    dupViolations.some(
-      (v) => v.includes("plugins/beta/index.ts") && v.includes('does not match registered plugin instance of "alpha"'),
-    ),
-  );
-  assert.ok(
-    dupViolations.some(
-      (v) => v.includes("plugins/gamma/helper.ts") && v.includes("definePlugin() is only allowed in plugin"),
-    ),
-  );
-  assert.ok(
-    dupViolations.some(
-      (v) => v.includes("plugins/gamma/index.ts") && v.includes("must be initialized by a top-level const"),
-    ),
-  );
+  assert.ok(has(dupViolations, "plugins/alpha/index.ts", "expected exactly one definePlugin()"));
+  assert.ok(has(dupViolations, "plugins/beta/index.ts", 'does not match registered plugin instance of "alpha"'));
+  assert.ok(has(dupViolations, "plugins/gamma/helper.ts", "definePlugin() is only allowed in plugin"));
+  assert.ok(has(dupViolations, "plugins/gamma/index.ts", "must be initialized by a top-level const"));
 
   const validViolations = runBoundaryCheck({
     ...virtualWorkspacePackages(),
     ...virtualPluginPkg("alpha"),
     ...virtualPluginPkg("beta"),
     "plugins/alpha/index.ts": [
-      `import { definePlugin } from "@erark/base";`,
-      `export const alpha = definePlugin({ id: "alpha" });`,
+      `import { definePlugin, type PluginDef } from "@erark/base";`,
+      `export const safeAction = { id: "talk", label: "Talk" };`,
+      `export const readId = (p: PluginDef) => p.id;`,
+      `export const alpha: PluginDef = definePlugin({ id: "alpha" });`,
     ].join("\n"),
     "plugins/beta/index.ts": [
       `import { definePlugin } from "@erark/base";`,
@@ -343,4 +312,103 @@ test("boundary guard rejects duplicate plugin instances and mismatched requires/
     "config/plugins.json": JSON.stringify({ enabled: ["alpha", "beta"] }),
   });
   assert.deepEqual(validViolations, []);
+});
+
+test("boundary guard catches generic mapped alias, Record, and inferred mapped descriptor leaks", () => {
+  const violations = runBoundaryCheck({
+    ...virtualWorkspacePackages(),
+    "plugins/mapleak/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `import { entityField } from "@erark/kernel";`,
+      `export const mapleak = definePlugin({ id: "mapleak" });`,
+      `const secret = entityField<number>("mapleak.secret", 42);`,
+      `type Table<V, K extends string> = { [P in K]: V };`,
+      `function mk<V, K extends string>(_v: V, _k: K): { [P in K]: V } { return {} as { [P in K]: V }; }`,
+      `export type Public<K extends string> = Table<typeof secret, K>;`,
+      `export function fields<K extends "x" | "y">(_key: K): Public<K> { return { x: secret, y: secret }; }`,
+      `export type RecLeak<K extends string> = Record<K, typeof secret>;`,
+      `export function inferredMapped<K extends "x" | "y">(k: K) { return mk(secret, k); }`,
+      `export type BadOmit = Omit<{ a: number; b: typeof secret }, "a">;`,
+      `export type BadPick = Pick<{ a: number; b: typeof secret }, "b">;`,
+      `export type BadRecord = Record<"x", typeof secret>;`,
+      `export type MappedMix<K extends string> = { [P in "a" | K]: P extends "a" ? number : typeof secret };`,
+      `interface InternalBox<T = typeof secret> { value: T }`,
+      `export type SafeMappedBox<K extends string> = { [P in K]: InternalBox<number> };`,
+      `export type SafeTableOmit<K extends string> = Table<Omit<{ a: number; b: typeof secret }, "b">, K>;`,
+    ].join("\n"),
+  });
+  for (const name of [
+    "Public",
+    "fields",
+    "RecLeak",
+    "inferredMapped",
+    "BadOmit",
+    "BadPick",
+    "BadRecord",
+    "MappedMix",
+  ]) {
+    assert.ok(
+      violations.some((v) => v.includes(`export "${name}"`) && v.includes("leaks forbidden descriptor")),
+      `expected leak violation for "${name}", got: ${violations.join("; ")}`,
+    );
+  }
+  for (const safe of ["SafeMappedBox", "SafeTableOmit", "mapleak"]) {
+    assert.ok(
+      !violations.some((v) => v.includes(`export "${safe}"`)),
+      `unexpected violation for safe export "${safe}": ${violations.join("; ")}`,
+    );
+  }
+});
+
+test("boundary guard rejects aliased/indirect definePlugin calls, PluginDef helpers, and re-exported plugins", () => {
+  const violations = runBoundaryCheck({
+    ...virtualWorkspacePackages(),
+    ...virtualPluginPkg("alpha"),
+    ...virtualPluginPkg("beta"),
+    ...virtualPluginPkg("gamma"),
+    "plugins/alpha/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `export const alpha = definePlugin({ id: "alpha" });`,
+      `const make = definePlugin;`,
+      `export const aliased = make({ id: "alpha" });`,
+      `export const indirect = (0, definePlugin)({ id: "alpha" });`,
+    ].join("\n"),
+    "plugins/beta/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `import { alpha } from "@erark/plugin-alpha";`,
+      `export const beta = definePlugin({ id: "beta", requires: [alpha] });`,
+      `export { alpha };`,
+    ].join("\n"),
+    "plugins/gamma/helper.ts": [
+      `import type { PluginDef } from "@erark/base";`,
+      `export function makePlugin(): PluginDef { return { id: "gamma" }; }`,
+    ].join("\n"),
+    "plugins/gamma/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `import { makePlugin } from "./helper.ts";`,
+      `export const gamma = definePlugin({ id: "gamma" });`,
+      `export const fromHelper = makePlugin();`,
+    ].join("\n"),
+    "apps/server/src/plugins.ts": [
+      `import type { PluginDef } from "@erark/base";`,
+      `import { alpha } from "@erark/plugin-alpha";`,
+      `import { beta } from "@erark/plugin-beta";`,
+      `import { gamma } from "@erark/plugin-gamma";`,
+      `export const plugins: readonly PluginDef[] = [alpha, beta, gamma];`,
+    ].join("\n"),
+  });
+  for (const check of [
+    ["plugins/alpha/index.ts", "definePlugin must be called directly"],
+    ["plugins/alpha/index.ts", "produces non-canonical PluginDef"],
+    ["plugins/alpha/index.ts", 'export "aliased" exposes non-canonical PluginDef'],
+    ["plugins/alpha/index.ts", 'export "indirect" exposes non-canonical PluginDef'],
+    ["plugins/beta/index.ts", 'export "alpha" exposes non-canonical PluginDef'],
+    ["plugins/gamma/helper.ts", 'export "makePlugin" exposes non-canonical PluginDef'],
+    ["plugins/gamma/index.ts", 'export "fromHelper" exposes non-canonical PluginDef'],
+  ] as const) {
+    assert.ok(
+      violations.some((v) => v.includes(check[0]) && v.includes(check[1])),
+      `expected violation matching ${check.join(" / ")}, got: ${violations.join("; ")}`,
+    );
+  }
 });
