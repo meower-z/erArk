@@ -206,3 +206,141 @@ test("boundary guard catches server/web plugin registry mismatches without depen
   assert.ok(violations.some((v) => v.includes('config/plugins.json: enabled plugin "ghost"')));
   assert.ok(!violations.some((v) => v.includes('missing plugin "alpha"')));
 });
+
+test("boundary guard catches generic, indexed-access, conditional, default type-param, and mapped descriptor leaks", () => {
+  const violations = runBoundaryCheck({
+    ...virtualWorkspacePackages(),
+    "plugins/genleak/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `import { entityField, globalMap } from "@erark/kernel";`,
+      `const hidden = entityField("genleak.hidden", 0);`,
+      `const hiddenMap = globalMap<string>("genleak.map");`,
+      `const lookup = { fg: hidden, label: "ok" };`,
+      `export function getLookup<K extends keyof typeof lookup>(key: K) { return lookup[key]; }`,
+      `export type IndexedAlias<K extends keyof typeof lookup> = (typeof lookup)[K];`,
+      `export function readCond<T extends boolean>(raw: T): T extends true ? typeof hidden : number;`,
+      `export function readCond(raw: boolean) { return raw ? hidden : hidden.initial; }`,
+      `export type CondAlias<T> = T extends true ? number : typeof hiddenMap;`,
+      `export type DefaultParam<T = typeof hidden> = { value: T };`,
+      `export type UnusedDefault<T = typeof hiddenMap> = { ok: true };`,
+      `export function fnDefault<T = typeof hidden>(x?: T): T | undefined { return x; }`,
+      `export interface IfaceDefault<T = typeof hidden> { value: T; }`,
+      `export function isHidden(x: unknown): x is typeof hidden { return x === hidden; }`,
+      `export type DirectMapped<K extends string> = { [P in K]: typeof hidden };`,
+      `export type RecordMapped<K extends string> = Record<K, typeof hiddenMap>;`,
+      `export class SubMap extends Map<string, typeof hidden> {}`,
+      `export const safeInitial = () => hidden.initial;`,
+      `export type SafeKey = keyof typeof lookup;`,
+      `export type SafeIndexed = (typeof hidden)["initial"];`,
+      `export type SafeOmit = Omit<{ a: number; b: typeof hidden }, "b">;`,
+      `interface InternalBox<T = typeof hidden> { value: T }`,
+      `export const safeBox: InternalBox<number> = { value: 1 };`,
+      `export const genleakPlugin = definePlugin({ id: "genleak" });`,
+    ].join("\n"),
+  });
+  for (const name of [
+    "getLookup",
+    "IndexedAlias",
+    "readCond",
+    "CondAlias",
+    "DefaultParam",
+    "UnusedDefault",
+    "fnDefault",
+    "IfaceDefault",
+    "isHidden",
+    "DirectMapped",
+    "RecordMapped",
+    "SubMap",
+  ]) {
+    assert.ok(
+      violations.some((v) => v.includes(`export "${name}"`)),
+      `expected descriptor leak violation for "${name}", got: ${violations.join("; ")}`,
+    );
+  }
+  for (const safe of ["safeInitial", "SafeKey", "SafeIndexed", "SafeOmit", "safeBox", "genleakPlugin"]) {
+    assert.ok(
+      !violations.some((v) => v.includes(`export "${safe}"`)),
+      `unexpected violation for safe export "${safe}": ${violations.join("; ")}`,
+    );
+  }
+});
+
+test("boundary guard rejects duplicate plugin instances and mismatched requires/registry references", () => {
+  const dupViolations = runBoundaryCheck({
+    ...virtualWorkspacePackages(),
+    ...virtualPluginPkg("alpha"),
+    ...virtualPluginPkg("beta"),
+    ...virtualPluginPkg("gamma"),
+    "plugins/alpha/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `export const alpha = definePlugin({ id: "alpha" });`,
+      `export const alt = definePlugin({ id: "alpha" });`,
+    ].join("\n"),
+    "plugins/beta/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `import { alt as alpha } from "@erark/plugin-alpha";`,
+      `export const beta = definePlugin({ id: "beta", requires: [alpha] });`,
+    ].join("\n"),
+    "plugins/gamma/helper.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `export const extra = definePlugin({ id: "gamma" });`,
+    ].join("\n"),
+    "plugins/gamma/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `import { extra } from "./helper.ts";`,
+      `const make = () => definePlugin({ id: "gamma" });`,
+      `export const gamma = make();`,
+      `export const reused = extra;`,
+    ].join("\n"),
+    "apps/server/src/plugins.ts": [
+      `import type { PluginDef } from "@erark/base";`,
+      `import { alpha } from "@erark/plugin-alpha";`,
+      `import { beta } from "@erark/plugin-beta";`,
+      `import { gamma } from "@erark/plugin-gamma";`,
+      `export const plugins: readonly PluginDef[] = [alpha, beta, gamma];`,
+    ].join("\n"),
+  });
+  assert.ok(
+    dupViolations.some(
+      (v) => v.includes("plugins/alpha/index.ts") && v.includes("expected exactly one definePlugin()"),
+    ),
+  );
+  assert.ok(
+    dupViolations.some(
+      (v) => v.includes("plugins/beta/index.ts") && v.includes('does not match registered plugin instance of "alpha"'),
+    ),
+  );
+  assert.ok(
+    dupViolations.some(
+      (v) => v.includes("plugins/gamma/helper.ts") && v.includes("definePlugin() is only allowed in plugin"),
+    ),
+  );
+  assert.ok(
+    dupViolations.some(
+      (v) => v.includes("plugins/gamma/index.ts") && v.includes("must be initialized by a top-level const"),
+    ),
+  );
+
+  const validViolations = runBoundaryCheck({
+    ...virtualWorkspacePackages(),
+    ...virtualPluginPkg("alpha"),
+    ...virtualPluginPkg("beta"),
+    "plugins/alpha/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `export const alpha = definePlugin({ id: "alpha" });`,
+    ].join("\n"),
+    "plugins/beta/index.ts": [
+      `import { definePlugin } from "@erark/base";`,
+      `import { alpha } from "@erark/plugin-alpha";`,
+      `export const beta = definePlugin({ id: "beta", requires: [alpha] });`,
+    ].join("\n"),
+    "apps/server/src/plugins.ts": [
+      `import type { PluginDef } from "@erark/base";`,
+      `import { alpha } from "@erark/plugin-alpha";`,
+      `import { beta } from "@erark/plugin-beta";`,
+      `export const plugins: readonly PluginDef[] = [alpha, beta];`,
+    ].join("\n"),
+    "config/plugins.json": JSON.stringify({ enabled: ["alpha", "beta"] }),
+  });
+  assert.deepEqual(validViolations, []);
+});

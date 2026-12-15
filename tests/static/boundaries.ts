@@ -1,22 +1,16 @@
 import assert from "node:assert/strict";
 import { dirname, relative, resolve } from "node:path";
-import {
-  isArrayLiteralExpression,
-  isCallExpression,
-  isIdentifier,
-  isObjectLiteralExpression,
-  isPropertyAssignment,
-  isShorthandPropertyAssignment,
-  isSpreadAssignment,
-  isStringLiteral,
-  isVariableDeclaration,
-  type Node,
-  type SourceFile,
-  SyntaxKind,
-} from "typescript/unstable/ast";
+import { isCallExpression, isStringLiteral, type Node, SyntaxKind } from "typescript/unstable/ast";
 import { API, type Project } from "typescript/unstable/sync";
-import { checkPluginDescriptorExports, unalias } from "./descriptor_check.ts";
+import { checkPluginDescriptorExports } from "./descriptor_check.ts";
 import { createOverlayFs, type OverlayFs } from "./overlay_fs.ts";
+import {
+  checkPluginsAndRegistries,
+  isDefinePluginCall,
+  type PluginEntryKind,
+  type PluginImportMap,
+  walkAst,
+} from "./plugin_check.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const BASE_INDEX = resolve(ROOT, "packages/base/src/index.ts");
@@ -26,9 +20,6 @@ interface Layer {
   readonly name: string;
   readonly root: string;
 }
-
-type PluginEntryKind = "server" | "shared" | "web";
-type PluginImportMap = Map<string, Map<string, Set<PluginEntryKind>>>;
 
 const rel = (p: string) => relative(ROOT, p).replaceAll("\\", "/");
 const isPreact = (s: string) => s === "preact" || s.startsWith("preact/");
@@ -103,16 +94,6 @@ function isAllowedImport(layer: Layer, spec: string): boolean {
   );
 }
 
-function walk(node: Node, fn: (n: Node) => void): void {
-  fn(node);
-  node.forEachChild((c) => walk(c, fn));
-}
-
-function pluginFromDeclPath(path: string, expected: "index.ts" | "web.tsx"): string | null {
-  const m = /^plugins\/([^/]+)\/(.+)$/.exec(rel(path));
-  return m?.[1] && m[2] === expected ? m[1] : null;
-}
-
 function resolveRelativeTarget(
   project: Project,
   imp: Node,
@@ -161,12 +142,23 @@ function checkImportFences(projects: readonly Project[], overlay: OverlayFs, vio
       seen.add(fileName);
       const sf = project.program.getSourceFile(fileName);
       if (sf === undefined) continue;
-      walk(sf, (node) => {
-        if (isCallExpression(node) && node.expression.kind === SyntaxKind.ImportKeyword) {
+      const r = rel(fileName);
+      const isPluginEntry =
+        layer.kind.startsWith("plugin-") &&
+        (r === `plugins/${layer.name}/index.ts` || r === `plugins/${layer.name}/web.tsx`);
+      walkAst(sf, (node) => {
+        if (!isCallExpression(node)) return;
+        if (node.expression.kind === SyntaxKind.ImportKeyword) {
           const first = node.arguments[0];
           if (!first || !isStringLiteral(first)) {
-            violations.push(`${rel(fileName)}: dynamic import() must use a static string literal`);
+            violations.push(`${r}: dynamic import() must use a static string literal`);
           }
+        } else if (
+          layer.kind.startsWith("plugin-") &&
+          !isPluginEntry &&
+          isDefinePluginCall(project.checker, BASE_INDEX, node)
+        ) {
+          violations.push(`${r}: definePlugin() is only allowed in plugin index.ts or web.tsx`);
         }
       });
       for (const imp of sf.imports) {
@@ -176,19 +168,19 @@ function checkImportFences(projects: readonly Project[], overlay: OverlayFs, vio
           const target = resolveRelativeTarget(project, imp, fileName, spec, overlay);
           const inside = relative(layer.root, target);
           if (inside.length === 0 || inside.startsWith("..") || inside.startsWith("/")) {
-            violations.push(`${rel(fileName)}: relative import "${spec}" escapes unit boundary`);
+            violations.push(`${r}: relative import "${spec}" escapes unit boundary`);
             continue;
           }
           const targetLayer = classifyFile(target);
           if (targetLayer === null) {
-            violations.push(`${rel(fileName)}: relative import "${spec}" targets non-production file`);
+            violations.push(`${r}: relative import "${spec}" targets non-production file`);
           } else if (!isAllowedRelativeLayer(layer, targetLayer)) {
-            violations.push(`${rel(fileName)}: cross-target relative import "${spec}"`);
+            violations.push(`${r}: cross-target relative import "${spec}"`);
           }
           continue;
         }
         if (!isAllowedImport(layer, spec)) {
-          violations.push(`${rel(fileName)}: forbidden import "${spec}" in layer ${layer.kind}:${layer.name}`);
+          violations.push(`${r}: forbidden import "${spec}" in layer ${layer.kind}:${layer.name}`);
           continue;
         }
         const ps = parsePluginSpec(spec);
@@ -199,181 +191,6 @@ function checkImportFences(projects: readonly Project[], overlay: OverlayFs, vio
     }
   }
   return pluginImports;
-}
-
-function checkDefinePluginFile(
-  project: Project,
-  sf: SourceFile,
-  name: string,
-  expectedFile: "index.ts" | "web.tsx",
-  requiredDeps: ReadonlySet<string>,
-  violations: string[],
-): void {
-  const { checker } = project;
-  let calls = 0;
-  walk(sf, (node) => {
-    if (!isCallExpression(node)) return;
-    const callee = unalias(checker, checker.getSymbolAtLocation(node.expression));
-    if (callee?.name !== "definePlugin" || !callee.declarations.some((d) => resolve(d.path) === BASE_INDEX)) return;
-    calls += 1;
-    const arg = node.arguments[0];
-    if (!arg || !isObjectLiteralExpression(arg)) {
-      violations.push(`${rel(sf.fileName)}: definePlugin() must take an object literal`);
-      return;
-    }
-    let id: string | null = null;
-    const reqSet = new Set<string>();
-    for (const prop of arg.properties) {
-      if (isSpreadAssignment(prop)) {
-        violations.push(`${rel(sf.fileName)}: definePlugin object literal must not use spread`);
-        continue;
-      }
-      if (isShorthandPropertyAssignment(prop)) {
-        if (isIdentifier(prop.name) && (prop.name.text === "id" || prop.name.text === "requires")) {
-          violations.push(`${rel(sf.fileName)}: definePlugin ${prop.name.text} must use explicit literal property`);
-        }
-        continue;
-      }
-      if (!isPropertyAssignment(prop)) continue;
-      const key = isIdentifier(prop.name) ? prop.name.text : isStringLiteral(prop.name) ? prop.name.text : null;
-      if (key === null) {
-        violations.push(`${rel(sf.fileName)}: definePlugin property name must be a static identifier or string`);
-        continue;
-      }
-      if (key === "id" && isStringLiteral(prop.initializer)) id = prop.initializer.text;
-      if (key === "requires") {
-        if (!isArrayLiteralExpression(prop.initializer)) {
-          violations.push(`${rel(sf.fileName)}: definePlugin requires must be an array literal`);
-          continue;
-        }
-        for (const elem of prop.initializer.elements) {
-          const sym = unalias(checker, checker.getSymbolAtLocation(elem));
-          const dep = sym?.declarations.map((d) => pluginFromDeclPath(d.path, expectedFile)).find((p) => p !== null);
-          if (!dep) violations.push(`${rel(sf.fileName)}: requires element "${elem.getText(sf)}" is not a plugin`);
-          else reqSet.add(dep);
-        }
-      }
-    }
-    if (id !== name) violations.push(`${rel(sf.fileName)}: plugin id "${String(id)}" must match "${name}"`);
-    for (const dep of requiredDeps) {
-      if (!reqSet.has(dep))
-        violations.push(`${rel(sf.fileName)}: imports plugin "${dep}" without listing it in requires`);
-    }
-  });
-  if (calls === 0) violations.push(`${rel(sf.fileName)}: missing definePlugin() call`);
-}
-
-function checkPluginRequires(
-  nodeProj: Project,
-  webProj: Project,
-  pluginNames: readonly string[],
-  pluginImports: PluginImportMap,
-  overlay: OverlayFs,
-  violations: string[],
-): void {
-  for (const name of pluginNames) {
-    const serverMap = pluginImports.get(`plugin-server:${name}`);
-    const sharedMap = pluginImports.get(`plugin-shared:${name}`);
-    const webMap = pluginImports.get(`plugin-web:${name}`);
-
-    const serverSf = nodeProj.program.getSourceFile(resolve(ROOT, "plugins", name, "index.ts"));
-    if (serverSf !== undefined) {
-      const required = new Set<string>([
-        ...(serverMap?.keys() ?? []),
-        ...(sharedMap?.keys() ?? []),
-        ...(webMap?.keys() ?? []),
-      ]);
-      checkDefinePluginFile(nodeProj, serverSf, name, "index.ts", required, violations);
-    }
-
-    const webSf = webProj.program.getSourceFile(resolve(ROOT, "plugins", name, "web.tsx"));
-    if (webSf !== undefined) {
-      const required = new Set<string>();
-      for (const map of [webMap, sharedMap]) {
-        if (map === undefined) continue;
-        for (const [dep, entries] of map) {
-          if (entries.has("web") || overlay.hasFile(resolve(ROOT, "plugins", dep, "web.tsx"))) {
-            required.add(dep);
-          }
-        }
-      }
-      checkDefinePluginFile(webProj, webSf, name, "web.tsx", required, violations);
-    }
-  }
-}
-
-function readRegistryIds(
-  project: Project,
-  filePath: string,
-  expectedFile: "index.ts" | "web.tsx",
-  violations: string[],
-): string[] {
-  const sf = project.program.getSourceFile(filePath);
-  const modSym = sf ? project.checker.getSymbolAtLocation(sf) : undefined;
-  const pluginsSym = modSym ? project.checker.getMemberInModuleExports(modSym, "plugins") : undefined;
-  const decl = (pluginsSym?.valueDeclaration ?? pluginsSym?.declarations[0])?.resolve(project);
-  if (
-    !sf ||
-    !decl ||
-    !isVariableDeclaration(decl) ||
-    !decl.initializer ||
-    !isArrayLiteralExpression(decl.initializer)
-  ) {
-    violations.push(`${rel(filePath)}: exported "plugins" must be an array literal`);
-    return [];
-  }
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  for (const elem of decl.initializer.elements) {
-    const target = unalias(project.checker, project.checker.getSymbolAtLocation(elem));
-    const name = target?.declarations.map((d) => pluginFromDeclPath(d.path, expectedFile)).find((p) => p !== null);
-    if (!name)
-      violations.push(`${rel(filePath)}: entry "${elem.getText(sf)}" does not resolve to plugins/*/${expectedFile}`);
-    else if (seen.has(name)) violations.push(`${rel(filePath)}: duplicate plugin "${name}"`);
-    else {
-      seen.add(name);
-      ids.push(name);
-    }
-  }
-  return ids;
-}
-
-function checkPluginRegistries(
-  nodeProj: Project,
-  webProj: Project,
-  pluginNames: readonly string[],
-  overlay: OverlayFs,
-  violations: string[],
-): void {
-  const serverIds = readRegistryIds(nodeProj, resolve(ROOT, "apps/server/src/plugins.ts"), "index.ts", violations);
-  const webIds = readRegistryIds(webProj, resolve(ROOT, "apps/web/src/plugins.ts"), "web.tsx", violations);
-  const serverSet = new Set(serverIds);
-  const webSet = new Set(webIds);
-  for (const name of pluginNames) {
-    if (overlay.hasFile(resolve(ROOT, "plugins", name, "index.ts")) && !serverSet.has(name)) {
-      violations.push(`apps/server/src/plugins.ts: missing plugin "${name}"`);
-    }
-    if (overlay.hasFile(resolve(ROOT, "plugins", name, "web.tsx")) && !webSet.has(name)) {
-      violations.push(`apps/web/src/plugins.ts: missing web plugin "${name}"`);
-    }
-  }
-  for (const name of webIds) {
-    if (!serverSet.has(name)) violations.push(`apps/web/src/plugins.ts: plugin "${name}" is not registered on server`);
-  }
-  const expectedWebOrder = serverIds.filter((id) => webSet.has(id));
-  if (expectedWebOrder.join(",") !== webIds.join(",")) {
-    violations.push(
-      `apps/web/src/plugins.ts: order [${webIds.join(", ")}] does not match server [${expectedWebOrder.join(", ")}]`,
-    );
-  }
-  const raw = overlay.readText(resolve(ROOT, "config/plugins.json"));
-  if (typeof raw === "string") {
-    const parsed = JSON.parse(raw) as { readonly enabled?: readonly string[] };
-    for (const id of parsed.enabled ?? []) {
-      if (!serverSet.has(id))
-        violations.push(`config/plugins.json: enabled plugin "${id}" is not registered on server`);
-    }
-  }
 }
 
 export function runBoundaryCheck(overrides?: Readonly<Record<string, string | null>>): readonly string[] {
@@ -388,7 +205,15 @@ export function runBoundaryCheck(overrides?: Readonly<Record<string, string | nu
       const pluginNames = overlay.listSubdirs(resolve(ROOT, "plugins"));
       const violations: string[] = [];
       const pluginImports = checkImportFences([nodeProj, webProj], overlay, violations);
-      checkPluginRequires(nodeProj, webProj, pluginNames, pluginImports, overlay, violations);
+      checkPluginsAndRegistries(
+        { root: ROOT, baseIndex: BASE_INDEX, rel },
+        nodeProj,
+        webProj,
+        pluginNames,
+        pluginImports,
+        overlay,
+        violations,
+      );
       checkPluginDescriptorExports(
         ROOT,
         nodeProj,
@@ -397,7 +222,6 @@ export function runBoundaryCheck(overrides?: Readonly<Record<string, string | nu
         rel,
         violations,
       );
-      checkPluginRegistries(nodeProj, webProj, pluginNames, overlay, violations);
       return violations;
     } finally {
       snap.dispose();
