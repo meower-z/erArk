@@ -178,6 +178,7 @@ export class Session {
   readonly #stats: readonly OwnedContribution<StatCollector>[];
   readonly #narrators: readonly OwnedContribution<Narrator>[];
   readonly #history: TurnPacket[] = [];
+  readonly #packetTurns: number[] = [];
   #rev = 0;
   #crashed = false;
   #snapshot: Snapshot;
@@ -257,8 +258,18 @@ export class Session {
     });
   }
 
-  #frame(packets: readonly TurnPacket[], offset: number): Frame {
-    return Object.freeze({ enabledPlugins: this.enabledPlugins, snapshot: this.#snapshot, packets, offset });
+  #frame(
+    packets: readonly TurnPacket[],
+    offset: number,
+    packetTurns: readonly number[] = Object.freeze([...this.#packetTurns]),
+  ): Frame {
+    return Object.freeze({
+      enabledPlugins: this.enabledPlugins,
+      snapshot: this.#snapshot,
+      packets,
+      packetTurns,
+      offset,
+    });
   }
 
   handle(msg: ClientMsg): RpcResult {
@@ -291,13 +302,16 @@ export class Session {
         }
         return Object.freeze(packets);
       });
-      const next = this.#buildSnapshot(this.#rev + 1);
+      const nextRev = this.#rev + 1;
+      const next = this.#buildSnapshot(nextRev);
       const offset = this.#history.length;
+      const packetTurns = Object.freeze(turnPackets.map(() => nextRev));
       this.#history.push(...turnPackets);
-      this.#rev += 1;
+      this.#packetTurns.push(...packetTurns);
+      this.#rev = nextRev;
       this.#snapshot = next.snapshot;
       this.#available = next.available;
-      return Object.freeze({ status: 200, frame: this.#frame(turnPackets, offset) });
+      return Object.freeze({ status: 200, frame: this.#frame(turnPackets, offset, packetTurns) });
     } catch (err) {
       this.#crashed = true;
       throw err;

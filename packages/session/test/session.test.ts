@@ -138,6 +138,7 @@ test("session handles hello, action/command turns, StoryPacket + SummaryPacket d
     ["bump", "ping", "boom"],
   );
   assert.deepEqual(hello0.frame.packets, []);
+  assert.deepEqual(hello0.frame.packetTurns, []);
   assert.equal(hello0.frame.offset, 0);
 
   const act1 = session.handle({ t: "act", rev: 0, choice: "bump" });
@@ -147,6 +148,7 @@ test("session handles hello, action/command turns, StoryPacket + SummaryPacket d
   assert.equal(act1.frame.offset, 0);
   assert.deepEqual(act1.frame.snapshot.views[stateView.id], { step: 1, total: 3, clamped: true });
   assert.equal(act1.frame.packets.length, 2);
+  assert.deepEqual(act1.frame.packetTurns, [1, 1]);
   assert.equal(act1.frame.packets[0]?.kind, "story");
   assert.deepEqual(act1.frame.packets[1], {
     kind: "summary",
@@ -162,14 +164,22 @@ test("session handles hello, action/command turns, StoryPacket + SummaryPacket d
   assert.equal(act2.frame.snapshot.now, 5);
   assert.equal(act2.frame.offset, 2);
   assert.deepEqual(act2.frame.packets, []);
+  assert.deepEqual(act2.frame.packetTurns, []);
   assert.deepEqual(act2.frame.snapshot.views[stateView.id], { step: 2, total: 3, clamped: true });
+
+  const act3 = session.handle({ t: "act", rev: 2, choice: "bump" });
+  assert.equal(act3.status, 200);
+  assert.equal(act3.frame.snapshot.rev, 3);
+  assert.equal(act3.frame.offset, 2);
+  assert.deepEqual(act3.frame.packetTurns, [3, 3]);
 
   const replay = session.handle({ t: "hello" });
   assert.equal(replay.status, 200);
   assert.equal(replay.frame.offset, 0);
-  assert.equal(replay.frame.packets.length, 2);
+  assert.equal(replay.frame.packets.length, 4);
+  assert.deepEqual(replay.frame.packetTurns, [1, 1, 3, 3]);
   session.verifyIndexes();
-  assert.equal(session.exportState().clock, 5);
+  assert.equal(session.exportState().clock, 10);
 });
 
 test("session returns 409 full resync on stale rev or unavailable choice without mutating state", () => {
@@ -182,12 +192,14 @@ test("session returns 409 full resync on stale rev or unavailable choice without
   assert.equal(stale.frame.snapshot.rev, 1);
   assert.equal(stale.frame.offset, 0);
   assert.equal(stale.frame.packets.length, 2);
+  assert.deepEqual(stale.frame.packetTurns, [1, 1]);
 
   const badChoice = session.handle({ t: "act", rev: 1, choice: "nonexistent" });
   assert.equal(badChoice.status, 409);
   assert.equal(badChoice.frame.snapshot.rev, 1);
   assert.equal(badChoice.frame.offset, 0);
   assert.equal(badChoice.frame.packets.length, 2);
+  assert.deepEqual(badChoice.frame.packetTurns, [1, 1]);
 });
 
 test("session latches crashed state permanently when kernel action throws", () => {

@@ -66,5 +66,6 @@ export type Frame = {
   readonly enabledPlugins: readonly string[];
   readonly snapshot: Snapshot;
   readonly packets: readonly TurnPacket[];
+  readonly packetTurns?: readonly number[];
   readonly offset: number;
 };

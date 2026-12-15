@@ -23,6 +23,7 @@ const frame: Frame = {
       deltas: [{ target: "amiya", targetName: "a", stat: "favorability", label: "f", before: 0, after: 1, delta: 1 }],
     },
   ],
+  packetTurns: [3, 3],
   offset: 2,
 };
 
