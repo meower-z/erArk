@@ -11,6 +11,10 @@ function isFrame(v: unknown): v is Frame {
     Array.isArray(f.enabledPlugins) &&
     f.enabledPlugins.every((id) => typeof id === "string") &&
     Array.isArray(f.packets) &&
+    (f.packetTurns === undefined ||
+      (Array.isArray(f.packetTurns) &&
+        f.packetTurns.length === f.packets.length &&
+        f.packetTurns.every((t) => typeof t === "number" && Number.isInteger(t) && t >= 0))) &&
     typeof f.offset === "number" &&
     Number.isInteger(f.offset) &&
     f.offset >= 0 &&
@@ -51,6 +55,12 @@ export function createRpcTransport(url = "./rpc"): RpcTransport {
 
 export function applyFrame(prev: readonly TurnPacket[], frame: Frame): readonly TurnPacket[] {
   return frame.offset === 0 ? [...frame.packets] : prev.slice(0, frame.offset).concat(frame.packets);
+}
+
+export function applyPacketTurns(prev: readonly (number | undefined)[], frame: Frame): readonly (number | undefined)[] {
+  const incoming =
+    frame.packetTurns?.length === frame.packets.length ? frame.packetTurns : frame.packets.map(() => undefined);
+  return frame.offset === 0 ? [...incoming] : prev.slice(0, frame.offset).concat(incoming);
 }
 
 export function selectEnabledPlugins(

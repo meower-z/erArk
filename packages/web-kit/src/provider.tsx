@@ -12,7 +12,7 @@ import {
   replayPager,
   skipPager,
 } from "./pager.ts";
-import { applyFrame, type RpcTransport, selectEnabledPlugins, shouldReplayActFrame } from "./rpc.ts";
+import { applyFrame, applyPacketTurns, type RpcTransport, selectEnabledPlugins, shouldReplayActFrame } from "./rpc.ts";
 
 export const PANELS: Point<ComponentType> = definePoint<ComponentType>("web.panels");
 
@@ -78,28 +78,32 @@ export function GameProvider(props: GameProviderProps) {
   );
 }
 
+const INITIAL_PROVIDER_STATE: {
+  readonly frame: Frame | null;
+  readonly packets: readonly TurnPacket[];
+  readonly packetTurns: readonly (number | undefined)[];
+  readonly pager: PagerState;
+  readonly waiting: boolean;
+  readonly crashed: boolean;
+} = { frame: null, packets: [], packetTurns: [], pager: createPagerState(), waiting: true, crashed: false };
+
 function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }: GameProviderProps) {
-  const [state, setState] = useState<{
-    readonly frame: Frame | null;
-    readonly packets: readonly TurnPacket[];
-    readonly pager: PagerState;
-    readonly waiting: boolean;
-    readonly crashed: boolean;
-  }>({ frame: null, packets: [], pager: createPagerState(), waiting: true, crashed: false });
+  const [state, setState] = useState(INITIAL_PROVIDER_STATE);
   const sessionRef = useRef(0);
   const stateRef = useRef(state);
   stateRef.current = state;
 
   useEffect(() => {
     const session = ++sessionRef.current;
-    const init = { frame: null, packets: [], pager: createPagerState(), waiting: true, crashed: false };
-    stateRef.current = init;
-    setState(init);
+    stateRef.current = INITIAL_PROVIDER_STATE;
+    setState(INITIAL_PROVIDER_STATE);
     send({ t: "hello" }).then(
       (frame) => {
         if (sessionRef.current !== session) return;
         const packets = applyFrame([], frame);
-        setState({ frame, packets, pager: replayPager(packets), waiting: false, crashed: false });
+        const packetTurns = applyPacketTurns([], frame);
+        const pager = replayPager(packets, packetTurns);
+        setState({ frame, packets, packetTurns, pager, waiting: false, crashed: false });
       },
       () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
     );
@@ -120,11 +124,12 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
         (frame) => {
           if (sessionRef.current !== session) return;
           setState((s) => {
-            const nextPackets = applyFrame(s.packets, frame);
-            const nextPager = shouldReplayActFrame(s.packets.length, sentRev, frame)
-              ? replayPager(nextPackets)
+            const packets = applyFrame(s.packets, frame);
+            const packetTurns = applyPacketTurns(s.packetTurns, frame);
+            const pager = shouldReplayActFrame(s.packets.length, sentRev, frame)
+              ? replayPager(packets, packetTurns)
               : receiveTurn(s.pager, frame.packets);
-            return { frame, packets: nextPackets, pager: nextPager, waiting: false, crashed: false };
+            return { frame, packets, packetTurns, pager, waiting: false, crashed: false };
           });
         },
         () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
