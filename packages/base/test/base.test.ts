@@ -74,6 +74,7 @@ test("definePlugin validates ids, deep-freezes copies, and has no global side ef
   const asm0 = assemble([]);
   assert.deepEqual(asm0.plugins, []);
   assert.deepEqual(asm0.entries(p), []);
+  assert.deepEqual(asm0.contributions(p), []);
   assert.equal(asm0.get(p, "a"), undefined);
 
   const forgedContrib = { point: p, key: "raw", value: "wrong" } as unknown as Contribution;
@@ -119,6 +120,17 @@ test("assemble sorts plugins in deterministic DFS DAG order with enabled-list ti
     ["d1", "D1"],
     ["d2", "D2"],
   ]);
+  assert.deepEqual(diamond.contributions(orderPoint), [
+    { owner: "a", key: "a", value: "A" },
+    { owner: "b", key: "b", value: "B" },
+    { owner: "c", key: "c", value: "C" },
+    { owner: "d", key: "d1", value: "D1" },
+    { owner: "d", key: "d2", value: "D2" },
+  ]);
+  const values: string[] = diamond.contributions(orderPoint).map((item) => item.value);
+  // @ts-expect-error contributions keeps the point's value type
+  const wrongValues: number[] = diamond.contributions(orderPoint).map((item) => item.value);
+  assert.equal(values.length, wrongValues.length);
 
   const tieBreak = assemble([indie, c, a]);
   assert.deepEqual(
@@ -219,7 +231,7 @@ test("assembly hides mutable maps behind frozen closure methods and keys by poin
   enabled.pop();
 
   assert.equal(asm.plugins.length, 1);
-  assert.deepEqual(Object.getOwnPropertyNames(asm).sort(), ["entries", "get", "plugins"]);
+  assert.deepEqual(Object.getOwnPropertyNames(asm).sort(), ["contributions", "entries", "get", "plugins"]);
   assert.deepEqual(Object.getOwnPropertySymbols(asm), []);
   assert.ok(Object.isFrozen(asm));
   assert.ok(Object.isFrozen(asm.plugins));
@@ -227,6 +239,13 @@ test("assembly hides mutable maps behind frozen closure methods and keys by poin
   const entries = asm.entries(p);
   assert.ok(Object.isFrozen(entries));
   assert.ok(entries.every((pair) => Object.isFrozen(pair)));
+  const owned = asm.contributions(p);
+  assert.ok(Object.isFrozen(owned));
+  assert.ok(owned.every((item) => Object.isFrozen(item) && item.owner === "web"));
+  assert.deepEqual(
+    owned.map((item) => [item.key, item.value]),
+    entries,
+  );
   assert.equal(asm.get(p, "__proto__"), "proto-val");
   assert.equal(asm.get(p, "constructor"), "ctor-val");
   assert.equal(asm.get(p, "toString"), undefined);
@@ -236,6 +255,8 @@ test("assembly hides mutable maps behind frozen closure methods and keys by poin
   assert.equal(asm.get(shadow, "main"), undefined);
   assert.deepEqual(asm.entries(unused), []);
   assert.ok(Object.isFrozen(asm.entries(unused)));
+  assert.deepEqual(asm.contributions(shadow), []);
+  assert.ok(Object.isFrozen(asm.contributions(unused)));
 
   assert.throws(() => {
     (asm.plugins as PluginDef[]).push(plugin);
@@ -245,5 +266,8 @@ test("assembly hides mutable maps behind frozen closure methods and keys by poin
   }, TypeError);
   assert.throws(() => {
     (entries[0] as unknown as string[])[1] = "mutated";
+  }, TypeError);
+  assert.throws(() => {
+    (owned[0] as { owner: string }).owner = "forged";
   }, TypeError);
 });

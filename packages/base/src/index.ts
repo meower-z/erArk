@@ -26,19 +26,28 @@ export interface PluginDef {
   readonly contributions?: readonly Contribution[];
 }
 
+export interface OwnedContribution<out T = unknown> {
+  readonly owner: string;
+  readonly key: string;
+  readonly value: T;
+}
+
 export interface Assembly {
   readonly plugins: readonly PluginDef[];
   entries<T>(point: Point<T>): readonly (readonly [key: string, value: T])[];
+  contributions<T>(point: Point<T>): readonly OwnedContribution<T>[];
   get<T>(point: Point<T>, key: string): T | undefined;
 }
 
-interface FrozenPointTable {
-  readonly entries: readonly (readonly [key: string, value: unknown])[];
-  readonly lookup: Map<string, unknown>;
+interface PointTable {
+  readonly byKey: Map<string, OwnedContribution>;
+  readonly contributions: OwnedContribution[];
+  readonly entries: (readonly [key: string, value: unknown])[];
 }
 
 const PLUGIN_ID_RE = /^[a-z][a-z0-9_]*$/;
 const EMPTY_ENTRIES: readonly (readonly [key: string, value: unknown])[] = Object.freeze([]);
+const EMPTY_CONTRIBUTIONS: readonly OwnedContribution[] = Object.freeze([]);
 
 function assertNonEmptyToken(value: string, label: string): void {
   if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
@@ -132,14 +141,7 @@ export function assemble(enabled: readonly PluginDef[]): Assembly {
   }
 
   const pointsById = new Map<string, { readonly point: AnyPoint; readonly owner: string }>();
-  const tables = new Map<
-    AnyPoint,
-    {
-      readonly owners: Map<string, string>;
-      readonly lookup: Map<string, unknown>;
-      readonly entries: (readonly [key: string, value: unknown])[];
-    }
-  >();
+  const tables = new Map<AnyPoint, PointTable>();
 
   for (const plugin of ordered) {
     for (const contrib of plugin.contributions ?? []) {
@@ -156,26 +158,27 @@ export function assemble(enabled: readonly PluginDef[]): Assembly {
 
       let table = tables.get(contrib.point);
       if (table === undefined) {
-        table = { owners: new Map(), lookup: new Map(), entries: [] };
+        table = { byKey: new Map(), contributions: [], entries: [] };
         tables.set(contrib.point, table);
       }
 
-      const prevOwner = table.owners.get(contrib.key);
-      if (prevOwner !== undefined) {
+      const prev = table.byKey.get(contrib.key);
+      if (prev !== undefined) {
         throw new Error(
-          `Duplicate key "${contrib.key}" for point "${contrib.point.id}" contributed by plugins "${prevOwner}" and "${plugin.id}"`,
+          `Duplicate key "${contrib.key}" for point "${contrib.point.id}" contributed by plugins "${prev.owner}" and "${plugin.id}"`,
         );
       }
 
-      table.owners.set(contrib.key, plugin.id);
-      table.lookup.set(contrib.key, contrib.value);
+      const owned = Object.freeze({ owner: plugin.id, key: contrib.key, value: contrib.value });
+      table.byKey.set(contrib.key, owned);
+      table.contributions.push(owned);
       table.entries.push(Object.freeze([contrib.key, contrib.value] as const));
     }
   }
 
-  const byPoint = new Map<AnyPoint, FrozenPointTable>();
-  for (const [point, table] of tables) {
-    byPoint.set(point, { entries: Object.freeze(table.entries), lookup: table.lookup });
+  for (const table of tables.values()) {
+    Object.freeze(table.contributions);
+    Object.freeze(table.entries);
   }
 
   const frozenPlugins = Object.freeze(ordered);
@@ -183,10 +186,13 @@ export function assemble(enabled: readonly PluginDef[]): Assembly {
   return Object.freeze({
     plugins: frozenPlugins,
     entries<T>(point: Point<T>): readonly (readonly [key: string, value: T])[] {
-      return (byPoint.get(point)?.entries ?? EMPTY_ENTRIES) as readonly (readonly [key: string, value: T])[];
+      return (tables.get(point)?.entries ?? EMPTY_ENTRIES) as readonly (readonly [key: string, value: T])[];
+    },
+    contributions<T>(point: Point<T>): readonly OwnedContribution<T>[] {
+      return (tables.get(point)?.contributions ?? EMPTY_CONTRIBUTIONS) as readonly OwnedContribution<T>[];
     },
     get<T>(point: Point<T>, key: string): T | undefined {
-      return byPoint.get(point)?.lookup.get(key) as T | undefined;
+      return tables.get(point)?.byKey.get(key)?.value as T | undefined;
     },
   });
 }
