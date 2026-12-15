@@ -1,6 +1,6 @@
 declare const POINT_TYPE: unique symbol;
-const POINT: unique symbol = Symbol("Point");
-const CONTRIBUTION: unique symbol = Symbol("Contribution");
+declare const POINT: unique symbol;
+declare const CONTRIBUTION: unique symbol;
 
 interface AnyPoint {
   readonly [POINT]: true;
@@ -48,6 +48,8 @@ interface PointTable {
 const PLUGIN_ID_RE = /^[a-z][a-z0-9_]*$/;
 const EMPTY_ENTRIES: readonly (readonly [key: string, value: unknown])[] = Object.freeze([]);
 const EMPTY_CONTRIBUTIONS: readonly OwnedContribution[] = Object.freeze([]);
+const POINTS = new WeakSet<object>();
+const CONTRIBUTIONS = new WeakSet<object>();
 
 function assertNonEmptyToken(value: string, label: string): void {
   if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
@@ -61,40 +63,36 @@ function assertPluginId(id: string): void {
   }
 }
 
-function assertPoint(point: AnyPoint): void {
-  if (typeof point !== "object" || point === null || point[POINT] !== true) {
-    throw new Error("Invalid point: must be created with definePoint()");
-  }
-  assertNonEmptyToken(point.id, "point id");
-}
-
-function assertContribution(contrib: Contribution): void {
-  if (typeof contrib !== "object" || contrib === null || contrib[CONTRIBUTION] !== true) {
+function assertContribution(contrib: Contribution): Contribution {
+  if (!CONTRIBUTIONS.has(contrib)) {
     throw new Error("Invalid contribution: must be created with contribute()");
   }
-  assertPoint(contrib.point);
-  assertNonEmptyToken(contrib.key, `contribution key on point "${contrib.point.id}"`);
+  return contrib;
 }
 
 export function definePoint<T>(id: string): Point<T> {
   assertNonEmptyToken(id, "point id");
-  return Object.freeze({ [POINT]: true as const, id });
+  const point = Object.freeze({ id }) as Point<T>;
+  POINTS.add(point);
+  return point;
 }
 
 export function contribute<T>(point: Point<T>, key: string, value: NoInfer<T>): Contribution<T> {
-  assertPoint(point);
+  if (!POINTS.has(point)) {
+    throw new Error("Invalid point: must be created with definePoint()");
+  }
   assertNonEmptyToken(key, `contribution key on point "${point.id}"`);
-  return Object.freeze({ [CONTRIBUTION]: true as const, point, key, value });
+  const contrib = Object.freeze({ point, key, value }) as Contribution<T>;
+  CONTRIBUTIONS.add(contrib);
+  return contrib;
 }
 
 export function definePlugin(def: PluginDef): PluginDef {
-  assertPluginId(def.id);
+  const id = def.id;
+  assertPluginId(id);
   const requires = Object.freeze([...(def.requires ?? [])]);
-  const contributions = def.contributions ?? [];
-  for (const contrib of contributions) {
-    assertContribution(contrib);
-  }
-  return Object.freeze({ id: def.id, requires, contributions: Object.freeze([...contributions]) });
+  const contributions = Object.freeze(Array.from(def.contributions ?? [], assertContribution));
+  return Object.freeze({ id, requires, contributions });
 }
 
 export function assemble(enabled: readonly PluginDef[]): Assembly {
