@@ -25,7 +25,7 @@ const FORBIDDEN_DESCRIPTORS = new Set([
 const SKIP_ASSIGNABLE_FLAGS =
   TypeFlags.Any | TypeFlags.Never | TypeFlags.Unknown | TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null;
 
-function unalias(checker: Checker, sym: TsSymbol | undefined): TsSymbol | undefined {
+export function unalias(checker: Checker, sym: TsSymbol | undefined): TsSymbol | undefined {
   if (sym === undefined || (sym.flags & SymbolFlags.Alias) === 0) return sym;
   const resolved = checker.getAliasedSymbol(sym);
   return checker.isUnknownSymbol(resolved) ? sym : resolved;
@@ -64,12 +64,11 @@ export function checkPluginDescriptorExports(
   assert(fieldsSf !== undefined);
   const fieldsMod = nodeProj.checker.getSymbolAtLocation(fieldsSf);
   assert(fieldsMod !== undefined);
-  const anyField = nodeProj.checker.getDeclaredTypeOfSymbol(
-    nodeProj.checker.getMemberInModuleExports(fieldsMod, "AnyField") as TsSymbol,
-  );
-  const anyMap = nodeProj.checker.getDeclaredTypeOfSymbol(
-    nodeProj.checker.getMemberInModuleExports(fieldsMod, "AnyMap") as TsSymbol,
-  );
+  const anyFieldSym = nodeProj.checker.getMemberInModuleExports(fieldsMod, "AnyField");
+  const anyMapSym = nodeProj.checker.getMemberInModuleExports(fieldsMod, "AnyMap");
+  assert(anyFieldSym !== undefined && anyMapSym !== undefined);
+  const anyField = nodeProj.checker.getDeclaredTypeOfSymbol(anyFieldSym);
+  const anyMap = nodeProj.checker.getDeclaredTypeOfSymbol(anyMapSym);
 
   function findForbidden(project: Project, type: Type, visited: Set<number>, checkAssignable: boolean): string | null {
     if (visited.has(type.id)) return null;
@@ -123,17 +122,20 @@ export function checkPluginDescriptorExports(
     return null;
   }
 
+  const seen = new Set<string>();
   for (const [project, checkAssignable] of [
     [nodeProj, true],
     [webProj, false],
   ] as const) {
     for (const fileName of project.program.getSourceFileNames()) {
-      if (!isPluginFile(fileName)) continue;
+      if (!isPluginFile(fileName) || seen.has(fileName)) continue;
+      seen.add(fileName);
       const sf = project.program.getSourceFile(fileName);
       const modSym = sf ? project.checker.getSymbolAtLocation(sf) : undefined;
       if (modSym === undefined) continue;
       for (const exp of project.checker.getExportsOfModule(modSym)) {
-        const target = unalias(project.checker, exp) ?? exp;
+        const target = unalias(project.checker, exp);
+        if (target === undefined) continue;
         const types: Type[] = [];
         if ((target.flags & SymbolFlags.Value) !== 0) {
           const vt = project.checker.getTypeOfSymbol(target);

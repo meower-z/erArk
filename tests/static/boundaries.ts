@@ -14,8 +14,8 @@ import {
   type SourceFile,
   SyntaxKind,
 } from "typescript/unstable/ast";
-import { API, type Checker, type Project, SymbolFlags, type Symbol as TsSymbol } from "typescript/unstable/sync";
-import { checkPluginDescriptorExports } from "./descriptor_check.ts";
+import { API, type Project } from "typescript/unstable/sync";
+import { checkPluginDescriptorExports, unalias } from "./descriptor_check.ts";
 import { createOverlayFs, type OverlayFs } from "./overlay_fs.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -106,12 +106,6 @@ function isAllowedImport(layer: Layer, spec: string): boolean {
 function walk(node: Node, fn: (n: Node) => void): void {
   fn(node);
   node.forEachChild((c) => walk(c, fn));
-}
-
-function unalias(checker: Checker, sym: TsSymbol | undefined): TsSymbol | undefined {
-  if (sym === undefined || (sym.flags & SymbolFlags.Alias) === 0) return sym;
-  const resolved = checker.getAliasedSymbol(sym);
-  return checker.isUnknownSymbol(resolved) ? sym : resolved;
 }
 
 function pluginFromDeclPath(path: string, expected: "index.ts" | "web.tsx"): string | null {
@@ -399,7 +393,7 @@ export function runBoundaryCheck(overrides?: Readonly<Record<string, string | nu
         ROOT,
         nodeProj,
         webProj,
-        (fileName) => classifyFile(fileName)?.kind.startsWith("plugin-") === true,
+        (fileName) => /^plugins\/[^/]+\/(?:index\.ts|shared\.ts|web\.tsx)$/.test(rel(fileName)),
         rel,
         violations,
       );

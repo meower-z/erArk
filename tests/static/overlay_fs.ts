@@ -1,26 +1,34 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { FileSystem } from "typescript/unstable/fs";
 
 export interface OverlayFs {
   readonly fs: FileSystem | undefined;
-  readonly normalized: Readonly<Record<string, string | null>> | undefined;
   hasFile(absPath: string): boolean;
   readText(absPath: string): string | null;
   listSubdirs(absDir: string): readonly string[];
+}
+
+function isRealFile(absPath: string): boolean {
+  return statSync(absPath, { throwIfNoEntry: false })?.isFile() === true;
+}
+
+function isDirEntry(absDir: string, entry: Dirent): boolean {
+  if (entry.isDirectory()) return true;
+  if (!entry.isSymbolicLink()) return false;
+  return statSync(join(absDir, entry.name), { throwIfNoEntry: false })?.isDirectory() === true;
 }
 
 export function createOverlayFs(root: string, overrides?: Readonly<Record<string, string | null>>): OverlayFs {
   if (overrides === undefined) {
     return {
       fs: undefined,
-      normalized: undefined,
-      hasFile: (absPath) => existsSync(absPath),
-      readText: (absPath) => (existsSync(absPath) ? readFileSync(absPath, "utf8") : null),
+      hasFile: (absPath) => isRealFile(absPath),
+      readText: (absPath) => (isRealFile(absPath) ? readFileSync(absPath, "utf8") : null),
       listSubdirs: (absDir) =>
         existsSync(absDir)
           ? readdirSync(absDir, { withFileTypes: true })
-              .filter((d) => d.isDirectory())
+              .filter((d) => isDirEntry(absDir, d))
               .map((d) => d.name)
               .sort()
           : [],
@@ -49,13 +57,13 @@ export function createOverlayFs(root: string, overrides?: Readonly<Record<string
 
   const hasFile = (absPath: string): boolean => {
     const abs = resolve(absPath);
-    return Object.hasOwn(normalized, abs) ? normalized[abs] !== null : existsSync(abs);
+    return Object.hasOwn(normalized, abs) ? normalized[abs] !== null : isRealFile(abs);
   };
 
   const readText = (absPath: string): string | null => {
     const abs = resolve(absPath);
     if (Object.hasOwn(normalized, abs)) return normalized[abs] ?? null;
-    return existsSync(abs) ? readFileSync(abs, "utf8") : null;
+    return isRealFile(abs) ? readFileSync(abs, "utf8") : null;
   };
 
   const listEntries = (absDir: string) => {
@@ -63,7 +71,7 @@ export function createOverlayFs(root: string, overrides?: Readonly<Record<string
     const directories = new Set<string>();
     if (existsSync(absDir)) {
       for (const entry of readdirSync(absDir, { withFileTypes: true })) {
-        if (entry.isDirectory()) directories.add(entry.name);
+        if (isDirEntry(absDir, entry)) directories.add(entry.name);
         else files.add(entry.name);
       }
     }
@@ -74,7 +82,11 @@ export function createOverlayFs(root: string, overrides?: Readonly<Record<string
       else files.add(base);
     }
     for (const vd of virtualDirs) {
-      if (vd !== absDir && dirname(vd) === absDir) directories.add(basename(vd));
+      if (vd !== absDir && dirname(vd) === absDir) {
+        const base = basename(vd);
+        files.delete(base);
+        directories.add(base);
+      }
     }
     return {
       files: [...files].sort(),
@@ -103,7 +115,6 @@ export function createOverlayFs(root: string, overrides?: Readonly<Record<string
 
   return {
     fs,
-    normalized,
     hasFile,
     readText,
     listSubdirs: (absDir) => listEntries(resolve(absDir)).directories,

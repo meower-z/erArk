@@ -133,13 +133,22 @@ test("boundary guard checks all definePlugin calls, literal properties, and serv
   );
 });
 
-test("boundary guard bans exporting kernel descriptors directly, nested, or wrapped in @erark/base generics", () => {
+test("boundary guard bans exporting kernel descriptors from plugin entrypoints while allowing internal modules", () => {
   const violations = runBoundaryCheck({
     ...virtualWorkspacePackages(),
+    "plugins/leak/fields.ts": [
+      `import { globalField } from "@erark/kernel";`,
+      `export const INTERNAL_FIELD = globalField("leak.internal", 0);`,
+    ].join("\n"),
+    "plugins/leak/shared.ts": [
+      `import type { EntityField } from "@erark/kernel";`,
+      `export type SharedLeak = EntityField<string>;`,
+    ].join("\n"),
     "plugins/leak/index.ts": [
       `import { contribute, definePlugin, definePoint, type OwnedContribution, type Point } from "@erark/base";`,
       `import { entityField, entityMap, globalField, globalMap, type EntityField, type EntityMap, type GlobalField, type GlobalMap } from "@erark/kernel";`,
       `import { FIELDS } from "@erark/session";`,
+      `import { INTERNAL_FIELD } from "./fields.ts";`,
       `const f1 = globalField("leak.g", 0);`,
       `const f2 = entityField("leak.e", "");`,
       `const m1 = globalMap<number>("leak.gm");`,
@@ -153,7 +162,7 @@ test("boundary guard bans exporting kernel descriptors directly, nested, or wrap
       `export const basePoint: Point<GlobalField<number>> = definePoint("leak.pt");`,
       `export type BaseOwned = OwnedContribution<EntityMap<string>>;`,
       `export type BasePointType = Point<EntityField<string>>;`,
-      `export const leakPlugin = definePlugin({ id: "leak" });`,
+      `export const leakPlugin = definePlugin({ id: "leak", contributions: [contribute(FIELDS, "leak.internal", INTERNAL_FIELD)] });`,
     ].join("\n"),
   });
   for (const name of [
@@ -172,6 +181,11 @@ test("boundary guard bans exporting kernel descriptors directly, nested, or wrap
       `expected descriptor leak violation for "${name}", got: ${violations.join("; ")}`,
     );
   }
+  assert.ok(!violations.some((v) => v.includes("plugins/leak/fields.ts")));
+  assert.equal(
+    violations.filter((v) => v.includes("plugins/leak/shared.ts") && v.includes('export "SharedLeak"')).length,
+    1,
+  );
 });
 
 test("boundary guard catches server/web plugin registry mismatches without depending on real plugins", () => {
