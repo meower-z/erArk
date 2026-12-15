@@ -11,7 +11,7 @@ import { startServer } from "../apps/server/src/server.ts";
 import { assemble, contribute, definePlugin } from "../packages/base/src/index.ts";
 import { ACTIONS, createSession, INSTRUCTIONS } from "../packages/session/src/index.ts";
 import { addFavorability, favorabilityPlugin } from "../plugins/favorability/index.ts";
-import { AMIYA_ID, worldPlugin } from "../plugins/world/index.ts";
+import { worldPlugin } from "../plugins/world/index.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -93,11 +93,9 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
     requires: [worldPlugin, favorabilityPlugin],
     contributions: [
       contribute(ACTIONS, "probe.adjust", {
-        id: "probe.adjust",
-        owner: "probe",
         duration: () => 5,
         end: (w, _who, activity) => {
-          addFavorability(w, AMIYA_ID, typeof activity.args === "number" ? activity.args : 0);
+          addFavorability(w, "amiya", typeof activity.args === "number" ? activity.args : 0);
         },
       }),
       contribute(INSTRUCTIONS, "probe.choices", () => [

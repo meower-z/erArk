@@ -1,27 +1,26 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { defineIndex, type EntityId, entityField, type Json, type TriggerView, WATCH_ROSTER } from "@erark/kernel";
 import { ACTIONS, contributeView, FIELDS, INDEXES, INSTRUCTIONS, NARRATE, NEW_GAME } from "@erark/session";
-import { type RoomId, SCENE_VIEW, type SceneView } from "./shared.ts";
+import { SCENE_VIEW, type SceneView } from "./shared.ts";
 
-export { type RoomId, SCENE_VIEW, type SceneCharacter, type SceneView } from "./shared.ts";
+export { SCENE_VIEW, type SceneCharacter, type SceneView } from "./shared.ts";
 
-export interface RoomDef {
-  readonly id: RoomId;
+interface RoomDef {
+  readonly id: string;
   readonly name: string;
-  readonly exits: readonly RoomId[];
+  readonly exits: readonly string[];
 }
 
-export const AMIYA_ID: EntityId = "amiya";
-export const OFFICE_ID: RoomId = "office";
-export const CORRIDOR_ID: RoomId = "corridor";
+const AMIYA_ID: EntityId = "amiya";
+const OFFICE_ID = "office";
 
-export const ROOMS: Readonly<Record<RoomId, RoomDef>> = Object.freeze({
-  office: Object.freeze({ id: "office", name: "博士办公室", exits: Object.freeze(["corridor"] as const) }),
-  corridor: Object.freeze({ id: "corridor", name: "罗德岛走廊", exits: Object.freeze(["office"] as const) }),
+const ROOMS: Readonly<Record<string, RoomDef>> = Object.freeze({
+  office: Object.freeze({ id: "office", name: "博士办公室", exits: Object.freeze(["corridor"]) }),
+  corridor: Object.freeze({ id: "corridor", name: "罗德岛走廊", exits: Object.freeze(["office"]) }),
 });
 
 const EMPTY_ACTORS: readonly EntityId[] = Object.freeze([]);
-const EMPTY_EXITS: readonly RoomId[] = Object.freeze([]);
+const EMPTY_EXITS: readonly string[] = Object.freeze([]);
 
 const LOCATION = entityField<string>("world.location", "");
 const NAME = entityField<string>("world.name", "");
@@ -43,15 +42,15 @@ const ENTITIES_IN_ROOM = defineIndex<Record<string, readonly EntityId[]>>({
   },
 });
 
-export function roomDef(roomId: string): RoomDef | undefined {
-  return Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId as RoomId] : undefined;
+function roomDef(roomId: string): RoomDef | undefined {
+  return Object.hasOwn(ROOMS, roomId) ? ROOMS[roomId] : undefined;
 }
 
-export function roomName(roomId: string): string {
+function roomName(roomId: string): string {
   return roomDef(roomId)?.name ?? roomId;
 }
 
-export function exitsFrom(roomId: string): readonly RoomId[] {
+function exitsFrom(roomId: string): readonly string[] {
   return roomDef(roomId)?.exits ?? EMPTY_EXITS;
 }
 
@@ -63,7 +62,7 @@ export function nameOf(v: TriggerView, who: EntityId): string {
   return v.getEntity(NAME, who) || who;
 }
 
-export function actorsInRoom(v: TriggerView, roomId: string): readonly EntityId[] {
+function actorsInRoom(v: TriggerView, roomId: string): readonly EntityId[] {
   const byRoom = v.lookup(ENTITIES_IN_ROOM);
   return Object.hasOwn(byRoom, roomId) ? (byRoom[roomId] ?? EMPTY_ACTORS) : EMPTY_ACTORS;
 }
@@ -81,20 +80,20 @@ export function sameRoom(v: TriggerView, a: EntityId, b: EntityId): boolean {
   return room.length > 0 && room === locationOf(v, b);
 }
 
-function parseMoveTarget(args: Json): RoomId {
+function parseMoveTarget(args: Json): string {
   const to =
     typeof args === "object" && args !== null && !Array.isArray(args)
       ? (args as { readonly [key: string]: Json }).to
       : undefined;
   if (typeof to !== "string") {
-    throw new TypeError("world.move requires { to: RoomId }");
+    throw new TypeError("world.move requires { to: string }");
   }
   const room = roomDef(to);
   if (room === undefined) throw new RangeError(`Unknown room "${to}"`);
   return room.id;
 }
 
-function assertReachable(v: TriggerView, actor: EntityId, to: RoomId): void {
+function assertReachable(v: TriggerView, actor: EntityId, to: string): void {
   const from = locationOf(v, actor);
   if (!exitsFrom(from).includes(to)) {
     throw new RangeError(`Cannot move "${actor}" from "${from}" to "${to}"`);
@@ -125,16 +124,12 @@ export const worldPlugin: PluginDef = definePlugin({
       w.setEntity(LOCATION, AMIYA_ID, OFFICE_ID);
     }),
     contribute(ACTIONS, "world.move", {
-      id: "world.move",
-      owner: "world",
       duration: (r, actor, args) => {
         assertReachable(r, actor, parseMoveTarget(args));
         return 5;
       },
       end: (w, actor, activity) => {
-        const to = parseMoveTarget(activity.args);
-        assertReachable(w, actor, to);
-        w.setEntity(LOCATION, actor, to);
+        w.setEntity(LOCATION, actor, parseMoveTarget(activity.args));
       },
     }),
     contribute(INSTRUCTIONS, "world.move", (r) =>

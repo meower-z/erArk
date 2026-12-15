@@ -32,9 +32,12 @@ function makeFixturePlugin() {
     sources: [score],
     build: (v) => v.entityEntries(score).reduce((acc, [, val]) => acc + val, 0),
   });
-  const stateView = defineView<{ readonly step: number; readonly total: number; readonly clamped: boolean }>(
-    "alpha.state",
-  );
+  const stateView = defineView<{
+    readonly step: number;
+    readonly total: number;
+    readonly clamped: boolean;
+    readonly actorTick: string | null;
+  }>("alpha.state");
 
   const plugin = definePlugin({
     id: "alpha",
@@ -48,8 +51,6 @@ function makeFixturePlugin() {
         w.setEntity(score, "npc1", 1);
       }),
       contribute(ACTIONS, "alpha.bump", {
-        id: "alpha.bump",
-        owner: "alpha",
         duration: () => 5,
         end: (w, _who, act) => {
           const delta = typeof act.args === "number" ? act.args : 1;
@@ -58,16 +59,12 @@ function makeFixturePlugin() {
         },
       }),
       contribute(ACTIONS, "alpha.boom", {
-        id: "alpha.boom",
-        owner: "alpha",
         duration: () => 1,
         end: () => {
           throw new Error("boom");
         },
       }),
       contribute(COMMANDS, "alpha.ping", {
-        id: "alpha.ping",
-        owner: "alpha",
         run: (w) => {
           w.setGlobal(step, w.getGlobal(step) + 1);
         },
@@ -77,8 +74,6 @@ function makeFixturePlugin() {
       }),
       contribute(CLAMP_TIME_ELAPSE, "alpha.clamp", (_v, from, to) => Math.min(to, from + 3)),
       contribute(EVENTS, "alpha.tick", {
-        id: "alpha.tick",
-        owner: "alpha",
         priority: 10,
         scope: "global",
         watch: [WATCH_CLOCK],
@@ -87,11 +82,22 @@ function makeFixturePlugin() {
           w.putGlobalMap(notes, "clamped", "yes");
         },
       }),
+      contribute(EVENTS, "alpha.actor_tick", {
+        priority: 20,
+        scope: "per-actor",
+        watch: [score],
+        trigger: (v, who) =>
+          who === "npc1" && v.getEntity(score, who) >= 3 && v.getGlobalMap(notes, "actor_tick") === undefined,
+        handle: (w, who) => {
+          w.putGlobalMap(notes, "actor_tick", who);
+        },
+      }),
       contribute(DECIDE_NPC, "alpha.npc", () => null),
       contributeView(stateView, (r) => ({
         step: r.getGlobal(step),
         total: r.lookup(total),
         clamped: r.getGlobalMap(notes, "clamped") === "yes",
+        actorTick: r.getGlobalMap(notes, "actor_tick") ?? null,
       })),
       contribute(INSTRUCTIONS, "alpha.choices", () => [
         { id: "bump", label: "Bump", action: "alpha.bump", args: 2 },
@@ -132,7 +138,7 @@ test("session handles hello, action/command turns, StoryPacket + SummaryPacket d
   assert.deepEqual(hello0.frame.enabledPlugins, ["alpha"]);
   assert.equal(hello0.frame.snapshot.rev, 0);
   assert.equal(hello0.frame.snapshot.now, 0);
-  assert.deepEqual(hello0.frame.snapshot.views[stateView.id], { step: 0, total: 1, clamped: false });
+  assert.deepEqual(hello0.frame.snapshot.views[stateView.id], { step: 0, total: 1, clamped: false, actorTick: null });
   assert.deepEqual(
     hello0.frame.snapshot.choices.map((c) => c.id),
     ["bump", "ping", "boom"],
@@ -146,7 +152,7 @@ test("session handles hello, action/command turns, StoryPacket + SummaryPacket d
   assert.equal(act1.frame.snapshot.rev, 1);
   assert.equal(act1.frame.snapshot.now, 5);
   assert.equal(act1.frame.offset, 0);
-  assert.deepEqual(act1.frame.snapshot.views[stateView.id], { step: 1, total: 3, clamped: true });
+  assert.deepEqual(act1.frame.snapshot.views[stateView.id], { step: 1, total: 3, clamped: true, actorTick: "npc1" });
   assert.equal(act1.frame.packets.length, 2);
   assert.deepEqual(act1.frame.packetTurns, [1, 1]);
   assert.equal(act1.frame.packets[0]?.kind, "story");
@@ -165,7 +171,7 @@ test("session handles hello, action/command turns, StoryPacket + SummaryPacket d
   assert.equal(act2.frame.offset, 2);
   assert.deepEqual(act2.frame.packets, []);
   assert.deepEqual(act2.frame.packetTurns, []);
-  assert.deepEqual(act2.frame.snapshot.views[stateView.id], { step: 2, total: 3, clamped: true });
+  assert.deepEqual(act2.frame.snapshot.views[stateView.id], { step: 2, total: 3, clamped: true, actorTick: "npc1" });
 
   const act3 = session.handle({ t: "act", rev: 2, choice: "bump" });
   assert.equal(act3.status, 200);
@@ -179,7 +185,6 @@ test("session handles hello, action/command turns, StoryPacket + SummaryPacket d
   assert.equal(replay.frame.packets.length, 4);
   assert.deepEqual(replay.frame.packetTurns, [1, 1, 3, 3]);
   session.verifyIndexes();
-  assert.equal(session.exportState().clock, 10);
 });
 
 test("session returns 409 full resync on stale rev or unavailable choice without mutating state", () => {
@@ -211,25 +216,24 @@ test("session latches crashed state permanently when kernel action throws", () =
   assert.throws(() => session.handle({ t: "act", rev: 0, choice: "bump" }), /crashed/);
 });
 
-test("session rejects plugin-ID prefix violations and owner mismatches at startup", () => {
+test("session rejects plugin-ID prefix violations at startup", () => {
   const badField = definePlugin({
     id: "alpha",
     contributions: [contribute(FIELDS, "beta.x", globalField("beta.x", 0))],
   });
   assert.throws(() => createSession({ assembly: assemble([badField]) }), /without "alpha\." prefix/);
 
-  const badOwner = definePlugin({
+  const foreignAction = definePlugin({
     id: "alpha",
-    contributions: [
-      contribute(ACTIONS, "alpha.act", {
-        id: "alpha.act",
-        owner: "beta",
-        duration: () => 1,
-        end: () => {},
-      }),
-    ],
+    contributions: [contribute(ACTIONS, "beta.act", { duration: () => 1, end: () => {} })],
   });
-  assert.throws(() => createSession({ assembly: assemble([badOwner]) }), /mismatched owner/);
+  assert.throws(() => createSession({ assembly: assemble([foreignAction]) }), /without "alpha\." prefix/);
+
+  const bareAction = definePlugin({
+    id: "alpha",
+    contributions: [contribute(ACTIONS, "alpha", { duration: () => 1, end: () => {} })],
+  });
+  assert.throws(() => createSession({ assembly: assemble([bareAction]) }), /without "alpha\." prefix/);
 
   const badView = definePlugin({
     id: "alpha",

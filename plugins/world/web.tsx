@@ -3,7 +3,7 @@ import { DividerRule, PANELS, SectionRule, usePoint, useView } from "@erark/web-
 import type { ComponentType } from "preact";
 import { SCENE_VIEW, type SceneCharacter } from "./shared.ts";
 
-export { type RoomId, SCENE_VIEW, type SceneCharacter, type SceneView } from "./shared.ts";
+export { SCENE_VIEW, type SceneCharacter, type SceneView } from "./shared.ts";
 
 export interface CharacterBadgeProps {
   readonly character: SceneCharacter;

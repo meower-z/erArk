@@ -3,23 +3,7 @@ import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
 import type { EntityField } from "@erark/kernel";
 import { createSession, FIELDS, ON_TIME_ELAPSE, STATS } from "@erark/session";
-import {
-  AMIYA_ID,
-  actorsInRoom,
-  CORRIDOR_ID,
-  exitsFrom,
-  locationOf,
-  nameOf,
-  npcs,
-  npcsInRoom,
-  OFFICE_ID,
-  roomDef,
-  roomName,
-  SCENE_VIEW,
-  type SceneView,
-  sameRoom,
-  worldPlugin,
-} from "../index.ts";
+import { locationOf, nameOf, npcs, npcsInRoom, SCENE_VIEW, type SceneView, sameRoom, worldPlugin } from "../index.ts";
 
 test("world initializes 博士 and 阿米娅 in 博士办公室 and supports 5-minute moves between rooms", () => {
   const session = createSession({ assembly: assemble([worldPlugin]) });
@@ -30,9 +14,9 @@ test("world initializes 博士 and 阿米娅 in 博士办公室 and supports 5-m
   assert.deepEqual(initial.frame.enabledPlugins, ["world"]);
   assert.equal(initial.frame.snapshot.now, 0);
   assert.deepEqual(initial.frame.snapshot.views[SCENE_VIEW.id], {
-    roomId: OFFICE_ID,
+    roomId: "office",
     roomName: "博士办公室",
-    characters: [{ id: AMIYA_ID, name: "阿米娅" }],
+    characters: [{ id: "amiya", name: "阿米娅" }],
   } satisfies SceneView);
   assert.deepEqual(initial.frame.snapshot.choices, [{ id: "world.move.corridor", label: "前往罗德岛走廊" }]);
 
@@ -41,7 +25,7 @@ test("world initializes 博士 and 阿米娅 in 博士办公室 and supports 5-m
   assert.equal(toCorridor.frame.snapshot.rev, 1);
   assert.equal(toCorridor.frame.snapshot.now, 5);
   assert.deepEqual(toCorridor.frame.snapshot.views[SCENE_VIEW.id], {
-    roomId: CORRIDOR_ID,
+    roomId: "corridor",
     roomName: "罗德岛走廊",
     characters: [],
   } satisfies SceneView);
@@ -49,7 +33,7 @@ test("world initializes 博士 and 阿米娅 in 博士办公室 and supports 5-m
   assert.deepEqual(toCorridor.frame.packets, [
     {
       kind: "story",
-      facts: { now: 5, actor: "player", action: "world.move", room: CORRIDOR_ID },
+      facts: { now: 5, actor: "player", action: "world.move", room: "corridor" },
       notice: [{ kind: "text", text: "来到了罗德岛走廊。" }],
     },
   ]);
@@ -60,9 +44,9 @@ test("world initializes 博士 and 阿米娅 in 博士办公室 and supports 5-m
   assert.equal(backToOffice.frame.snapshot.rev, 2);
   assert.equal(backToOffice.frame.snapshot.now, 10);
   assert.deepEqual(backToOffice.frame.snapshot.views[SCENE_VIEW.id], {
-    roomId: OFFICE_ID,
+    roomId: "office",
     roomName: "博士办公室",
-    characters: [{ id: AMIYA_ID, name: "阿米娅" }],
+    characters: [{ id: "amiya", name: "阿米娅" }],
   } satisfies SceneView);
   session.verifyIndexes();
 });
@@ -71,10 +55,10 @@ test("world read helpers expose room, actor, and index queries for downstream pl
   const snapshots: Array<{
     readonly playerName: string;
     readonly amiyaName: string;
-    readonly officeActors: readonly string[];
-    readonly corridorActors: readonly string[];
+    readonly playerRoom: string;
     readonly inheritedActors: readonly string[];
     readonly officeNpcs: readonly string[];
+    readonly corridorNpcs: readonly string[];
     readonly allNpcs: readonly string[];
     readonly together: boolean;
   }> = [];
@@ -86,15 +70,15 @@ test("world read helpers expose room, actor, and index queries for downstream pl
       contribute(STATS, "observer.capture", (r) => {
         snapshots.push({
           playerName: nameOf(r, r.playerId),
-          amiyaName: nameOf(r, AMIYA_ID),
-          officeActors: [...actorsInRoom(r, OFFICE_ID)],
-          corridorActors: [...actorsInRoom(r, CORRIDOR_ID)],
+          amiyaName: nameOf(r, "amiya"),
+          playerRoom: locationOf(r, r.playerId),
           inheritedActors: ["toString", "constructor", "__proto__"].flatMap((id) => [...npcsInRoom(r, id)]),
-          officeNpcs: [...npcsInRoom(r, OFFICE_ID)],
+          officeNpcs: [...npcsInRoom(r, "office")],
+          corridorNpcs: [...npcsInRoom(r, "corridor")],
           allNpcs: [...npcs(r)],
-          together: sameRoom(r, r.playerId, AMIYA_ID),
+          together: sameRoom(r, r.playerId, "amiya"),
         });
-        assert.equal(locationOf(r, AMIYA_ID), OFFICE_ID);
+        assert.equal(locationOf(r, "amiya"), "office");
         return [];
       }),
     ],
@@ -107,30 +91,23 @@ test("world read helpers expose room, actor, and index queries for downstream pl
   assert.deepEqual(snapshots[0], {
     playerName: "博士",
     amiyaName: "阿米娅",
-    officeActors: [AMIYA_ID, "player"],
-    corridorActors: [],
+    playerRoom: "office",
     inheritedActors: [],
-    officeNpcs: [AMIYA_ID],
-    allNpcs: [AMIYA_ID],
+    officeNpcs: ["amiya"],
+    corridorNpcs: [],
+    allNpcs: ["amiya"],
     together: true,
   });
   assert.deepEqual(snapshots[1], {
     playerName: "博士",
     amiyaName: "阿米娅",
-    officeActors: [AMIYA_ID],
-    corridorActors: ["player"],
+    playerRoom: "corridor",
     inheritedActors: [],
-    officeNpcs: [AMIYA_ID],
-    allNpcs: [AMIYA_ID],
+    officeNpcs: ["amiya"],
+    corridorNpcs: [],
+    allNpcs: ["amiya"],
     together: false,
   });
-
-  assert.equal(roomDef(OFFICE_ID)?.name, "博士办公室");
-  assert.equal(roomDef("missing"), undefined);
-  assert.equal(roomName(CORRIDOR_ID), "罗德岛走廊");
-  assert.equal(roomName("unknown"), "unknown");
-  assert.deepEqual(exitsFrom(OFFICE_ID), [CORRIDOR_ID]);
-  assert.deepEqual(exitsFrom("unknown"), []);
 });
 
 test("world rejects unreachable move targets and stale choices", () => {

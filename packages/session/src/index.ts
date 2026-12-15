@@ -8,6 +8,7 @@ import {
 } from "@erark/base";
 import {
   type ActionDef,
+  type ActorEvent,
   type AnyField,
   type AnyIndex,
   type AnyMap,
@@ -16,11 +17,10 @@ import {
   createKernel,
   type DecideNpc,
   type EntityId,
-  type EventDef,
   freezeJson,
+  type GlobalEvent,
   type Json,
   type Kernel,
-  type RawGameState,
   type ReadView,
   type TurnReport,
   type WriteHandle,
@@ -82,9 +82,13 @@ export interface SessionOptions {
 export const FIELDS: Point<AnyField> = definePoint<AnyField>("kernel.fields");
 export const MAPS: Point<AnyMap> = definePoint<AnyMap>("kernel.maps");
 export const INDEXES: Point<AnyIndex> = definePoint<AnyIndex>("kernel.indexes");
-export const ACTIONS: Point<ActionDef> = definePoint<ActionDef>("kernel.actions");
-export const COMMANDS: Point<CommandDef> = definePoint<CommandDef>("kernel.commands");
-export const EVENTS: Point<EventDef> = definePoint<EventDef>("kernel.events");
+export const ACTIONS: Point<Omit<ActionDef, "id" | "owner">> =
+  definePoint<Omit<ActionDef, "id" | "owner">>("kernel.actions");
+export const COMMANDS: Point<Omit<CommandDef, "id" | "owner">> =
+  definePoint<Omit<CommandDef, "id" | "owner">>("kernel.commands");
+export const EVENTS: Point<Omit<GlobalEvent, "id" | "owner"> | Omit<ActorEvent, "id" | "owner">> = definePoint<
+  Omit<GlobalEvent, "id" | "owner"> | Omit<ActorEvent, "id" | "owner">
+>("kernel.events");
 export const ON_TIME_ELAPSE: Point<TimeFn> = definePoint<TimeFn>("kernel.on_time_elapse");
 export const CLAMP_TIME_ELAPSE: Point<ClampTime> = definePoint<ClampTime>("kernel.clamp_time_elapse");
 export const DECIDE_NPC: Point<DecideNpc> = definePoint<DecideNpc>("kernel.decide_npc");
@@ -104,13 +108,10 @@ function checkKey(pid: string, key: string, pointId: string): void {
   }
 }
 
-function checkDesc(pid: string, key: string, id: string, pointId: string, owner?: string): void {
+function checkDesc(pid: string, key: string, id: string, pointId: string): void {
   checkKey(pid, key, pointId);
   if (!id.startsWith(`${pid}.`)) {
     throw new Error(`Plugin "${pid}" contributed "${id}" to "${pointId}" without "${pid}." prefix`);
-  }
-  if (owner !== undefined && owner !== pid) {
-    throw new Error(`Plugin "${pid}" contributed "${id}" to "${pointId}" with mismatched owner "${owner}"`);
   }
 }
 
@@ -183,10 +184,6 @@ export class Session {
 
   constructor(options: SessionOptions) {
     const { assembly } = options;
-    const desc =
-      (checkOwner: boolean) =>
-      (pid: string, key: string, pointId: string, v: { readonly id: string; readonly owner?: string }) =>
-        checkDesc(pid, key, v.id, pointId, checkOwner ? v.owner : undefined);
     const deciders = collect(assembly, DECIDE_NPC, checkKey);
     const decideNpc: DecideNpc | undefined =
       deciders.length === 0
@@ -207,12 +204,22 @@ export class Session {
     this.#kernel = createKernel({
       playerId: options.playerId ?? "player",
       ...(options.seed === undefined ? {} : { seed: options.seed }),
-      fields: collect(assembly, FIELDS, desc(false)).map((e) => e.value),
-      maps: collect(assembly, MAPS, desc(false)).map((e) => e.value),
-      indexes: collect(assembly, INDEXES, desc(true)).map((e) => e.value),
-      actions: collect(assembly, ACTIONS, desc(true)).map((e) => e.value),
-      commands: collect(assembly, COMMANDS, desc(true)).map((e) => e.value),
-      events: collect(assembly, EVENTS, desc(true)).map((e) => e.value),
+      fields: collect(assembly, FIELDS, (pid, key, pointId, v) => checkDesc(pid, key, v.id, pointId)).map(
+        (e) => e.value,
+      ),
+      maps: collect(assembly, MAPS, (pid, key, pointId, v) => checkDesc(pid, key, v.id, pointId)).map((e) => e.value),
+      indexes: collect(assembly, INDEXES, (pid, key, pointId, v) => checkDesc(pid, key, v.id, pointId)).map(
+        (e) => e.value,
+      ),
+      actions: collect(assembly, ACTIONS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
+        ({ owner, key, value }) => ({ ...value, id: key, owner }),
+      ),
+      commands: collect(assembly, COMMANDS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
+        ({ owner, key, value }) => ({ ...value, id: key, owner }),
+      ),
+      events: collect(assembly, EVENTS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
+        ({ owner, key, value }) => ({ ...value, id: key, owner }),
+      ),
       onTimeElapse: collect(assembly, ON_TIME_ELAPSE, checkKey).map(({ owner, value }) => ({ owner, run: value })),
       clampTimeElapse: collect(assembly, CLAMP_TIME_ELAPSE, checkKey).map((e) => e.value),
       ...(decideNpc === undefined ? {} : { decideNpc }),
@@ -313,11 +320,6 @@ export class Session {
       this.#crashed = true;
       throw err;
     }
-  }
-
-  exportState(): RawGameState {
-    if (this.crashed) throw new Error("session is crashed");
-    return this.#kernel.exportState();
   }
 
   verifyIndexes(): void {

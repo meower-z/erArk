@@ -7,11 +7,11 @@ import {
   FAVORABILITY_VIEW,
   favorabilityPlugin,
 } from "@erark/plugin-favorability";
-import { AMIYA_ID, CORRIDOR_ID, locationOf, OFFICE_ID, SCENE_VIEW, worldPlugin } from "@erark/plugin-world";
+import { locationOf, SCENE_VIEW, worldPlugin } from "@erark/plugin-world";
 import { createSession, DECIDE_NPC, INSTRUCTIONS } from "@erark/session";
 import { TALK_ACTION, talkPlugin } from "../index.ts";
 
-const TALK_AMIYA = `${TALK_ACTION}.${AMIYA_ID}`;
+const TALK_AMIYA = `${TALK_ACTION}.amiya`;
 
 function demoSession() {
   return createSession({ assembly: assemble([worldPlugin, favorabilityPlugin, talkPlugin]) });
@@ -25,11 +25,11 @@ test("talking to Amiya takes 10 minutes, adds 1 favorability, and co-packages st
   const r1 = session.handle({ t: "act", rev: 0, choice: TALK_AMIYA });
   assert.equal(r1.status, 200);
   assert.equal(r1.frame.snapshot.now, 10);
-  assert.deepEqual(r1.frame.snapshot.views[FAVORABILITY_VIEW.id], { [AMIYA_ID]: 1 });
+  assert.deepEqual(r1.frame.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 1 });
   assert.deepEqual(r1.frame.packets, [
     {
       kind: "story",
-      facts: { now: 10, actor: "player", action: TALK_ACTION, target: AMIYA_ID, room: OFFICE_ID },
+      facts: { now: 10, actor: "player", action: TALK_ACTION, target: "amiya", room: "office" },
       notice: [{ kind: "text", text: "你与阿米娅交谈了一会儿。" }],
       story: [{ kind: "speech", speaker: "阿米娅", text: "博士，刚才整理完今天的日程，正好能和您多聊一会儿。" }],
     },
@@ -38,7 +38,7 @@ test("talking to Amiya takes 10 minutes, adds 1 favorability, and co-packages st
       now: 10,
       deltas: [
         {
-          target: AMIYA_ID,
+          target: "amiya",
           targetName: "阿米娅",
           stat: FAVORABILITY_STAT,
           label: FAVORABILITY_LABEL,
@@ -62,20 +62,20 @@ test("talking to Amiya takes 10 minutes, adds 1 favorability, and co-packages st
     "博士，只要能和您这样聊聊天，再忙也不觉得累了。",
     "博士，只要能和您这样聊聊天，再忙也不觉得累了。",
   ]);
-  assert.deepEqual(session.snapshot.views[FAVORABILITY_VIEW.id], { [AMIYA_ID]: 4 });
+  assert.deepEqual(session.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 4 });
   assert.equal(session.history.length, 8);
   session.verifyIndexes();
 });
 
 test("talk is only offered for NPCs in the player's room", () => {
   const session = demoSession();
-  const moved = session.handle({ t: "act", rev: 0, choice: `world.move.${CORRIDOR_ID}` });
+  const moved = session.handle({ t: "act", rev: 0, choice: "world.move.corridor" });
   assert.equal(
     moved.frame.snapshot.choices.some((c) => c.id.startsWith(TALK_ACTION)),
     false,
   );
   assert.equal(session.handle({ t: "act", rev: 1, choice: TALK_AMIYA }).status, 409);
-  const back = session.handle({ t: "act", rev: 1, choice: `world.move.${OFFICE_ID}` });
+  const back = session.handle({ t: "act", rev: 1, choice: "world.move.office" });
   assert.ok(back.frame.snapshot.choices.some((c) => c.id === TALK_AMIYA));
 });
 
