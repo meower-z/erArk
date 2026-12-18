@@ -24,6 +24,10 @@ export async function choose(page: Page, name: string, times = 1) {
   for (let i = 0; i < times; i++) {
     const rev = Number(await page.locator(".er-tail").getAttribute("data-rev"));
     await page.getByRole("button", { name }).click();
-    await page.locator(`.er-tail[data-rev="${rev + 1}"]`).waitFor();
+    if (name.startsWith("前往")) {
+      await page.getByRole("heading", { name: name.slice(2), exact: true }).waitFor();
+    } else {
+      await page.locator(`.er-tail[data-rev="${rev + 1}"]`).waitFor();
+    }
   }
 }

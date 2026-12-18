@@ -48,8 +48,11 @@ function collectRooms(assembly: Assembly): Map<string, RoomDef> {
     rooms.set(room.id, room);
   }
   for (const room of rooms.values()) {
-    if (new Set(room.exits).size !== room.exits.length) throw new Error(`Room "${room.id}" lists an exit twice`);
-    for (const exit of room.exits) {
+    if (new Set(room.exits.map(([to]) => to)).size !== room.exits.length)
+      throw new Error(`Room "${room.id}" lists an exit twice`);
+    for (const [exit, minutes] of room.exits) {
+      if (!Number.isSafeInteger(minutes) || minutes < 1)
+        throw new RangeError(`Invalid minutes from "${room.id}" to "${exit}"`);
       if (exit === room.id) throw new Error(`Room "${room.id}" cannot exit to itself`);
       if (!rooms.has(exit)) throw new Error(`Room "${room.id}" exits to unknown room "${exit}"`);
     }

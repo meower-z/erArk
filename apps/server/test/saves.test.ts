@@ -102,7 +102,7 @@ test("the standalone server restores manual and pre-sleep saves after a process 
     assert.ok(info);
     assert.equal(info.id, "slot-3");
     assert.equal(info.kind, "manual");
-    assert.equal(info.summary, "博士宿舍 · 第1天 07:00 · 清晨");
+    assert.equal(info.summary, "博士房间 · 第1天 07:00 · 清晨");
     assert.equal(new Date(info.savedAt).toISOString(), info.savedAt);
     let current = start;
     for (let i = 0; i < 12; i++) current = await rpc({ t: "act", rev: current.snapshot.rev, choice: "day_cycle.wait" });

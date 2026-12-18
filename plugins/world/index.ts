@@ -87,13 +87,6 @@ function parseMoveTarget(world: WorldCatalog, args: Json): RoomDef {
   return room;
 }
 
-function assertReachable(world: WorldCatalog, v: TriggerView, actor: EntityId, to: string): void {
-  const from = locationOf(v, actor);
-  if (world.rooms.get(from)?.exits.includes(to) !== true) {
-    throw new RangeError(`Cannot move "${actor}" from "${from}" to "${to}"`);
-  }
-}
-
 function buildSceneView(v: TriggerView, world: WorldCatalog): SceneView {
   const roomId = locationOf(v, v.playerId);
   if (roomId === "") return UNSET_SCENE;
@@ -130,8 +123,11 @@ export const worldPlugin: PluginDef = definePlugin({
     contribute(ACTIONS, "world.move", {
       duration: (r, actor, args, assembly) => {
         const world = resolveWorld(assembly);
-        assertReachable(world, r, actor, parseMoveTarget(world, args).id);
-        return 5;
+        const from = locationOf(r, actor);
+        const to = parseMoveTarget(world, args).id;
+        const exit = world.rooms.get(from)?.exits.find(([id]) => id === to);
+        if (!exit) throw new RangeError(`Cannot move "${actor}" from "${from}" to "${to}"`);
+        return exit[1];
       },
       end: (w, actor, activity, assembly) => {
         w.setEntity(LOCATION, actor, parseMoveTarget(resolveWorld(assembly), activity.args).id);
@@ -140,7 +136,7 @@ export const worldPlugin: PluginDef = definePlugin({
     contribute(INSTRUCTIONS, "world.move", (r, assembly) => {
       const world = resolveWorld(assembly);
       const exits = world.rooms.get(locationOf(r, r.playerId))?.exits ?? [];
-      return exits.map((to) => ({
+      return exits.map(([to]) => ({
         id: moveChoiceId(to),
         label: `前往${world.rooms.get(to)?.name ?? to}`,
         action: "world.move",

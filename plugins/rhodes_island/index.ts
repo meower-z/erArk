@@ -12,7 +12,7 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
   requires: [worldPlugin],
   contributions: [
     contribute(PLAYER_START, "rhodes_island.start", { name: "博士", startRoom: "dorm" }),
-    ...Object.entries(rooms).map(([id, room]) => contribute(ROOMS, `rhodes_island.${id}`, { id, ...room })),
+    ...Array.from(rooms.values(), (room) => contribute(ROOMS, `rhodes_island.${room.id}`, room)),
     contribute(STAMINA_ROOMS, "rhodes_island.dorm", { roomId: "dorm", activities: ["sleep", "rest"] }),
     contribute(STAMINA_ROOMS, "rhodes_island.office", { roomId: "office", activities: ["rest", "work"] }),
     contribute(STAMINA_ROOMS, "rhodes_island.canteen", { roomId: "canteen", activities: ["rest", "meal"] }),

@@ -63,22 +63,22 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   await page.goto(running.url, { waitUntil: "networkidle" });
   await page.locator('.er-scene[data-room="dorm"]').waitFor();
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:00 · 清晨");
-  assert.match(await sceneText(page), /博士宿舍/);
+  assert.match(await sceneText(page), /博士房间/);
   assert.equal(await page.getByRole("region", { name: "同房角色" }).innerText(), "");
   assert.deepEqual(await page.locator(".er-choice").allTextContents(), ["消磨一会儿"]);
-  assert.equal(await page.getByRole("navigation").getByRole("button", { disabled: false }).count(), 3);
+  assert.equal(await page.getByRole("navigation").getByRole("button", { disabled: false }).count(), 4);
   await checkLayout(page);
 
-  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往走廊");
   await page.locator('.er-scene[data-room="corridor"]').waitFor();
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:05 · 清晨");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:01 · 清晨");
   assert.deepEqual(await page.locator(".er-choice").allTextContents(), ["消磨一会儿"]);
-  assert.equal(await page.getByRole("navigation").getByRole("button", { disabled: false }).count(), 3);
-  assert.match((await page.locator(".er-log").textContent()) ?? "", /来到了罗德岛走廊。/);
+  assert.equal(await page.getByRole("navigation").getByRole("button", { disabled: false }).count(), 4);
+  assert.match((await page.locator(".er-log").textContent()) ?? "", /来到了走廊。/);
 
-  await choose(page, "前往罗德岛食堂");
+  await choose(page, "前往食堂");
   await page.locator('.er-scene[data-room="canteen"]').waitFor();
-  assert.match(await sceneText(page), /罗德岛食堂/);
+  assert.match(await sceneText(page), /食堂/);
   assert.match(await sceneText(page), /阿米娅/);
   assert.doesNotMatch(await sceneText(page), /凯尔希/);
   await choose(page, "与阿米娅交谈");
@@ -87,7 +87,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
     /阿米娅：「博士也来吃饭吗？食堂的厨师们最近换了新菜式，趁热吃才好补充体力哦。」/,
   );
 
-  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
   await page.locator('.er-scene[data-room="office"]').waitFor();
   assert.match(await sceneText(page), /凯尔希/);
@@ -97,11 +97,11 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
     (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
     /凯尔希：「罗德岛的核心始终是医疗部门。无论外勤如何扩张，不要忽视后方的诊疗与药物储备。」/,
   );
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:40 · 清晨");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:44 · 清晨");
 
   await choose(page, "消磨一会儿");
   assert.equal(await page.locator(".er-notice").last().textContent(), "你在原地消磨了一会儿时间。");
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 08:10 · 清晨");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 08:14 · 清晨");
 
   const mobile = await (
     await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "dark" })
@@ -110,7 +110,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   mobile.on("pageerror", (e) => pageErrors.push(String(e)));
   await mobile.goto(running.url, { waitUntil: "networkidle" });
   await mobile.locator('.er-scene[data-room="office"]').waitFor();
-  assert.equal(await mobile.locator(".er-clock").textContent(), "第1天 08:10 · 清晨");
+  assert.equal(await mobile.locator(".er-clock").textContent(), "第1天 08:14 · 清晨");
   await checkLayout(mobile);
 
   assert.deepEqual(consoleErrors, []);
@@ -126,21 +126,21 @@ test("stamina follows the player from work to rest, meals and sleep", async (t) 
   await page.goto(running.url);
   const stamina = page.getByRole("meter", { name: "博士体力" });
   assert.equal(await stamina.getAttribute("aria-valuetext"), "100/100，精力充沛");
-  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
   for (let i = 0; i < 6; i++) await choose(page, "处理日常事务");
-  assert.equal(await stamina.getAttribute("aria-valuetext"), "26/100，略显疲惫");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "28/100，略显疲惫");
   await choose(page, "小憩片刻");
-  assert.equal(await stamina.getAttribute("aria-valuetext"), "46/100，略显疲惫");
-  await choose(page, "前往罗德岛走廊");
-  await choose(page, "前往罗德岛食堂");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "48/100，略显疲惫");
+  await choose(page, "前往走廊");
+  await choose(page, "前往食堂");
   await choose(page, "享用简餐");
-  assert.equal(await stamina.getAttribute("aria-valuetext"), "79/100，精力充沛");
-  await choose(page, "前往罗德岛走廊");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "81/100，精力充沛");
+  await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
   for (let i = 0; i < 4; i++) await choose(page, "处理日常事务");
-  await choose(page, "前往罗德岛走廊");
-  await choose(page, "前往博士宿舍");
+  await choose(page, "前往走廊");
+  await choose(page, "前往博士房间");
   await checkLayout(page);
   await choose(page, "回床睡觉（至次日 07:00）");
   assert.equal(await page.locator(".er-clock").textContent(), "第2天 07:00 · 清晨");
@@ -259,6 +259,6 @@ render(<GameProvider send={createRpcTransport("./rpc")} assembly={assembly}><Gam
   assert.equal(await page.getByTestId("badge").textContent(), "amiya:ok");
   assert.equal(await page.getByRole("navigation", { name: "地图" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "阿米娅", pressed: true }).count(), 1);
-  await choose(page, "前往罗德岛走廊");
-  assert.equal(await page.locator(".er-scene-room").textContent(), "罗德岛走廊");
+  await choose(page, "前往走廊A");
+  assert.equal(await page.locator(".er-scene-room").textContent(), "走廊A");
 });

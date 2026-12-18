@@ -78,7 +78,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await checkLayout(page);
 
   const scene = page.locator(".er-play");
-  assert.match(await scene.innerText(), /罗德岛食堂/);
+  assert.match(await scene.innerText(), /食堂/);
   assert.ok(await scene.evaluate((el) => el.clientWidth > 1200));
   assert.equal(await page.locator("kbd, [aria-keyshortcuts], input").count(), 0);
   assert.doesNotMatch(await page.getByRole("navigation", { name: "地图" }).innerText(), /\d/);
@@ -90,24 +90,24 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   assert.equal(await badge.textContent(), "好感度 1");
   const other = watch(await desktop.newPage());
   await other.goto(running.url, { waitUntil: "networkidle" });
-  await choose(other, "前往罗德岛走廊");
+  await choose(other, "前往走廊");
   await other.close();
 
   await page.evaluate(() => Object.assign(document.querySelector(".er-tail") as HTMLElement, { erMark: true }));
   await page.getByRole("button", { name: "前往博士办公室" }).click();
-  await page.getByRole("button", { name: "前往罗德岛食堂", disabled: false }).waitFor();
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:15");
-  assert.equal(await page.locator(".er-scene-room").textContent(), "罗德岛走廊");
+  await page.getByRole("button", { name: "前往食堂", disabled: false }).waitFor();
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:21");
+  assert.equal(await page.locator(".er-scene-room").textContent(), "走廊");
   assert.equal(await page.getByRole("region", { name: "同房角色" }).innerText(), "");
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
   assert.equal(await page.getByRole("button", { name: "与阿米娅交谈" }).count(), 0);
-  await choose(page, "前往罗德岛食堂");
+  await choose(page, "前往食堂");
   await page.locator('.er-scene[data-room="canteen"]').waitFor();
   assert.equal(await page.evaluate(() => "erMark" in (document.querySelector(".er-tail") as HTMLElement)), true);
   assert.equal(await page.locator(".er-scene").count(), 1);
-  assert.match((await page.locator(".er-log").textContent()) ?? "", /来到了罗德岛食堂。/);
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:20");
-  await assertRoundBoundaries(page, [2, 1, 1]);
+  assert.match((await page.locator(".er-log").textContent()) ?? "", /来到了食堂。/);
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:32");
+  await assertRoundBoundaries(page, [2, ...Array<number>(10).fill(1)]);
 
   await choose(page, "与阿米娅交谈");
   assert.match(
@@ -120,8 +120,8 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   assert.match(await page.locator(".er-round").last().innerText(), /【干员事件】阿米娅的咖啡.*2 → 3/s);
   assert.equal(await badge.textContent(), "好感度 3");
   await page.getByRole("button", { name: "关闭结果并继续" }).click();
-  await assertRoundBoundaries(page, [2, 1, 1, 2, 3]);
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:40");
+  await assertRoundBoundaries(page, [2, ...Array<number>(10).fill(1), 2, 3]);
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:52");
   await checkLayout(page);
 
   await page.reload({ waitUntil: "networkidle" });
@@ -129,7 +129,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   assert.equal(await page.getByRole("dialog").count(), 0);
   assert.equal(await page.getByRole("log").count(), 0);
   assert.equal(await badge.textContent(), "好感度 3");
-  await assertRoundBoundaries(page, [2, 1, 1, 2, 3]);
+  await assertRoundBoundaries(page, [2, ...Array<number>(10).fill(1), 2, 3]);
 
   const mobile = watch(
     await (
@@ -159,7 +159,7 @@ test("rest shows the whole turn and accepts the next choice without paging", asy
   const page = await openGame(t);
   await page.setViewportSize({ width: 1250, height: 706 });
   for (const name of [
-    "前往罗德岛走廊",
+    "前往走廊",
     "前往博士办公室",
     "消磨一会儿",
     "小憩片刻",
@@ -168,14 +168,16 @@ test("rest shows the whole turn and accepts the next choice without paging", asy
     "小憩片刻",
     "处理日常事务",
     "消磨一会儿",
-    "前往罗德岛走廊",
-    "前往博士办公室",
   ])
     await choose(page, name);
-  assert.match(await page.locator(".er-clock").innerText(), /11:50/);
+  await page.getByRole("button", { name: "打开全舰地图" }).click();
+  await page.getByRole("button", { name: "查看医疗部" }).click();
+  await choose(page, "前往医疗部入口");
+  await choose(page, "前往博士办公室");
+  assert.match(await page.locator(".er-clock").innerText(), /11:44/);
   assert.match(await page.locator(".er-stamina").innerText(), /80\/100/);
   await choose(page, "小憩片刻");
-  assert.match(await page.locator(".er-clock").innerText(), /12:20/);
+  assert.match(await page.locator(".er-clock").innerText(), /12:14/);
   const log = page.getByRole("log");
   assert.match(await log.locator(".er-round").last().innerText(), /稍作歇息.*阿米娅离开.*\+20/s);
   assert.equal(await log.locator("button").count(), 0);
@@ -185,5 +187,5 @@ test("rest shows the whole turn and accepts the next choice without paging", asy
     .last()
     .dblclick();
   await choose(page, "处理日常事务");
-  assert.match(await page.locator(".er-clock").innerText(), /13:20/);
+  assert.match(await page.locator(".er-clock").innerText(), /13:14/);
 });
