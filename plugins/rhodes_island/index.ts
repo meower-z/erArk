@@ -4,6 +4,7 @@ import { STAMINA_ROOMS, type StaminaActivity } from "@erark/plugin-stamina";
 import { STORY_EVENTS } from "@erark/plugin-talk";
 import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
 import { events } from "./events.ts";
+import { journal } from "./journal.ts";
 import { kojo } from "./kojo.ts";
 import { rooms } from "./shared.ts";
 
@@ -56,6 +57,13 @@ const facilities = {
   lounge: ["rest"],
   training_lounge: ["rest"],
   bath_lounge: ["rest"],
+  library: [journal],
+  games: ["chess"],
+  gym: ["exercise"],
+  deck: ["deck_walk"],
+  garden_path: ["garden_walk"],
+  greenhouse: ["garden_walk"],
+  cinema: ["movie"],
 } satisfies Record<string, StaminaActivity[]>;
 
 export const rhodesIslandPlugin: PluginDef = definePlugin({
