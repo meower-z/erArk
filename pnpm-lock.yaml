@@ -103,6 +103,25 @@ importers:
         specifier: 10.29.8
         version: 10.29.8
 
+  plugins/rhodes_island:
+    dependencies:
+      '@erark/base':
+        specifier: workspace:*
+        version: link:../../packages/base
+      '@erark/plugin-world':
+        specifier: workspace:*
+        version: link:../world
+    devDependencies:
+      '@erark/plugin-favorability':
+        specifier: workspace:*
+        version: link:../favorability
+      '@erark/plugin-talk':
+        specifier: workspace:*
+        version: link:../talk
+      '@erark/session':
+        specifier: workspace:*
+        version: link:../../packages/session
+
   plugins/talk:
     dependencies:
       '@erark/base':

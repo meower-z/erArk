@@ -7,22 +7,22 @@ import {
   type Point,
 } from "@erark/base";
 import {
-  type ActionDef,
-  type ActorEvent,
+  type ActionCall,
+  type Activity,
   type AnyField,
   type AnyIndex,
   type AnyMap,
-  type ClampTime,
-  type CommandDef,
   createKernel,
   type DecideNpc,
   type EntityId,
+  type EventDef,
   freezeJson,
-  type GlobalEvent,
   type Json,
   type Kernel,
   type ReadView,
+  type TriggerView,
   type TurnReport,
+  type WatchTarget,
   type WriteHandle,
 } from "@erark/kernel";
 import type {
@@ -38,9 +38,34 @@ import type {
   ViewKey,
 } from "@erark/protocol";
 
-export type TimeFn = (w: WriteHandle, from: number, to: number) => void;
-export type NewGameHook = (w: WriteHandle) => void;
-export type ViewBuilder<T extends Json = Json> = (r: ReadView) => T;
+export type TimeFn = (w: WriteHandle, from: number, to: number, assembly: Assembly) => void;
+export type ClampTimeFn = (v: TriggerView, from: number, to: number, assembly: Assembly) => number;
+export type DecideNpcFn = (r: ReadView, actor: EntityId, assembly: Assembly) => ActionCall | null;
+export type NewGameHook = (w: WriteHandle, assembly: Assembly) => void;
+export type ViewBuilder<T extends Json = Json> = (r: ReadView, assembly: Assembly) => T;
+export interface ActionContribution {
+  readonly duration: (r: ReadView, actor: EntityId, args: Json, assembly: Assembly) => number;
+  readonly start?: (w: WriteHandle, actor: EntityId, activity: Activity, assembly: Assembly) => void;
+  readonly end: (w: WriteHandle, actor: EntityId, activity: Activity, assembly: Assembly) => void;
+}
+export interface CommandContribution {
+  readonly run: (w: WriteHandle, params: Json, assembly: Assembly) => void;
+}
+interface EventContributionBase {
+  readonly priority: number;
+  readonly watch: readonly WatchTarget[];
+}
+export interface GlobalEventContribution extends EventContributionBase {
+  readonly scope: "global";
+  readonly trigger: (v: TriggerView, assembly: Assembly) => boolean;
+  readonly handle: (w: WriteHandle, assembly: Assembly) => void;
+}
+export interface ActorEventContribution extends EventContributionBase {
+  readonly scope: "per-actor";
+  readonly trigger: (v: TriggerView, actor: EntityId, assembly: Assembly) => boolean;
+  readonly handle: (w: WriteHandle, actor: EntityId, assembly: Assembly) => void;
+}
+export type EventContribution = GlobalEventContribution | ActorEventContribution;
 export type Instruction =
   | {
       readonly id: string;
@@ -56,7 +81,7 @@ export type Instruction =
       readonly command: string;
       readonly params?: Json;
     };
-export type InstructionProvider = (r: ReadView) => readonly Instruction[];
+export type InstructionProvider = (r: ReadView, assembly: Assembly) => readonly Instruction[];
 export interface StatReading {
   readonly target: string;
   readonly targetName: string;
@@ -64,7 +89,7 @@ export interface StatReading {
   readonly label: string;
   readonly value: number;
 }
-export type StatCollector = (r: ReadView) => readonly StatReading[];
+export type StatCollector = (r: ReadView, assembly: Assembly) => readonly StatReading[];
 export interface NarrateContext {
   readonly instruction: Instruction;
   readonly report: TurnReport;
@@ -72,7 +97,11 @@ export interface NarrateContext {
   readonly afterNow: number;
   readonly deltas: readonly DeltaEntry[];
 }
-export type Narrator = (r: ReadView, ctx: NarrateContext) => StoryPacket | readonly StoryPacket[] | null | undefined;
+export type Narrator = (
+  r: ReadView,
+  ctx: NarrateContext,
+  assembly: Assembly,
+) => StoryPacket | readonly StoryPacket[] | null | undefined;
 export interface SessionOptions {
   readonly assembly: Assembly;
   readonly playerId?: EntityId;
@@ -82,16 +111,12 @@ export interface SessionOptions {
 export const FIELDS: Point<AnyField> = definePoint<AnyField>("kernel.fields");
 export const MAPS: Point<AnyMap> = definePoint<AnyMap>("kernel.maps");
 export const INDEXES: Point<AnyIndex> = definePoint<AnyIndex>("kernel.indexes");
-export const ACTIONS: Point<Omit<ActionDef, "id" | "owner">> =
-  definePoint<Omit<ActionDef, "id" | "owner">>("kernel.actions");
-export const COMMANDS: Point<Omit<CommandDef, "id" | "owner">> =
-  definePoint<Omit<CommandDef, "id" | "owner">>("kernel.commands");
-export const EVENTS: Point<Omit<GlobalEvent, "id" | "owner"> | Omit<ActorEvent, "id" | "owner">> = definePoint<
-  Omit<GlobalEvent, "id" | "owner"> | Omit<ActorEvent, "id" | "owner">
->("kernel.events");
+export const ACTIONS: Point<ActionContribution> = definePoint<ActionContribution>("kernel.actions");
+export const COMMANDS: Point<CommandContribution> = definePoint<CommandContribution>("kernel.commands");
+export const EVENTS: Point<EventContribution> = definePoint<EventContribution>("kernel.events");
 export const ON_TIME_ELAPSE: Point<TimeFn> = definePoint<TimeFn>("kernel.on_time_elapse");
-export const CLAMP_TIME_ELAPSE: Point<ClampTime> = definePoint<ClampTime>("kernel.clamp_time_elapse");
-export const DECIDE_NPC: Point<DecideNpc> = definePoint<DecideNpc>("kernel.decide_npc");
+export const CLAMP_TIME_ELAPSE: Point<ClampTimeFn> = definePoint<ClampTimeFn>("kernel.clamp_time_elapse");
+export const DECIDE_NPC: Point<DecideNpcFn> = definePoint<DecideNpcFn>("kernel.decide_npc");
 export const NEW_GAME: Point<NewGameHook> = definePoint<NewGameHook>("session.new_game");
 export const VIEWS: Point<ViewBuilder> = definePoint<ViewBuilder>("session.views");
 export const INSTRUCTIONS: Point<InstructionProvider> = definePoint<InstructionProvider>("session.instructions");
@@ -125,10 +150,14 @@ function collect<T>(
   return entries;
 }
 
-function collectStats(r: ReadView, collectors: readonly OwnedContribution<StatCollector>[]): Map<string, StatReading> {
+function collectStats(
+  r: ReadView,
+  collectors: readonly OwnedContribution<StatCollector>[],
+  assembly: Assembly,
+): Map<string, StatReading> {
   const out = new Map<string, StatReading>();
   for (const { owner, value } of collectors) {
-    for (const reading of value(r.forPlugin(owner))) {
+    for (const reading of value(r.forPlugin(owner), assembly)) {
       if (!Number.isFinite(reading.value)) throw new TypeError(`Non-finite stat ${reading.target}:${reading.stat}`);
       const key = `${reading.target}\0${reading.stat}`;
       if (out.has(key)) throw new Error(`Duplicate stat reading for ${reading.target}:${reading.stat}`);
@@ -168,8 +197,32 @@ function normalizeStories(raw: StoryPacket | readonly StoryPacket[] | null | und
   });
 }
 
+function bindEvent(owner: string, key: string, value: EventContribution, assembly: Assembly): EventDef {
+  const { priority, watch } = value;
+  return value.scope === "global"
+    ? {
+        id: key,
+        owner,
+        priority,
+        watch,
+        scope: "global",
+        trigger: (v) => value.trigger(v, assembly),
+        handle: (w) => value.handle(w, assembly),
+      }
+    : {
+        id: key,
+        owner,
+        priority,
+        watch,
+        scope: "per-actor",
+        trigger: (v, actor) => value.trigger(v, actor, assembly),
+        handle: (w, actor) => value.handle(w, actor, assembly),
+      };
+}
+
 export class Session {
   readonly enabledPlugins: readonly string[];
+  readonly #assembly: Assembly;
   readonly #kernel: Kernel;
   readonly #views: readonly OwnedContribution<ViewBuilder>[];
   readonly #instructions: readonly OwnedContribution<InstructionProvider>[];
@@ -190,13 +243,14 @@ export class Session {
         ? undefined
         : (r, actor) => {
             for (const { owner, value } of deciders) {
-              const call = value(r.forPlugin(owner), actor);
+              const call = value(r.forPlugin(owner), actor, assembly);
               if (call !== null) return call;
             }
             return null;
           };
 
     this.enabledPlugins = Object.freeze(assembly.plugins.map((p) => p.id));
+    this.#assembly = assembly;
     this.#views = collect(assembly, VIEWS, (pid, key, pointId) => checkDesc(pid, key, key, pointId));
     this.#instructions = collect(assembly, INSTRUCTIONS, checkKey);
     this.#stats = collect(assembly, STATS, checkKey);
@@ -212,19 +266,34 @@ export class Session {
         (e) => e.value,
       ),
       actions: collect(assembly, ACTIONS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
-        ({ owner, key, value }) => ({ ...value, id: key, owner }),
+        ({ owner, key, value: { duration, start, end } }) => ({
+          id: key,
+          owner,
+          duration: (r, actor, args) => duration(r, actor, args, assembly),
+          ...(start === undefined ? {} : { start: (w, actor, act) => start(w, actor, act, assembly) }),
+          end: (w, actor, act) => end(w, actor, act, assembly),
+        }),
       ),
       commands: collect(assembly, COMMANDS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
-        ({ owner, key, value }) => ({ ...value, id: key, owner }),
+        ({ owner, key, value }) => ({ id: key, owner, run: (w, params) => value.run(w, params, assembly) }),
       ),
       events: collect(assembly, EVENTS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
-        ({ owner, key, value }) => ({ ...value, id: key, owner }),
+        ({ owner, key, value }) => bindEvent(owner, key, value, assembly),
       ),
-      onTimeElapse: collect(assembly, ON_TIME_ELAPSE, checkKey).map(({ owner, value }) => ({ owner, run: value })),
-      clampTimeElapse: collect(assembly, CLAMP_TIME_ELAPSE, checkKey).map((e) => e.value),
+      onTimeElapse: collect(assembly, ON_TIME_ELAPSE, checkKey).map(({ owner, value }) => ({
+        owner,
+        run: (w, from, to) => value(w, from, to, assembly),
+      })),
+      clampTimeElapse: collect(assembly, CLAMP_TIME_ELAPSE, checkKey).map(
+        ({ value }) =>
+          (v, from, to) =>
+            value(v, from, to, assembly),
+      ),
       ...(decideNpc === undefined ? {} : { decideNpc }),
     });
-    this.#kernel.setup(collect(assembly, NEW_GAME, checkKey).map(({ owner, value }) => ({ owner, run: value })));
+    this.#kernel.setup(
+      collect(assembly, NEW_GAME, checkKey).map(({ owner, value }) => ({ owner, run: (w) => value(w, assembly) })),
+    );
     const initial = this.#buildSnapshot(0);
     this.#snapshot = initial.snapshot;
     this.#available = initial.available;
@@ -245,11 +314,13 @@ export class Session {
   #buildSnapshot(rev: number): { readonly snapshot: Snapshot; readonly available: Map<string, Instruction> } {
     return this.#kernel.read("session", (r) => {
       const views: Record<string, Json> = {};
-      for (const { owner, key, value } of this.#views) views[key] = freezeJson(value(r.forPlugin(owner)));
+      for (const { owner, key, value } of this.#views) {
+        views[key] = freezeJson(value(r.forPlugin(owner), this.#assembly));
+      }
       const available = new Map<string, Instruction>();
       const choices: Choice[] = [];
       for (const { owner, value } of this.#instructions) {
-        for (const inst of value(r.forPlugin(owner))) {
+        for (const inst of value(r.forPlugin(owner), this.#assembly)) {
           if (available.has(inst.id)) throw new Error(`Duplicate instruction id "${inst.id}"`);
           available.set(inst.id, inst);
           choices.push(Object.freeze({ id: inst.id, label: inst.label }));
@@ -282,14 +353,17 @@ export class Session {
     const inst = msg.rev === this.#rev ? this.#available.get(msg.choice) : undefined;
     if (inst === undefined) return Object.freeze({ status: 409, frame: this.#frame(this.history, 0) });
     try {
-      const before = this.#kernel.read("session", (r) => ({ now: r.clock, stats: collectStats(r, this.#stats) }));
+      const before = this.#kernel.read("session", (r) => ({
+        now: r.clock,
+        stats: collectStats(r, this.#stats, this.#assembly),
+      }));
       const report =
         inst.kind === "command"
           ? this.#kernel.runCommand(inst.command, inst.params ?? null)
           : this.#kernel.play({ action: inst.action, ...(inst.args === undefined ? {} : { args: inst.args }) });
       const turnPackets = this.#kernel.read("session", (r) => {
         const afterNow = r.clock;
-        const deltas = diffStats(before.stats, collectStats(r, this.#stats));
+        const deltas = diffStats(before.stats, collectStats(r, this.#stats, this.#assembly));
         const ctx: NarrateContext = Object.freeze({
           instruction: inst,
           report,
@@ -299,7 +373,7 @@ export class Session {
         });
         const packets: TurnPacket[] = [];
         for (const { owner, value } of this.#narrators)
-          packets.push(...normalizeStories(value(r.forPlugin(owner), ctx)));
+          packets.push(...normalizeStories(value(r.forPlugin(owner), ctx, this.#assembly)));
         if (deltas.length > 0) {
           const summary: SummaryPacket = { kind: "summary", now: afterNow, deltas };
           packets.push(freezeJson(summary as unknown as Json) as unknown as SummaryPacket);

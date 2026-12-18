@@ -141,7 +141,7 @@ test("plugins load from plugins/<id>/index.ts in config order and invalid entrie
   };
 
   const frame = (await createSessionFromConfig()).handle({ t: "hello" }).frame;
-  assert.deepEqual(frame.enabledPlugins, ["world", "favorability", "talk"]);
+  assert.deepEqual(frame.enabledPlugins, ["world", "rhodes_island", "favorability", "talk"]);
   assert.deepEqual(
     (await loadPlugins(await config(["talk", "favorability", "world"]))).map((p) => p.id),
     ["talk", "favorability", "world"],
@@ -174,6 +174,31 @@ test("plugins load from plugins/<id>/index.ts in config order and invalid entrie
     loadPlugins(await config(["bare"]), pluginsDir),
     /"bare" must default-export a plugin with id "bare"/,
   );
+});
+
+test("talk starts and talks cleanly from config with favorability disabled", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "erark-talk-only-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const configPath = join(root, "plugins.json");
+  await writeFile(configPath, JSON.stringify({ enabled: ["world", "rhodes_island", "talk"] }));
+  const session = await createSessionFromConfig({ configPath });
+  assert.deepEqual(session.handle({ t: "hello" }).frame.enabledPlugins, ["world", "rhodes_island", "talk"]);
+  for (const choice of ["world.move.corridor", "world.move.canteen"]) {
+    assert.equal(session.handle({ t: "act", rev: session.snapshot.rev, choice }).status, 200);
+  }
+  for (let i = 0; i < 2; i += 1) {
+    const res = session.handle({ t: "act", rev: session.snapshot.rev, choice: "talk.talk.amiya" });
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      res.frame.packets.map((p) => p.kind),
+      ["story"],
+    );
+    const packet = res.frame.packets[0];
+    const piece = packet?.kind === "story" ? packet.story?.[0] : undefined;
+    assert.equal(piece?.kind === "speech" ? piece.text : "", "博士，刚才整理完今天的日程，正好能和您多聊一会儿。");
+  }
+  assert.equal(session.crashed, false);
+  session.verifyIndexes();
 });
 
 test("CLI driver executes choices, reports 409 resync, and runs standalone smoke test", async () => {

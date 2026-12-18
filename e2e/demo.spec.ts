@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { startServer } from "../apps/server/src/server.ts";
+import { assemble, contribute, definePlugin } from "../packages/base/src/index.ts";
+import { createSession } from "../packages/session/src/index.ts";
+import { favorabilityPlugin } from "../plugins/favorability/index.ts";
+import { rhodesIslandPlugin } from "../plugins/rhodes_island/index.ts";
+import { talkPlugin } from "../plugins/talk/index.ts";
+import { PLAYER_START, worldPlugin } from "../plugins/world/index.ts";
 
 function launchBrowser() {
   const executablePath = process.env.CHROMIUM_PATH;
@@ -91,8 +97,17 @@ async function talk(page: Page, turn: number) {
   };
 }
 
-test("full two-room Amiya demo meets the 5-point Tk-parity layout and pacing on desktop and mobile", async (t) => {
-  const running = await startServer();
+test("Amiya canteen demo meets the 5-point Tk-parity layout and pacing on desktop and mobile", async (t) => {
+  const canteenStart = definePlugin({
+    id: "demo_start",
+    requires: [worldPlugin],
+    contributions: [contribute(PLAYER_START, "demo_start.canteen", { startRoom: "canteen" })],
+  });
+  const running = await startServer({
+    session: createSession({
+      assembly: assemble([worldPlugin, rhodesIslandPlugin, favorabilityPlugin, talkPlugin, canteenStart]),
+    }),
+  });
   t.after(() => running.close());
 
   const browser = await launchBrowser();
@@ -109,7 +124,7 @@ test("full two-room Amiya demo meets the 5-point Tk-parity layout and pacing on 
   const page = watch(await desktop.newPage());
 
   await page.goto(running.url, { waitUntil: "networkidle" });
-  await page.locator('.er-scene[data-room="office"]').waitFor();
+  await page.locator('.er-scene[data-room="canteen"]').waitFor();
   const badge = page.locator('[data-actor="amiya"] .er-favorability-badge');
   assert.equal(await badge.textContent(), "好感度 0");
   await checkLayout(page);
@@ -165,7 +180,7 @@ test("full two-room Amiya demo meets the 5-point Tk-parity layout and pacing on 
   assert.equal(scene.first, "er-section-rule");
   assert.equal(scene.last, "er-divider");
   assert.equal(scene.rule, "场景");
-  assert.equal(scene.location, "当前位置：博士办公室");
+  assert.equal(scene.location, "当前位置：罗德岛食堂");
   assert.equal(scene.rosterTitle, "当前位置的角色一览：");
   assert.equal(scene.row, "阿米娅好感度 0");
   assert.equal(scene.roomColor, "rgb(218, 165, 32)");
@@ -264,19 +279,19 @@ test("full two-room Amiya demo meets the 5-point Tk-parity layout and pacing on 
   const other = watch(await desktop.newPage());
   await other.goto(running.url, { waitUntil: "networkidle" });
   await other.locator('.er-scene[data-room="corridor"]').waitFor();
-  await other.getByRole("button", { name: "前往博士办公室" }).click();
+  await other.getByRole("button", { name: "前往罗德岛食堂" }).click();
   await other.locator('.er-cue[data-active="true"]').waitFor();
   await other.locator(".er-viewport").click();
-  await other.locator('.er-scene[data-room="office"]').waitFor();
+  await other.locator('.er-scene[data-room="canteen"]').waitFor();
   await other.close();
 
   await page.evaluate(() => Object.assign(document.querySelector(".er-tail") as HTMLElement, { erMark: true }));
-  await page.getByRole("button", { name: "前往博士办公室" }).click();
-  await page.locator('.er-scene[data-room="office"]').waitFor();
+  await page.getByRole("button", { name: "前往罗德岛食堂" }).click();
+  await page.locator('.er-scene[data-room="canteen"]').waitFor();
   assert.equal(await page.evaluate(() => "erMark" in (document.querySelector(".er-tail") as HTMLElement)), true);
   assert.deepEqual(await counts(page), { tail: 1, spacer: 0, cue: 0, summary: 1, panelInScrollback: 0 });
   assert.equal(await page.locator(".er-scene").count(), 1);
-  assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /来到了博士办公室。/);
+  assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /来到了罗德岛食堂。/);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:20");
   await assertRoundBoundaries(page, [2, 1, 1]);
 

@@ -1,10 +1,11 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import type { EntityId, Json, TriggerView } from "@erark/kernel";
 import { addFavorability, favorabilityOf, favorabilityPlugin } from "@erark/plugin-favorability";
-import { locationOf, nameOf, npcsInRoom, sameRoom, worldPlugin } from "@erark/plugin-world";
+import { locationOf, nameOf, npcsInRoom, resolveWorld, sameRoom, worldPlugin } from "@erark/plugin-world";
 import { ACTIONS, INSTRUCTIONS, NARRATE } from "@erark/session";
 
 export const TALK_ACTION = "talk.talk";
+const FALLBACK_LINE = "谢谢您抽空陪我聊一会儿，博士。";
 
 function talkTarget(args: Json): Json | undefined {
   return typeof args === "object" && args !== null && !Array.isArray(args)
@@ -21,24 +22,22 @@ function parseTalkTarget(v: TriggerView, actor: EntityId, args: Json): EntityId 
   return target;
 }
 
-function speechFor(next: number): string {
-  if (next <= 1) return "博士，刚才整理完今天的日程，正好能和您多聊一会儿。";
-  if (next <= 2) return "博士，罗德岛的大家都很放心您坐镇在这里呢。";
-  return "博士，只要能和您这样聊聊天，再忙也不觉得累了。";
+function speechFor(lines: readonly string[], favorability: number): string {
+  return lines[Math.min(Math.max(0, Math.floor(favorability) - 1), lines.length - 1)] ?? FALLBACK_LINE;
 }
 
 export const talkPlugin: PluginDef = definePlugin({
   id: "talk",
-  requires: [worldPlugin, favorabilityPlugin],
+  requires: [worldPlugin],
   contributions: [
     contribute(ACTIONS, TALK_ACTION, {
       duration: (r, actor, args) => {
         parseTalkTarget(r, actor, args);
         return 10;
       },
-      end: (w, _actor, activity) => {
+      end: (w, _actor, activity, assembly) => {
         const t = talkTarget(activity.args);
-        if (typeof t === "string") addFavorability(w, t, 1);
+        if (typeof t === "string" && assembly.plugins.includes(favorabilityPlugin)) addFavorability(w, t, 1);
       },
     }),
     contribute(INSTRUCTIONS, TALK_ACTION, (r) =>
@@ -49,12 +48,14 @@ export const talkPlugin: PluginDef = definePlugin({
         args: { target },
       })),
     ),
-    contribute(NARRATE, TALK_ACTION, (r, ctx) => {
+    contribute(NARRATE, TALK_ACTION, (r, ctx, assembly) => {
       const settled = ctx.report.settled.find((s) => s.who === r.playerId && s.activity.action === TALK_ACTION);
       if (settled === undefined) return null;
       const target = talkTarget(settled.activity.args);
       if (typeof target !== "string") return null;
       const targetName = nameOf(r, target);
+      const lines = resolveWorld(assembly).characters.get(target)?.talkLines ?? [];
+      const favorability = assembly.plugins.includes(favorabilityPlugin) ? favorabilityOf(r, target) : 1;
       return {
         kind: "story",
         facts: {
@@ -65,7 +66,7 @@ export const talkPlugin: PluginDef = definePlugin({
           room: locationOf(r, r.playerId),
         },
         notice: [{ kind: "text", text: `你与${targetName}交谈了一会儿。` }],
-        story: [{ kind: "speech", speaker: targetName, text: speechFor(favorabilityOf(r, target)) }],
+        story: [{ kind: "speech", speaker: targetName, text: speechFor(lines, favorability) }],
       };
     }),
   ],
