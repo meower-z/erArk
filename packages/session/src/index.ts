@@ -174,6 +174,7 @@ export class Session {
   readonly #spec: KernelSpec;
   readonly #setup: readonly InitHook[];
   readonly #storage: SlotStorage | undefined;
+  readonly #slotCache = new Map<SaveSlot, { readonly raw: string; readonly info: SaveSlotInfo | null }>();
   readonly #autosaveBefore: ReadonlySet<string>;
   readonly #summaries: readonly OwnedContribution<SaveSummaryProvider>[];
   readonly #views: readonly OwnedContribution<ViewBuilder>[];
@@ -293,14 +294,10 @@ export class Session {
     });
   }
 
-  #readSave(storage: SlotStorage, slot: SaveSlot): SaveRecord | null {
+  #parseSave(raw: string): SaveRecord | null {
     try {
-      const raw = storage.read(slot);
-      if (raw === null) return null;
       const record: Partial<SaveRecord> = JSON.parse(raw);
       const { version, savedAt, enabledPlugins, now, summary, state } = record;
-      const rawState =
-        typeof state === "object" && state !== null && !Array.isArray(state) ? (state as Record<string, Json>) : null;
       if (
         version !== 1 ||
         typeof savedAt !== "string" ||
@@ -312,13 +309,32 @@ export class Session {
         !Number.isSafeInteger(now) ||
         now < 0 ||
         typeof summary !== "string" ||
-        rawState === null ||
-        rawState.clock !== now ||
-        typeof rawState.seed !== "string" ||
-        typeof rawState.playerId !== "string"
+        state === undefined
       )
         return null;
-      return { version, savedAt, enabledPlugins, now, summary, state: rawState };
+      return { version, savedAt, enabledPlugins, now, summary, state };
+    } catch {
+      return null;
+    }
+  }
+
+  #readSave(storage: SlotStorage, slot: SaveSlot): SaveRecord | null {
+    try {
+      const raw = storage.read(slot);
+      return raw === null ? null : this.#parseSave(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  #restore(record: SaveRecord, rev: number): Game | null {
+    try {
+      const kernel = createKernel(this.#spec);
+      kernel.restoreState(record.state);
+      const game = this.#buildSnapshot(kernel, rev);
+      if (game.snapshot.now !== record.now) return null;
+      kernel.read("session", (r) => collectStats(r, this.#stats, this.#assembly));
+      return game;
     } catch {
       return null;
     }
@@ -349,33 +365,52 @@ export class Session {
   }
 
   #load(record: SaveRecord): boolean {
-    try {
-      const kernel = createKernel(this.#spec);
-      kernel.restoreState(record.state);
-      const game = this.#buildSnapshot(kernel, this.snapshot.rev + 1);
-      if (game.snapshot.now !== record.now) return false;
-      const text = record.summary ? `已读取存档（${record.summary}）。` : "已读取存档。";
-      const notice = normalizeStories({
-        kind: "story",
-        facts: { now: record.now, actor: this.#spec.playerId, action: "session.load" },
-        notice: [{ kind: "text", text }],
-      });
-      this.#game = game;
-      this.#history.splice(0, this.#history.length, ...notice);
-      this.#packetTurns.splice(0, this.#packetTurns.length, game.snapshot.rev);
-      return true;
-    } catch {
-      return false;
-    }
+    const game = this.#restore(record, this.snapshot.rev + 1);
+    if (game === null) return false;
+    const text = record.summary ? `已读取存档（${record.summary}）。` : "已读取存档。";
+    const notice = normalizeStories({
+      kind: "story",
+      facts: { now: record.now, actor: this.#spec.playerId, action: "session.load" },
+      notice: [{ kind: "text", text }],
+    });
+    this.#game = game;
+    this.#history.splice(0, this.#history.length, ...notice);
+    this.#packetTurns.splice(0, this.#packetTurns.length, game.snapshot.rev);
+    return true;
   }
 
   #list(storage: SlotStorage): readonly SaveSlotInfo[] {
     const saves: SaveSlotInfo[] = [];
     for (const id of SAVE_SLOTS) {
-      const record = this.#readSave(storage, id);
-      if (record === null) continue;
-      const { savedAt, summary, now } = record;
-      saves.push(Object.freeze({ id, kind: id === "auto" ? "auto" : "manual", savedAt, summary, now }));
+      let raw: string | null;
+      try {
+        raw = storage.read(id);
+      } catch {
+        this.#slotCache.delete(id);
+        continue;
+      }
+      if (raw === null) {
+        this.#slotCache.delete(id);
+        continue;
+      }
+      const cached = this.#slotCache.get(id);
+      if (cached?.raw === raw) {
+        if (cached.info !== null) saves.push(cached.info);
+        continue;
+      }
+      const record = this.#parseSave(raw);
+      const info =
+        record && this.#restore(record, 0) !== null
+          ? Object.freeze<SaveSlotInfo>({
+              id,
+              kind: id === "auto" ? "auto" : "manual",
+              savedAt: record.savedAt,
+              summary: record.summary,
+              now: record.now,
+            })
+          : null;
+      this.#slotCache.set(id, { raw, info });
+      if (info !== null) saves.push(info);
     }
     return Object.freeze(saves);
   }

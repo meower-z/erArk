@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
+import { entityField } from "@erark/kernel";
 import type { ClientMsg, SaveSlot } from "@erark/protocol";
 import {
   ACTIONS,
   AUTOSAVE_BEFORE,
   createSession,
+  FIELDS,
   INSTRUCTIONS,
   NARRATE,
   NEW_GAME,
   SAVE_SUMMARY,
   type SlotStorage,
+  STATS,
   VIEWS,
 } from "@erark/session";
 
@@ -150,6 +153,9 @@ test("failed loads preserve the paused game, its choices, revision and history",
       { state: null },
       { state: {} },
       { now: 1 },
+      { state: { ...(record.state as Record<string, unknown>), seed: "bad" } },
+      { state: { ...(record.state as Record<string, unknown>), actors: undefined } },
+      { state: { ...(record.state as Record<string, unknown>), playerId: "other" } },
     ].map((change) => JSON.stringify({ ...record, ...change })),
   ]) {
     files.set("slot-1", raw);
@@ -159,11 +165,6 @@ test("failed loads preserve the paused game, its choices, revision and history",
     );
     checkFailure();
   }
-  files.set(
-    "slot-1",
-    JSON.stringify({ ...record, state: { ...(record.state as Record<string, unknown>), seed: "bad" } }),
-  );
-  checkFailure();
   storage.read = () => {
     throw new Error("unreadable");
   };
@@ -202,9 +203,54 @@ test("a view that rejects the saved game leaves the current game playable", () =
   });
   const active = createSession({ assembly: assemble([plugin]), saveStorage: storage });
   const fresh = active.handle({ t: "new_game" });
+  assert.deepEqual(
+    fresh.frame.saves?.map((slot) => slot.id),
+    ["auto"],
+  );
   assert.equal(active.handle({ t: "load", slot: "slot-1" }).status, 409);
   assert.deepEqual(active.handle({ t: "hello" }), fresh);
   assert.equal(active.handle({ t: "save", slot: "slot-2" }).frame.saves?.at(-1)?.now, 0);
+});
+
+test("a save whose stat value is corrupted is omitted from saves and rejected before mutating live play", () => {
+  const { files, storage, assembly } = fixture();
+  const energy = entityField<number>("demo.energy", 100);
+  const plugin = definePlugin({
+    id: "demo",
+    contributions: [
+      ...(assembly.plugins[0]?.contributions ?? []),
+      contribute(FIELDS, energy.id, energy),
+      contribute(STATS, energy.id, (r) => [
+        {
+          target: r.playerId,
+          targetName: "Doctor",
+          stat: energy.id,
+          label: "Energy",
+          value: r.getEntity(energy, r.playerId),
+        },
+      ]),
+    ],
+  });
+  const session = createSession({ assembly: assemble([plugin]), saveStorage: storage });
+  session.handle({ t: "new_game" });
+  session.handle({ t: "act", rev: 1, choice: "0" });
+  session.handle({ t: "save", slot: "slot-1" });
+  session.handle({ t: "act", rev: 2, choice: "5" });
+  const live = session.handle({ t: "hello" });
+  assert.equal(live.frame.snapshot.now, 10);
+  const raw = JSON.parse(files.get("slot-1") ?? "{}") as {
+    state: { entities: Record<string, Record<string, unknown>> };
+  };
+  raw.state.entities["demo.energy"] = { player: null };
+  files.set("slot-1", JSON.stringify(raw));
+  assert.deepEqual(
+    session.handle({ t: "hello" }).frame.saves?.map((slot) => slot.id),
+    ["auto"],
+  );
+  assert.equal(session.handle({ t: "load", slot: "slot-1" }).status, 409);
+  assert.equal(session.snapshot.now, 10);
+  assert.equal(session.handle({ t: "act", rev: 3, choice: "10" }).status, 200);
+  assert.equal(session.handle({ t: "new_game" }).status, 200);
 });
 
 test("write and delete failures surface visible errors and keep the game retryable", () => {
