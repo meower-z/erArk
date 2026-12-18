@@ -18,7 +18,10 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await choose(page, "享用简餐");
   await travel(page, "棋牌室");
   await choose(page, "与凯尔希下棋");
-  assert.match(await page.getByRole("log").innerText(), /落子封住中腹/);
+  assert.match(await page.getByRole("log").innerText(), /^凯尔希：「你习惯在局势未明时保留后手/);
+  await button("行动结果").click();
+  assert.match(await dialog.innerText(), /落子封住中腹.*你习惯在局势未明时保留后手/s);
+  await button("关闭结果并继续").click();
   assert.equal(await favor.innerText(), "好感度 1");
   await choose(page, "摆谱研棋");
   await choose(page, "与凯尔希下棋");

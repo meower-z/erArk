@@ -160,8 +160,28 @@ export function Result() {
   const stories = result.at(-1)?.filter((p): p is StoryPacket => p.kind === "story" && !!visible(p)) ?? [];
   const lines = stories.filter((packet) => packet.story?.length);
   if (lines.length) {
-    const notices = stories.filter((packet) => !packet.story?.length);
-    return <Dialogue round={[...lines, ...notices, ...summary]} onClose={dismissResult} />;
+    const replies = lines.flatMap((packet) => {
+      const story = packet.story?.filter((piece) => piece.kind === "speech");
+      return story?.length ? [{ ...packet, story }] : [];
+    });
+    const notices = stories.filter(
+      ({ story, facts }) =>
+        !story?.length &&
+        !lines.some(
+          ({ facts: line }) =>
+            line.actor === facts.actor &&
+            line.action === facts.action &&
+            line.target === facts.target &&
+            line.now === facts.now,
+        ),
+    );
+    return (
+      <Dialogue
+        preview={[...(replies.length ? replies : lines), ...summary, ...notices]}
+        round={[...stories, ...summary]}
+        onClose={dismissResult}
+      />
+    );
   }
   if (!stories.length && !summary.length) return null;
   return (
@@ -171,40 +191,36 @@ export function Result() {
   );
 }
 
-function Dialogue({ round, onClose }: { round: readonly TurnPacket[]; onClose: () => void }) {
-  const log = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(false);
+function Dialogue({
+  preview,
+  round,
+  onClose,
+}: {
+  preview: readonly TurnPacket[];
+  round: readonly TurnPacket[];
+  onClose: () => void;
+}) {
   const [expanded, setExpanded] = useState(false);
-  useLayoutEffect(() => {
-    const viewport = log.current;
-    if (!viewport) return;
-    const observer = new ResizeObserver(() => setOverflow(viewport.scrollHeight > viewport.clientHeight));
-    observer.observe(viewport);
-    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
-    return () => observer.disconnect();
-  }, []);
   if (expanded) return <LogDialog round={round} onClose={onClose} />;
   return (
     <aside class="er-result" aria-label="行动结果">
-      <div class="er-log" role="log" ref={log}>
-        {renderRound(round)}
+      <div class="er-log" role="log">
+        {renderRound(preview)}
       </div>
       <button type="button" aria-label="关闭" onClick={onClose}>
         ×
       </button>
-      {overflow && (
-        <button
-          type="button"
-          class="er-expand"
-          aria-label="行动结果"
-          aria-haspopup="dialog"
-          onClick={() => setExpanded(true)}
-        >
-          <svg width="20" height="20" aria-hidden="true">
-            <path d="M3 10v7h7M10 3h7v7M3 17 17 3" fill="none" stroke="currentColor" stroke-width="1.7" />
-          </svg>
-        </button>
-      )}
+      <button
+        type="button"
+        class="er-expand"
+        aria-label="行动结果"
+        aria-haspopup="dialog"
+        onClick={() => setExpanded(true)}
+      >
+        <svg width="20" height="20" aria-hidden="true">
+          <path d="M3 10v7h7M10 3h7v7M3 17 17 3" fill="none" stroke="currentColor" stroke-width="1.7" />
+        </svg>
+      </button>
     </aside>
   );
 }
