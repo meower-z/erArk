@@ -2,34 +2,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
-import { chromium, type Page } from "playwright-core";
-import { loadEnabledPluginIds, startServer } from "../apps/server/src/server.ts";
-
-async function openGame(t: TestContext, configPath?: string) {
-  const running = await startServer(configPath ? { configPath } : {});
-  t.after(() => running.close());
-  const executablePath = process.env.CHROMIUM_PATH;
-  const browser = await chromium.launch(executablePath ? { executablePath } : {});
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
-  t.after(() => assert.deepEqual(errors, []));
-  await page.goto(running.url);
-  await page.locator(".er-tail").waitFor();
-  return page;
-}
-
-async function choose(page: Page, name: string, times = 1) {
-  for (let i = 0; i < times; i++) {
-    await page.getByRole("button", { name }).click();
-    await page.locator('.er-cue[data-active="true"]').waitFor();
-    await page.locator(".er-viewport").click({ button: "right" });
-    await page.locator(".er-tail").waitFor();
-  }
-}
+import test from "node:test";
+import { loadEnabledPluginIds } from "../apps/server/src/server.ts";
+import { choose, openGame } from "./daily-game.ts";
 
 test("the Doctor follows both operators from breakfast through work, lunch and sleep to the next morning", async (t) => {
   const page = await openGame(t);
@@ -84,7 +59,10 @@ test("the Doctor follows both operators from breakfast through work, lunch and s
   await choose(page, "回床睡觉（至次日 07:00）");
   assert.equal(await clock.textContent(), "第2天 07:00 · 清晨");
   assert.equal(await stamina.textContent(), "体力 100/100 · 精力充沛");
-  assert.deepEqual(await notices.allTextContents(), ["你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。"]);
+  assert.deepEqual(await notices.allTextContents(), [
+    "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
+    "【日常事件】新的一天",
+  ]);
   await choose(page, "前往罗德岛走廊");
   await choose(page, "前往罗德岛食堂");
   assert.equal(await amiya.textContent(), "享用早餐");
@@ -98,7 +76,7 @@ for (const disabled of ["schedule", "stamina", "talk", "favorability", "rhodes_i
     const configPath = join(dir, "plugins.json");
     const enabled = loadEnabledPluginIds().filter((id) => id !== disabled);
     await writeFile(configPath, JSON.stringify({ enabled }));
-    const page = await openGame(t, configPath);
+    const page = await openGame(t, { configPath });
     await choose(page, "消磨一会儿");
     assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:30 · 清晨");
     if (disabled === "rhodes_island") {

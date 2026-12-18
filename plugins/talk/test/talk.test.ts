@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
+import { dayCyclePlugin } from "@erark/plugin-day-cycle";
 import {
   FAVORABILITY_LABEL,
   FAVORABILITY_STAT,
   FAVORABILITY_VIEW,
   favorabilityPlugin,
 } from "@erark/plugin-favorability";
+import { staminaPlugin } from "@erark/plugin-stamina";
 import { CHARACTERS, locationOf, ROOMS, SCENE_VIEW, worldPlugin } from "@erark/plugin-world";
 import { createSession, DECIDE_NPC, INSTRUCTIONS } from "@erark/session";
-import { TALK_ACTION, talkPlugin } from "../index.ts";
+import { DIALOGUES, STORY_EVENTS, TALK_ACTION, talkPlugin } from "../index.ts";
 
 const TALK_AMIYA = `${TALK_ACTION}.amiya`;
 
@@ -23,11 +25,24 @@ const tinyMap = definePlugin({
       id: "amiya",
       name: "阿米娅",
       startRoom: "office",
-      talkLines: [
-        "博士，刚才整理完今天的日程，正好能和您多聊一会儿。",
-        "博士，罗德岛的大家都很放心您坐镇在这里呢。",
-        "博士，只要能和您这样聊聊天，再忙也不觉得累了。",
-      ],
+    }),
+    contribute(DIALOGUES, "tiny.office", {
+      characterId: "amiya",
+      action: TALK_ACTION,
+      rooms: ["office"],
+      maxFavorability: 2,
+      pieces: [{ kind: "speech", speaker: "阿米娅", text: "office" }],
+    }),
+    contribute(DIALOGUES, "tiny.general", {
+      characterId: "amiya",
+      action: TALK_ACTION,
+      pieces: [{ kind: "text", text: "general" }],
+    }),
+    contribute(DIALOGUES, "tiny.warm", {
+      characterId: "amiya",
+      action: TALK_ACTION,
+      minFavorability: 3,
+      pieces: [{ kind: "text", text: "warm" }],
     }),
   ],
 });
@@ -50,7 +65,7 @@ test("talking to Amiya takes 10 minutes, adds 1 favorability, and co-packages st
       kind: "story",
       facts: { now: 10, actor: "player", action: TALK_ACTION, target: "amiya", room: "office" },
       notice: [{ kind: "text", text: "你与阿米娅交谈了一会儿。" }],
-      story: [{ kind: "speech", speaker: "阿米娅", text: "博士，刚才整理完今天的日程，正好能和您多聊一会儿。" }],
+      story: [{ kind: "speech", speaker: "阿米娅", text: "office" }],
     },
     {
       kind: "summary",
@@ -74,13 +89,9 @@ test("talking to Amiya takes 10 minutes, adds 1 favorability, and co-packages st
     const r = session.handle({ t: "act", rev, choice: TALK_AMIYA });
     const story = r.frame.packets.find((p) => p.kind === "story");
     const piece = story?.story?.[0];
-    speeches.push(piece?.kind === "speech" ? piece.text : "");
+    speeches.push(piece?.text ?? "");
   }
-  assert.deepEqual(speeches, [
-    "博士，罗德岛的大家都很放心您坐镇在这里呢。",
-    "博士，只要能和您这样聊聊天，再忙也不觉得累了。",
-    "博士，只要能和您这样聊聊天，再忙也不觉得累了。",
-  ]);
+  assert.deepEqual(speeches, ["general", "warm", "general"]);
   assert.deepEqual(session.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 4 });
   assert.equal(session.history.length, 8);
   session.verifyIndexes();
@@ -120,6 +131,12 @@ test("talk.talk completes without crashing if the target leaves the room mid-tal
     id: "mover",
     requires: [worldPlugin, talkPlugin],
     contributions: [
+      contribute(STORY_EVENTS, "mover.reunion", {
+        characterId: "amiya",
+        minFavorability: 1,
+        notice: "reunion",
+        story: [{ kind: "text", text: "reunion" }],
+      }),
       contribute(DECIDE_NPC, "mover.leave", (r, actor) =>
         actor === "amiya" && locationOf(r, actor) === "office"
           ? { action: "world.move", args: { to: "corridor" } }
@@ -155,17 +172,20 @@ test("talk.talk completes without crashing if the target leaves the room mid-tal
       },
     ],
   });
+  const reunion = session.handle({ t: "act", rev: 1, choice: "world.move.corridor" });
+  const event = reunion.frame.packets[1];
+  assert.ok(event?.kind === "story" && event.facts.action === "mover.reunion" && event.facts.now === 15);
   session.verifyIndexes();
 });
 
-test("talk falls back to a generic line for characters without talkLines and stays character-agnostic", () => {
+test("talk falls back to a generic line for characters without dialogue and stays character-agnostic", () => {
   const plain = definePlugin({
     id: "plain",
     requires: [worldPlugin],
     contributions: [
       contribute(ROOMS, "plain.hall", { id: "hall", name: "大厅", exits: [] }),
       contribute(CHARACTERS, "plain.guest", { id: "guest", name: "访客", startRoom: "hall" }),
-      contribute(CHARACTERS, "plain.quiet", { id: "quiet", name: "沉默者", startRoom: "hall", talkLines: [] }),
+      contribute(CHARACTERS, "plain.quiet", { id: "quiet", name: "沉默者", startRoom: "hall" }),
     ],
   });
   const session = createSession({ assembly: assemble([worldPlugin, plain, favorabilityPlugin, talkPlugin]) });
@@ -187,4 +207,73 @@ test("talk falls back to a generic line for characters without talkLines and sta
     });
   }
   assert.equal(session.crashed, false);
+});
+
+test("story events check the settled room and favorability, and fire once each", () => {
+  const story = [{ kind: "text", text: "event" }] as const;
+  const events = definePlugin({
+    id: "events",
+    contributions: [
+      contribute(STORY_EVENTS, "events.first", { characterId: "amiya", minFavorability: 1, notice: "first", story }),
+      contribute(STORY_EVENTS, "events.second", { rooms: ["office"], notice: "second", story }),
+      contribute(STORY_EVENTS, "events.disabled", { minDay: 1, notice: "no clock", story }),
+      contribute(STORY_EVENTS, "events.away", { characterId: "amiya", rooms: ["corridor"], notice: "away", story }),
+    ],
+  });
+  const session = createSession({ assembly: assemble([worldPlugin, tinyMap, talkPlugin, events, favorabilityPlugin]) });
+  const notices = (choice: string) =>
+    session
+      .handle({ t: "act", rev: session.snapshot.rev, choice })
+      .frame.packets.flatMap((packet) =>
+        packet.kind === "story" && packet.facts.action.startsWith("events.")
+          ? [[packet.facts.now, packet.notice?.[0]?.text]]
+          : [],
+      );
+  assert.deepEqual(notices(TALK_AMIYA), [
+    [10, "first"],
+    [10, "second"],
+  ]);
+  assert.deepEqual(notices("world.move.corridor"), []);
+  assert.deepEqual(notices("world.move.office"), []);
+  assert.deepEqual(notices(TALK_AMIYA), []);
+});
+
+test("time and fatigue refine room dialogue only when their plugins are enabled", () => {
+  const office = { characterId: "amiya", action: TALK_ACTION, rooms: ["office"] };
+  const lines = definePlugin({
+    id: "context",
+    contributions: [
+      contribute(DIALOGUES, "context.tired", {
+        ...office,
+        tired: true,
+        periods: ["上午"],
+        pieces: [{ kind: "text", text: "tired" }],
+      }),
+      contribute(DIALOGUES, "context.night", {
+        ...office,
+        periods: ["夜晚"],
+        pieces: [{ kind: "text", text: "night" }],
+      }),
+    ],
+  });
+  for (const stamina of [true, false]) {
+    const assembly = assemble([
+      worldPlugin,
+      tinyMap,
+      talkPlugin,
+      lines,
+      dayCyclePlugin,
+      ...(stamina ? [staminaPlugin] : []),
+    ]);
+    const session = createSession({ assembly });
+    const afterWaiting = (turns: number) => {
+      for (let i = 0; i < turns; i++) session.handle({ t: "act", rev: session.snapshot.rev, choice: "day_cycle.wait" });
+      const reply = session.handle({ t: "act", rev: session.snapshot.rev, choice: TALK_AMIYA });
+      const talk = reply.frame.packets[0];
+      assert.ok(talk?.kind === "story");
+      return talk.story?.[0]?.text;
+    };
+    assert.equal(afterWaiting(7), stamina ? "tired" : "office");
+    assert.equal(afterWaiting(21), "night");
+  }
 });

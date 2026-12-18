@@ -10,11 +10,11 @@
     "@erark/base": "workspace:*",
     "@erark/plugin-schedule": "workspace:*",
     "@erark/plugin-stamina": "workspace:*",
+    "@erark/plugin-talk": "workspace:*",
     "@erark/plugin-world": "workspace:*"
   },
   "devDependencies": {
     "@erark/plugin-favorability": "workspace:*",
-    "@erark/plugin-talk": "workspace:*",
     "@erark/session": "workspace:*"
   }
 }

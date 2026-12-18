@@ -132,6 +132,9 @@ importers:
       '@erark/plugin-stamina':
         specifier: workspace:*
         version: link:../stamina
+      '@erark/plugin-talk':
+        specifier: workspace:*
+        version: link:../talk
       '@erark/plugin-world':
         specifier: workspace:*
         version: link:../world
@@ -139,9 +142,6 @@ importers:
       '@erark/plugin-favorability':
         specifier: workspace:*
         version: link:../favorability
-      '@erark/plugin-talk':
-        specifier: workspace:*
-        version: link:../talk
       '@erark/session':
         specifier: workspace:*
         version: link:../../packages/session
@@ -208,12 +208,21 @@ importers:
       '@erark/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      '@erark/plugin-day-cycle':
+        specifier: workspace:*
+        version: link:../day_cycle
       '@erark/plugin-favorability':
         specifier: workspace:*
         version: link:../favorability
+      '@erark/plugin-stamina':
+        specifier: workspace:*
+        version: link:../stamina
       '@erark/plugin-world':
         specifier: workspace:*
         version: link:../world
+      '@erark/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@erark/session':
         specifier: workspace:*
         version: link:../../packages/session

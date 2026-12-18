@@ -11,7 +11,6 @@ export interface CharacterDef {
   readonly id: EntityId;
   readonly name: string;
   readonly startRoom: string;
-  readonly talkLines?: readonly string[];
 }
 
 export interface PlayerStartDef {
