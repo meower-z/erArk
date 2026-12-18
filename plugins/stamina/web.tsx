@@ -1,25 +1,36 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
+import { companionChoiceId } from "@erark/plugin-world/shared";
+import { CHARACTER_CHOICES } from "@erark/plugin-world/web";
 import { PANELS, useView } from "@erark/web-kit";
 import "./status.css";
 import { STAMINA_VIEW } from "./shared.ts";
 
 function StaminaPanel() {
-  const { energy, maxEnergy, fatigueLabel } = useView(STAMINA_VIEW);
+  const { pendingWork, energy, maxEnergy, fatigueLabel, satiety, maxSatiety, satietyLabel } = useView(STAMINA_VIEW);
+  const meters = [
+    ["体力", energy, maxEnergy, fatigueLabel],
+    ["饱腹", satiety, maxSatiety, satietyLabel],
+  ] as const;
   return (
     <section class="er-stamina" aria-label="博士状态">
       <h2>
         博士<small>{fatigueLabel}</small>
       </h2>
+      {meters.map(([name, value, max, label]) => (
+        <div key={name}>
+          {name}
+          <meter
+            aria-label={`博士${name}`}
+            min={0}
+            max={max}
+            value={value}
+            aria-valuetext={`${value}/${max}，${label}`}
+          />
+          {value}/{max}
+        </div>
+      ))}
       <div>
-        体力
-        <meter
-          aria-label="博士体力"
-          min={0}
-          max={maxEnergy}
-          value={energy}
-          aria-valuetext={`${energy}/${maxEnergy}，${fatigueLabel}`}
-        />
-        {energy}/{maxEnergy}
+        今日公务<small>{pendingWork ? `待办 ${pendingWork} 项` : "已完成"}</small>
       </div>
       {["气力", "理智", "快感"].map((label) => (
         <div role="img" key={label} aria-label={`博士${label}，暂无数据`}>
@@ -33,7 +44,12 @@ function StaminaPanel() {
 
 export const staminaWebPlugin: PluginDef = definePlugin({
   id: "stamina",
-  contributions: [contribute(PANELS, STAMINA_VIEW.id, StaminaPanel)],
+  contributions: [
+    contribute(PANELS, STAMINA_VIEW.id, StaminaPanel),
+    ...Object.entries({ "stamina.work": "共同办公", "stamina.meal": "一起吃饭" }).map(([solo, label]) =>
+      contribute(CHARACTER_CHOICES, solo, { solo, label, id: (actor) => companionChoiceId(solo, actor) }),
+    ),
+  ],
 });
 
 export default staminaWebPlugin;

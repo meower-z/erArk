@@ -1,7 +1,7 @@
 .er-stage:has(.er-person) {
   --plate: 4.8rem;
   --result-offset: var(--plate);
-  --result-limit: max(80px, calc(49% - var(--plate)));
+  --result-limit: max(68px, calc(49% - var(--plate)));
 }
 .er-scene {
   display: flex;

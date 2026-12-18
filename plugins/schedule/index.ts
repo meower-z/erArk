@@ -17,38 +17,45 @@ export interface ScheduleSlot {
 
 export interface CharacterSchedule {
   readonly characterId: EntityId;
-  readonly slots: readonly ScheduleSlot[];
+  readonly days: readonly (readonly ScheduleSlot[])[];
 }
 
 export const SCHEDULES: Point<CharacterSchedule> = definePoint<CharacterSchedule>("schedule.entries");
-const SCHEDULE_CACHE = new WeakMap<Assembly, ReadonlyMap<EntityId, readonly ScheduleSlot[]>>();
+const SCHEDULE_CACHE = new WeakMap<Assembly, ReadonlyMap<EntityId, CharacterSchedule["days"]>>();
 const ROUTINE = "schedule.routine";
 
 function schedules(assembly: Assembly) {
   const cached = SCHEDULE_CACHE.get(assembly);
   if (cached !== undefined) return cached;
   const world = resolveWorld(assembly);
-  const entries = new Map<EntityId, readonly ScheduleSlot[]>();
-  for (const [, { characterId, slots }] of assembly.entries(SCHEDULES)) {
+  const entries = new Map<EntityId, CharacterSchedule["days"]>();
+  for (const [, { characterId, days }] of assembly.entries(SCHEDULES)) {
     if (!world.characters.has(characterId)) throw new Error(`Unknown schedule character "${characterId}"`);
     if (entries.has(characterId)) throw new Error(`Duplicate schedule for "${characterId}"`);
-    if (slots.length === 0) throw new Error(`Empty schedule for "${characterId}"`);
-    let previousEnd = 0;
-    for (const { from, to, room, label } of slots) {
-      if (!Number.isInteger(from) || !Number.isInteger(to) || from < previousEnd || from >= to || to > 1440) {
-        throw new RangeError(`Invalid schedule interval [${from}, ${to}) for "${characterId}"`);
+    if (days.length === 0 || days.some((slots) => !slots.length))
+      throw new Error(`Empty schedule for "${characterId}"`);
+    for (const slots of days) {
+      let previousEnd = 0;
+      for (const { from, to, room, label } of slots) {
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < previousEnd || from >= to || to > 1440) {
+          throw new RangeError(`Invalid schedule interval [${from}, ${to}) for "${characterId}"`);
+        }
+        if (!world.rooms.has(room)) throw new Error(`Unknown schedule room "${room}" for "${characterId}"`);
+        if (!label || label.trim() !== label) throw new Error(`Invalid schedule label for "${characterId}"`);
+        previousEnd = to;
       }
-      if (!world.rooms.has(room)) throw new Error(`Unknown schedule room "${room}" for "${characterId}"`);
-      if (!label || label.trim() !== label) throw new Error(`Invalid schedule label for "${characterId}"`);
-      previousEnd = to;
     }
-    entries.set(characterId, slots);
+    entries.set(characterId, days);
   }
   SCHEDULE_CACHE.set(assembly, entries);
   return entries;
 }
 
-function activeSlot(slots: readonly ScheduleSlot[] | undefined, minute: number) {
+function activeSlot(
+  days: CharacterSchedule["days"] | undefined,
+  { day, minuteOfDay: minute }: ReturnType<typeof getDayClock>,
+) {
+  const slots = days?.[(day - 1) % days.length];
   return slots?.find(({ from, to }) => from <= minute && minute < to);
 }
 
@@ -57,27 +64,27 @@ export const schedulePlugin: PluginDef = definePlugin({
   requires: [worldPlugin, dayCyclePlugin],
   contributions: [
     contribute(DECIDE_NPC, "schedule.decide", (r, actor, assembly) => {
-      const slot = activeSlot(schedules(assembly).get(actor), getDayClock(r.clock).minuteOfDay);
+      const slot = activeSlot(schedules(assembly).get(actor), getDayClock(r.clock));
       if (!slot) return null;
       const from = locationOf(r, actor);
       return from === slot.room ? { action: ROUTINE } : resolveWorld(assembly).moveToward(from, slot.room);
     }),
     contribute(ACTIONS, ROUTINE, {
       duration(r, actor, _args, assembly) {
-        const { minuteOfDay } = getDayClock(r.clock);
-        const slot = activeSlot(schedules(assembly).get(actor), minuteOfDay);
+        const clock = getDayClock(r.clock);
+        const slot = activeSlot(schedules(assembly).get(actor), clock);
         if (!slot || slot.room !== locationOf(r, actor)) throw new RangeError(`No routine here for "${actor}"`);
-        return Math.max(5, Math.min(30, slot.to - minuteOfDay));
+        return slot.to - clock.minuteOfDay;
       },
       end: () => {},
     }),
     contributeView(NPC_ACTIVITY_VIEW, (r, assembly) => {
       const room = locationOf(r, r.playerId);
-      const { minuteOfDay } = getDayClock(r.clock);
+      const clock = getDayClock(r.clock);
       const entries = schedules(assembly);
       const activities = Object.create(null) as Record<string, string>;
       for (const actor of npcsInRoom(r, room)) {
-        const slot = activeSlot(entries.get(actor), minuteOfDay);
+        const slot = activeSlot(entries.get(actor), clock);
         if (slot) activities[actor] = slot.room === room ? slot.label : "移动中";
       }
       return activities;

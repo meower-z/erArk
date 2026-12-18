@@ -83,7 +83,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   assert.doesNotMatch(await sceneText(page), /凯尔希/);
   await choose(page, "与阿米娅交谈");
   assert.match(
-    (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
+    (await page.locator(".er-story-body").last().textContent()) ?? "",
     /阿米娅：「博士也来吃饭吗？食堂的厨师们最近换了新菜式，趁热吃才好补充体力哦。」/,
   );
 
@@ -94,9 +94,10 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   assert.doesNotMatch(await sceneText(page), /阿米娅/);
   await choose(page, "与凯尔希交谈");
   assert.match(
-    (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
+    (await page.locator(".er-story-body").last().textContent()) ?? "",
     /凯尔希：「罗德岛的核心始终是医疗部门。无论外勤如何扩张，不要忽视后方的诊疗与药物储备。」/,
   );
+  assert.match(await page.getByRole("log").innerText(), /肚子有些饿了/);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:44 · 清晨");
 
   await choose(page, "消磨一会儿");
@@ -128,17 +129,18 @@ test("stamina follows the player from work to rest, meals and sleep", async (t) 
   assert.equal(await stamina.getAttribute("aria-valuetext"), "100/100，精力充沛");
   await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
-  for (let i = 0; i < 6; i++) await choose(page, "处理日常事务");
+  await choose(page, "处理日常事务", 4);
+  await choose(page, "消磨一会儿", 4);
   assert.equal(await stamina.getAttribute("aria-valuetext"), "28/100，略显疲惫");
   await choose(page, "小憩片刻");
-  assert.equal(await stamina.getAttribute("aria-valuetext"), "48/100，略显疲惫");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "38/100，略显疲惫");
   await choose(page, "前往走廊");
   await choose(page, "前往食堂");
-  await choose(page, "享用简餐");
-  assert.equal(await stamina.getAttribute("aria-valuetext"), "81/100，精力充沛");
+  await choose(page, "吃午餐");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "71/100，精力充沛");
   await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
-  for (let i = 0; i < 4; i++) await choose(page, "处理日常事务");
+  await choose(page, "消磨一会儿", 8);
   await choose(page, "前往走廊");
   await choose(page, "前往博士房间");
   await checkLayout(page);

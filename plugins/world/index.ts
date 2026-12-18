@@ -1,5 +1,13 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
-import { defineIndex, type EntityId, entityField, type Json, type TriggerView, WATCH_ROSTER } from "@erark/kernel";
+import {
+  type Activity,
+  defineIndex,
+  type EntityId,
+  entityField,
+  type Json,
+  type TriggerView,
+  WATCH_ROSTER,
+} from "@erark/kernel";
 import {
   ACTIONS,
   contributeView,
@@ -11,7 +19,7 @@ import {
   SAVE_SUMMARY,
 } from "@erark/session";
 import { type RoomDef, resolveWorld, type WorldCatalog } from "./catalog.ts";
-import { moveChoiceId, SCENE_VIEW, type SceneView } from "./shared.ts";
+import { companionChoiceId, moveChoiceId, SCENE_VIEW, type SceneView } from "./shared.ts";
 
 export {
   CHARACTERS,
@@ -29,6 +37,7 @@ const EMPTY_ACTORS: readonly EntityId[] = Object.freeze([]);
 const UNSET_SCENE: SceneView = Object.freeze({ roomId: "", roomName: "未设定", characters: Object.freeze([]) });
 
 const LOCATION = entityField<string>("world.location", "");
+const ARRIVED_AT = entityField<number>("world.arrived_at", 0);
 const NAME = entityField<string>("world.name", "");
 
 const ENTITIES_IN_ROOM = defineIndex<Record<string, readonly EntityId[]>>({
@@ -74,6 +83,35 @@ export function sameRoom(v: TriggerView, a: EntityId, b: EntityId): boolean {
   return room.length > 0 && room === locationOf(v, b);
 }
 
+export function stayedWithPlayer(v: TriggerView, who: EntityId, since: number): boolean {
+  return (
+    who !== v.playerId &&
+    v.hasActor(who) &&
+    sameRoom(v, v.playerId, who) &&
+    v.getEntity(ARRIVED_AT, who) <= since &&
+    v.getEntity(ARRIVED_AT, v.playerId) <= since &&
+    v.actionOf(who)?.action !== "world.move"
+  );
+}
+
+export function companionChoices(v: TriggerView, action: string, label: (name: string) => string) {
+  return npcsInRoom(v, locationOf(v, v.playerId))
+    .filter((who) => stayedWithPlayer(v, who, v.clock))
+    .map((companion) => ({
+      id: companionChoiceId(action, companion),
+      label: label(nameOf(v, companion)),
+      action,
+      args: { companion },
+    }));
+}
+
+export function companionOf(v: TriggerView, { args, start }: Activity) {
+  if (!args || typeof args !== "object" || !("companion" in args) || typeof args.companion !== "string")
+    return undefined;
+  const id = args.companion;
+  return { id, name: nameOf(v, id), present: stayedWithPlayer(v, id, start) };
+}
+
 function parseMoveTarget(world: WorldCatalog, args: Json): RoomDef {
   const to =
     typeof args === "object" && args !== null && !Array.isArray(args)
@@ -109,6 +147,7 @@ export const worldPlugin: PluginDef = definePlugin({
     ),
     contribute(FIELDS, "world.location", LOCATION),
     contribute(FIELDS, "world.name", NAME),
+    contribute(FIELDS, ARRIVED_AT.id, ARRIVED_AT),
     contribute(INDEXES, "world.entities_in_room", ENTITIES_IN_ROOM),
     contribute(NEW_GAME, "world.init", (w, assembly) => {
       const world = resolveWorld(assembly);
@@ -130,6 +169,7 @@ export const worldPlugin: PluginDef = definePlugin({
         return exit[1];
       },
       end: (w, actor, activity, assembly) => {
+        w.setEntity(ARRIVED_AT, actor, w.clock);
         w.setEntity(LOCATION, actor, parseMoveTarget(resolveWorld(assembly), activity.args).id);
       },
     }),

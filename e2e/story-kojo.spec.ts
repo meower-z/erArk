@@ -42,7 +42,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.equal(await talk(), next);
   assert.doesNotMatch(await round.innerText(), /【干员事件】/);
 
-  await choose(page, "享用简餐");
+  await choose(page, "与阿米娅共进早餐");
   assert.match(await round.innerText(), /和博士一起吃饭/);
   await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
@@ -53,7 +53,8 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.match(await round.innerText(), /悄悄把一杯温热的咖啡放到你手边/);
   await choose(page, "小憩片刻");
   assert.match(await round.innerText(), /阿米娅放轻了翻动文件的声音/);
-  await choose(page, "处理日常事务", 6);
+  await choose(page, "处理日常事务", 2);
+  await choose(page, "消磨一会儿", 8);
   await choose(page, "前往走廊");
   await choose(page, "前往博士房间");
   await choose(page, "回床睡觉");

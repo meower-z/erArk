@@ -72,7 +72,7 @@ export const events = {
         speaker: "凯尔希",
         text: "曾经有很长一段时间，我习惯了把所有后果都一个人扛下来。直到最近，我才重新确信，把后背交给你并非赌博。",
       },
-      { kind: "speech", speaker: "凯尔希", text: "晚安，博士——或者说，明天也请多指教。" },
+      { kind: "speech", speaker: "凯尔希", text: "辛苦了，博士——接下来的每一天，也请多指教。" },
     ],
   },
 } as const;
