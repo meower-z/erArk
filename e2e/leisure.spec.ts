@@ -18,7 +18,10 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await choose(page, "享用简餐");
   await travel(page, "棋牌室");
   await choose(page, "与凯尔希下棋");
-  assert.match(await page.getByRole("log").innerText(), /落子封住中腹/);
+  assert.match(await page.getByRole("log").innerText(), /^凯尔希：「你习惯在局势未明时保留后手/);
+  await button("行动结果").click();
+  assert.match(await dialog.innerText(), /落子封住中腹.*你习惯在局势未明时保留后手/s);
+  await button("关闭结果并继续").click();
   assert.equal(await favor.innerText(), "好感度 1");
   await choose(page, "摆谱研棋");
   await choose(page, "与凯尔希下棋");
@@ -29,6 +32,7 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await travel(page, "图书馆", "图书馆");
   await choose(page, "与阿米娅一起阅读");
   assert.match(await dialog.innerText(), /这段记录很有意思/);
+  assert.doesNotMatch(await dialog.innerText(), /并肩翻看手头的书页/);
   assert.match(await dialog.innerText(), /《罗德岛慢行札记》· 第1章 晨雾与热汤/);
   assert.match(await dialog.innerText(), /阅读进度 1\/6/);
   await button("关闭结果并继续").click();
@@ -39,6 +43,7 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await page.keyboard.press("Escape");
   await choose(page, "与阿米娅继续阅读");
   assert.match(await dialog.innerText(), /第2章 棋声与旧胶片/);
+  assert.match(await dialog.innerText(), /多媒体室一个人也会放完旧片呢/);
   await button("关闭结果并继续").click();
   assert.equal(await favor.innerText(), "好感度 1");
   await button("读档").click();
@@ -61,6 +66,17 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await button("关闭结果并继续").click();
   await choose(page, "重读");
   assert.match(await dialog.innerText(), /重读《罗德岛慢行札记》· 第1章/);
+  await button("关闭结果并继续").click();
+  await choose(page, "消磨一会儿", 11);
+  await choose(page, "与凯尔希继续阅读");
+  assert.match(await dialog.innerText(), /重读《罗德岛慢行札记》· 第2章/);
+  assert.match(await dialog.innerText(), /久坐后去健身区活动筋骨/);
+  await button("关闭结果并继续").click();
+  await choose(page, "消磨一会儿", 2);
+  await choose(page, "与凯尔希继续阅读");
+  assert.match(await dialog.innerText(), /凯尔希中途按日程先离开了/);
+  assert.match(await dialog.innerText(), /阅读进度 3\/6/);
+  assert.doesNotMatch(await dialog.innerText(), /凯尔希：「/);
 });
 
 test("on desktop, the gym, gardens, deck and cinema offer their own activities", async (t) => {

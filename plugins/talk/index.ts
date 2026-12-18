@@ -11,7 +11,7 @@ import {
 } from "@erark/kernel";
 import { type DayClockView, dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
 import { addFavorability, favorabilityOf, favorabilityPlugin } from "@erark/plugin-favorability";
-import { staminaPlugin, staminaView } from "@erark/plugin-stamina";
+import { lastReadChapter, staminaPlugin, staminaView } from "@erark/plugin-stamina";
 import {
   companionOf,
   locationOf,
@@ -36,6 +36,7 @@ interface Conditions {
 
 export interface DialogueEntry extends Conditions {
   readonly together?: boolean;
+  readonly chapter?: { readonly bookId: string; readonly index: number };
   readonly characterId: EntityId;
   readonly action: string;
   readonly pieces: readonly NarrativePiece[];
@@ -101,6 +102,7 @@ function chooseLine(r: ReadView, assembly: Assembly, target: EntityId, action: s
         line.action === action &&
         line.characterId === target &&
         !!line.together === together &&
+        (!line.chapter || lastReadChapter(r, assembly, line.chapter.bookId) === line.chapter.index) &&
         matches(r, assembly, line),
     );
   if (matchesAction.length < 2) return matchesAction[0];

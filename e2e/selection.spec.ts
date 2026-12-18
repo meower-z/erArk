@@ -62,7 +62,12 @@ test("short dialogue stays on stage, one-time stories open first and close once"
   const preview = page.getByRole("log");
   assert.match(await preview.innerText(), /阿米娅：.*好感度.*\+1/s);
   assert.doesNotMatch(await preview.innerText(), /交谈了一会儿|→/);
-  assert.ok(await preview.evaluate((el) => el.scrollHeight > el.clientHeight && el.clientHeight >= 66));
+  assert.ok(
+    await preview.evaluate((el) => {
+      const first = el.querySelector(".er-story-body p");
+      return first && first.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom;
+    }),
+  );
   await page.getByRole("button", { name: "行动结果" }).click();
   const dialog = page.getByRole("dialog", { name: "行动结果" });
   assert.match(await dialog.innerText(), /博士也来吃饭吗/);
@@ -76,4 +81,35 @@ test("short dialogue stays on stage, one-time stories open first and close once"
   assert.equal(await preview.count(), 0);
   await choose(page, "小憩片刻");
   assert.equal(await preview.count(), 1);
+});
+
+test("shared activities show the whole reply first and expand to the original turn", async (t) => {
+  const page = await openGame(t);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await choose(page, "前往食堂");
+  await choose(page, "与阿米娅共进早餐");
+  const preview = page.getByRole("log");
+  assert.match(await preview.innerText(), /^阿米娅：「和博士一起吃饭.*体力.*\+2/s);
+  assert.doesNotMatch(await preview.innerText(), /坐在桌对面|吃完了早餐/);
+  await page.getByRole("button", { name: "行动结果" }).click();
+  const dialog = page.getByRole("dialog");
+  const full = await dialog.locator(".er-round").innerText();
+  assert.match(full, /坐在桌对面.*和博士一起吃饭.*98 → 100/s);
+  assert.match(full, /吃完了早餐/);
+  await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
+  await page.getByRole("button", { name: "行动记录" }).click();
+  assert.equal(await dialog.locator(".er-round").last().innerText(), full);
+  await page.keyboard.press("Escape");
+  await choose(page, "前往博士办公室");
+  await choose(page, "与凯尔希共同办公");
+  assert.match(await preview.innerText(), /^凯尔希：「思路很清晰/);
+  assert.match(await preview.innerText(), /体力.*-12.*阿米娅来到了博士办公室/s);
+  assert.ok(
+    await preview.evaluate((log) => {
+      const changes = log.querySelector(".er-deltas");
+      return changes && changes.getBoundingClientRect().bottom <= log.getBoundingClientRect().bottom;
+    }),
+  );
+  await page.getByRole("button", { name: "阿米娅", exact: true }).click();
+  assert.equal(await preview.count(), 0);
 });

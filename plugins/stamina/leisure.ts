@@ -95,28 +95,32 @@ export function readChapter(w: WriteHandle, book: Book) {
   w.putGlobalMap(READ, book.id, (w.getGlobalMap(READ, book.id) ?? 0) + 1);
 }
 
-export function readingLabels(r: TriggerView, book: Book) {
+export function readingProgress(r: TriggerView, book: Book) {
   const count = r.getGlobalMap(READ, book.id) ?? 0;
-  if (!count) return { label: "阅读", together: "一起阅读" };
-  if (count % book.chapters.length === 0) return { label: "重读", together: "重读" };
-  return { label: "继续阅读", together: "继续阅读" };
+  if (!count) return undefined;
+  const index = (count - 1) % book.chapters.length;
+  const chapter = book.chapters[index];
+  if (!chapter) throw new RangeError(`Missing chapter for ${book.id}`);
+  return { index, chapter, rereading: count > book.chapters.length };
+}
+
+export function readingLabels(r: TriggerView, book: Book) {
+  const read = readingProgress(r, book);
+  if (!read) return { label: "阅读", together: "一起阅读" };
+  const label = read.index + 1 === book.chapters.length ? "重读" : "继续阅读";
+  return { label, together: label };
 }
 
 export function readingResult(r: TriggerView, book: Book, companion: ReturnType<typeof companionOf>) {
-  const count = r.getGlobalMap(READ, book.id) ?? 0;
+  const read = readingProgress(r, book);
+  if (!read) throw new RangeError(`No chapter read for ${book.id}`);
+  const [title, body] = read.chapter;
+  const current = read.index + 1;
   const total = book.chapters.length;
-  const index = (count - 1) % total;
-  const chapter = book.chapters[index];
-  if (!chapter) throw new RangeError(`Missing chapter for ${book.id}`);
-  const [title, body] = chapter;
-  const current = index + 1;
-  const heading = `${count > total ? "重读" : ""}${book.title}· 第${current}章 ${title}`;
+  const heading = `${read.rereading ? "重读" : ""}${book.title}· 第${current}章 ${title}`;
   const progress = current === total ? `已读完（${current}/${total}）` : `阅读进度 ${current}/${total}`;
-  const note = companion?.present
-    ? `你和${companion.name}并肩翻看手头的书页，偶尔低声交换几句想法。`
-    : companion
-      ? `${companion.name}中途按日程先离开了，你独自把这一章读完。`
-      : undefined;
+  const note =
+    companion && !companion.present ? `${companion.name}中途按日程先离开了，你独自把这一章读完。` : undefined;
   return {
     notice: [{ kind: "text", text: heading }],
     story: [body, ...(note ? [note] : []), progress].map((text) => ({ kind: "text" as const, text })),
