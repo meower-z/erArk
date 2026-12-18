@@ -104,6 +104,7 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
         },
       };
     }
+    assert.equal(msg.t, "act");
     const offset = history.length;
     rev += 1;
     now += 10;
@@ -384,6 +385,7 @@ test("Tk-parity shell reconciles 409 resync from empty history and overlapping f
         body: { enabledPlugins: [], snapshot: { rev: 0, now: 0, views: {}, choices }, packets: [], offset: 0 },
       };
     }
+    assert.equal(msg.t, "act");
     if (msg.choice === "resync_empty") {
       return {
         status: 409,
