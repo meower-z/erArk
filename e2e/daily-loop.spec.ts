@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { loadEnabledPluginIds } from "../apps/server/src/server.ts";
-import { choose, openGame } from "./daily-game.ts";
+import { choose, openGame, travel } from "./daily-game.ts";
 
 test("the Doctor follows both operators from breakfast through work, lunch and sleep to the next morning", async (t) => {
   const page = await openGame(t);
@@ -124,31 +124,22 @@ for (const disabled of ["schedule", "stamina", "talk", "favorability", "rhodes_i
 
 test("facilities and rotating leisure destinations stay reachable even when the Doctor runs out of energy", async (t) => {
   const page = await openGame(t);
-  const travel = async (room: string, region?: string) => {
-    await page.getByRole("button", { name: "打开全舰地图" }).click();
-    if (region) await page.getByRole("button", { name: `查看${region}`, exact: true }).click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: `前往${room}，` })
-      .click();
-    await page.getByRole("heading", { name: room, exact: true }).waitFor();
-  };
   await choose(page, "消磨一会儿");
-  await travel("茶水间");
+  await travel(page, "茶水间");
   await choose(page, "泡咖啡");
-  await travel("厨房", "生活娱乐区");
+  await travel(page, "厨房", "生活娱乐区");
   await choose(page, "做饭");
   assert.equal(await page.getByRole("meter", { name: "博士饱腹" }).getAttribute("value"), "100");
-  await travel("自动淋浴区", "大浴场");
+  await travel(page, "自动淋浴区", "大浴场");
   await choose(page, "消磨一会儿", 3);
   await choose(page, "淋浴");
-  await travel("浴场休息区");
+  await travel(page, "浴场休息区");
   await choose(page, "小憩片刻");
   await choose(page, "消磨一会儿", 11);
-  await travel("棋牌室", "生活娱乐区");
+  await travel(page, "棋牌室", "生活娱乐区");
   assert.equal(await page.locator(".er-activity-badge").innerText(), "静坐复盘棋局");
   await choose(page, "消磨一会儿", 7);
-  await travel("图书馆", "图书馆");
+  await travel(page, "图书馆", "图书馆");
   assert.equal(await page.locator(".er-activity-badge").innerText(), "安静阅读");
   await choose(page, "前往博士办公室");
   assert.equal(await page.getByRole("meter", { name: "博士体力" }).getAttribute("value"), "0");
@@ -157,9 +148,9 @@ test("facilities and rotating leisure destinations stay reachable even when the 
   await choose(page, "回床睡觉");
   await page.getByRole("button", { name: "关闭结果并继续" }).click();
   await choose(page, "消磨一会儿", 18);
-  await travel("图书馆", "图书馆");
+  await travel(page, "图书馆", "图书馆");
   assert.equal(await page.locator(".er-activity-badge").innerText(), "查阅古籍文献");
   await choose(page, "消磨一会儿", 7);
-  await travel("棋牌室", "生活娱乐区");
+  await travel(page, "棋牌室", "生活娱乐区");
   assert.equal(await page.locator(".er-activity-badge").innerText(), "整理棋具小憩");
 });

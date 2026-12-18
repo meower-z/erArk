@@ -31,3 +31,13 @@ export async function choose(page: Page, name: string, times = 1) {
     }
   }
 }
+
+export async function travel(page: Page, room: string, region?: string) {
+  await page.getByRole("button", { name: "打开全舰地图" }).click();
+  if (region) await page.getByRole("button", { name: `查看${region}`, exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: `前往${room}，` })
+    .click();
+  await page.getByRole("heading", { name: room, exact: true }).waitFor();
+}

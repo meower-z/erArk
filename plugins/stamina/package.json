@@ -12,6 +12,7 @@
     "@erark/base": "workspace:*",
     "@erark/kernel": "workspace:*",
     "@erark/plugin-day-cycle": "workspace:*",
+    "@erark/plugin-favorability": "workspace:*",
     "@erark/plugin-world": "workspace:*",
     "@erark/protocol": "workspace:*",
     "@erark/session": "workspace:*",

@@ -13,12 +13,23 @@ import {
   ON_TIME_ELAPSE,
   STATS,
 } from "@erark/session";
+import {
+  type Book,
+  finishLeisure,
+  INITIAL_ENERGY,
+  leisure,
+  leisureFields,
+  maxEnergy,
+  readChapter,
+  readingLabels,
+  readingResult,
+} from "./leisure.ts";
 import { STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
 export { STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
 type Routine = (typeof ROUTINES)[number];
-export type StaminaActivity = Routine["kind"];
+export type StaminaActivity = Exclude<Routine["kind"], "read"> | Book;
 
 export interface StaminaRoomDef {
   readonly roomId: string;
@@ -27,17 +38,18 @@ export interface StaminaRoomDef {
 
 export const STAMINA_ROOMS: Point<StaminaRoomDef> = definePoint<StaminaRoomDef>("stamina.rooms");
 
-const ROOMS = new WeakMap<Assembly, ReadonlyMap<string, ReadonlySet<StaminaActivity>>>();
+const ROOMS = new WeakMap<Assembly, ReadonlyMap<string, ReadonlyMap<Routine["kind"], StaminaActivity>>>();
 const DAILY_WORK = 4;
 const MAX_BACKLOG = 2 * DAILY_WORK;
 const PENDING_WORK = globalField<number>("stamina.pending_work", DAILY_WORK);
-const MAX_ENERGY = 100;
+
 const MAX_SATIETY = 100;
 const MORNING_SATIETY = 35;
 const HUNGRY = 25;
 const MINUTES_PER_POINT = 4;
+const MINUTES_PER_DRAIN = 5;
 const EMPTY_AT = globalField<number>("stamina.empty_at", MORNING_SATIETY * MINUTES_PER_POINT);
-const ENERGY = entityField<number>("stamina.energy", MAX_ENERGY);
+const ENERGY = entityField<number>("stamina.energy", INITIAL_ENERGY);
 const SLEEP_COUNT = globalField<number>("stamina.sleep_count", 0);
 
 const ROUTINES = [
@@ -78,21 +90,27 @@ const ROUTINES = [
     kind: "sleep",
     label: "回床睡觉（至次日 07:00）",
     notice: "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
-    recovery: MAX_ENERGY,
+    recovery: "full",
     satiety: MORNING_SATIETY,
   },
+  ...leisure,
 ] as const;
-const RECOVERY_ACTIONS = new Set(ROUTINES.filter((entry) => entry.recovery > 0).map(({ kind }) => `stamina.${kind}`));
+const DRAIN = new Map<string, number>(
+  ROUTINES.map((routine) => {
+    const rate = "effort" in routine ? routine.effort : routine.recovery === 0 ? 1 : 0;
+    return [`stamina.${routine.kind}`, rate] as const;
+  }),
+);
 
 function staminaRooms(assembly: Assembly) {
   const cached = ROOMS.get(assembly);
   if (cached !== undefined) return cached;
   const world = resolveWorld(assembly);
-  const rooms = new Map<string, ReadonlySet<StaminaActivity>>();
+  const rooms = new Map<string, ReadonlyMap<Routine["kind"], StaminaActivity>>();
   for (const [, { roomId, activities }] of assembly.entries(STAMINA_ROOMS)) {
     if (!world.rooms.has(roomId)) throw new Error(`Unknown stamina room "${roomId}"`);
     if (rooms.has(roomId)) throw new Error(`Duplicate stamina room "${roomId}"`);
-    const unique = new Set(activities);
+    const unique = new Map(activities.map((entry) => [typeof entry === "string" ? entry : entry.kind, entry] as const));
     if (unique.size !== activities.length) throw new Error(`Duplicate activity in room "${roomId}"`);
     rooms.set(roomId, unique);
   }
@@ -113,7 +131,7 @@ export function staminaView(r: TriggerView): StaminaView {
   const satiety = satietyAt(r, r.clock);
   const status = {
     energy,
-    maxEnergy: MAX_ENERGY,
+    maxEnergy: maxEnergy(r),
     pendingWork: r.getGlobal(PENDING_WORK),
     sleepCount: r.getGlobal(SLEEP_COUNT),
     satiety,
@@ -163,8 +181,12 @@ function mealAt(now: number) {
 function activity(routine: Routine) {
   const { kind, recovery } = routine;
   const id = `stamina.${kind}`;
-  function details(now: number) {
-    return routine.kind === "meal" ? mealAt(now) : routine;
+  const isLeisure = leisure.some((item) => item.kind === kind);
+  function details(r: TriggerView, assembly: Assembly, start: number) {
+    if (routine.kind === "meal") return mealAt(start);
+    if (routine.kind !== "read") return routine;
+    const book = staminaRooms(assembly).get(locationOf(r, r.playerId))?.get("read");
+    return typeof book === "object" ? book : undefined;
   }
   function available(r: TriggerView, assembly: Assembly) {
     if (!staminaRooms(assembly).get(locationOf(r, r.playerId))?.has(kind)) return false;
@@ -174,12 +196,15 @@ function activity(routine: Routine) {
     }
     if (kind === "meal" || kind === "cook") return satietyAt(r, r.clock) <= 50;
     if (kind === "work") return energyOf(r) > 0 && r.getGlobal(PENDING_WORK) > 0;
-    return energyOf(r) < MAX_ENERGY;
+    if ("effort" in routine) return energyOf(r) >= (routine.minutes / MINUTES_PER_DRAIN) * routine.effort;
+    return isLeisure || energyOf(r) < maxEnergy(r);
   }
   return [
     contribute(INSTRUCTIONS, id, (r, assembly) => {
       if (!available(r, assembly)) return [];
-      const effect = details(r.clock);
+      const item = details(r, assembly, r.clock);
+      if (!item) return [];
+      const effect = "chapters" in item ? readingLabels(r, item) : item;
       const solo = { id, label: effect.label, action: id };
       if (!("together" in effect)) return [solo];
       return [solo, ...companionChoices(r, id, (name) => `与${name}${effect.together}`)];
@@ -189,13 +214,16 @@ function activity(routine: Routine) {
         if (actor !== r.playerId || !available(r, assembly)) throw new RangeError(`Cannot perform "${id}"`);
         return routine.kind === "sleep" ? minutesUntilNextMorning(r.clock) : routine.minutes;
       },
-      end(w, actor, performed) {
+      end(w, actor, performed, assembly) {
         const { start } = performed;
-        const effect = details(start);
-        let gain: number = recovery;
+        const effect = details(w, assembly, start);
+        if (!effect) return;
+        let gain: number = recovery === "full" ? maxEnergy(w) : recovery;
         if ("satiety" in effect) w.setGlobal(EMPTY_AT, w.clock + effect.satiety * MINUTES_PER_POINT);
-        else if (satietyAt(w, start) <= HUNGRY) gain = Math.floor(recovery / 2);
-        if (gain > 0) w.setEntity(ENERGY, actor, Math.min(MAX_ENERGY, energyOf(w) + gain));
+        else if (satietyAt(w, start) <= HUNGRY) gain = Math.floor(gain / 2);
+        if (gain > 0) w.setEntity(ENERGY, actor, Math.min(maxEnergy(w), energyOf(w) + gain));
+        if ("chapters" in effect) readChapter(w, effect);
+        if (isLeisure) finishLeisure(w, performed, assembly);
         if (kind === "work") {
           const tasks = companionOf(w, performed)?.present ? 2 : 1;
           w.setGlobal(PENDING_WORK, Math.max(0, w.getGlobal(PENDING_WORK) - tasks));
@@ -203,11 +231,14 @@ function activity(routine: Routine) {
         if (kind === "sleep") w.setGlobal(SLEEP_COUNT, w.getGlobal(SLEEP_COUNT) + 1);
       },
     }),
-    contribute(NARRATE, id, (r, ctx) => {
+    contribute(NARRATE, id, (r, ctx, assembly) => {
       const turn = ctx.report.settled.find((s) => s.who === r.playerId && s.activity.action === id);
       if (!turn) return null;
-      const effect = details(turn.activity.start);
       const companion = companionOf(r, turn.activity);
+      const facts = { now: ctx.afterNow, actor: r.playerId, action: id, ...(companion && { target: companion.id }) };
+      const effect = details(r, assembly, turn.activity.start);
+      if (!effect) return null;
+      if ("chapters" in effect) return { kind: "story", facts, ...readingResult(r, effect, companion) };
       const finished = kind === "work" && !r.getGlobal(PENDING_WORK);
       let text: string = effect.notice;
       if (companion && "together" in effect) {
@@ -215,14 +246,14 @@ function activity(routine: Routine) {
         if (present)
           text = finished ? `在${name}的配合下，今天的待办公务已经全部处理完毕。` : effect.sharedNotice(name);
         else if (kind === "meal") text = `${name}中途先行离开，你独自吃完了剩下的餐点。`;
-        else {
+        else if (kind === "work") {
           text = `${name}中途离开去忙别的事务，你独自理完了手头这批文件。`;
           if (finished) text += "今天的待办公务已经全部处理完毕。";
-        }
+        } else text = `${name}中途有事先行离开，你独自待了片刻便结束了。`;
       } else if (finished) text = "签完最后一份文件，今天的待办公务全部清空了。";
       return {
         kind: "story",
-        facts: { now: ctx.afterNow, actor: r.playerId, action: id, ...(companion && { target: companion.id }) },
+        facts,
         notice: [{ kind: "text", text }],
       };
     }),
@@ -234,6 +265,7 @@ export const staminaPlugin: PluginDef = definePlugin({
   requires: [worldPlugin, dayCyclePlugin],
   contributions: [
     contribute(AUTOSAVE_BEFORE, "stamina.sleep", "stamina.sleep"),
+    ...leisureFields,
     contribute(FIELDS, ENERGY.id, ENERGY),
     contribute(FIELDS, PENDING_WORK.id, PENDING_WORK),
     contribute(FIELDS, EMPTY_AT.id, EMPTY_AT),
@@ -248,8 +280,8 @@ export const staminaPlugin: PluginDef = definePlugin({
     }),
     contribute(ON_TIME_ELAPSE, "stamina.drain", (w, from, to) => {
       const action = w.actionOf(w.playerId)?.action;
-      if (action && RECOVERY_ACTIONS.has(action)) return;
-      const drain = Math.floor(to / 5) - Math.floor(from / 5);
+      const rate = action ? (DRAIN.get(action) ?? 1) : 1;
+      const drain = (Math.floor(to / MINUTES_PER_DRAIN) - Math.floor(from / MINUTES_PER_DRAIN)) * rate;
       if (drain > 0) w.setEntity(ENERGY, w.playerId, Math.max(0, energyOf(w) - drain));
     }),
     ...ROUTINES.flatMap(activity),

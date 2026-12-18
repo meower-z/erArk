@@ -1,7 +1,7 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { companionChoiceId } from "@erark/plugin-world/shared";
 import { CHARACTER_CHOICES } from "@erark/plugin-world/web";
-import { PANELS, useView } from "@erark/web-kit";
+import { FEATURED_STORIES, PANELS, useView } from "@erark/web-kit";
 import "./status.css";
 import { STAMINA_VIEW } from "./shared.ts";
 
@@ -46,7 +46,17 @@ export const staminaWebPlugin: PluginDef = definePlugin({
   id: "stamina",
   contributions: [
     contribute(PANELS, STAMINA_VIEW.id, StaminaPanel),
-    ...Object.entries({ "stamina.work": "共同办公", "stamina.meal": "一起吃饭" }).map(([solo, label]) =>
+    contribute(FEATURED_STORIES, "stamina.read", true),
+    ...Object.entries({
+      "stamina.work": "共同办公",
+      "stamina.meal": "一起吃饭",
+      "stamina.read": "一起阅读",
+      "stamina.chess": "下棋",
+      "stamina.exercise": "一起锻炼",
+      "stamina.movie": "一起看电影",
+      "stamina.deck_walk": "一起散步",
+      "stamina.garden_walk": "一起散步",
+    }).map(([solo, label]) =>
       contribute(CHARACTER_CHOICES, solo, { solo, label, id: (actor) => companionChoiceId(solo, actor) }),
     ),
   ],
