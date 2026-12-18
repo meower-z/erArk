@@ -417,9 +417,6 @@ function PlayingGame() {
         </div>
       </div>
       <div class="er-command-bar">
-        <span class="er-prompt" aria-hidden="true">
-          ~$
-        </span>
         <input
           ref={inputRef}
           class="er-input"

@@ -409,13 +409,6 @@ body,
   border-top: 1px solid #1a1f26;
 }
 
-.er-prompt {
-  flex: 0 0 auto;
-  color: var(--text);
-  font-size: 1rem;
-  user-select: none;
-}
-
 .er-input {
   flex: 1;
   min-width: 0;
