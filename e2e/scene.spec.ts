@@ -24,14 +24,14 @@ async function checkPortrait(page: Page, name: string) {
   assert.ok(Math.abs(bounds.x + bounds.width / 2 - size.width / 2) <= 1);
 }
 
-test("the map follows the current exits and portraits follow the occupants", async (t) => {
+test("the map walks each exit on the route and portraits follow the occupants", async (t) => {
   const saveDir = await mkdtemp(join(tmpdir(), "erark-scene-"));
   t.after(() => rm(saveDir, { recursive: true, force: true }));
   const page = await openGame(t, { saveDir });
   assert.equal(await room(page, "博士宿舍").getAttribute("aria-current"), "location");
   assert.ok(await room(page, "博士宿舍").isDisabled());
-  assert.ok(await room(page, "罗德岛食堂").isDisabled());
-  assert.ok(await room(page, "博士办公室").isDisabled());
+  assert.ok(await room(page, "罗德岛食堂").isEnabled());
+  assert.ok(await room(page, "博士办公室").isEnabled());
   assert.equal(await page.locator(".er-person img").count(), 0);
   await go(page, "罗德岛走廊");
   assert.equal(await room(page, "罗德岛走廊").getAttribute("aria-current"), "location");
@@ -42,13 +42,13 @@ test("the map follows the current exits and portraits follow the occupants", asy
   await checkPortrait(page, "阿米娅");
   await page.setViewportSize({ width: 1280, height: 800 });
   await checkPortrait(page, "阿米娅");
-  const command = page.getByRole("textbox", { name: "指令输入" });
-  await command.fill("0");
-  await command.press("Enter");
-  await page.locator('[aria-current="location"]').filter({ hasText: "罗德岛走廊" }).waitFor();
-  assert.match(await page.locator(".er-clock").innerText(), /07:15/);
-  assert.equal(await page.locator(".er-person img").count(), 0);
   await go(page, "博士办公室");
+  assert.match(await page.locator(".er-clock").innerText(), /07:20/);
+  assert.match(await page.locator(".er-stamina").innerText(), /96\/100/);
+  await page.getByRole("button", { name: "行动记录" }).click();
+  const history = await page.getByRole("dialog").innerText();
+  assert.match(history, /来到了罗德岛走廊.*来到了罗德岛食堂.*来到了罗德岛走廊.*来到了博士办公室/s);
+  await page.keyboard.press("Escape");
   await checkPortrait(page, "凯尔希");
   await choose(page, "消磨一会儿", 3);
   for (const [width, height] of [
@@ -72,4 +72,33 @@ test("the map follows the current exits and portraits follow the occupants", asy
     assert.ok(map.x + map.width <= stamina.x || map.y + map.height <= stamina.y);
     assert.ok(action.y + action.height <= height);
   }
+});
+
+test("a route stops when the next choice disappears and blocks concurrent commands", async (t) => {
+  const page = await openGame(t);
+  const hold = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  await page.route("**/rpc", async (route) => {
+    const { choice } = route.request().postDataJSON() as { choice: string };
+    requests.push(choice);
+    const response = await route.fetch();
+    const frame = await response.json();
+    if (choice === "world.move.corridor") {
+      await hold.promise;
+      frame.snapshot.choices = frame.snapshot.choices.filter(({ id }: { id: string }) => id !== "world.move.canteen");
+    }
+    await route.fulfill({ response, json: frame });
+  });
+  await room(page, "食堂").click();
+  try {
+    assert.ok(await room(page, "办公室").isDisabled());
+    assert.ok(await page.getByRole("button", { name: "消磨一会儿" }).isDisabled());
+  } finally {
+    hold.resolve();
+  }
+  await page.getByRole("button", { name: "前往博士办公室", disabled: false }).waitFor();
+  assert.equal(await room(page, "走廊").getAttribute("aria-current"), "location");
+  assert.ok(await room(page, "食堂").isDisabled());
+  await go(page, "博士办公室");
+  assert.deepEqual(requests, ["world.move.corridor", "world.move.office"]);
 });

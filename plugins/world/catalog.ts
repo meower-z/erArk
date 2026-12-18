@@ -1,11 +1,8 @@
 import { type Assembly, definePoint, type Point } from "@erark/base";
 import type { ActionCall, EntityId } from "@erark/kernel";
+import { type RoomDef, routesFrom } from "./shared.ts";
 
-export interface RoomDef {
-  readonly id: string;
-  readonly name: string;
-  readonly exits: readonly string[];
-}
+export type { RoomDef } from "./shared.ts";
 
 export interface CharacterDef {
   readonly id: EntityId;
@@ -96,16 +93,8 @@ export function resolveWorld(assembly: Assembly): WorldCatalog {
     playerName,
     playerStartRoom: startRoom ?? rooms.keys().next().value ?? "",
     moveToward(from, target) {
-      const firstExits = new Map<string, string | null>([[from, null]]);
-      for (const [room, first] of firstExits) {
-        for (const exit of rooms.get(room)?.exits ?? []) {
-          if (firstExits.has(exit)) continue;
-          const to = first ?? exit;
-          if (exit === target) return { action: "world.move", args: { from, to } };
-          firstExits.set(exit, to);
-        }
-      }
-      return null;
+      const to = routesFrom(rooms, from).firstExit(target);
+      return to === undefined ? null : { action: "world.move", args: { from, to } };
     },
     movementAt(roomId, { action, args }) {
       if (action !== "world.move" || typeof args !== "object" || args === null) return null;

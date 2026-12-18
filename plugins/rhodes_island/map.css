@@ -9,7 +9,6 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.45em;
   position: relative;
   min-height: 3.6rem;
   color: #c3fffb;
@@ -33,10 +32,6 @@
   writing-mode: vertical-rl;
   grid-row: 1 / 4;
   letter-spacing: 0.23em;
-}
-.ri-map kbd {
-  writing-mode: horizontal-tb;
-  letter-spacing: 0;
 }
 .ri-map button + button:before {
   content: "";
@@ -66,7 +61,6 @@
   .ri-map button {
     font-size: 14px;
     letter-spacing: 0;
-    gap: 0.2em;
   }
 }
 @media (max-aspect-ratio: 6 / 5), (max-width: 780px) and (min-height: 520px) {
@@ -83,20 +77,12 @@
     grid-column: 1 / -1;
     writing-mode: horizontal-tb;
     letter-spacing: 0.07em;
-    gap: 0.5em;
   }
   .ri-map button + button:before {
     height: 9px;
     top: 100%;
     left: 50%;
     width: 1px;
-  }
-}
-@media (max-width: 380px), (max-height: 519px) {
-  .ri-map kbd {
-    min-width: auto;
-    height: auto;
-    border: 0;
   }
 }
 @media (max-height: 519px) and (min-aspect-ratio: 6 / 5) {

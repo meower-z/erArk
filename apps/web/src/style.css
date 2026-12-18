@@ -185,10 +185,6 @@ dialog button,
   overflow-y: auto;
 }
 .er-choice {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 0.9rem;
   min-height: clamp(48px, 7vh, 76px);
   font-weight: 500;
   letter-spacing: 0.03em;
@@ -196,8 +192,6 @@ dialog button,
   border: 1px solid #445560;
   box-shadow: inset 0 1px 0 #e8ffff17;
   padding: 0.3rem;
-}
-.er-choice-label {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -206,38 +200,10 @@ dialog button,
   min-width: 45%;
   justify-self: center;
 }
-kbd {
-  display: inline-grid;
-  place-items: center;
-  font: 500 max(14px, 0.87rem) system-ui;
-  min-width: 1.5rem;
-  height: 1.5rem;
-  border: 1px solid #99adbd7a;
-  border-radius: 3px;
-}
 .er-choice[data-primary] {
   background: #dce7e8;
   color: #0b1923;
   border-color: #e7faff;
-}
-.er-choice[data-primary] kbd {
-  border-color: #182b405e;
-}
-.er-input {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 5rem;
-  font: inherit;
-  text-align: center;
-  padding: 0.5rem;
-  background: var(--bg);
-  border: 1px solid var(--accent-gold);
-}
-.er-input:placeholder-shown {
-  opacity: 0;
-  pointer-events: none;
 }
 .er-crash {
   position: absolute;
@@ -490,9 +456,6 @@ dialog header {
   .er-choices {
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   }
-  .er-choice {
-    gap: 0.5rem;
-  }
 }
 @media (max-width: 900px), (max-aspect-ratio: 6 / 5), (max-height: 519px) {
   .er-top {
@@ -549,7 +512,6 @@ dialog header {
     font-size: 14px;
     min-height: 44px;
     letter-spacing: 0;
-    gap: 0.35rem;
   }
 }
 @media (max-aspect-ratio: 6 / 5), (max-width: 780px) and (min-height: 520px) {
@@ -602,10 +564,6 @@ dialog header {
   .er-clock b {
     margin: 0;
     font-size: 16px;
-  }
-  .er-choice kbd {
-    border: 0;
-    min-width: 1em;
   }
 }
 @media (max-height: 519px) and (min-aspect-ratio: 6 / 5) {

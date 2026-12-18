@@ -171,39 +171,10 @@ test("The scene stays playable while scrolling the current result on desktop and
   assert.equal(await log.count(), 0);
   await checkLayout(page);
 
-  const input = page.locator(".er-input");
-  await input.fill("0");
-  await input.press("Enter");
+  await page.getByRole("button", { name: "短剧情测试" }).press("Enter");
   await page.locator('.er-packet[data-packet="story"]').waitFor();
   assert.equal(await page.locator(".er-tail").count(), 1);
   assert.equal(await page.locator(".er-summary").count(), 1);
-  assert.equal(await input.inputValue(), "");
-
-  const imeIgnored = await page.evaluate(() => {
-    const el = document.querySelector(".er-input");
-    if (!el) throw new Error("Missing input");
-    const composingEnter = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, cancelable: true });
-    const ctrlSpace = new KeyboardEvent("keydown", { key: " ", ctrlKey: true, cancelable: true });
-    el.dispatchEvent(composingEnter);
-    el.dispatchEvent(ctrlSpace);
-    return { composingPrevented: composingEnter.defaultPrevented, ctrlPrevented: ctrlSpace.defaultPrevented };
-  });
-  assert.equal(imeIgnored.composingPrevented, false);
-  assert.equal(imeIgnored.ctrlPrevented, false);
-  await input.press("Meta+ArrowUp");
-  assert.equal(await input.inputValue(), "");
-  await input.press("Control+ArrowUp");
-  assert.equal(await input.inputValue(), "");
-  await input.press("Alt+ArrowUp");
-  assert.equal(await input.inputValue(), "");
-  await input.press("ArrowUp");
-  assert.equal(await input.inputValue(), "0");
-  await input.press("Control+Enter");
-  assert.equal(await input.inputValue(), "0");
-  assert.equal(await page.locator('.er-tail[data-rev="1"]').count(), 1);
-  await input.press("ArrowDown");
-  assert.equal(await input.inputValue(), "");
-
   await page.getByRole("button", { name: "静默切换面板" }).click();
   await page.locator('.er-tail[data-rev="2"]').waitFor();
   assert.equal(await log.locator(".er-round").count(), 1);
@@ -226,10 +197,10 @@ test("The scene stays playable while scrolling the current result on desktop and
     const choices = page.locator(".er-choices");
     const before = await choices.boundingBox();
     assert.ok(before && before.y >= 0 && before.y + before.height <= size.height);
-    await input.press("PageDown");
+    await page.keyboard.press("PageDown");
     assert.ok(await log.evaluate((el) => el.scrollTop > 0));
     assert.deepEqual(await choices.boundingBox(), before);
-    await input.press("PageUp");
+    await page.keyboard.press("PageUp");
     assert.equal(await log.evaluate((el) => el.scrollTop), 0);
     await log.evaluate((el) => {
       el.scrollTop = el.scrollHeight;

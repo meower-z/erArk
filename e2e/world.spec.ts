@@ -65,18 +65,15 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:00 · 清晨");
   assert.match(await sceneText(page), /博士宿舍/);
   assert.equal(await page.getByRole("region", { name: "同房角色" }).innerText(), "");
-  assert.deepEqual(await page.locator(".er-choice-label").allTextContents(), ["罗德岛走廊", "消磨一会儿"]);
+  assert.deepEqual(await page.locator(".er-choice").allTextContents(), ["消磨一会儿"]);
+  assert.equal(await page.getByRole("navigation").getByRole("button", { disabled: false }).count(), 3);
   await checkLayout(page);
 
   await choose(page, "前往罗德岛走廊");
   await page.locator('.er-scene[data-room="corridor"]').waitFor();
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:05 · 清晨");
-  assert.deepEqual(await page.locator(".er-choice-label").allTextContents(), [
-    "博士宿舍",
-    "博士办公室",
-    "罗德岛食堂",
-    "消磨一会儿",
-  ]);
+  assert.deepEqual(await page.locator(".er-choice").allTextContents(), ["消磨一会儿"]);
+  assert.equal(await page.getByRole("navigation").getByRole("button", { disabled: false }).count(), 3);
   assert.match((await page.locator(".er-log").textContent()) ?? "", /来到了罗德岛走廊。/);
 
   await choose(page, "前往罗德岛食堂");

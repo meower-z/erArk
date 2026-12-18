@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { choose, openGame } from "./daily-game.ts";
 
-test("only the selected operator can be addressed by button or number", async (t) => {
+test("only the selected operator can be addressed by the talk command", async (t) => {
   const page = await openGame(t);
   await page.setViewportSize({ width: 320, height: 568 });
   for (const stat of ["气力", "理智", "快感"]) {
@@ -21,21 +21,13 @@ test("only the selected operator can be addressed by button or number", async (t
   assert.equal(await page.getByRole("log").count(), 1);
   await portraits.getByRole("button", { name: "阿米娅" }).click();
   assert.equal(await page.getByRole("log").count(), 0);
-  const old = await talk.getAttribute("aria-keyshortcuts");
-  assert.ok(old);
+  assert.equal(await talk.innerText(), "与阿米娅交谈");
   await portraits.getByRole("button", { name: "凯尔希" }).click();
   assert.equal(await portraits.getByRole("button", { name: "凯尔希", pressed: true }).count(), 1);
   assert.equal(await talk.count(), 1);
   assert.equal(await commands.getByRole("button", { name: "与凯尔希交谈" }).count(), 1);
-  const input = page.getByRole("textbox", { name: "指令输入" });
-  await input.fill(old);
-  await input.press("Enter");
-  assert.equal(await input.inputValue(), old);
   assert.equal(await page.locator(".er-clock").textContent(), clock);
-  const key = await talk.getAttribute("aria-keyshortcuts");
-  assert.ok(key);
-  await input.fill(key);
-  await input.press("Enter");
+  await talk.click();
   await page.getByRole("region", { name: "凯尔希状态" }).getByText("好感度 1").waitFor();
   assert.match(await page.getByRole("log").innerText(), /凯尔希/);
   const before = await commands.boundingBox();

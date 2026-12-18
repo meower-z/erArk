@@ -11,14 +11,14 @@ import "./map.css";
 
 const floor = {
   className: "ri-map",
-  rooms: (["corridor", ...rooms.corridor.exits] as const).map((id) => ({ id, name: rooms[id].name })),
+  rooms: new Map((["corridor", ...rooms.corridor.exits] as const).map((id) => [id, rooms[id]])),
 };
 
 export default definePlugin({
   id: "rhodes_island",
   requires: [worldWebPlugin],
   contributions: [
-    ...floor.rooms.map(({ id }) => contribute(ROOM_MAPS, id, floor)),
+    ...Array.from(floor.rooms.keys(), (id) => contribute(ROOM_MAPS, id, floor)),
     ...Object.entries({ dorm, corridor, office, canteen }).map(([id, src]) => contribute(ROOM_IMAGES, id, src)),
     contribute(CHARACTER_PORTRAITS, "amiya", amiya),
     contribute(CHARACTER_PORTRAITS, "kaltsit", kaltsit),
