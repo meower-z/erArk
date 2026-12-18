@@ -13,6 +13,7 @@ import { ACTIONS, createSession, INSTRUCTIONS } from "../packages/session/src/in
 import { addFavorability, favorabilityPlugin } from "../plugins/favorability/index.ts";
 import { rhodesIslandPlugin } from "../plugins/rhodes_island/index.ts";
 import { PLAYER_START, worldPlugin } from "../plugins/world/index.ts";
+import { choose } from "./daily-game.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -42,15 +43,7 @@ async function checkLayout(page: Page) {
 }
 
 async function move(page: Page, name: string, room: string) {
-  const rev = Number(await page.locator(".er-tail").getAttribute("data-rev"));
-  await page.getByRole("button", { name }).click();
-  const next = page.locator(`.er-tail[data-rev="${rev + 1}"]`);
-  const cue = page.locator('.er-cue[data-active="true"]');
-  for (;;) {
-    await next.or(cue).first().waitFor();
-    if ((await next.count()) > 0) break;
-    await page.locator(".er-viewport").click();
-  }
+  await choose(page, name);
   await page.locator(`.er-scene[data-room="${room}"]`).waitFor();
 }
 
@@ -139,8 +132,6 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
 
   await page.getByRole("button", { name: "增进交流" }).click();
   await page.locator('.er-packet[data-packet="summary"]').waitFor();
-  await page.locator(".er-viewport").click();
-  await page.locator(".er-tail").waitFor();
   assert.equal(await badge.textContent(), "好感度 2");
   const firstSummary = (await page.locator('.er-packet[data-packet="summary"]').first().textContent()) ?? "";
   assert.match(firstSummary, /阿米娅 好感度/);
@@ -149,8 +140,6 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
 
   await page.getByRole("button", { name: "冷场离开" }).click();
   await page.locator('.er-packet[data-packet="summary"]').nth(1).waitFor();
-  await page.locator(".er-viewport").click();
-  await page.locator(".er-tail").waitFor();
   assert.equal(await badge.textContent(), "好感度 1");
   const secondSummary = (await page.locator('.er-packet[data-packet="summary"]').nth(1).textContent()) ?? "";
   assert.match(secondSummary, /阿米娅 好感度/);

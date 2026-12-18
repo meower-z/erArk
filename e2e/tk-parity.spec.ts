@@ -5,6 +5,7 @@ import { extname, resolve, sep } from "node:path";
 import test from "node:test";
 import { chromium, type Page } from "playwright-core";
 import type { ClientMsg, Frame, StoryPacket, SummaryPacket, TurnPacket } from "../packages/protocol/src/index.ts";
+import { choose } from "./daily-game.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const MIME: Record<string, string> = {
@@ -77,7 +78,7 @@ async function checkLayout(page: Page) {
   assert.ok(m.minBtn >= 44);
 }
 
-test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.85h overflow, command input, browsing mode, and mobile", async (t) => {
+test("The full-width scene stays playable while reading history on desktop and mobile", async (t) => {
   const history: TurnPacket[] = [];
   let rev = 0;
   let now = 0;
@@ -166,44 +167,17 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
   await page.goto(server.url, { waitUntil: "networkidle" });
   await page.locator(".er-tail").waitFor();
 
-  const shellMetrics = await page.evaluate(() => {
-    const app = document.querySelector(".er-app");
-    const vp = document.querySelector(".er-viewport");
-    const bar = document.querySelector(".er-command-bar");
-    const badge = document.querySelector(".er-badge");
-    const cue = document.querySelector(".er-cue");
-    if (!app || !vp || !bar || !badge || !cue) throw new Error("Missing shell elements");
-    return {
-      bg: getComputedStyle(app).backgroundColor,
-      fg: getComputedStyle(app).color,
-      vpWidth: vp.getBoundingClientRect().width,
-      barBottom: bar.getBoundingClientRect().bottom,
-      badgeVis: getComputedStyle(badge).visibility,
-      cueVis: getComputedStyle(cue).visibility,
-      badgeWidth: badge.getBoundingClientRect().width,
-      cueWidth: cue.getBoundingClientRect().width,
-      focusedInput: document.activeElement === document.querySelector(".er-input"),
-    };
-  });
-  assert.equal(shellMetrics.bg, "rgb(0, 0, 0)");
-  assert.equal(shellMetrics.fg, "rgb(200, 200, 200)");
-  assert.equal(shellMetrics.vpWidth, 1280);
-  assert.equal(Math.round(shellMetrics.barBottom), 600);
-  assert.equal(shellMetrics.badgeVis, "hidden");
-  assert.equal(shellMetrics.cueVis, "hidden");
-  assert.ok(shellMetrics.badgeWidth > 50);
-  assert.ok(shellMetrics.cueWidth > 50);
-  assert.equal(shellMetrics.focusedInput, true);
+  const log = page.getByRole("log");
+  const latest = page.getByRole("button", { name: "↓最新" });
+  assert.equal(await log.evaluate((el) => el.clientWidth), 1280);
   await checkLayout(page);
 
   const input = page.locator(".er-input");
   await input.fill("0");
   await input.press("Enter");
   await page.locator('.er-packet[data-packet="story"]').waitFor();
-  assert.equal(await page.locator(".er-spacer").count(), 0);
-  assert.equal(await page.locator(".er-tail").count(), 0);
-  assert.equal(await page.locator('.er-packet[data-packet="summary"]').count(), 0);
-  assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 1);
+  assert.equal(await page.locator(".er-tail").count(), 1);
+  assert.equal(await page.locator(".er-summary").count(), 1);
   assert.equal(await input.inputValue(), "");
 
   const imeIgnored = await page.evaluate(() => {
@@ -217,16 +191,6 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
   });
   assert.equal(imeIgnored.composingPrevented, false);
   assert.equal(imeIgnored.ctrlPrevented, false);
-  assert.equal(await page.locator('.er-packet[data-packet="summary"]').count(), 0);
-
-  await input.press("Enter");
-  await page.locator('.er-packet[data-packet="summary"]').waitFor();
-  assert.equal(await page.locator(".er-tail").count(), 0);
-
-  await input.press(" ");
-  await page.locator(".er-tail").waitFor();
-  assert.equal(await page.locator('.er-cue[data-active="false"]').count(), 1);
-
   await input.press("Meta+ArrowUp");
   assert.equal(await input.inputValue(), "");
   await input.press("Control+ArrowUp");
@@ -243,118 +207,47 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
 
   await page.getByRole("button", { name: "静默切换面板" }).click();
   await page.locator('.er-tail[data-rev="2"]').waitFor();
-  assert.equal(await page.locator(".er-spacer").count(), 0);
-  assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 0);
-
-  await page.getByRole("button", { name: "短剧情测试" }).click();
-  await page.locator('.er-spacer[data-slot="spacer"]').waitFor();
-  const spacerMetrics = await page.evaluate(() => {
-    const vp = document.querySelector(".er-viewport");
-    const spacer = document.querySelector(".er-spacer");
-    const round0 = document.querySelector('.er-round[data-round="0"]');
-    if (!vp || !spacer || !round0) throw new Error("Missing spacer elements");
-    return {
-      vpHeight: vp.clientHeight,
-      spacerHeight: spacer.getBoundingClientRect().height,
-      round0Bottom: round0.getBoundingClientRect().bottom,
-      vpTop: vp.getBoundingClientRect().top,
-    };
-  });
-  assert.ok(Math.abs(spacerMetrics.spacerHeight - spacerMetrics.vpHeight) <= 1);
-  assert.ok(spacerMetrics.round0Bottom <= spacerMetrics.vpTop + 1);
-
-  await page.locator(".er-viewport").click({ button: "right" });
-  await page.locator(".er-tail").waitFor();
-  assert.equal(await page.locator(".er-spacer").count(), 0);
-  const collapseGap = await page.evaluate(() => {
-    const r0 = document.querySelector('.er-round[data-round="0"]');
-    const r1 = document.querySelector('.er-round[data-round="1"]');
-    if (!r0 || !r1) throw new Error("Missing rounds");
-    return r1.getBoundingClientRect().top - r0.getBoundingClientRect().bottom;
-  });
-  assert.ok(collapseGap >= 20 && collapseGap <= 32, `Expected 1-line gap ~24.8px, got ${collapseGap}`);
-
-  await page.getByRole("button", { name: "超长分页测试" }).click();
-  await page.locator('.er-cue[data-active="true"]').waitFor();
-  const page0 = await page.evaluate(() => {
-    const vp = document.querySelector(".er-viewport") as HTMLElement;
-    const unread = document.querySelector(".er-unread") as HTMLElement;
-    return {
-      vh: vp.clientHeight,
-      scrollTop: vp.scrollTop,
-      unreadHeight: unread.getBoundingClientRect().height,
-      maxScroll: vp.scrollHeight - vp.clientHeight,
-    };
-  });
-  assert.ok(page0.unreadHeight > page0.vh * 2);
-  assert.ok(page0.scrollTop < page0.maxScroll - 100);
-
-  await page.locator(".er-viewport").click();
-  const page1Top = await page.evaluate(() => (document.querySelector(".er-viewport") as HTMLElement).scrollTop);
-  const expectedStride = Math.floor(page0.vh * 0.85);
-  assert.ok(
-    Math.abs(page1Top - page0.scrollTop - expectedStride) <= 3,
-    `Expected stride ~${expectedStride}, got ${page1Top - page0.scrollTop}`,
-  );
-  assert.equal(await page.locator(".er-tail").count(), 0);
-
-  await page.evaluate(() => {
-    const vp = document.querySelector(".er-viewport") as HTMLElement;
-    vp.scrollTop = 0;
-  });
-  await page.locator('.er-badge[data-active="true"]').waitFor();
-  const badgeColors = await page.evaluate(() => {
-    const badge = document.querySelector(".er-badge") as HTMLElement;
-    return {
-      fg: getComputedStyle(badge).color,
-      bg: getComputedStyle(badge).backgroundColor,
-    };
-  });
-  assert.equal(badgeColors.fg, "rgb(0, 0, 0)");
-  assert.equal(badgeColors.bg, "rgb(200, 200, 200)");
-
-  await page.locator(".er-viewport").click();
-  await page.locator('.er-badge[data-active="false"]').waitFor({ state: "hidden" });
-  assert.equal(await page.locator(".er-tail").count(), 0);
-  assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 1);
-  const afterFollowTop = await page.evaluate(() => (document.querySelector(".er-viewport") as HTMLElement).scrollTop);
-  assert.ok(Math.abs(afterFollowTop - page1Top) <= 3);
-
-  await page.evaluate(() => {
-    const vp = document.querySelector(".er-viewport") as HTMLElement;
-    vp.scrollTop = 0;
-  });
-  await page.locator('.er-badge[data-active="true"]').waitFor();
-  await page.locator(".er-badge").click();
-  await page.locator('.er-badge[data-active="false"]').waitFor({ state: "hidden" });
-
-  await page.locator(".er-viewport").click({ button: "right" });
-  await page.locator(".er-tail").waitFor();
-
-  const mobile = await (
-    await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      deviceScaleFactor: 2,
-      hasTouch: true,
-    })
-  ).newPage();
-  mobile.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
-  mobile.on("pageerror", (e) => pageErrors.push(String(e)));
-  await mobile.goto(server.url, { waitUntil: "networkidle" });
-  await mobile.locator(".er-tail").waitFor();
-  const mobileMetrics = await mobile.evaluate(() => ({
-    focusedInput: document.activeElement === document.querySelector(".er-input"),
-    choiceWidth: (document.querySelector(".er-choice") as HTMLElement).getBoundingClientRect().width,
-  }));
-  assert.equal(mobileMetrics.focusedInput, false);
-  assert.ok(mobileMetrics.choiceWidth > 300);
-  await checkLayout(mobile);
-
+  assert.equal(await log.locator(".er-round").count(), 1);
+  for (const size of [
+    { width: 1280, height: 600 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    await checkLayout(page);
+    await choose(page, "超长分页测试");
+    assert.ok(
+      await log.evaluate((el) => {
+        const first = el.querySelector(".er-round:last-child p");
+        const rect = el.getBoundingClientRect();
+        return (
+          first && first.getBoundingClientRect().top >= rect.top && first.getBoundingClientRect().bottom <= rect.bottom
+        );
+      }),
+    );
+    const choices = page.locator(".er-choices");
+    const before = await choices.boundingBox();
+    assert.ok(before && before.y >= 0 && before.y + before.height <= size.height);
+    await input.press("PageDown");
+    await latest.waitFor();
+    assert.deepEqual(await choices.boundingBox(), before);
+    await latest.click();
+    await latest.waitFor({ state: "hidden" });
+    assert.ok(
+      await log.evaluate(
+        (el) => el.lastElementChild?.getBoundingClientRect().bottom === el.getBoundingClientRect().bottom,
+      ),
+    );
+    await input.press("PageUp");
+    await latest.waitFor();
+    await choose(page, "短剧情测试");
+    await latest.waitFor({ state: "hidden" });
+    assert.match(await log.locator(".er-round").last().innerText(), /回合提示.*回合的对话.*记录/s);
+  }
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
 });
 
-test("Tk-parity shell reconciles 409 resync from empty history and overlapping frames via replayPager", async (t) => {
+test("Tk-parity shell reconciles 409 resync from empty history and overlapping frames", async (t) => {
   const choices = [
     { id: "resync_empty", label: "空历史冲突同步" },
     { id: "overlap", label: "重叠帧同步" },
@@ -419,13 +312,11 @@ test("Tk-parity shell reconciles 409 resync from empty history and overlapping f
 
   await page.getByRole("button", { name: "空历史冲突同步" }).click();
   await page.locator('.er-tail[data-rev="1"]').waitFor();
-  assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 0);
   assert.equal(await page.locator(".er-packet").count(), 2);
   assert.equal(await page.locator(".er-round").count(), 2);
 
   await page.getByRole("button", { name: "重叠帧同步" }).click();
   await page.locator('.er-tail[data-rev="2"]').waitFor();
-  assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 0);
   assert.equal(await page.locator(".er-packet").count(), 3);
   assert.equal(await page.locator(".er-round").count(), 3);
   const text = (await page.locator(".er-scrollback").textContent()) ?? "";

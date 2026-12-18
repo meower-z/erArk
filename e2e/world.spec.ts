@@ -12,6 +12,7 @@ import { assemble, contribute, definePlugin } from "../packages/base/src/index.t
 import { createSession } from "../packages/session/src/index.ts";
 import { rhodesIslandPlugin } from "../plugins/rhodes_island/index.ts";
 import { PLAYER_START, worldPlugin } from "../plugins/world/index.ts";
+import { choose } from "./daily-game.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -38,18 +39,6 @@ async function checkLayout(page: Page) {
   assert.equal(m.overflow, false);
   assert.ok(m.minFont >= 14);
   assert.ok(m.minBtn >= 44);
-}
-
-async function choose(page: Page, name: string) {
-  const rev = Number(await page.locator(".er-tail").getAttribute("data-rev"));
-  await page.getByRole("button", { name }).click();
-  const next = page.locator(`.er-tail[data-rev="${rev + 1}"]`);
-  const cue = page.locator('.er-cue[data-active="true"]');
-  for (;;) {
-    await next.or(cue).first().waitFor();
-    if ((await next.count()) > 0) return;
-    await page.locator(".er-viewport").click();
-  }
 }
 
 async function sceneText(page: Page) {

@@ -48,14 +48,6 @@ function isFrame(v: unknown): v is Frame {
   );
 }
 
-export function shouldReplayActFrame(prevCount: number, sentRev: number, reply: RpcResult): boolean {
-  return (
-    reply.status === 409 ||
-    reply.frame.offset < prevCount ||
-    (reply.frame.offset === 0 && reply.frame.snapshot.rev !== sentRev + 1)
-  );
-}
-
 export function createRpcTransport(url = "./rpc"): RpcTransport {
   return async (msg) => {
     const res = await fetch(url, {
@@ -75,10 +67,9 @@ export function applyFrame(prev: readonly TurnPacket[], frame: Frame): readonly 
   return frame.offset === 0 ? [...frame.packets] : prev.slice(0, frame.offset).concat(frame.packets);
 }
 
-export function applyPacketTurns(prev: readonly (number | undefined)[], frame: Frame): readonly (number | undefined)[] {
-  const incoming =
-    frame.packetTurns?.length === frame.packets.length ? frame.packetTurns : frame.packets.map(() => undefined);
-  return frame.offset === 0 ? [...incoming] : prev.slice(0, frame.offset).concat(incoming);
+export function applyPacketTurns(prev: readonly number[], frame: Frame): readonly number[] {
+  const incoming = frame.packetTurns ?? frame.packets.map(() => frame.snapshot.rev);
+  return prev.slice(0, frame.offset).concat(incoming);
 }
 
 export function selectEnabledPlugins(

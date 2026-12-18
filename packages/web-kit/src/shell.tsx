@@ -1,17 +1,7 @@
 import type { NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import {
-  createInputHistory,
-  type InputHistoryState,
-  newerInput,
-  nextMergeCandidate,
-  olderInput,
-  type PagerState,
-  rememberInput,
-  shouldPinTop,
-  type ViewMode,
-} from "./pager.ts";
-import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePager, usePoint } from "./provider.tsx";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { createInputHistory, newerInput, olderInput, rememberInput } from "./input-history.ts";
+import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePoint } from "./provider.tsx";
 import { formatGameTime } from "./rpc.ts";
 import { SaveHeaderActions, StartMenu } from "./save-menu.tsx";
 
@@ -82,46 +72,32 @@ function renderPacket(packet: TurnPacket, key: number) {
   );
 }
 
-export function Scrollback({
-  viewportHeight,
-  unreadRef,
-}: {
-  readonly viewportHeight?: number;
-  readonly unreadRef?: { current: HTMLDivElement | null };
-} = {}) {
-  const { pager } = usePager();
-  const hasContent = pager.historyRounds.length > 0 || pager.activePackets.length > 0 || pager.slot === "spacer";
-  return (
-    <div class="er-scrollback" role="log" aria-live="polite">
-      {hasContent && (
-        <>
-          {pager.historyRounds.map((round, roundIdx) => (
-            <div class="er-round" data-round={roundIdx} key={roundIdx}>
-              {round.map((packet, idx) => renderPacket(packet, idx))}
-            </div>
-          ))}
-          {pager.slot === "spacer" && (
-            <div
-              class="er-spacer"
-              data-slot="spacer"
-              aria-hidden="true"
-              style={{ height: `${Math.max(0, viewportHeight ?? 0)}px` }}
-            />
-          )}
-          {pager.activePackets.length > 0 && (
-            <div class="er-round er-round-active" data-round="active">
-              {pager.activePackets.slice(0, pager.unreadIndex).map((packet, idx) => renderPacket(packet, idx))}
-              <div class="er-unread" ref={unreadRef ?? null}>
-                {pager.activePackets
-                  .slice(pager.unreadIndex)
-                  .map((packet, idx) => renderPacket(packet, pager.unreadIndex + idx))}
-              </div>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
+export function Scrollback() {
+  const { packets, packetTurns } = useGame();
+  return useMemo(() => {
+    const rounds: TurnPacket[][] = [];
+    let turn: number | undefined;
+    for (const [i, packet] of packets.entries()) {
+      const visible =
+        packet.kind === "summary"
+          ? packet.deltas.length > 0
+          : packet.notice?.some((p) => p.text.trim()) || packet.story?.some((p) => p.text.trim());
+      if (!visible) continue;
+      const last = rounds.at(-1);
+      if (last && turn === packetTurns[i]) last.push(packet);
+      else rounds.push([packet]);
+      turn = packetTurns[i];
+    }
+    return (
+      <div class="er-scrollback">
+        {rounds.map((round, i) => (
+          <div class="er-round" key={i}>
+            {round.map(renderPacket)}
+          </div>
+        ))}
+      </div>
+    );
+  }, [packets, packetTurns]);
 }
 
 export function Choices() {
@@ -183,279 +159,90 @@ export function GameShell() {
 
 function PlayingGame() {
   const { snapshot, waiting, crashed, act } = useGame();
-  const { pager, reconcile, proceed, skip } = usePager();
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const unreadRef = useRef<HTMLDivElement>(null);
-  const probeRef = useRef<HTMLDivElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const expectedScrollRef = useRef<number | null>(null);
-  const pinnedRef = useRef(false);
-  const historyRef = useRef<InputHistoryState>(createInputHistory());
-  const prevRevRef = useRef(snapshot.rev);
-
-  const [viewMode, setViewMode] = useState<ViewMode>("follow");
-  const [viewportHeight, setViewportHeight] = useState(0);
+  const history = useRef(createInputHistory());
   const [input, setInput] = useState("");
-  const viewModeRef = useRef<ViewMode>(viewMode);
-  viewModeRef.current = viewMode;
-  const pagerRef = useRef<PagerState>(pager);
-  pagerRef.current = pager;
+  const [browsing, setBrowsing] = useState(false);
 
-  const focusInput = useCallback(() => {
+  function follow() {
+    logRef.current?.scrollTo({ top: 0 });
+    setBrowsing(false);
     if (isFinePointer()) inputRef.current?.focus({ preventScroll: true });
-  }, []);
-
-  const setMode = useCallback((mode: ViewMode) => {
-    viewModeRef.current = mode;
-    setViewMode(mode);
-  }, []);
-
-  const alignViewport = useCallback((mode: ViewMode, cur: PagerState) => {
-    const vp = viewportRef.current;
-    if (vp === null) return;
-    const vh = vp.clientHeight;
-    const unreadEl = unreadRef.current;
-    const unreadH = unreadEl ? unreadEl.getBoundingClientRect().height : 0;
-    const pin = cur.activePackets.length > 0 && shouldPinTop(vh, unreadH, cur.pageOffset);
-    pinnedRef.current = pin;
-    if (mode !== "follow") return;
-    const maxScroll = Math.max(0, vp.scrollHeight - vh);
-    let target = maxScroll;
-    if (pin && unreadEl !== null) {
-      const top = unreadEl.getBoundingClientRect().top - vp.getBoundingClientRect().top + vp.scrollTop;
-      target = Math.max(0, Math.min(maxScroll, Math.round(top + cur.pageOffset)));
-    }
-    if (Math.abs(vp.scrollTop - target) > 0.5) {
-      expectedScrollRef.current = target;
-      vp.scrollTop = target;
-    } else if (pin) {
-      expectedScrollRef.current = target;
-    }
-  }, []);
-
-  useEffect(() => {
-    const vp = viewportRef.current;
-    if (vp === null || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      const h = vp.clientHeight;
-      if (h > 0) setViewportHeight((prev) => (prev === h ? prev : h));
-    });
-    ro.observe(vp);
-    return () => ro.disconnect();
-  }, []);
+  }
 
   useLayoutEffect(() => {
-    const vp = viewportRef.current;
-    if (vp === null) return;
-    const vh = vp.clientHeight;
-    if (vh > 0 && vh !== viewportHeight) setViewportHeight(vh);
-    let mode = viewMode;
-    if (prevRevRef.current !== snapshot.rev) {
-      prevRevRef.current = snapshot.rev;
-      if (viewMode !== "follow") {
-        mode = "follow";
-        setMode("follow");
-      }
-    }
-    if (pager.settling) {
-      const unreadEl = unreadRef.current;
-      const unreadH = unreadEl ? unreadEl.getBoundingClientRect().height : 0;
-      const probeEl = probeRef.current;
-      const gap = unreadEl ? Number.parseFloat(getComputedStyle(unreadEl).rowGap) || 0 : 0;
-      const nextPacketHeight = probeEl ? probeEl.getBoundingClientRect().height + gap : undefined;
-      reconcile({
-        viewportHeight: vh,
-        unreadHeight: unreadH,
-        ...(nextPacketHeight === undefined ? {} : { nextPacketHeight }),
-      });
-      return;
-    }
-    alignViewport(mode, pager);
-  }, [pager, snapshot.rev, viewMode, viewportHeight, reconcile, alignViewport, setMode]);
-
-  useEffect(() => {
-    if (pager.slot === "panel" && !waiting && !crashed) focusInput();
-  }, [pager.slot, waiting, crashed, snapshot.rev, focusInput]);
-
-  const follow = useCallback(() => {
-    setMode("follow");
-    alignViewport("follow", pagerRef.current);
-    focusInput();
-  }, [alignViewport, focusInput, setMode]);
-
-  const advance = useCallback(() => {
-    const vp = viewportRef.current;
-    const unreadEl = unreadRef.current;
-    proceed(vp?.clientHeight ?? 0, unreadEl ? unreadEl.getBoundingClientRect().height : 0);
-  }, [proceed]);
-
-  const continueOrFollow = useCallback((): boolean => {
-    if (viewModeRef.current === "browsing") follow();
-    else if (pagerRef.current.paused) advance();
-    else return false;
-    return true;
-  }, [follow, advance]);
-
-  const onScroll = useCallback(() => {
-    const vp = viewportRef.current;
-    if (vp === null) return;
-    const expected = expectedScrollRef.current;
-    if (expected !== null && Math.abs(vp.scrollTop - expected) <= 2) {
-      expectedScrollRef.current = null;
-      return;
-    }
-    expectedScrollRef.current = null;
-    const atBottom = vp.scrollTop + vp.clientHeight >= vp.scrollHeight - 2;
-    setMode(atBottom && !pinnedRef.current ? "follow" : "browsing");
-  }, [setMode]);
-
-  useEffect(() => {
-    const vp = viewportRef.current;
-    if (vp === null) return;
-    const onClick = (e: MouseEvent) => {
-      if (e.button !== 0) return;
-      if (
-        e.target instanceof Element &&
-        e.target.closest("dialog, button, a, input, textarea, select, [role='button']")
-      ) {
-        return;
-      }
-      const rect = vp.getBoundingClientRect();
-      if (e.clientX >= rect.left + vp.clientWidth || e.clientY >= rect.top + vp.clientHeight) return;
-      if (window.getSelection()?.toString()) return;
-      focusInput();
-      continueOrFollow();
-    };
-    const onContextMenu = (e: MouseEvent) => {
-      if (e.target instanceof Element && e.target.closest("dialog")) return;
-      e.preventDefault();
-      setMode("follow");
-      skip();
-      focusInput();
-    };
-    vp.addEventListener("click", onClick);
-    vp.addEventListener("contextmenu", onContextMenu);
-    return () => {
-      vp.removeEventListener("click", onClick);
-      vp.removeEventListener("contextmenu", onContextMenu);
-    };
-  }, [continueOrFollow, focusInput, setMode, skip]);
+    logRef.current?.querySelector(".er-round:last-child")?.scrollIntoView({ block: "start" });
+    if (isFinePointer()) inputRef.current?.focus({ preventScroll: true });
+  }, [snapshot.rev]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest("dialog")) return;
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "PageUp" || e.key === "PageDown") {
-        const vp = viewportRef.current;
-        if (vp !== null) {
-          e.preventDefault();
-          const step = Math.max(1, Math.floor(vp.clientHeight * 0.85));
-          vp.scrollTop += e.key === "PageUp" ? -step : step;
-        }
-        return;
-      }
-      if (e.key !== "Enter" && e.key !== " ") return;
-      const active = document.activeElement;
-      if (active instanceof Element && active.closest("input, textarea, select, button, a, [contenteditable='true']")) {
-        return;
-      }
-      if (continueOrFollow()) e.preventDefault();
+      if (e.key !== "PageUp" && e.key !== "PageDown") return;
+      const log = logRef.current;
+      if (!log) return;
+      e.preventDefault();
+      log.scrollTop += log.clientHeight * (e.key === "PageUp" ? -0.85 : 0.85);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [continueOrFollow]);
+  }, []);
 
-  const onInputKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Enter") {
-        e.preventDefault();
-        const trimmed = input.trim();
-        if (trimmed === "") {
-          continueOrFollow();
-          return;
-        }
-        if (pagerRef.current.slot !== "panel" || waiting || crashed || !/^\d+$/.test(trimmed)) return;
-        const choice = snapshot.choices[Number.parseInt(trimmed, 10)];
-        if (choice === undefined) return;
-        historyRef.current = rememberInput(historyRef.current, trimmed);
-        setInput("");
-        setMode("follow");
-        act(choice.id);
-        return;
-      }
-      if (e.key === " " && input === "" && continueOrFollow()) {
-        e.preventDefault();
-        return;
-      }
-      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        e.preventDefault();
-        const next = e.key === "ArrowUp" ? olderInput(historyRef.current, input) : newerInput(historyRef.current);
-        historyRef.current = next.state;
-        if (next.text !== null) setInput(next.text);
-      }
-    },
-    [act, continueOrFollow, crashed, input, setMode, snapshot.choices, waiting],
-  );
-
-  const probePacket = pager.settling ? nextMergeCandidate(pager) : null;
-  const effectiveVh = viewportHeight || viewportRef.current?.clientHeight || 0;
-  const isBrowsing = viewMode === "browsing";
-  const showCue = pager.paused && !crashed;
+  function onInputKeyDown(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (input === "" && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      follow();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const trimmed = input.trim();
+      if (waiting || crashed || !/^\d+$/.test(trimmed)) return;
+      const choice = snapshot.choices[Number(trimmed)];
+      if (!choice) return;
+      history.current = rememberInput(history.current, trimmed);
+      setInput("");
+      act(choice.id);
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = e.key === "ArrowUp" ? olderInput(history.current, input) : newerInput(history.current);
+      history.current = next.state;
+      if (next.text !== null) setInput(next.text);
+    }
+  }
 
   return (
-    <main class="er-app" data-slot={pager.slot} data-view-mode={viewMode}>
-      <div class="er-viewport" ref={viewportRef} onScroll={onScroll}>
-        <div class="er-stream">
-          <Scrollback viewportHeight={effectiveVh} unreadRef={unreadRef} />
-          {probePacket !== null && (
-            <div class="er-measure" aria-hidden="true" ref={probeRef}>
-              {renderPacket(probePacket, 0)}
-            </div>
-          )}
-          {pager.slot === "panel" && <TailPanel />}
-        </div>
+    <main class="er-app">
+      <TailPanel />
+      <div
+        class="er-log"
+        role="log"
+        aria-live="polite"
+        ref={logRef}
+        onScroll={(e) => setBrowsing(e.currentTarget.scrollTop < -1)}
+      >
+        <Scrollback />
       </div>
       <div class="er-command-bar">
         <input
           ref={inputRef}
           class="er-input"
           type="text"
+          inputMode="numeric"
           value={input}
           disabled={crashed}
           aria-label="指令输入"
           autoComplete="off"
           spellcheck={false}
-          onInput={(e) => setInput((e.currentTarget as HTMLInputElement).value)}
+          onInput={(e) => setInput(e.currentTarget.value)}
           onKeyDown={onInputKeyDown}
         />
-        <button
-          type="button"
-          class="er-badge"
-          data-active={isBrowsing ? "true" : "false"}
-          tabIndex={isBrowsing ? 0 : -1}
-          aria-hidden={isBrowsing ? undefined : "true"}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (isBrowsing) follow();
-          }}
-        >
-          ↓最新
-        </button>
-        <button
-          type="button"
-          class="er-cue"
-          data-active={showCue ? "true" : "false"}
-          tabIndex={showCue ? 0 : -1}
-          aria-hidden={showCue ? undefined : "true"}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (isBrowsing) follow();
-            else if (showCue) advance();
-          }}
-        >
-          ▼继续
-        </button>
+        {browsing && (
+          <button type="button" class="er-badge" onClick={follow}>
+            ↓最新
+          </button>
+        )}
       </div>
     </main>
   );

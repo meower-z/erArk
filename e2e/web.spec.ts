@@ -208,16 +208,8 @@ test("apps/web dist renders behind path prefix, handles choices, 409 resync, rel
 
   await page.getByRole("button", { name: "执行记录" }).click();
   await page.locator('.er-packet[data-packet="story"]').waitFor();
-  assert.equal(await page.locator('.er-packet[data-packet="summary"]').count(), 0);
-  assert.equal(await page.locator(".er-tail").count(), 0);
-  assert.equal(await page.locator('.er-cue[data-active="true"]').count(), 1);
-
-  await page.locator(".er-viewport").click();
-  await page.locator('.er-packet[data-packet="summary"]').waitFor();
-  assert.equal(await page.locator(".er-tail").count(), 0);
-
-  await page.locator(".er-viewport").click();
-  await page.locator(".er-tail").waitFor();
+  assert.equal(await page.locator('.er-packet[data-packet="summary"]').count(), 1);
+  assert.equal(await page.locator(".er-tail").count(), 1);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
   assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /向导：「系统运行正常。」/);
   assert.deepEqual(consoleErrors, []);
@@ -371,8 +363,6 @@ test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabled
   assert.ok(ruleMetrics.dividerWidth > 200);
   assert.ok(ruleMetrics.dividerBorderTop >= 1);
   await page.getByRole("button", { name: "进入下一阶段" }).click();
-  await page.locator('.er-cue[data-active="true"]').waitFor();
-  await page.locator(".er-viewport").click({ button: "right" });
   await page.locator('.er-packet[data-packet="summary"]').waitFor();
   await page.locator(".er-tail").waitFor();
 
