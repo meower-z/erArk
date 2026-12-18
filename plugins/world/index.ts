@@ -94,12 +94,12 @@ export function stayedWithPlayer(v: TriggerView, who: EntityId, since: number): 
   );
 }
 
-export function companionChoices(v: TriggerView, action: string, label: (name: string) => string) {
+export function companionChoices(v: TriggerView, action: string, label: string) {
   return npcsInRoom(v, locationOf(v, v.playerId))
     .filter((who) => stayedWithPlayer(v, who, v.clock))
     .map((companion) => ({
       id: companionChoiceId(action, companion),
-      label: label(nameOf(v, companion)),
+      label,
       action,
       args: { companion },
     }));

@@ -27,7 +27,7 @@ export const ROOM_MAPS = definePoint<{ Panel: ComponentType<RoomMapProps>; rooms
 
 function ScenePanel() {
   const scene = useView(SCENE_VIEW);
-  const { assembly, snapshot, waiting, act, dismissResult } = useGame();
+  const { assembly, snapshot, waiting, act, result, dismissResult } = useGame();
   const badges = usePoint(CHARACTER_BADGES);
   const interactions = usePoint(CHARACTER_CHOICES);
   const [selection, select] = useState<{ room: string; id: string | null }>();
@@ -61,12 +61,26 @@ function ScenePanel() {
     );
   }
   const commands: Command[] = [];
+  const interrupted = result
+    .at(-1)
+    ?.find(
+      (packet) =>
+        packet.kind === "story" &&
+        packet.facts.target !== undefined &&
+        !scene.characters.some((character) => character.id === packet.facts.target),
+    );
+  const interruptedAction = interrupted?.kind === "story" && interrupted.facts.action;
   for (const [, interaction] of interactions) {
     const choice = target && available.get(interaction.id(target.id));
-    if (choice) commands.push({ ...choice, primary: !interaction.solo });
-    else if (!target && selected !== undefined && (!interaction.solo || available.has(interaction.solo)))
-      commands.push({ label: interaction.label, id: null });
     for (const character of scene.characters) available.delete(interaction.id(character.id));
+    if (interaction.solo) {
+      const solo = available.get(interaction.solo);
+      available.delete(interaction.solo);
+      if (interaction.solo === interruptedAction) commands.push({ label: interaction.label, id: null });
+      else if (choice) commands.push(choice);
+      else if (solo) commands.push(target ? { label: solo.label, id: null } : solo);
+    } else if (choice) commands.push({ ...choice, primary: true });
+    else if (selected !== undefined) commands.push({ label: interaction.label, id: null });
   }
   commands.push(...available.values());
   const status = target && badges.length > 0 && (
@@ -96,7 +110,7 @@ function ScenePanel() {
               key={id}
               aria-pressed={id === target?.id}
               onClick={() => {
-                select({ room: scene.roomId, id });
+                select({ room: scene.roomId, id: target?.id === id ? null : id });
                 dismissResult();
               }}
             >

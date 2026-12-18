@@ -12,8 +12,11 @@ export const dayCyclePlugin: PluginDef = definePlugin({
   contributions: [
     contribute(SAVE_SUMMARY, "day_cycle.clock", (r) => formatDayClock(getDayClock(r.clock))),
     contributeView(DAY_CLOCK_VIEW, (r) => getDayClock(r.clock)),
-    contribute(ACTIONS, WAIT_ACTION, { duration: () => 30, end: () => {} }),
-    contribute(INSTRUCTIONS, WAIT_ACTION, () => [{ id: WAIT_ACTION, label: "消磨一会儿", action: WAIT_ACTION }]),
+    contribute(ACTIONS, WAIT_ACTION, { duration: (_r, _actor, unit) => (unit === "hour" ? 60 : 5), end: () => {} }),
+    contribute(INSTRUCTIONS, WAIT_ACTION, () => [
+      { id: WAIT_ACTION, label: "等待五分钟", action: WAIT_ACTION },
+      { id: "day_cycle.wait_1_hour", label: "等待一个小时", action: WAIT_ACTION, args: "hour" },
+    ]),
     contribute(NARRATE, WAIT_ACTION, (r, ctx) => {
       if (!ctx.report.settled.some((s) => s.who === r.playerId && s.activity.action === WAIT_ACTION)) return null;
       return {

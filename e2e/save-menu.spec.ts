@@ -6,6 +6,7 @@ import test from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { createFileSlotStorage } from "../apps/server/src/saves.ts";
 import { startServer } from "../apps/server/src/server.ts";
+import { dailyStatus, waitMinutes } from "./daily-actions.ts";
 import { choose } from "./daily-game.ts";
 
 async function checkLayout(page: Page, view: string) {
@@ -73,17 +74,18 @@ for (const viewport of [
     assert.equal(await log.innerText(), `已读取存档（走廊 · ${savedClock}）。`);
 
     await choose(page, "前往博士办公室");
-    await choose(page, "处理日常事务", 3);
-    await choose(page, "消磨一会儿", 6);
-    const work = page.locator(".er-stamina").getByText("今日公务");
-    assert.match(await work.innerText(), /待办 1 项/);
+    await page.getByRole("button", { name: "凯尔希", pressed: true }).click();
+    await choose(page, "处理公务", 3);
+    await waitMinutes(page, 180);
+    const work = async () => (await dailyStatus(page)).stamina.pendingWork;
+    assert.equal(await work(), 1);
     await choose(page, "前往走廊");
     await choose(page, "前往博士房间");
     const beforeSleep = await clock.innerText();
-    await choose(page, "回床睡觉");
+    await choose(page, "睡觉");
     assert.equal(await clock.innerText(), "第2天 07:00 · 清晨");
 
-    assert.match(await work.innerText(), /待办 5 项/);
+    assert.equal(await work(), 5);
     await server.close();
     server = await startServer({ saveDir });
     await page.goto(server.url);
@@ -91,7 +93,7 @@ for (const viewport of [
     await checkLayout(page, "continue");
     await button("继续游戏").click();
     assert.equal(await clock.innerText(), beforeSleep);
-    assert.match(await work.innerText(), /待办 1 项/);
+    assert.equal(await work(), 1);
     assert.equal(await page.locator(".er-scene-room").innerText(), "博士房间");
     await button("主菜单").click();
     await button("读取存档").click();
@@ -115,7 +117,7 @@ for (const viewport of [
     await slot.getByText("空槽位").waitFor();
     await dialog.getByRole("button", { name: "关闭" }).click();
 
-    await choose(page, "消磨一会儿");
+    await waitMinutes(page, 30);
     const progress = await clock.innerText();
     const scrollback = await log.innerText();
     await button("主菜单").click();
@@ -190,14 +192,14 @@ test("manual save, delete, and pre-sleep autosave failures show visible errors a
   await dialog.getByText("已删除存档。").waitFor();
   await dialog.getByRole("button", { name: "关闭" }).click();
 
-  for (let i = 0; i < 24; i++) await choose(page, "消磨一会儿");
+  await waitMinutes(page, 720);
   const bedtime = await clock.innerText();
   failWrite = true;
-  await page.getByRole("button", { name: "回床睡觉" }).click();
+  await page.getByRole("button", { name: "睡觉" }).click();
   await page.getByRole("alert").filter({ hasText: "睡前自动存档失败，尚未入睡，请检查存储后重试。" }).waitFor();
   assert.equal(await clock.innerText(), bedtime);
   failWrite = false;
-  await choose(page, "回床睡觉");
+  await choose(page, "睡觉");
   assert.equal(await clock.innerText(), "第2天 07:00 · 清晨");
   assert.equal(await page.getByRole("alert").count(), 0);
 });

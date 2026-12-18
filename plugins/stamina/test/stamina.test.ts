@@ -45,7 +45,7 @@ test("stamina only offers actions for registered rooms and rejects invalid contr
     session.snapshot.choices.some((c) => c.id.startsWith("stamina.")),
     false,
   );
-  act(session, "day_cycle.wait");
+  act(session, "day_cycle.wait", 6);
   assert.equal(status(session).energy, 94);
 });
 
@@ -67,7 +67,7 @@ test("awake time drains across split steps and reports fatigue thresholds and ex
   });
   act(session, "step");
   assert.equal(status(session).level, "tired");
-  act(session, "day_cycle.wait", 4);
+  act(session, "day_cycle.wait_1_hour", 2);
   act(session, "step", 4);
   assert.equal(status(session).energy, 31);
   assert.equal(canSleep(session), false);
@@ -79,7 +79,7 @@ test("awake time drains across split steps and reports fatigue thresholds and ex
   act(session, "step");
   assert.equal(status(session).level, "exhausted");
   assert.equal(status(session).fatigueLabel, "精疲力竭");
-  act(session, "day_cycle.wait", 6);
+  act(session, "day_cycle.wait_1_hour", 3);
   assert.equal(status(session).energy, 0);
   const notices = session.history.flatMap((p) => (p.kind === "story" ? (p.notice ?? []) : []));
   assert.equal(notices.filter((n) => n.text === "你已经精疲力竭，最好尽早回宿舍休息。").length, 1);
@@ -96,29 +96,33 @@ function label(session: Session, kind: string) {
 test("breakfast is available at full energy, then lunch, dinner and a late snack follow elapsed time", () => {
   const session = start({ roomId: "room", activities: ["meal", "sleep"] });
   assert.equal(status(session).satiety, 35);
-  assert.equal(label(session, "meal"), "吃早餐");
+  assert.equal(label(session, "meal"), "品尝美食");
   act(session, "stamina.meal");
   assert.equal(status(session).satiety, 100);
   assert.equal(label(session, "meal"), undefined);
-  act(session, "day_cycle.wait", 9);
+  act(session, "day_cycle.wait_1_hour", 4);
+  act(session, "day_cycle.wait", 6);
   assert.equal(status(session).satiety, 33);
-  assert.equal(label(session, "meal"), "吃午餐");
+  assert.equal(label(session, "meal"), "品尝美食");
   act(session, "stamina.meal");
   assert.equal(status(session).energy, 81);
-  act(session, "day_cycle.wait", 11);
-  assert.equal(label(session, "meal"), "吃晚餐");
+  act(session, "day_cycle.wait_1_hour", 5);
+  act(session, "day_cycle.wait", 6);
+  assert.equal(label(session, "meal"), "品尝美食");
   act(session, "stamina.meal");
-  act(session, "day_cycle.wait", 8);
-  assert.equal(label(session, "meal"), "享用简餐");
+  act(session, "day_cycle.wait_1_hour", 4);
+  assert.equal(label(session, "meal"), "品尝美食");
   act(session, "stamina.meal");
   assert.equal(status(session).energy, 37);
   assert.equal(status(session).satiety, 65);
+  const meals = session.history.flatMap((p) => (p.kind === "story" ? (p.notice?.map((n) => n.text) ?? []) : []));
+  assert.match(meals.join(""), /早餐.*午餐.*晚餐.*简餐/);
   assert.equal(label(session, "meal"), undefined);
   act(session, "stamina.sleep");
   assert.equal(session.snapshot.now, 1440);
   assert.equal(status(session).energy, 100);
   assert.equal(status(session).satiety, 35);
-  assert.equal(label(session, "meal"), "吃早餐");
+  assert.equal(label(session, "meal"), "品尝美食");
 });
 
 test("hunger follows elapsed minutes across short steps and returns after each meal", () => {
@@ -131,7 +135,7 @@ test("hunger follows elapsed minutes across short steps and returns after each m
   assert.deepEqual(status(short), { ...status(long), pendingWork: 4 });
   act(short, "stamina.meal");
   act(short, "stamina.work", 4);
-  act(short, "day_cycle.wait", 2);
+  act(short, "day_cycle.wait_1_hour");
   assert.equal(status(short).satiety, 25);
   const warnings = short.history.flatMap((p) => (p.kind === "story" ? (p.notice ?? []) : []));
   assert.equal(warnings.filter((n) => n.text === "肚子有些饿了，该去吃点东西。").length, 2);
@@ -139,7 +143,7 @@ test("hunger follows elapsed minutes across short steps and returns after each m
 
 test("hunger warns once per crossing and reduces rest without blocking recovery", () => {
   const session = start({ roomId: "room", activities: ["rest", "meal"] });
-  act(session, "day_cycle.wait", 10);
+  act(session, "day_cycle.wait_1_hour", 5);
   act(session, "stamina.rest");
   assert.equal(status(session).energy, 50);
   act(session, "stamina.meal");
@@ -170,9 +174,10 @@ test("hunger warns once per crossing and reduces rest without blocking recovery"
 
 test("meal text follows the start time even if the meal crosses the breakfast cutoff", () => {
   const session = start({ roomId: "room", activities: ["meal"] });
-  act(session, "day_cycle.wait", 5);
+  act(session, "day_cycle.wait_1_hour", 2);
+  act(session, "day_cycle.wait", 6);
   act(session, "step", 5);
-  assert.equal(label(session, "meal"), "吃早餐");
+  assert.equal(label(session, "meal"), "品尝美食");
   act(session, "stamina.meal");
   const story = session.history.at(-2);
   assert.ok(story?.kind === "story" && story.notice?.[0]?.text.includes("早餐"));
@@ -189,7 +194,7 @@ test("facility actions cost time and cannot be repeated at full capacity", () =>
   assert.equal(status(session).energy, 97);
   assert.equal(status(session).satiety, 100);
   assert.equal(label(session, "cook"), undefined);
-  act(session, "day_cycle.wait", 4);
+  act(session, "day_cycle.wait_1_hour", 2);
   act(session, "stamina.coffee");
   assert.equal(session.snapshot.now, 415);
   assert.equal(status(session).energy, 81);
@@ -206,12 +211,12 @@ test("sleep opens at 19:00, closes at 05:00 and always ends at the next 07:00", 
   const session = start({ roomId: "room", activities: ["rest", "sleep"] });
   function passHours(hours: number) {
     for (let hour = 0; hour < hours; hour++) {
-      act(session, "day_cycle.wait");
+      act(session, "day_cycle.wait", 6);
       act(session, "stamina.rest");
     }
   }
   passHours(11);
-  act(session, "day_cycle.wait");
+  act(session, "day_cycle.wait", 6);
   assert.equal(canSleep(session), false);
   act(session, "stamina.rest");
   assert.equal(canSleep(session), true);
@@ -225,7 +230,7 @@ test("sleep opens at 19:00, closes at 05:00 and always ends at the next 07:00", 
   assert.equal(status(session).sleepCount, 2);
 
   passHours(21);
-  act(session, "day_cycle.wait");
+  act(session, "day_cycle.wait", 6);
   assert.equal(canSleep(session), true);
   act(session, "stamina.rest");
   assert.equal(canSleep(session), false);
@@ -235,16 +240,17 @@ test("midnight carries over unfinished work only once, caps the backlog, and lea
   const session = start({ roomId: "room", activities: ["work", "sleep", "rest"] });
   assert.equal(status(session).pendingWork, 4);
   act(session, "stamina.work");
-  act(session, "day_cycle.wait", 31);
+  act(session, "day_cycle.wait_1_hour", 15);
+  act(session, "day_cycle.wait", 6);
   assert.equal(status(session).pendingWork, 3);
   assert.equal(status(session).energy, 0);
   assert.equal(label(session, "work"), undefined);
-  act(session, "day_cycle.wait");
+  act(session, "day_cycle.wait", 6);
   assert.equal(status(session).pendingWork, 7);
   act(session, "stamina.sleep");
   assert.equal(status(session).pendingWork, 7);
   assert.ok(label(session, "work"));
-  act(session, "day_cycle.wait", 24);
+  act(session, "day_cycle.wait_1_hour", 12);
   act(session, "stamina.sleep");
   assert.equal(status(session).pendingWork, 8);
 });
@@ -255,7 +261,7 @@ test("finishing the last task clears the work command until the next day", () =>
   assert.equal(status(session).pendingWork, 0);
   assert.equal(label(session, "work"), undefined);
   assert.ok(session.history.some((p) => p.kind === "story" && p.notice?.some((n) => n.text.includes("全部清空"))));
-  act(session, "day_cycle.wait", 26);
+  act(session, "day_cycle.wait_1_hour", 13);
   assert.equal(status(session).pendingWork, 4);
 });
 

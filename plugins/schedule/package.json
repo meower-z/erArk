@@ -5,8 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./index.ts",
-    "./shared": "./shared.ts",
-    "./web": "./web.tsx"
+    "./shared": "./shared.ts"
   },
   "dependencies": {
     "@erark/base": "workspace:*",
@@ -14,8 +13,6 @@
     "@erark/plugin-day-cycle": "workspace:*",
     "@erark/plugin-world": "workspace:*",
     "@erark/protocol": "workspace:*",
-    "@erark/session": "workspace:*",
-    "@erark/web-kit": "workspace:*",
-    "preact": "10.29.8"
+    "@erark/session": "workspace:*"
   }
 }

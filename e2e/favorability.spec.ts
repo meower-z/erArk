@@ -70,14 +70,14 @@ test("favorability badge renders on default startup and stays layout-safe on des
   await move(page, "前往走廊", "corridor");
   await move(page, "前往食堂", "canteen");
   const badge = page.locator('[data-actor="amiya"] .er-favorability-badge');
-  assert.equal(await badge.textContent(), "好感度 0");
+  assert.equal(await badge.textContent(), "好感度:0(G)");
   await checkLayout(page);
 
   await move(page, "前往走廊", "corridor");
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
 
   await move(page, "前往博士办公室", "office");
-  assert.equal(await page.locator('[data-actor="kaltsit"] .er-favorability-badge').textContent(), "好感度 0");
+  assert.equal(await page.locator('[data-actor="kaltsit"] .er-favorability-badge').textContent(), "好感度:0(G)");
 
   const mobile = await (
     await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "dark" })
@@ -107,6 +107,8 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
       contribute(INSTRUCTIONS, "probe.choices", () => [
         { id: "probe.up", label: "增进交流", action: "probe.adjust", args: 2 },
         { id: "probe.down", label: "冷场离开", action: "probe.adjust", args: -1 },
+        { id: "probe.grade", label: "涨好感", action: "probe.adjust", args: 99 },
+        { id: "probe.max", label: "最高等级", action: "probe.adjust", args: 99900 },
       ]),
     ],
   });
@@ -128,11 +130,11 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
   await page.goto(running.url, { waitUntil: "networkidle" });
   const badge = page.locator('[data-actor="amiya"] .er-favorability-badge');
   await badge.waitFor();
-  assert.equal(await badge.textContent(), "好感度 0");
+  assert.equal(await badge.textContent(), "好感度:0(G)");
 
   await page.getByRole("button", { name: "增进交流" }).click();
   await page.locator('.er-packet[data-packet="summary"]').waitFor();
-  assert.equal(await badge.textContent(), "好感度 2");
+  assert.equal(await badge.textContent(), "好感度:2(G)");
   const firstSummary = (await page.locator('.er-packet[data-packet="summary"]').first().textContent()) ?? "";
   assert.match(firstSummary, /阿米娅 好感度/);
   assert.match(firstSummary, /\+2/);
@@ -140,11 +142,19 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
 
   await choose(page, "冷场离开");
   await page.locator('.er-packet[data-packet="summary"]').waitFor();
-  assert.equal(await badge.textContent(), "好感度 1");
+  assert.equal(await badge.textContent(), "好感度:1(G)");
   const secondSummary = (await page.locator('.er-packet[data-packet="summary"]').textContent()) ?? "";
   assert.match(secondSummary, /阿米娅 好感度/);
   assert.match(secondSummary, /-1/);
   assert.match(secondSummary, /2 → 1/);
+  await choose(page, "涨好感");
+  assert.equal(await badge.textContent(), "好感度:100(F)");
+  await choose(page, "冷场离开");
+  assert.equal(await badge.textContent(), "好感度:99(G)");
+  await choose(page, "最高等级");
+  assert.equal(await badge.textContent(), "好感度:99999(S)");
+  await choose(page, "增进交流");
+  assert.equal(await badge.textContent(), "好感度:100001(EX)");
 
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
@@ -178,7 +188,7 @@ test("toggling favorability off in plugins.json cleanly removes its view and web
   assert.match(sceneText, /阿米娅/);
   assert.doesNotMatch(sceneText, /好感度/);
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
-  assert.equal(await page.getByRole("button", { name: "与阿米娅交谈" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "聊天" }).count(), 0);
 
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);

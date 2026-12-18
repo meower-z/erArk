@@ -25,17 +25,25 @@ test("the day starts at 07:00 and the calendar rolls over at midnight", () => {
   }
 });
 
-test("waiting works without other plugins and advances the session by 30 minutes", () => {
+test("waiting five minutes or an hour works without other plugins", () => {
   const session = createSession({ assembly: assemble([dayCyclePlugin]) });
-  assert.deepEqual(session.snapshot.choices, [{ id: "day_cycle.wait", label: "消磨一会儿" }]);
-  const { frame } = session.handle({ t: "act", choice: "day_cycle.wait", rev: 0 });
-  assert.equal(frame.snapshot.now, 30);
-  assert.deepEqual(frame.snapshot.views[DAY_CLOCK_VIEW.id], { day: 1, minuteOfDay: 450, period: "清晨" });
-  assert.deepEqual(frame.packets, [
-    {
-      kind: "story",
-      facts: { now: 30, actor: "player", action: "day_cycle.wait" },
-      notice: [{ kind: "text", text: "你在原地消磨了一会儿时间。" }],
-    },
+  assert.deepEqual(session.snapshot.choices, [
+    { id: "day_cycle.wait", label: "等待五分钟" },
+    { id: "day_cycle.wait_1_hour", label: "等待一个小时" },
   ]);
+  for (const [choice, now] of [
+    ["day_cycle.wait", 5],
+    ["day_cycle.wait_1_hour", 65],
+  ] as const) {
+    const { frame } = session.handle({ t: "act", choice, rev: session.snapshot.rev });
+    assert.equal(frame.snapshot.now, now);
+    assert.deepEqual(frame.snapshot.views[DAY_CLOCK_VIEW.id], { day: 1, minuteOfDay: 420 + now, period: "清晨" });
+    assert.deepEqual(frame.packets, [
+      {
+        kind: "story",
+        facts: { now, actor: "player", action: "day_cycle.wait" },
+        notice: [{ kind: "text", text: "你在原地消磨了一会儿时间。" }],
+      },
+    ]);
+  }
 });

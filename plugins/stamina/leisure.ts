@@ -28,8 +28,6 @@ export const leisure = [
   { kind: "read", minutes: 30, recovery: 4 },
   {
     kind: "chess",
-    label: "摆谱研棋",
-    together: "下棋",
     minutes: 45,
     recovery: 6,
     notice: "你在棋盘前独自拆了几手残局，打发了一段安静的时光。",
@@ -37,8 +35,6 @@ export const leisure = [
   },
   {
     kind: "exercise",
-    label: "锻炼身体",
-    together: "一起锻炼",
     minutes: 45,
     effort: 2,
     recovery: 0,
@@ -47,8 +43,6 @@ export const leisure = [
   },
   {
     kind: "deck_walk",
-    label: "甲板散步",
-    together: "甲板散步",
     minutes: 20,
     recovery: 8,
     notice: "你在甲板上吹着荒原的风走了几圈，胸口敞亮了许多。",
@@ -56,8 +50,6 @@ export const leisure = [
   },
   {
     kind: "garden_walk",
-    label: "庭院散步",
-    together: "庭院散步",
     minutes: 20,
     recovery: 8,
     notice: "你沿着疗养庭院的绿荫小径慢慢走了一圈，心神安定下来。",
@@ -65,8 +57,6 @@ export const leisure = [
   },
   {
     kind: "movie",
-    label: "看电影",
-    together: "一起看电影",
     minutes: 120,
     recovery: 40,
     notice: "灯光暗下，你完整看完了一部旧片，难得放空了思绪。",
@@ -102,13 +92,6 @@ export function readingProgress(r: TriggerView, book: Book) {
   const chapter = book.chapters[index];
   if (!chapter) throw new RangeError(`Missing chapter for ${book.id}`);
   return { index, chapter, rereading: count > book.chapters.length };
-}
-
-export function readingLabels(r: TriggerView, book: Book) {
-  const read = readingProgress(r, book);
-  if (!read) return { label: "阅读", together: "一起阅读" };
-  const label = read.index + 1 === book.chapters.length ? "重读" : "继续阅读";
-  return { label, together: label };
 }
 
 export function readingResult(r: TriggerView, book: Book, companion: ReturnType<typeof companionOf>) {

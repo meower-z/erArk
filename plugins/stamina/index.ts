@@ -21,11 +21,10 @@ import {
   leisureFields,
   maxEnergy,
   readChapter,
-  readingLabels,
   readingProgress,
   readingResult,
 } from "./leisure.ts";
-import { STAMINA_VIEW, type StaminaView } from "./shared.ts";
+import { HUNGRY, SHARED_ACTIVITIES, STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
 export { STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
@@ -46,7 +45,6 @@ const PENDING_WORK = globalField<number>("stamina.pending_work", DAILY_WORK);
 
 const MAX_SATIETY = 100;
 const MORNING_SATIETY = 35;
-const HUNGRY = 25;
 const MINUTES_PER_POINT = 4;
 const MINUTES_PER_DRAIN = 5;
 const EMPTY_AT = globalField<number>("stamina.empty_at", MORNING_SATIETY * MINUTES_PER_POINT);
@@ -56,14 +54,12 @@ const SLEEP_COUNT = globalField<number>("stamina.sleep_count", 0);
 const ROUTINES = [
   {
     kind: "work",
-    label: "处理日常事务",
-    together: "共同办公",
     sharedNotice: (name: string) => `你和${name}并肩核完一批批文，推进得比平时顺手得多。`,
     notice: "你在桌前理清了一批文件，今日待办少了一项。",
     minutes: 60,
     recovery: 0,
   },
-  { kind: "rest", label: "小憩片刻", notice: "你稍作歇息，精神缓和了些。", minutes: 30, recovery: 20 },
+  { kind: "rest", label: "休息", notice: "你稍作歇息，精神缓和了些。", minutes: 30, recovery: 20 },
   { kind: "meal", minutes: 30, recovery: 35 },
   {
     kind: "cook",
@@ -89,7 +85,7 @@ const ROUTINES = [
   },
   {
     kind: "sleep",
-    label: "回床睡觉（至次日 07:00）",
+    label: "睡觉",
     notice: "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
     recovery: "full",
     satiety: MORNING_SATIETY,
@@ -148,31 +144,23 @@ function mealAt(now: number) {
   const { minuteOfDay } = getDayClock(now);
   if (minuteOfDay >= 6 * 60 && minuteOfDay < 10 * 60)
     return {
-      label: "吃早餐",
-      together: "共进早餐",
       sharedNotice: (name: string) => `你和${name}坐在一起吃完了早餐，气氛轻松舒缓。`,
       notice: "你吃过一份温热的早餐，精神舒展了不少。",
       satiety: MAX_SATIETY,
     };
   if (minuteOfDay >= 11 * 60 && minuteOfDay < 14 * 60 + 30)
     return {
-      label: "吃午餐",
-      together: "共进午餐",
       sharedNotice: (name: string) => `你和${name}边吃午餐边聊起上午的见闻，胃口好了不少。`,
       notice: "你吃过一顿扎实的午餐，体力和饱腹都恢复了些。",
       satiety: MAX_SATIETY,
     };
   if (minuteOfDay >= 17 * 60 + 30 && minuteOfDay < 21 * 60)
     return {
-      label: "吃晚餐",
-      together: "共进晚餐",
       sharedNotice: (name: string) => `你和${name}在食堂慢悠悠地吃过晚餐，卸下了一天的紧绷。`,
       notice: "你在食堂吃过晚餐，一天的倦意散去不少。",
       satiety: MAX_SATIETY,
     };
   return {
-    label: "享用简餐",
-    together: "一起吃饭",
     sharedNotice: (name: string) => `你和${name}一起吃过一顿简餐，状态缓和了不少。`,
     notice: "你吃过一份简餐，体力恢复了不少。",
     satiety: 65,
@@ -212,12 +200,9 @@ function activity(routine: Routine) {
   return [
     contribute(INSTRUCTIONS, id, (r, assembly) => {
       if (!available(r, assembly)) return [];
-      const item = details(r, assembly, r.clock);
-      if (!item) return [];
-      const effect = "chapters" in item ? readingLabels(r, item) : item;
-      const solo = { id, label: effect.label, action: id };
-      if (!("together" in effect)) return [solo];
-      return [solo, ...companionChoices(r, id, (name) => `与${name}${effect.together}`)];
+      if ("label" in routine) return [{ id, label: routine.label, action: id }];
+      const label = SHARED_ACTIVITIES[routine.kind];
+      return [{ id, label, action: id }, ...companionChoices(r, id, label)];
     }),
     contribute(ACTIONS, id, {
       duration(r, actor, _args, assembly) {
@@ -251,7 +236,7 @@ function activity(routine: Routine) {
       if ("chapters" in effect) return { kind: "story", facts, ...readingResult(r, effect, companion) };
       const finished = kind === "work" && !r.getGlobal(PENDING_WORK);
       let text: string = effect.notice;
-      if (companion && "together" in effect) {
+      if (companion && "sharedNotice" in effect) {
         const { name, present } = companion;
         if (present)
           text = finished ? `在${name}的配合下，今天的待办公务已经全部处理完毕。` : effect.sharedNotice(name);

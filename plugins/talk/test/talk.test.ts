@@ -54,7 +54,7 @@ function demoSession() {
 test("talking to Amiya takes 10 minutes, adds 1 favorability, and co-packages story with summary", () => {
   const session = demoSession();
   const hello = session.handle({ t: "hello" });
-  assert.ok(hello.frame.snapshot.choices.some((c) => c.id === TALK_AMIYA && c.label === "与阿米娅交谈"));
+  assert.ok(hello.frame.snapshot.choices.some((c) => c.id === TALK_AMIYA && c.label === "聊天"));
 
   const r1 = session.handle({ t: "act", rev: 0, choice: TALK_AMIYA });
   assert.equal(r1.status, 200);
@@ -192,7 +192,7 @@ test("talk falls back to a generic line for characters without dialogue and stay
   const choices = session.handle({ t: "hello" }).frame.snapshot.choices;
   assert.deepEqual(
     choices.map((c) => c.label),
-    ["与访客交谈", "与沉默者交谈"],
+    ["聊天", "聊天"],
   );
   for (const [rev, target] of [
     [0, "guest"],
@@ -266,15 +266,23 @@ test("time and fatigue refine room dialogue only when their plugins are enabled"
       ...(stamina ? [staminaPlugin] : []),
     ]);
     const session = createSession({ assembly });
-    const afterWaiting = (turns: number) => {
-      for (let i = 0; i < turns; i++) session.handle({ t: "act", rev: session.snapshot.rev, choice: "day_cycle.wait" });
+    const afterWaiting = (minutes: number) => {
+      while (minutes > 0) {
+        const hour = minutes >= 60;
+        session.handle({
+          t: "act",
+          rev: session.snapshot.rev,
+          choice: hour ? "day_cycle.wait_1_hour" : "day_cycle.wait",
+        });
+        minutes -= hour ? 60 : 5;
+      }
       const reply = session.handle({ t: "act", rev: session.snapshot.rev, choice: TALK_AMIYA });
       const talk = reply.frame.packets[0];
       assert.ok(talk?.kind === "story");
       return talk.story?.[0]?.text;
     };
-    assert.equal(afterWaiting(7), stamina ? "tired" : "office");
-    assert.equal(afterWaiting(21), "night");
+    assert.equal(afterWaiting(210), stamina ? "tired" : "office");
+    assert.equal(afterWaiting(630), "night");
   }
 });
 
