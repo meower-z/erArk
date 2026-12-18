@@ -13,9 +13,10 @@ function start(...entries: CharacterSchedule[]) {
   const fixture = definePlugin({
     id: "fixture",
     contributions: [
-      contribute(ROOMS, "fixture.hall", { id: "hall", name: "Hall", exits: ["home", "office"] }),
+      contribute(ROOMS, "fixture.hall", { id: "hall", name: "Hall", exits: ["home", "office", "annex"] }),
       contribute(ROOMS, "fixture.home", { id: "home", name: "Home", exits: ["detour", "hall"] }),
-      contribute(ROOMS, "fixture.detour", { id: "detour", name: "Detour", exits: ["home", "hall"] }),
+      contribute(ROOMS, "fixture.detour", { id: "detour", name: "Detour", exits: ["home", "hall", "annex"] }),
+      contribute(ROOMS, "fixture.annex", { id: "annex", name: "Annex", exits: [] }),
       contribute(ROOMS, "fixture.office", { id: "office", name: "Office", exits: ["hall"] }),
       contribute(CHARACTERS, "fixture.npc", { id: "npc", name: "A", startRoom: "home" }),
       ...entries.map((value, i) => contribute(SCHEDULES, `fixture.entry${i}`, value)),
@@ -73,6 +74,25 @@ test("an NPC follows the shortest path one exit at a time and leaves at the slot
   assert.deepEqual(session.snapshot.views[NPC_ACTIVITY_VIEW.id], { npc: "移动中" });
   assert.deepEqual(act(session, "fixture.wait5"), ["A离开了Office。"]);
   session.verifyIndexes();
+});
+
+test("equal routes follow exit order and a one-way exit cannot be retraced", () => {
+  const session = start({
+    ...entry,
+    slots: [
+      { ...slot, room: "annex", to: 435 },
+      { ...slot, from: 435 },
+    ],
+  });
+  assert.deepEqual(act(session, "fixture.wait5"), []);
+  assert.deepEqual(act(session, "world.move.annex"), ["来到了Annex。", "A来到了Annex。"]);
+  assert.deepEqual(session.snapshot.views[NPC_ACTIVITY_VIEW.id], { npc: "Work" });
+  assert.deepEqual(act(session, "fixture.wait60"), []);
+  assert.deepEqual(session.snapshot.views[SCENE_VIEW.id], {
+    roomId: "annex",
+    roomName: "Annex",
+    characters: [{ id: "npc", name: "A" }],
+  });
 });
 
 test("a pass through the player's room is narrated in order only on turns of at most an hour", () => {

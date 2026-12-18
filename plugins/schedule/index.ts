@@ -1,7 +1,7 @@
 import { type Assembly, contribute, definePlugin, definePoint, type PluginDef, type Point } from "@erark/base";
 import type { EntityId } from "@erark/kernel";
 import { dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
-import { locationOf, nameOf, npcsInRoom, resolveWorld, type WorldCatalog, worldPlugin } from "@erark/plugin-world";
+import { locationOf, nameOf, npcsInRoom, resolveWorld, worldPlugin } from "@erark/plugin-world";
 import type { StoryPacket } from "@erark/protocol";
 import { ACTIONS, contributeView, DECIDE_NPC, NARRATE } from "@erark/session";
 import { NPC_ACTIVITY_VIEW } from "./shared.ts";
@@ -52,21 +52,6 @@ function activeSlot(slots: readonly ScheduleSlot[] | undefined, minute: number) 
   return slots?.find(({ from, to }) => from <= minute && minute < to);
 }
 
-function firstHop(world: WorldCatalog, from: string, target: string): string | undefined {
-  const seen = new Set([from]);
-  const queue = [{ room: from, first: "" }];
-  for (const { room, first } of queue) {
-    for (const next of world.rooms.get(room)?.exits ?? []) {
-      if (seen.has(next)) continue;
-      const hop = first || next;
-      if (next === target) return hop;
-      seen.add(next);
-      queue.push({ room: next, first: hop });
-    }
-  }
-  return undefined;
-}
-
 export const schedulePlugin: PluginDef = definePlugin({
   id: "schedule",
   requires: [worldPlugin, dayCyclePlugin],
@@ -75,9 +60,7 @@ export const schedulePlugin: PluginDef = definePlugin({
       const slot = activeSlot(schedules(assembly).get(actor), getDayClock(r.clock).minuteOfDay);
       if (!slot) return null;
       const from = locationOf(r, actor);
-      if (from === slot.room) return { action: ROUTINE };
-      const to = firstHop(resolveWorld(assembly), from, slot.room);
-      return to === undefined ? null : { action: "world.move", args: { from, to } };
+      return from === slot.room ? { action: ROUTINE } : resolveWorld(assembly).moveToward(from, slot.room);
     }),
     contribute(ACTIONS, ROUTINE, {
       duration(r, actor, _args, assembly) {
@@ -101,19 +84,18 @@ export const schedulePlugin: PluginDef = definePlugin({
     }),
     contribute(NARRATE, "schedule.move", (r, ctx, assembly) => {
       if (ctx.afterNow - ctx.beforeNow > 60) return null;
-      const room = resolveWorld(assembly).rooms.get(locationOf(r, r.playerId));
-      if (!room) return null;
+      const world = resolveWorld(assembly);
+      const roomId = locationOf(r, r.playerId);
       const stories: StoryPacket[] = [];
       for (const { who, activity } of ctx.report.settled) {
-        if (who === r.playerId || activity.action !== "world.move") continue;
-        const { args } = activity;
-        if (typeof args !== "object" || args === null || !("from" in args) || !("to" in args)) continue;
-        if (args.from !== room.id && args.to !== room.id) continue;
-        const verb = args.to === room.id ? "来到了" : "离开了";
+        if (who === r.playerId) continue;
+        const movement = world.movementAt(roomId, activity);
+        if (!movement) continue;
+        const verb = movement.direction === "arrival" ? "来到了" : "离开了";
         stories.push({
           kind: "story",
-          facts: { now: activity.end, actor: who, action: activity.action, room: room.id },
-          notice: [{ kind: "text", text: `${nameOf(r, who)}${verb}${room.name}。` }],
+          facts: { now: activity.end, actor: who, action: activity.action, room: roomId },
+          notice: [{ kind: "text", text: `${nameOf(r, who)}${verb}${movement.roomName}。` }],
         });
       }
       return stories;
