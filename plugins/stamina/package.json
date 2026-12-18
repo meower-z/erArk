@@ -1,0 +1,21 @@
+{
+  "name": "@erark/plugin-stamina",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./shared": "./shared.ts",
+    "./web": "./web.tsx"
+  },
+  "dependencies": {
+    "@erark/base": "workspace:*",
+    "@erark/kernel": "workspace:*",
+    "@erark/plugin-day-cycle": "workspace:*",
+    "@erark/plugin-world": "workspace:*",
+    "@erark/protocol": "workspace:*",
+    "@erark/session": "workspace:*",
+    "@erark/web-kit": "workspace:*",
+    "preact": "10.29.8"
+  }
+}
