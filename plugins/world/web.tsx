@@ -1,6 +1,7 @@
-import { contribute, definePlugin, definePoint, type PluginDef, type Point } from "@erark/base";
-import { DividerRule, PANELS, SectionRule, useGame, usePoint, useView } from "@erark/web-kit";
+import { contribute, definePlugin, definePoint, type PluginDef } from "@erark/base";
+import { ChoiceButton, PLAY_LAYOUT, type Placement, TailPanel, useGame, usePoint, useView } from "@erark/web-kit";
 import type { ComponentType } from "preact";
+import { useLayoutEffect, useState } from "preact/hooks";
 import { moveChoiceId, SCENE_VIEW, type SceneCharacter } from "./shared.ts";
 import "./scene.css";
 
@@ -10,73 +11,106 @@ export interface CharacterBadgeProps {
   readonly character: SceneCharacter;
 }
 
-export const CHARACTER_BADGES: Point<ComponentType<CharacterBadgeProps>> =
-  definePoint<ComponentType<CharacterBadgeProps>>("world.character_badges");
-
-export const ROOM_MAPS = definePoint<ComponentType>("world.room_maps");
+export const CHARACTER_BADGES = definePoint<ComponentType<CharacterBadgeProps>>("world.character_badges");
+export const CHARACTER_CHOICES = definePoint<(id: string) => string>("world.character_choices");
 export const CHARACTER_PORTRAITS = definePoint<string>("world.character_portraits");
-
-export function RoomButton({ id, name }: { id: string; name: string }) {
-  const { snapshot, waiting, crashed, act } = useGame();
-  const { roomId } = useView(SCENE_VIEW);
-  const choice = snapshot.choices.find((item) => item.id === moveChoiceId(id));
-  return (
-    <button
-      type="button"
-      aria-current={id === roomId ? "location" : undefined}
-      disabled={!choice || waiting || crashed}
-      onClick={choice && (() => act(choice.id))}
-    >
-      {name}
-    </button>
-  );
-}
+export const ROOM_IMAGES = definePoint<string>("world.room_images");
+export const ROOM_MAPS = definePoint<{ className: string; rooms: readonly { id: string; name: string }[] }>(
+  "world.room_maps",
+);
 
 function ScenePanel() {
   const scene = useView(SCENE_VIEW);
+  const { assembly, snapshot } = useGame();
   const badges = usePoint(CHARACTER_BADGES);
-  const { assembly } = useGame();
-  const FloorMap = assembly.get(ROOM_MAPS, scene.roomId);
+  const interactions = usePoint(CHARACTER_CHOICES);
+  const [selected, select] = useState<string>();
+  const target = scene.characters.find((c) => c.id === selected) ?? scene.characters[0];
+  useLayoutEffect(() => select(target?.id), [target?.id]);
+  const map = assembly.get(ROOM_MAPS, scene.roomId);
+  const image = assembly.get(ROOM_IMAGES, scene.roomId);
+  const placements = new Map<string, Placement>();
+  for (const character of scene.characters) {
+    for (const [, choiceId] of interactions)
+      placements.set(choiceId(character.id), character === target ? "primary" : "hidden");
+  }
+  const indexes = new Map(snapshot.choices.map(({ id }, index) => [id, index]));
+  const rooms = map?.rooms.map(({ id, name }) => {
+    const move = moveChoiceId(id);
+    const index = indexes.get(move);
+    if (index !== undefined) placements.set(move, "inline");
+    return { id, name, index };
+  });
+  const side = map && (
+    <nav class={map.className} aria-label="地图">
+      {rooms?.map(({ id, name, index }) => {
+        if (index !== undefined) {
+          return (
+            <ChoiceButton key={id} index={index}>
+              {name}
+            </ChoiceButton>
+          );
+        }
+        const current = scene.roomId === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            disabled
+            aria-label={`${name}，${current ? "当前位置" : "不可直达"}`}
+            aria-current={current ? "location" : undefined}
+          >
+            {name}
+          </button>
+        );
+      })}
+    </nav>
+  );
+  const status = target && badges.length > 0 && (
+    <section class="er-target" data-actor={target.id} aria-label={`${target.name}状态`}>
+      <h2>{target.name}</h2>
+      {badges.map(([key, Badge]) => (
+        <Badge key={key} character={target} />
+      ))}
+    </section>
+  );
   return (
-    <div class="er-scene" data-room={scene.roomId}>
-      <SectionRule title="场景" />
-      <div class="er-scene-body">
-        <div>
-          <p class="er-scene-location">
-            当前位置：<span class="er-scene-room">{scene.roomName}</span>
-          </p>
-          <p class="er-scene-roster-title">当前位置的角色一览：</p>
-          {scene.characters.length > 0 ? (
-            <ul class="er-scene-roster">
-              {scene.characters.map((character) => (
-                <li key={character.id} data-actor={character.id}>
-                  <span class="er-scene-name">{character.name}</span>
-                  {badges.map(([key, Badge]) => (
-                    <Badge key={key} character={character} />
-                  ))}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p class="er-scene-empty">（这里没有其他角色）</p>
-          )}
-        </div>
-        <div class="er-scene-portraits">
+    <TailPanel
+      title={<h1 class="er-scene-room">{scene.roomName}</h1>}
+      backdrop={image && <img class="er-backdrop" src={image} alt="" />}
+      side={side}
+      status={status}
+      placements={placements}
+    >
+      {(dismissResult) => (
+        <section class="er-scene" data-room={scene.roomId} aria-label="同房角色">
           {scene.characters.map(({ id, name }) => {
             const src = assembly.get(CHARACTER_PORTRAITS, id);
-            return src && <img key={id} src={src} alt={name} />;
+            return (
+              <button
+                type="button"
+                class="er-person"
+                key={id}
+                aria-pressed={id === target?.id}
+                onClick={() => {
+                  select(id);
+                  dismissResult();
+                }}
+              >
+                {src && <img src={src} alt="" />}
+                <span class="er-scene-name">{name}</span>
+              </button>
+            );
           })}
-        </div>
-        {FloorMap && <FloorMap />}
-      </div>
-      <DividerRule />
-    </div>
+        </section>
+      )}
+    </TailPanel>
   );
 }
 
 export const worldWebPlugin: PluginDef = definePlugin({
   id: "world",
-  contributions: [contribute(PANELS, "world.scene", ScenePanel)],
+  contributions: [contribute(PLAY_LAYOUT, "world.scene", ScenePanel)],
 });
 
 export default worldWebPlugin;

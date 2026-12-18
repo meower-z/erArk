@@ -1,58 +1,110 @@
 .ri-map {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem 0.5rem;
-  width: min(100%, 22rem);
-  justify-self: end;
+  --gap: 1.4rem;
+  display: grid;
+  width: min(100%, 15rem);
+  grid-template-columns: 3.2rem 1fr;
+  gap: 1.25rem var(--gap);
 }
-
 .ri-map button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
   position: relative;
-  flex: 1;
-  min-height: 44px;
-  padding: 0.25rem;
-  font: inherit;
-  font-size: 0.9375rem;
-  border-radius: 6px;
-  border: 1px solid #549eb5;
-  background: #102730;
-  color: #92e1f6;
-  cursor: pointer;
+  min-height: 3.6rem;
+  color: #c3fffb;
+  background: #12414cf5;
+  border: 1px solid #80dbdb;
+  letter-spacing: 0.05em;
+  box-shadow: 0 5px 18px #03081525;
 }
-
-.ri-map button:last-child {
-  flex-basis: 100%;
+.ri-map button:disabled {
+  background: #0c151ed4;
+  border-color: #cce7ed3b;
+  color: #a2aeb8;
 }
-
-.ri-map button:not(:last-child)::after {
+.ri-map button[aria-current] {
+  background: var(--accent-gold);
+  color: #251b0a;
+  border-color: var(--accent-gold);
+  font-weight: 700;
+}
+.ri-map button:first-child {
+  writing-mode: vertical-rl;
+  grid-row: 1 / 4;
+  letter-spacing: 0.23em;
+}
+.ri-map kbd {
+  writing-mode: horizontal-tb;
+  letter-spacing: 0;
+}
+.ri-map button + button:before {
   content: "";
   position: absolute;
-  left: 50%;
-  top: 100%;
-  height: 1rem;
-  border-left: 1px solid var(--border-hover);
+  top: 50%;
+  right: 100%;
+  width: calc(var(--gap) + 1px);
+  height: 1px;
+  background: #c5d2d66b;
 }
-
-.ri-map button:disabled {
-  color: var(--text-muted);
-  background: var(--surface);
-  border-color: var(--border);
-  cursor: default;
+.ri-map button + button:is([aria-current], :enabled):before {
+  background: var(--accent-gold);
+  box-shadow: 0 0 6px #ffd68488;
 }
-
-.ri-map button[aria-current] {
-  background: #261e0b;
-  border-color: var(--accent-gold);
-  color: var(--accent-gold);
+@media (hover: hover) {
+  .ri-map button:enabled:hover {
+    background: #19525d;
+    border-color: #c3fffb;
+  }
 }
-
-.ri-map button:enabled:is(:hover, :focus-visible) {
-  background: #1c414e;
-  border-color: currentColor;
-}
-
-@media (max-width: 60rem) {
+@media (max-width: 1100px) {
   .ri-map {
-    justify-self: center;
+    --gap: 0.8rem;
+    grid-template-columns: 3rem 1fr;
+    row-gap: 1rem;
+  }
+  .ri-map button {
+    font-size: 14px;
+    letter-spacing: 0;
+    gap: 0.2em;
+  }
+}
+@media (max-aspect-ratio: 6 / 5), (max-width: 780px) and (min-height: 520px) {
+  .ri-map {
+    width: 100%;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px 6px;
+  }
+  .ri-map button {
+    min-height: 44px;
+  }
+  .ri-map button:first-child {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    writing-mode: horizontal-tb;
+    letter-spacing: 0.07em;
+    gap: 0.5em;
+  }
+  .ri-map button + button:before {
+    height: 9px;
+    top: 100%;
+    left: 50%;
+    width: 1px;
+  }
+}
+@media (max-width: 380px), (max-height: 519px) {
+  .ri-map kbd {
+    min-width: auto;
+    height: auto;
+    border: 0;
+  }
+}
+@media (max-height: 519px) and (min-aspect-ratio: 6 / 5) {
+  .ri-map {
+    --gap: 0.5rem;
+    row-gap: 0.5rem;
+  }
+  .ri-map button {
+    min-height: 44px;
   }
 }

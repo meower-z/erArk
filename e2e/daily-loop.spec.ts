@@ -9,7 +9,7 @@ import { choose, openGame } from "./daily-game.ts";
 test("the Doctor follows both operators from breakfast through work, lunch and sleep to the next morning", async (t) => {
   const page = await openGame(t);
   const clock = page.locator(".er-clock");
-  const stamina = page.locator(".er-stamina");
+  const stamina = page.getByRole("meter", { name: "博士体力" });
   const amiya = page.locator('[data-actor="amiya"] .er-activity-badge');
   const kaltsit = page.locator('[data-actor="kaltsit"] .er-activity-badge');
   const notices = page.locator(".er-round").last().locator(".er-notice");
@@ -30,35 +30,37 @@ test("the Doctor follows both operators from breakfast through work, lunch and s
   await choose(page, "前往博士办公室");
   assert.equal(await amiya.textContent(), "协助处理日常事务");
   assert.ok((await notices.allTextContents()).includes("阿米娅来到了博士办公室。"));
+  await page.getByRole("button", { name: "凯尔希", exact: true }).click();
   await choose(page, "与凯尔希交谈");
   await choose(page, "处理日常事务");
   assert.equal(await kaltsit.count(), 0);
   assert.ok((await notices.allTextContents()).includes("凯尔希离开了博士办公室。"));
   assert.equal(await page.getByRole("button", { name: "与凯尔希交谈" }).count(), 0);
   await choose(page, "处理日常事务", 2);
-  assert.equal(await stamina.textContent(), "体力 42/100 · 略显疲惫");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "42/100，略显疲惫");
   await choose(page, "小憩片刻");
-  assert.equal(await stamina.textContent(), "体力 62/100 · 精力充沛");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "62/100，精力充沛");
   assert.equal(await amiya.count(), 0);
   await choose(page, "前往罗德岛走廊");
   await choose(page, "前往罗德岛食堂");
   assert.equal(await clock.textContent(), "第1天 12:30 · 下午");
   assert.equal(await amiya.textContent(), "享用午餐");
+  await page.getByRole("button", { name: "凯尔希", exact: true }).click();
   assert.equal(await kaltsit.textContent(), "简餐");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   await choose(page, "享用简餐");
-  assert.equal(await stamina.textContent(), "体力 95/100 · 精力充沛");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "95/100，精力充沛");
   await choose(page, "前往罗德岛走廊");
   await choose(page, "前往博士办公室");
   await choose(page, "处理日常事务", 6);
   assert.equal(await clock.textContent(), "第1天 19:10 · 傍晚");
   assert.equal(await kaltsit.textContent(), "夜间值班");
-  assert.equal(await stamina.textContent(), "体力 21/100 · 精疲力竭");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "21/100，精疲力竭");
   await choose(page, "前往罗德岛走廊");
   await choose(page, "前往博士宿舍");
   await choose(page, "回床睡觉（至次日 07:00）");
   assert.equal(await clock.textContent(), "第2天 07:00 · 清晨");
-  assert.equal(await stamina.textContent(), "体力 100/100 · 精力充沛");
+  assert.equal(await stamina.getAttribute("aria-valuetext"), "100/100，精力充沛");
   assert.deepEqual(await notices.allTextContents(), [
     "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
     "【日常事件】新的一天",

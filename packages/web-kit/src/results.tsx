@@ -1,0 +1,174 @@
+import type { NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useGame } from "./provider.tsx";
+
+function renderPieces(pieces: readonly NarrativePiece[]) {
+  return pieces.map((p, i) =>
+    p.kind === "speech" ? (
+      <p key={i}>
+        <span class="er-speaker">{p.speaker}：</span>「{p.text}」
+      </p>
+    ) : (
+      <p key={i}>{p.text}</p>
+    ),
+  );
+}
+
+export function StoryPacketView({ packet }: { readonly packet: StoryPacket }) {
+  const notice = packet.notice?.length ? packet.notice : null;
+  const story = packet.story?.length ? packet.story : null;
+  if (!notice && !story) return null;
+  return (
+    <article class="er-packet er-story" data-packet="story">
+      {notice && <div class="er-notice">{renderPieces(notice)}</div>}
+      {story && <div class="er-story-body">{renderPieces(story)}</div>}
+    </article>
+  );
+}
+
+export function SummaryPacketView({ packet }: { readonly packet: SummaryPacket }) {
+  if (packet.deltas.length === 0) return null;
+  return (
+    <article class="er-packet er-summary" data-packet="summary">
+      <ul class="er-deltas">
+        {packet.deltas.map((d) => (
+          <li class="er-delta" key={`${d.target}:${d.stat}`}>
+            <span>
+              {d.targetName} {d.label}
+            </span>
+            <span class="er-delta-num" data-sign={d.delta > 0 ? "pos" : d.delta < 0 ? "neg" : "zero"}>
+              {d.delta > 0 ? `+${d.delta}` : d.delta}
+            </span>
+            <span class="er-delta-range">
+              {d.before} → {d.after}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </article>
+  );
+}
+
+function renderPacket(packet: TurnPacket, key: number) {
+  return packet.kind === "story" ? (
+    <StoryPacketView key={key} packet={packet} />
+  ) : (
+    <SummaryPacketView key={key} packet={packet} />
+  );
+}
+
+function useRounds() {
+  const { packets, packetTurns } = useGame();
+  return useMemo(() => {
+    const rounds: TurnPacket[][] = [];
+    let turn: number | undefined;
+    for (const [i, packet] of packets.entries()) {
+      const visible =
+        packet.kind === "summary"
+          ? packet.deltas.length > 0
+          : packet.notice?.some((p) => p.text.trim()) || packet.story?.some((p) => p.text.trim());
+      if (!visible) continue;
+      const last = rounds.at(-1);
+      if (last && turn === packetTurns[i]) last.push(packet);
+      else rounds.push([packet]);
+      turn = packetTurns[i];
+    }
+    return rounds;
+  }, [packets, packetTurns]);
+}
+
+function renderRound(round: readonly TurnPacket[], key = 0) {
+  return (
+    <div class="er-round" key={key}>
+      {round.map(renderPacket)}
+    </div>
+  );
+}
+
+export function Scrollback() {
+  const rounds = useRounds();
+  return (
+    <div class="er-scrollback">
+      {!rounds.length && <p>暂无记录</p>}
+      {rounds.map(renderRound)}
+    </div>
+  );
+}
+
+export function LogDialog({ round, onClose }: { round?: readonly TurnPacket[]; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+    const log = dialog.current?.querySelector(".er-scrollback");
+    if (log && !round) log.scrollTop = log.scrollHeight;
+  }, [round]);
+  return (
+    <dialog onClose={onClose} ref={dialog} class="er-history" aria-labelledby="er-log-title">
+      <header>
+        <h2 id="er-log-title">{round ? "行动结果" : "行动记录"}</h2>
+        <button
+          type="button"
+          aria-label={round ? "关闭结果并继续" : "关闭行动记录"}
+          onClick={() => dialog.current?.close()}
+        >
+          关闭
+        </button>
+      </header>
+      {round ? <div class="er-scrollback">{renderRound(round)}</div> : <Scrollback />}
+    </dialog>
+  );
+}
+
+export type StageContent = ComponentChildren | ((dismissResult: () => void) => ComponentChildren);
+
+export function Stage({ children }: { children: StageContent }) {
+  const rounds = useRounds();
+  const round = rounds.at(-1);
+  const [dismissed, setDismissed] = useState<TurnPacket>();
+  const dismiss = () => setDismissed(round?.[0]);
+  return (
+    <div class="er-stage">
+      {typeof children === "function" ? children(dismiss) : children}
+      {round && dismissed !== round[0] && <Result key={rounds.length} round={round} onClose={dismiss} />}
+    </div>
+  );
+}
+
+function Result({ round, onClose }: { round: readonly TurnPacket[]; onClose: () => void }) {
+  const log = useRef<HTMLDivElement>(null);
+  const [overflow, setOverflow] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const viewport = log.current;
+    if (!viewport) return;
+    const observer = new ResizeObserver(() => setOverflow(viewport.scrollHeight > viewport.clientHeight));
+    observer.observe(viewport);
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+  if (expanded) return <LogDialog round={round} onClose={onClose} />;
+  return (
+    <aside class="er-result" aria-label="行动结果">
+      <div class="er-log" role="log" ref={log}>
+        {renderRound(round)}
+      </div>
+      <button type="button" aria-label="关闭" onClick={onClose}>
+        ×
+      </button>
+      {overflow && (
+        <button
+          type="button"
+          class="er-expand"
+          aria-label="行动结果"
+          aria-haspopup="dialog"
+          onClick={() => setExpanded(true)}
+        >
+          <svg width="20" height="20" aria-hidden="true">
+            <path d="M3 10v7h7M10 3h7v7M3 17 17 3" fill="none" stroke="currentColor" stroke-width="1.7" />
+          </svg>
+        </button>
+      )}
+    </aside>
+  );
+}

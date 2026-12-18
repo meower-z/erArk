@@ -29,18 +29,20 @@ async function checkLayout(page: Page) {
       ),
     ),
   }));
-  assert.doesNotMatch(await page.locator(".er-command-bar").innerText(), /~\$/);
+  assert.doesNotMatch(await page.locator("main").innerText(), /~\$/);
   assert.equal(m.overflow, false);
   assert.ok(m.minFont >= 14);
   assert.ok(m.minBtn >= 44);
 }
 
 async function assertRoundBoundaries(page: Page, expectedPacketCounts: readonly number[]) {
+  await page.getByRole("button", { name: "行动记录" }).click();
   const actual = await page
-    .getByRole("log")
+    .getByRole("dialog")
     .locator(".er-round")
     .evaluateAll((rounds) => rounds.map((r) => r.querySelectorAll(".er-packet").length));
   assert.deepEqual(actual, expectedPacketCounts);
+  await page.getByRole("button", { name: "关闭行动记录" }).click();
 }
 
 test("Amiya canteen demo keeps the scene separate from the turn log on desktop and mobile", async (t) => {
@@ -75,10 +77,10 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   assert.equal(await badge.textContent(), "好感度 0");
   await checkLayout(page);
 
-  const scene = page.locator(".er-scene");
+  const scene = page.locator(".er-play");
   assert.match(await scene.innerText(), /罗德岛食堂/);
   assert.ok(await scene.evaluate((el) => el.clientWidth > 1200));
-  assert.deepEqual(await page.locator(".er-choice-index").allTextContents(), ["[0]", "[1]"]);
+  assert.deepEqual(await page.locator("kbd").allTextContents(), ["0", "1"]);
 
   const talkIndex = await page.locator(".er-choice", { hasText: "与阿米娅交谈" }).getAttribute("data-choice-index");
   assert.ok(talkIndex !== null);
@@ -90,8 +92,8 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   assert.equal(await badge.textContent(), "好感度 1");
   await choose(page, "前往罗德岛走廊");
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:15");
-  assert.equal(await page.locator(".er-scene-location").textContent(), "当前位置：罗德岛走廊");
-  assert.equal(await page.locator(".er-scene-empty").textContent(), "（这里没有其他角色）");
+  assert.equal(await page.locator(".er-scene-room").textContent(), "罗德岛走廊");
+  assert.equal(await page.getByRole("region", { name: "同房角色" }).innerText(), "");
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
   assert.equal(await page.getByRole("button", { name: "与阿米娅交谈" }).count(), 0);
 
@@ -106,7 +108,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await page.locator('.er-scene[data-room="canteen"]').waitFor();
   assert.equal(await page.evaluate(() => "erMark" in (document.querySelector(".er-tail") as HTMLElement)), true);
   assert.equal(await page.locator(".er-scene").count(), 1);
-  assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /来到了罗德岛食堂。/);
+  assert.match((await page.locator(".er-log").textContent()) ?? "", /来到了罗德岛食堂。/);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:20");
   await assertRoundBoundaries(page, [2, 1, 1]);
 
@@ -115,7 +117,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
     (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
     /阿米娅：「(博士，今天的日程|外勤干员们|虽然偶尔)/,
   );
-  assert.match((await page.locator('.er-packet[data-packet="summary"]').nth(1).textContent()) ?? "", /1 → 2/);
+  assert.match((await page.locator('.er-packet[data-packet="summary"]').textContent()) ?? "", /1 → 2/);
 
   await choose(page, "与阿米娅交谈");
   assert.match(await page.locator(".er-round").last().innerText(), /【干员事件】阿米娅的咖啡.*2 → 3/s);
@@ -125,9 +127,9 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await checkLayout(page);
 
   await page.reload({ waitUntil: "networkidle" });
-  await page.locator('.er-packet[data-packet="summary"]').nth(2).waitFor();
+  await page.locator('.er-packet[data-packet="summary"]').waitFor();
   await page.locator(".er-tail").waitFor();
-  assert.equal(await page.locator('.er-packet[data-packet="story"]').count(), 6);
+  assert.equal(await page.locator('.er-packet[data-packet="story"]').count(), 2);
   assert.equal(await badge.textContent(), "好感度 3");
   await assertRoundBoundaries(page, [2, 1, 1, 2, 3]);
 
@@ -142,7 +144,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
     ).newPage(),
   );
   await mobile.goto(running.url, { waitUntil: "networkidle" });
-  await mobile.locator('.er-packet[data-packet="summary"]').nth(2).waitFor();
+  await mobile.locator('.er-packet[data-packet="summary"]').waitFor();
   await choose(mobile, "与阿米娅交谈");
   assert.equal(await mobile.locator('[data-actor="amiya"] .er-favorability-badge').textContent(), "好感度 4");
   assert.equal(await mobile.locator(".er-input").evaluate((el) => el === document.activeElement), false);
