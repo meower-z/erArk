@@ -130,3 +130,24 @@ test("a story on the first leg opens at the destination and never on another tab
   assert.equal(await other.getByRole("dialog").count(), 0);
   assert.equal(await other.getByRole("log").count(), 0);
 });
+
+test("a resync mid-route discards superseded arrival notices", async (t) => {
+  const other = await openGame(t);
+  const browser = other.context().browser();
+  assert.ok(browser);
+  const page = await browser.newPage();
+  await page.goto(other.url());
+  let steps = 0;
+  await page.route("**/rpc", async (route) => {
+    if (++steps === 2) {
+      await other.reload();
+      await go(other, "博士办公室");
+    }
+    await route.continue();
+  });
+  await room(page, "食堂").click();
+  await room(page, "办公室，当前位置").waitFor();
+  assert.equal(steps, 2);
+  assert.equal(await page.getByRole("log").count(), 0);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+});

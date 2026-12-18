@@ -130,7 +130,8 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
           const { frame } = reply;
           latest = frame;
           const accepted = reply.status === 200 && frame.error === undefined;
-          if (accepted && msg.t === "act") completed.push(frame.packets);
+          if (reply.status === 409) completed.length = 0;
+          else if (accepted && msg.t === "act") completed.push(frame.packets);
           setState((s) => {
             if (msg.t !== "act" && frame.offset === s.packets.length && frame.packets.length === 0) {
               return { ...s, frame };
