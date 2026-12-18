@@ -4,14 +4,16 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./web": "./web.tsx"
   },
   "dependencies": {
     "@erark/base": "workspace:*",
     "@erark/plugin-schedule": "workspace:*",
     "@erark/plugin-stamina": "workspace:*",
     "@erark/plugin-talk": "workspace:*",
-    "@erark/plugin-world": "workspace:*"
+    "@erark/plugin-world": "workspace:*",
+    "preact": "10.29.8"
   },
   "devDependencies": {
     "@erark/plugin-favorability": "workspace:*",

@@ -11,7 +11,7 @@ import {
   SAVE_SUMMARY,
 } from "@erark/session";
 import { type RoomDef, resolveWorld, type WorldCatalog } from "./catalog.ts";
-import { SCENE_VIEW, type SceneView } from "./shared.ts";
+import { moveChoiceId, SCENE_VIEW, type SceneView } from "./shared.ts";
 
 export {
   CHARACTERS,
@@ -141,7 +141,7 @@ export const worldPlugin: PluginDef = definePlugin({
       const world = resolveWorld(assembly);
       const exits = world.rooms.get(locationOf(r, r.playerId))?.exits ?? [];
       return exits.map((to) => ({
-        id: `world.move.${to}`,
+        id: moveChoiceId(to),
         label: `前往${world.rooms.get(to)?.name ?? to}`,
         action: "world.move",
         args: { to },
