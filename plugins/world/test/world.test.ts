@@ -303,3 +303,22 @@ test("resolveWorld fails loudly on invalid rooms, characters, and player starts"
     assert.throws(() => createSession({ assembly: worldOf(plugin) }), pattern);
   }
 });
+
+test("map moves describe only the next exit and its two rooms", () => {
+  const world = resolveWorld(
+    worldOf(
+      mapPlugin([
+        { id: "a", name: "A", exits: ["b"] },
+        { id: "b", name: "B", exits: ["a", "c"] },
+        { id: "c", name: "C", exits: [] },
+      ]),
+    ),
+  );
+  const move = world.moveToward("a", "c");
+  assert.ok(move);
+  assert.deepEqual(world.movementAt("a", move), { roomName: "A", direction: "departure" });
+  assert.deepEqual(world.movementAt("b", move), { roomName: "B", direction: "arrival" });
+  assert.equal(world.movementAt("c", move), null);
+  assert.equal(world.moveToward("a", "a"), null);
+  assert.equal(world.moveToward("c", "a"), null);
+});
