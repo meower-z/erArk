@@ -141,7 +141,15 @@ test("plugins load from plugins/<id>/index.ts in config order and invalid entrie
   };
 
   const frame = (await createSessionFromConfig()).handle({ t: "hello" }).frame;
-  assert.deepEqual(frame.enabledPlugins, ["world", "rhodes_island", "favorability", "talk", "day_cycle", "stamina"]);
+  assert.deepEqual(frame.enabledPlugins, [
+    "world",
+    "rhodes_island",
+    "favorability",
+    "talk",
+    "day_cycle",
+    "stamina",
+    "schedule",
+  ]);
   assert.deepEqual(
     (await loadPlugins(await config(["talk", "favorability", "world"]))).map((p) => p.id),
     ["talk", "favorability", "world"],

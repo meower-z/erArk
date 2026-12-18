@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@erark/base": "workspace:*",
+    "@erark/plugin-schedule": "workspace:*",
     "@erark/plugin-stamina": "workspace:*",
     "@erark/plugin-world": "workspace:*"
   },
