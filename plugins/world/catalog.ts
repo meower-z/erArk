@@ -1,5 +1,5 @@
 import { type Assembly, definePoint, type Point } from "@erark/base";
-import type { EntityId } from "@erark/kernel";
+import type { ActionCall, EntityId } from "@erark/kernel";
 
 export interface RoomDef {
   readonly id: string;
@@ -24,6 +24,11 @@ export interface WorldCatalog {
   readonly characters: ReadonlyMap<EntityId, CharacterDef>;
   readonly playerName: string;
   readonly playerStartRoom: string;
+  moveToward(from: string, target: string): ActionCall | null;
+  movementAt(
+    roomId: string,
+    move: ActionCall,
+  ): { readonly roomName: string; readonly direction: "arrival" | "departure" } | null;
 }
 
 export const ROOMS: Point<RoomDef> = definePoint<RoomDef>("world.rooms");
@@ -68,7 +73,9 @@ function collectCharacters(assembly: Assembly, rooms: ReadonlyMap<string, RoomDe
   return characters;
 }
 
-function buildCatalog(assembly: Assembly): WorldCatalog {
+export function resolveWorld(assembly: Assembly): WorldCatalog {
+  const cached = CATALOGS.get(assembly);
+  if (cached) return cached;
   const rooms = collectRooms(assembly);
   const characters = collectCharacters(assembly, rooms);
   let playerName = "";
@@ -84,19 +91,32 @@ function buildCatalog(assembly: Assembly): WorldCatalog {
       startRoom = start.startRoom;
     }
   }
-  return Object.freeze({
+  const catalog = Object.freeze<WorldCatalog>({
     rooms,
     characters,
     playerName,
     playerStartRoom: startRoom ?? rooms.keys().next().value ?? "",
+    moveToward(from, target) {
+      const firstExits = new Map<string, string | null>([[from, null]]);
+      for (const [room, first] of firstExits) {
+        for (const exit of rooms.get(room)?.exits ?? []) {
+          if (firstExits.has(exit)) continue;
+          const to = first ?? exit;
+          if (exit === target) return { action: "world.move", args: { from, to } };
+          firstExits.set(exit, to);
+        }
+      }
+      return null;
+    },
+    movementAt(roomId, { action, args }) {
+      if (action !== "world.move" || typeof args !== "object" || args === null) return null;
+      if (!("from" in args) || !("to" in args)) return null;
+      const room = rooms.get(roomId);
+      if (!room) return null;
+      if (args.to === roomId) return { roomName: room.name, direction: "arrival" };
+      return args.from === roomId ? { roomName: room.name, direction: "departure" } : null;
+    },
   });
-}
-
-export function resolveWorld(assembly: Assembly): WorldCatalog {
-  let catalog = CATALOGS.get(assembly);
-  if (catalog === undefined) {
-    catalog = buildCatalog(assembly);
-    CATALOGS.set(assembly, catalog);
-  }
+  CATALOGS.set(assembly, catalog);
   return catalog;
 }
