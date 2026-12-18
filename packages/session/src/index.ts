@@ -419,10 +419,10 @@ export class Session {
         return this.#reply(200, offset);
       case "save": {
         const slot = MANUAL_SAVE_SLOTS.find((id) => id === msg.slot);
-        return this.#reply(
-          game?.mode === "playing" && slot && this.#save(storage, slot, game.kernel) ? 200 : 409,
-          offset,
-        );
+        if (game?.mode !== "playing" || !slot) return this.#reply(409, offset);
+        return this.#save(storage, slot, game.kernel)
+          ? this.#reply(200, offset)
+          : this.#reply(409, offset, "保存失败，请检查存储后重试。");
       }
       case "load": {
         const slot = SAVE_SLOTS.find((id) => id === msg.slot);
@@ -433,10 +433,11 @@ export class Session {
       }
       case "delete_save": {
         const slot = SAVE_SLOTS.find((id) => id === msg.slot);
+        if (!slot) return this.#reply(409, offset);
         try {
-          return this.#reply(slot && storage.delete(slot) ? 200 : 409, offset);
+          return storage.delete(slot) ? this.#reply(200, offset) : this.#reply(409, offset, "删除存档失败，请重试。");
         } catch {
-          return this.#reply(409, offset);
+          return this.#reply(409, offset, "删除存档失败，请重试。");
         }
       }
       default:
@@ -456,7 +457,7 @@ export class Session {
         this.#autosaveBefore.has(inst.action) &&
         !this.#save(this.#storage, "auto", kernel)
       )
-        return this.#reply(409);
+        return this.#reply(409, 0, "睡前自动存档失败，尚未入睡，请检查存储后重试。");
       const report =
         inst.kind === "command"
           ? kernel.runCommand(inst.command, inst.params ?? null)

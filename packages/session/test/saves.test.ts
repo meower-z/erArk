@@ -203,16 +203,35 @@ test("a view that rejects the saved game leaves the current game playable", () =
   assert.equal(active.handle({ t: "save", slot: "slot-2" }).frame.saves?.at(-1)?.now, 0);
 });
 
-test("write failures reject saves and pre-action autosaves without advancing the game", () => {
+test("write and delete failures surface visible errors and keep the game retryable", () => {
   const { storage, assembly } = fixture();
+  const realWrite = storage.write;
+  const realDelete = storage.delete;
   const session = createSession({ assembly, saveStorage: storage });
   const start = session.handle({ t: "new_game" });
   storage.write = () => {
     throw new Error("full");
   };
-  assert.equal(session.handle({ t: "save", slot: "slot-1" }).status, 409);
-  assert.equal(session.handle({ t: "act", rev: 1, choice: "0" }).status, 409);
+  const saveFail = session.handle({ t: "save", slot: "slot-1" });
+  assert.equal(saveFail.status, 409);
+  assert.equal(saveFail.frame.error, "保存失败，请检查存储后重试。");
+  assert.equal(saveFail.frame.offset, 0);
+  const autoFail = session.handle({ t: "act", rev: 1, choice: "0" });
+  assert.equal(autoFail.status, 409);
+  assert.equal(autoFail.frame.error, "睡前自动存档失败，尚未入睡，请检查存储后重试。");
+  assert.equal(autoFail.frame.offset, 0);
   assert.deepEqual(session.handle({ t: "hello" }), start);
+  storage.write = realWrite;
+  assert.equal(session.handle({ t: "save", slot: "slot-1" }).status, 200);
+  assert.equal(session.handle({ t: "act", rev: 1, choice: "0" }).status, 200);
+  storage.delete = () => {
+    throw new Error("locked");
+  };
+  const deleteFail = session.handle({ t: "delete_save", slot: "slot-1" });
+  assert.equal(deleteFail.status, 409);
+  assert.equal(deleteFail.frame.error, "删除存档失败，请重试。");
+  storage.delete = realDelete;
+  assert.equal(session.handle({ t: "delete_save", slot: "slot-1" }).status, 200);
 });
 
 test("sessions without storage start in play and reject all menu operations with a full frame", () => {
