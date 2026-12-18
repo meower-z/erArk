@@ -20,6 +20,11 @@ test("only the selected operator can be addressed by the talk command", async (t
   const talk = commands.getByRole("button", { name: "聊天", exact: true });
   const clock = await page.locator(".er-clock").textContent();
   assert.equal(await page.getByRole("log").count(), 1);
+  await page.setViewportSize({ width: 568, height: 320 });
+  assert.ok(await page.locator(".ri-map").evaluate((map) => map.scrollHeight <= map.clientHeight));
+  const amiya = portraits.getByRole("button", { name: "阿米娅" });
+  await amiya.click({ trial: true });
+  await page.setViewportSize({ width: 320, height: 568 });
   await portraits.getByRole("button", { name: "阿米娅" }).click();
   assert.equal(await page.getByRole("log").count(), 0);
   assert.equal(await talk.innerText(), "聊天");

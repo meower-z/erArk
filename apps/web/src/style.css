@@ -624,7 +624,7 @@ dialog header {
     padding: 0.4rem;
   }
   .er-choices {
-    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(5.75rem, 1fr));
     padding-block: 0.35rem;
   }
   .er-choice {
