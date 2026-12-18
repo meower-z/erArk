@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { choose, openGame } from "./daily-game.ts";
 
-test("only the selected operator can be addressed by button or number", async (t) => {
+test("only the selected operator can be addressed by the talk command", async (t) => {
   const page = await openGame(t);
   await page.setViewportSize({ width: 320, height: 568 });
   for (const stat of ["气力", "理智", "快感"]) {
@@ -21,21 +21,13 @@ test("only the selected operator can be addressed by button or number", async (t
   assert.equal(await page.getByRole("log").count(), 1);
   await portraits.getByRole("button", { name: "阿米娅" }).click();
   assert.equal(await page.getByRole("log").count(), 0);
-  const old = await talk.getAttribute("aria-keyshortcuts");
-  assert.ok(old);
+  assert.equal(await talk.innerText(), "与阿米娅交谈");
   await portraits.getByRole("button", { name: "凯尔希" }).click();
   assert.equal(await portraits.getByRole("button", { name: "凯尔希", pressed: true }).count(), 1);
   assert.equal(await talk.count(), 1);
   assert.equal(await commands.getByRole("button", { name: "与凯尔希交谈" }).count(), 1);
-  const input = page.getByRole("textbox", { name: "指令输入" });
-  await input.fill(old);
-  await input.press("Enter");
-  assert.equal(await input.inputValue(), old);
   assert.equal(await page.locator(".er-clock").textContent(), clock);
-  const key = await talk.getAttribute("aria-keyshortcuts");
-  assert.ok(key);
-  await input.fill(key);
-  await input.press("Enter");
+  await talk.click();
   await page.getByRole("region", { name: "凯尔希状态" }).getByText("好感度 1").waitFor();
   assert.match(await page.getByRole("log").innerText(), /凯尔希/);
   const before = await commands.boundingBox();
@@ -44,38 +36,41 @@ test("only the selected operator can be addressed by button or number", async (t
   await page.getByRole("button", { name: "行动记录" }).click();
   assert.equal(await page.getByRole("dialog").locator(".er-round").count(), 6);
   await page.keyboard.press("Escape");
-  await choose(page, "处理日常事务");
-  assert.equal(await portraits.getByRole("button", { name: "阿米娅", pressed: true }).count(), 1);
-  assert.equal(await page.getByRole("log").count(), 1);
+  await choose(page, "与凯尔希交谈");
+  const slot = await talk.boundingBox();
+  assert.ok(slot);
+  const clickSlot = () => page.mouse.click(slot.x + slot.width / 2, slot.y + slot.height / 2);
+  await clickSlot();
+  await page.locator(".er-clock").getByText(/09:10/).waitFor();
+  assert.equal(await portraits.getByRole("button", { pressed: true }).count(), 0);
+  assert.ok(await talk.isDisabled());
+  assert.deepEqual(await talk.boundingBox(), slot);
+  await clickSlot();
+  await clickSlot();
+  await portraits.getByRole("button", { name: "阿米娅" }).click();
+  assert.match(await page.locator(".er-clock").innerText(), /09:10/);
+  await choose(page, "与阿米娅交谈");
+  assert.match(await page.locator(".er-clock").innerText(), /09:20/);
 });
 
-test("long results open from the start of this turn without blocking the next command", async (t) => {
+test("short dialogue stays on stage, one-time stories open first and close once", async (t) => {
   const page = await openGame(t);
   await page.setViewportSize({ width: 320, height: 568 });
   await choose(page, "前往罗德岛走廊");
-  const expand = page.getByRole("button", { name: "行动结果" });
-  assert.equal(await expand.count(), 0);
-  await choose(page, "前往博士办公室");
-  await choose(page, "处理日常事务");
-  await choose(page, "消磨一会儿");
-  await page.getByRole("button", { name: "阿米娅", exact: true }).click();
-  await choose(page, "与阿米娅交谈", 3);
+  await choose(page, "前往罗德岛食堂");
+  await choose(page, "与阿米娅交谈");
   const preview = page.getByRole("log");
-  const story = await preview.innerText();
-  assert.match(story, /好感度/);
-  await preview.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
-  assert.ok(await preview.evaluate((el) => el.scrollTop > 0 && el.clientHeight >= 66));
-  await expand.click();
+  assert.match(await preview.innerText(), /阿米娅：.*好感度.*\+1/s);
+  assert.doesNotMatch(await preview.innerText(), /交谈了一会儿|→/);
+  assert.ok(await preview.evaluate((el) => el.scrollHeight > el.clientHeight && el.clientHeight >= 66));
+  await page.getByRole("button", { name: "行动结果" }).click();
   const dialog = page.getByRole("dialog", { name: "行动结果" });
-  assert.ok((await dialog.innerText()).endsWith(story));
-  assert.equal(await dialog.getByText(/来到了罗德岛走廊/).count(), 0);
-  const heading = await dialog.getByRole("heading").boundingBox();
-  const first = await dialog.getByText(/你与阿米娅交谈/).boundingBox();
-  assert.ok(heading && first && first.y >= heading.y + heading.height);
-  await dialog.getByText(/博士 体力/).scrollIntoViewIfNeeded();
-  assert.match(story, /2 → 3.*76 → 74/s);
+  assert.match(await dialog.innerText(), /博士也来吃饭吗/);
+  await page.keyboard.press("Escape");
+  await choose(page, "与阿米娅交谈", 2);
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /阿米娅的咖啡.*我学会了.*2 → 3.*94 → 92/s);
+  assert.match(await dialog.locator(".er-round p").first().innerText(), /阿米娅的咖啡/);
   await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await preview.count(), 0);

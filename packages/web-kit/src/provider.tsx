@@ -7,7 +7,13 @@ import { applyFrame, applyPacketTurns, type RpcTransport, selectEnabledPlugins }
 export const PANELS: Point<ComponentType> = definePoint<ComponentType>("web.panels");
 export const CLOCK_HEADER: Point<ComponentType> = definePoint<ComponentType>("web.clock_header");
 
+type SessionCommand = Exclude<ClientMsg, { t: "hello" | "act" }>;
+
+type ActionResult = readonly (readonly TurnPacket[])[];
+
 export interface Game {
+  readonly result: ActionResult;
+  readonly dismissResult: () => void;
   readonly snapshot: Snapshot;
   readonly packets: readonly TurnPacket[];
   readonly packetTurns: readonly number[];
@@ -18,8 +24,8 @@ export interface Game {
   readonly canResume: boolean;
   readonly saves: readonly SaveSlotInfo[] | undefined;
   readonly error: string | undefined;
-  readonly sendSession: (msg: Exclude<ClientMsg, { t: "hello" | "act" }>) => Promise<boolean>;
-  readonly act: (choiceId: string) => void;
+  readonly sendSession: (msg: SessionCommand) => Promise<boolean>;
+  readonly act: (...choices: string[]) => void;
 }
 
 export interface GameProviderProps {
@@ -69,11 +75,12 @@ export function GameProvider(props: GameProviderProps) {
 
 const INITIAL_PROVIDER_STATE: {
   readonly frame: Frame | null;
+  readonly result: ActionResult;
   readonly packets: readonly TurnPacket[];
   readonly packetTurns: readonly number[];
   readonly waiting: boolean;
   readonly crashed: boolean;
-} = { frame: null, packets: [], packetTurns: [], waiting: true, crashed: false };
+} = { frame: null, result: [], packets: [], packetTurns: [], waiting: true, crashed: false };
 
 function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }: GameProviderProps) {
   const [state, setState] = useState(INITIAL_PROVIDER_STATE);
@@ -90,7 +97,7 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
         if (sessionRef.current !== session) return;
         const packets = applyFrame([], frame);
         const packetTurns = applyPacketTurns([], frame);
-        setState({ frame, packets, packetTurns, waiting: false, crashed: false });
+        setState({ frame, packets, packetTurns, result: [], waiting: false, crashed: false });
       },
       () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
     );
@@ -100,40 +107,56 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
   }, [send]);
 
   const sendSession = useCallback(
-    async (msg: Exclude<ClientMsg, { t: "hello" }>) => {
+    async (...steps: [SessionCommand] | string[]) => {
       const cur = stateRef.current;
       if (cur.frame === null || cur.waiting || cur.crashed) return false;
       const session = sessionRef.current;
-      stateRef.current = { ...cur, waiting: true };
-      setState((s) => ({ ...s, waiting: true }));
+      const acting = typeof steps[0] === "string";
+      const completed: (readonly TurnPacket[])[] = [];
+      stateRef.current = { ...cur, waiting: true, result: acting ? [] : cur.result };
+      setState(stateRef.current);
+      let latest = cur.frame;
       try {
-        const reply = await send(msg);
-        if (sessionRef.current !== session) return false;
-        const { frame } = reply;
-        setState((s) => {
-          if (msg.t !== "act" && frame.offset === s.packets.length && frame.packets.length === 0) {
-            return { ...s, frame, waiting: false };
+        for (const step of steps) {
+          let msg: ClientMsg;
+          if (typeof step === "string") {
+            if (latest.screen === "menu" || !latest.snapshot.choices.some(({ id }) => id === step)) return false;
+            msg = { t: "act", rev: latest.snapshot.rev, choice: step };
+          } else {
+            msg = step;
           }
-          const packets = applyFrame(s.packets, frame);
-          const packetTurns = applyPacketTurns(s.packetTurns, frame);
-          return { frame, packets, packetTurns, waiting: false, crashed: false };
-        });
-        return reply.status === 200;
+          const reply = await send(msg);
+          if (sessionRef.current !== session) return false;
+          const { frame } = reply;
+          latest = frame;
+          const accepted = reply.status === 200 && frame.error === undefined;
+          if (reply.status === 409) completed.length = 0;
+          else if (accepted && msg.t === "act") completed.push(frame.packets);
+          setState((s) => {
+            if (msg.t !== "act" && frame.offset === s.packets.length && frame.packets.length === 0) {
+              return { ...s, frame };
+            }
+            const packets = applyFrame(s.packets, frame);
+            const packetTurns = applyPacketTurns(s.packetTurns, frame);
+            let result = s.result;
+            if (accepted && msg.t === "load")
+              result = [frame.packets.filter((p) => p.kind === "story" && !p.story?.length)];
+            if (msg.t === "new_game") result = [];
+            return { ...s, frame, packets, packetTurns, result };
+          });
+          if (!accepted) return false;
+        }
+        return true;
       } catch {
-        if (sessionRef.current === session) setState((s) => ({ ...s, waiting: false, crashed: true }));
+        if (sessionRef.current === session) setState((s) => ({ ...s, crashed: true }));
         return false;
+      } finally {
+        if (sessionRef.current === session) {
+          setState((s) => ({ ...s, waiting: false, result: acting ? completed : s.result }));
+        }
       }
     },
     [send],
-  );
-
-  const act = useCallback(
-    (choice: string) => {
-      const { frame } = stateRef.current;
-      if (frame === null || frame.screen === "menu") return;
-      void sendSession({ t: "act", rev: frame.snapshot.rev, choice });
-    },
-    [sendSession],
   );
 
   const enabledKey = state.frame === null ? null : JSON.stringify(state.frame.enabledPlugins);
@@ -148,6 +171,8 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
       state.frame && resolvedAssembly
         ? {
             snapshot: state.frame.snapshot,
+            result: state.result,
+            dismissResult: () => setState((s) => ({ ...s, result: [] })),
             packets: state.packets,
             packetTurns: state.packetTurns,
             waiting: state.waiting,
@@ -158,10 +183,10 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
             saves: state.frame.saves,
             error: state.frame.error,
             sendSession,
-            act,
+            act: sendSession,
           }
         : null,
-    [state, resolvedAssembly, sendSession, act],
+    [state, resolvedAssembly, sendSession],
   );
 
   if (game === null) {

@@ -54,6 +54,8 @@ test("the Doctor follows both operators from breakfast through work, lunch and s
   await choose(page, "前往博士办公室");
   await choose(page, "处理日常事务", 6);
   assert.equal(await clock.textContent(), "第1天 19:10 · 傍晚");
+  assert.equal(await page.getByRole("button", { pressed: true }).count(), 0);
+  await page.getByRole("button", { name: "凯尔希", exact: true }).click();
   assert.equal(await kaltsit.textContent(), "夜间值班");
   assert.equal(await stamina.getAttribute("aria-valuetext"), "21/100，精疲力竭");
   await choose(page, "前往罗德岛走廊");
@@ -61,10 +63,14 @@ test("the Doctor follows both operators from breakfast through work, lunch and s
   await choose(page, "回床睡觉（至次日 07:00）");
   assert.equal(await clock.textContent(), "第2天 07:00 · 清晨");
   assert.equal(await stamina.getAttribute("aria-valuetext"), "100/100，精力充沛");
+  assert.deepEqual(await notices.allTextContents(), ["【日常事件】新的一天"]);
+  await page.getByRole("button", { name: "关闭结果并继续" }).click();
+  await page.getByRole("button", { name: "行动记录" }).click();
   assert.deepEqual(await notices.allTextContents(), [
     "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
     "【日常事件】新的一天",
   ]);
+  await page.keyboard.press("Escape");
   await choose(page, "前往罗德岛走廊");
   await choose(page, "前往罗德岛食堂");
   assert.equal(await amiya.textContent(), "享用早餐");
@@ -94,5 +100,6 @@ for (const disabled of ["schedule", "stamina", "talk", "favorability", "rhodes_i
     assert.equal(await page.getByRole("button", { name: "与阿米娅交谈" }).isVisible(), disabled !== "talk");
     await choose(page, "消磨一会儿", 2);
     assert.equal(await page.locator(".er-scene-name").isVisible(), disabled === "schedule");
+    if (disabled === "talk") assert.equal(await page.getByRole("button", { name: /交谈/ }).count(), 0);
   });
 }

@@ -1,6 +1,7 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { SCHEDULES } from "@erark/plugin-schedule";
 import { STAMINA_ROOMS } from "@erark/plugin-stamina";
+import { STORY_EVENTS } from "@erark/plugin-talk";
 import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
 import { events } from "./events.ts";
 import { kojo } from "./kojo.ts";
@@ -52,7 +53,7 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
       ],
     }),
     ...kojo,
-    ...events,
+    ...Object.entries(events).map(([id, event]) => contribute(STORY_EVENTS, id, event)),
   ],
 });
 

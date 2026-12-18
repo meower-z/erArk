@@ -1,7 +1,7 @@
-import type { NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
-import type { ComponentChildren } from "preact";
+import { definePoint } from "@erark/base";
+import type { DeltaEntry, NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { useGame } from "./provider.tsx";
+import { type Game, useGame } from "./provider.tsx";
 
 function renderPieces(pieces: readonly NarrativePiece[]) {
   return pieces.map((p, i) =>
@@ -58,17 +58,21 @@ function renderPacket(packet: TurnPacket, key: number) {
   );
 }
 
+export const FEATURED_STORIES = definePoint<true>("web.featured_stories");
+
+function visible(packet: TurnPacket) {
+  return packet.kind === "summary"
+    ? packet.deltas.length > 0
+    : packet.notice?.some((p) => p.text.trim()) || packet.story?.some((p) => p.text.trim());
+}
+
 function useRounds() {
   const { packets, packetTurns } = useGame();
   return useMemo(() => {
     const rounds: TurnPacket[][] = [];
     let turn: number | undefined;
     for (const [i, packet] of packets.entries()) {
-      const visible =
-        packet.kind === "summary"
-          ? packet.deltas.length > 0
-          : packet.notice?.some((p) => p.text.trim()) || packet.story?.some((p) => p.text.trim());
-      if (!visible) continue;
+      if (!visible(packet)) continue;
       const last = rounds.at(-1);
       if (last && turn === packetTurns[i]) last.push(packet);
       else rounds.push([packet]);
@@ -96,7 +100,15 @@ export function Scrollback() {
   );
 }
 
-export function LogDialog({ round, onClose }: { round?: readonly TurnPacket[]; onClose: () => void }) {
+export function LogDialog({
+  round,
+  featured,
+  onClose,
+}: {
+  round?: readonly TurnPacket[];
+  featured?: boolean;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     dialog.current?.showModal();
@@ -104,7 +116,7 @@ export function LogDialog({ round, onClose }: { round?: readonly TurnPacket[]; o
     if (log && !round) log.scrollTop = log.scrollHeight;
   }, [round]);
   return (
-    <dialog onClose={onClose} ref={dialog} class="er-history" aria-labelledby="er-log-title">
+    <dialog onClose={onClose} ref={dialog} class="er-history" data-featured={featured} aria-labelledby="er-log-title">
       <header>
         <h2 id="er-log-title">{round ? "行动结果" : "行动记录"}</h2>
         <button
@@ -120,22 +132,46 @@ export function LogDialog({ round, onClose }: { round?: readonly TurnPacket[]; o
   );
 }
 
-export type StageContent = ComponentChildren | ((dismissResult: () => void) => ComponentChildren);
+function summaryOf(steps: Game["result"]): SummaryPacket[] {
+  const changes = new Map<string, DeltaEntry>();
+  let now = 0;
+  for (const step of steps) {
+    for (const packet of step) {
+      if (packet.kind !== "summary") continue;
+      now = packet.now;
+      for (const delta of packet.deltas) {
+        const key = `${delta.target}:${delta.stat}`;
+        const first = changes.get(key);
+        changes.set(key, first ? { ...delta, before: first.before, delta: first.delta + delta.delta } : delta);
+      }
+    }
+  }
+  return changes.size ? [{ kind: "summary", now, deltas: [...changes.values()] }] : [];
+}
 
-export function Stage({ children }: { children: StageContent }) {
-  const rounds = useRounds();
-  const round = rounds.at(-1);
-  const [dismissed, setDismissed] = useState<TurnPacket>();
-  const dismiss = () => setDismissed(round?.[0]);
+export function Result() {
+  const { result, assembly, dismissResult } = useGame();
+  if (!result.length) return null;
+  const featured = result
+    .flat()
+    .filter((p) => p.kind === "story" && p.story?.length && assembly.get(FEATURED_STORIES, p.facts.action));
+  const summary = summaryOf(result);
+  if (featured.length) return <LogDialog featured round={[...featured, ...summary]} onClose={dismissResult} />;
+  const stories = result.at(-1)?.filter((p): p is StoryPacket => p.kind === "story" && !!visible(p)) ?? [];
+  const lines = stories.filter((packet) => packet.story?.length);
+  if (lines.length) {
+    const notices = stories.filter((packet) => !packet.story?.length);
+    return <Dialogue round={[...lines, ...notices, ...summary]} onClose={dismissResult} />;
+  }
+  if (!stories.length && !summary.length) return null;
   return (
-    <div class="er-stage">
-      {typeof children === "function" ? children(dismiss) : children}
-      {round && dismissed !== round[0] && <Result key={rounds.length} round={round} onClose={dismiss} />}
+    <div role="log" class="er-log er-feedback">
+      {renderRound([...stories, ...summary])}
     </div>
   );
 }
 
-function Result({ round, onClose }: { round: readonly TurnPacket[]; onClose: () => void }) {
+function Dialogue({ round, onClose }: { round: readonly TurnPacket[]; onClose: () => void }) {
   const log = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(false);
   const [expanded, setExpanded] = useState(false);

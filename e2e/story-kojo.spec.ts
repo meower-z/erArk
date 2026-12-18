@@ -20,11 +20,15 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.match(breakfast, /食堂里飘着热腾腾的饭菜香气/);
   assert.doesNotMatch(await talk(), /食堂里飘着热腾腾的饭菜香气/);
   assert.equal(await page.getByText("【干员事件】阿米娅的咖啡").count(), 0);
-  assert.equal(await talk(), breakfast);
+  await choose(page, "与阿米娅交谈");
   assert.match(await round.innerText(), /【干员事件】阿米娅的咖啡/);
   assert.match(await round.innerText(), /我学会了您习惯的口味/);
 
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
+  await page.getByRole("button", { name: "行动记录" }).click();
+  assert.match(await round.innerText(), /食堂里飘着热腾腾的饭菜香气.*阿米娅的咖啡/s);
+  await page.keyboard.press("Escape");
   const slot = dialog.getByRole("listitem").filter({ hasText: "存档 1" });
   await page.getByRole("button", { name: "存档", exact: true }).click();
   await slot.getByRole("button", { name: "保存" }).click();
@@ -55,6 +59,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await choose(page, "回床睡觉");
   assert.match(await round.innerText(), /【日常事件】新的一天/);
   assert.match(await round.innerText(), /早安，博士！昨晚睡得好吗？/);
+  await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
   await choose(page, "前往罗德岛走廊");
   assert.doesNotMatch(await round.innerText(), /【日常事件】/);
 });

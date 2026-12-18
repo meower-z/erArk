@@ -322,3 +322,20 @@ test("map moves describe only the next exit and its two rooms", () => {
   assert.equal(world.moveToward("a", "a"), null);
   assert.equal(world.moveToward("c", "a"), null);
 });
+
+test("movement prioritizes the shortest route then the declared exit order", () => {
+  const world = resolveWorld(
+    worldOf(
+      mapPlugin([
+        { id: "a", name: "A", exits: ["c", "b", "e"] },
+        { id: "b", name: "B", exits: ["d"] },
+        { id: "c", name: "C", exits: ["a", "d", "e"] },
+        { id: "d", name: "D", exits: [] },
+        { id: "e", name: "E", exits: [] },
+      ]),
+    ),
+  );
+  assert.deepEqual(world.moveToward("a", "d")?.args, { from: "a", to: "c" });
+  assert.deepEqual(world.moveToward("a", "e")?.args, { from: "a", to: "e" });
+  assert.equal(world.moveToward("d", "a"), null);
+});

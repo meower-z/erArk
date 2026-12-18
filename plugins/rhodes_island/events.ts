@@ -1,8 +1,5 @@
-import { contribute } from "@erark/base";
-import { STORY_EVENTS } from "@erark/plugin-talk";
-
-export const events = [
-  contribute(STORY_EVENTS, "rhodes_island.event.day2_morning", {
+export const events = {
+  "rhodes_island.event.day2_morning": {
     minDay: 2,
     periods: ["清晨", "上午"],
     rooms: ["dorm", "corridor"],
@@ -18,8 +15,8 @@ export const events = [
         text: "早安，博士！昨晚睡得好吗？今天罗德岛也一切如常，吃完早饭我们就开始新一天的工作吧。",
       },
     ],
-  }),
-  contribute(STORY_EVENTS, "rhodes_island.event.amiya_fav3", {
+  },
+  "rhodes_island.event.amiya_fav3": {
     characterId: "amiya",
     minFavorability: 3,
     notice: "【干员事件】阿米娅的咖啡",
@@ -32,8 +29,8 @@ export const events = [
       },
       { kind: "text", text: "杯壁传来的温度驱散了些许倦意，阿米娅在一旁安心地笑了。" },
     ],
-  }),
-  contribute(STORY_EVENTS, "rhodes_island.event.amiya_fav6", {
+  },
+  "rhodes_island.event.amiya_fav6": {
     characterId: "amiya",
     minFavorability: 6,
     notice: "【干员事件】罗德岛的约定",
@@ -46,8 +43,8 @@ export const events = [
       },
       { kind: "speech", speaker: "阿米娅", text: "博士，谢谢您一直都在。罗德岛一定会成为大家真正的家。" },
     ],
-  }),
-  contribute(STORY_EVENTS, "rhodes_island.event.kaltsit_fav3", {
+  },
+  "rhodes_island.event.kaltsit_fav3": {
     characterId: "kaltsit",
     minFavorability: 3,
     notice: "【干员事件】凯尔希的医嘱",
@@ -63,8 +60,8 @@ export const events = [
       },
       { kind: "text", text: "她难得没有继续长篇说教，只是递过来一杯温水，静静等你缓过神来。" },
     ],
-  }),
-  contribute(STORY_EVENTS, "rhodes_island.event.kaltsit_fav6", {
+  },
+  "rhodes_island.event.kaltsit_fav6": {
     characterId: "kaltsit",
     minFavorability: 6,
     notice: "【干员事件】并肩而行",
@@ -77,5 +74,5 @@ export const events = [
       },
       { kind: "speech", speaker: "凯尔希", text: "晚安，博士——或者说，明天也请多指教。" },
     ],
-  }),
-];
+  },
+} as const;
