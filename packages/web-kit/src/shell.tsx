@@ -3,7 +3,7 @@ import type { ComponentChildren, ComponentType } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { createInputHistory, newerInput, olderInput, rememberInput } from "./input-history.ts";
 import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePoint } from "./provider.tsx";
-import { History, Result } from "./results.tsx";
+import { LogDialog, Stage, type StageContent } from "./results.tsx";
 import { formatGameTime } from "./rpc.ts";
 import { SaveHeaderActions, StartMenu } from "./save-menu.tsx";
 
@@ -136,7 +136,7 @@ interface PlayProps {
   backdrop?: ComponentChildren;
   side?: ComponentChildren;
   status?: ComponentChildren;
-  children?: ComponentChildren;
+  children?: StageContent;
   placements?: Placements | undefined;
 }
 
@@ -164,10 +164,7 @@ export function TailPanel({ title, backdrop, side, status, children, placements 
         <>
           <div class="er-play">
             {side}
-            <div class="er-stage">
-              {children}
-              <Result />
-            </div>
+            <Stage>{children}</Stage>
             <aside class="er-panel-slot">
               {panels.map(([key, Panel]) => (
                 <Panel key={key} />
@@ -180,7 +177,7 @@ export function TailPanel({ title, backdrop, side, status, children, placements 
         </>
       )}
       {error && <CrashBanner message={error} />}
-      {history && <History onClose={() => setHistory(false)} />}
+      {history && <LogDialog onClose={() => setHistory(false)} />}
     </main>
   );
 }

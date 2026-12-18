@@ -138,10 +138,10 @@ test("favorability badge and automatic SummaryPacket update when downstream acti
   assert.match(firstSummary, /\+2/);
   assert.match(firstSummary, /0 → 2/);
 
-  await page.getByRole("button", { name: "冷场离开" }).click();
-  await page.locator('.er-packet[data-packet="summary"]').nth(1).waitFor();
+  await choose(page, "冷场离开");
+  await page.locator('.er-packet[data-packet="summary"]').waitFor();
   assert.equal(await badge.textContent(), "好感度 1");
-  const secondSummary = (await page.locator('.er-packet[data-packet="summary"]').nth(1).textContent()) ?? "";
+  const secondSummary = (await page.locator('.er-packet[data-packet="summary"]').textContent()) ?? "";
   assert.match(secondSummary, /阿米娅 好感度/);
   assert.match(secondSummary, /-1/);
   assert.match(secondSummary, /2 → 1/);
@@ -174,7 +174,7 @@ test("toggling favorability off in plugins.json cleanly removes its view and web
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
   await move(page, "前往罗德岛食堂", "canteen");
   const sceneText = (await page.locator(".er-scene").textContent()) ?? "";
-  assert.match(sceneText, /罗德岛食堂/);
+  assert.equal(await page.locator(".er-scene-room").textContent(), "罗德岛食堂");
   assert.match(sceneText, /阿米娅/);
   assert.doesNotMatch(sceneText, /好感度/);
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);

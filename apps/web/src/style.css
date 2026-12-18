@@ -318,10 +318,19 @@ kbd {
 }
 .er-result button {
   position: absolute;
-  top: 0;
   right: 0;
   width: 44px;
   font-size: 1.45rem;
+}
+.er-result:has(:where(.er-expand)) button {
+  min-height: 0;
+  height: min(44px, 50%);
+}
+.er-expand {
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  color: var(--accent-gold);
 }
 dialog {
   background: #0e1b26;
@@ -342,6 +351,8 @@ dialog header {
   background: #101e29;
 }
 .er-history[open] {
+  max-width: 96vw;
+  max-height: 96dvh;
   display: flex;
   flex-direction: column;
 }
@@ -350,8 +361,8 @@ dialog header {
 }
 @media (hover: hover) {
   :is(.er-tools, .er-start, dialog, .er-choices, .er-result) button:enabled:hover {
-    background: #fff0c9;
-    color: #111d26;
+    filter: brightness(1.12);
+    box-shadow: inset 0 0 0 1px var(--border-hover);
   }
 }
 .er-start {
@@ -556,7 +567,7 @@ dialog header {
   }
   .er-panel-slot {
     grid-area: 2 / 1;
-    grid-template-columns: repeat(auto-fit, minmax(42%, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(42%, 1fr));
     max-height: 28dvh;
   }
   .er-result {
@@ -620,7 +631,17 @@ dialog header {
   .er-panel-slot section {
     gap: 0;
   }
+}
+@media (max-height: 700px) {
+  .er-history header,
   .er-log .er-round {
-    padding-block: 0.3rem;
+    padding-block: 0.25rem;
+  }
+  .er-log .er-round {
+    gap: 0.2rem;
+    line-height: 1.4;
+  }
+  .er-log .er-deltas {
+    padding-top: 0.2rem;
   }
 }

@@ -1,0 +1,55 @@
+.er-stamina div {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  color: var(--muted);
+}
+.er-stamina div span {
+  flex: 1;
+  height: 6px;
+  background: repeating-linear-gradient(120deg, #bdcfdb38 0 3px, transparent 3px 6px);
+}
+.er-stamina meter {
+  appearance: none;
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  height: 6px;
+  background: #bac8d535;
+}
+.er-stamina meter::-webkit-meter-bar {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.er-stamina meter::-webkit-meter-optimum-value {
+  background: #a7ecea;
+}
+.er-stamina meter::-moz-meter-bar {
+  background: #a7ecea;
+}
+@media (max-aspect-ratio: 6 / 5), (max-width: 780px) and (min-height: 520px) {
+  .er-stamina div {
+    gap: 0.3em;
+  }
+  .er-stamina div span {
+    height: 4px;
+  }
+}
+@media (max-width: 780px) and (max-height: 700px) and (orientation: portrait) {
+  .er-stamina {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 0.3em;
+  }
+  .er-stamina > :is(h2, div:has(meter)) {
+    grid-column: 1 / -1;
+  }
+  .er-stamina [role="img"] {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.1em;
+  }
+  .er-stamina div span {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}

@@ -24,8 +24,12 @@ export function minutesUntilNextMorning(now: number): number {
   return MINUTES_PER_DAY - (now % MINUTES_PER_DAY);
 }
 
-export function formatDayClock({ day, minuteOfDay, period }: DayClockView): string {
+export function dayClockParts({ day, minuteOfDay, period }: DayClockView) {
   const hh = String(Math.floor(minuteOfDay / 60)).padStart(2, "0");
   const mm = String(minuteOfDay % 60).padStart(2, "0");
-  return `第${day}天 ${hh}:${mm} · ${period}`;
+  return [`第${day}天`, `${hh}:${mm}`, `· ${period}`] as const;
+}
+
+export function formatDayClock(clock: DayClockView): string {
+  return dayClockParts(clock).join(" ");
 }

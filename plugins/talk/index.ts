@@ -15,6 +15,7 @@ import { staminaPlugin, staminaView } from "@erark/plugin-stamina";
 import { locationOf, nameOf, npcsInRoom, resolveWorld, sameRoom, worldPlugin } from "@erark/plugin-world";
 import type { NarrativePiece, StoryPacket } from "@erark/protocol";
 import { ACTIONS, EVENTS, FIELDS, INSTRUCTIONS, MAPS, NARRATE } from "@erark/session";
+import { TALK_ACTION, talkChoiceId } from "./shared.ts";
 
 interface Conditions {
   readonly rooms?: readonly string[];
@@ -41,7 +42,9 @@ export const DIALOGUES: Point<DialogueEntry> = definePoint<DialogueEntry>("talk.
 export const STORY_EVENTS: Point<StoryEventDef> = definePoint<StoryEventDef>("talk.story_events");
 const LAST_TALK = entityField<string>("talk.last_line", "");
 const SEEN_EVENTS = globalMap<number>("talk.seen_events");
-export const TALK_ACTION = "talk.talk";
+
+export { TALK_ACTION };
+
 const FALLBACK_LINE = "谢谢您抽空陪我聊一会儿，博士。";
 
 function talkTarget(args: Json): Json | undefined {
@@ -137,7 +140,7 @@ export const talkPlugin: PluginDef = definePlugin({
     }),
     contribute(INSTRUCTIONS, TALK_ACTION, (r) =>
       npcsInRoom(r, locationOf(r, r.playerId)).map((target) => ({
-        id: `${TALK_ACTION}.${target}`,
+        id: talkChoiceId(target),
         label: `与${nameOf(r, target)}交谈`,
         action: TALK_ACTION,
         args: { target },
