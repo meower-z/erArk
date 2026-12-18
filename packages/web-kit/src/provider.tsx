@@ -115,44 +115,41 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
       const completed: (readonly TurnPacket[])[] = [];
       stateRef.current = { ...cur, waiting: true, result: acting ? [] : cur.result };
       setState(stateRef.current);
-      let latest = cur.frame;
+      let frame = cur.frame;
+      let { packets, packetTurns } = cur;
+      let result: ActionResult | undefined = acting ? completed : undefined;
+      let crashed = false;
       try {
         for (const step of steps) {
           let msg: ClientMsg;
           if (typeof step === "string") {
-            if (latest.screen === "menu" || !latest.snapshot.choices.some(({ id }) => id === step)) return false;
-            msg = { t: "act", rev: latest.snapshot.rev, choice: step };
+            if (frame.screen === "menu" || !frame.snapshot.choices.some(({ id }) => id === step)) return false;
+            msg = { t: "act", rev: frame.snapshot.rev, choice: step };
           } else {
             msg = step;
           }
           const reply = await send(msg);
           if (sessionRef.current !== session) return false;
-          const { frame } = reply;
-          latest = frame;
+          frame = reply.frame;
           const accepted = reply.status === 200 && frame.error === undefined;
           if (reply.status === 409) completed.length = 0;
           else if (accepted && msg.t === "act") completed.push(frame.packets);
-          setState((s) => {
-            if (msg.t !== "act" && frame.offset === s.packets.length && frame.packets.length === 0) {
-              return { ...s, frame };
-            }
-            const packets = applyFrame(s.packets, frame);
-            const packetTurns = applyPacketTurns(s.packetTurns, frame);
-            let result = s.result;
-            if (accepted && msg.t === "load")
-              result = [frame.packets.filter((p) => p.kind === "story" && !p.story?.length)];
-            if (msg.t === "new_game") result = [];
-            return { ...s, frame, packets, packetTurns, result };
-          });
+          if (frame.offset !== packets.length || frame.packets.length > 0) {
+            packets = applyFrame(packets, frame);
+            packetTurns = applyPacketTurns(packetTurns, frame);
+          }
+          if (accepted && msg.t === "load")
+            result = [frame.packets.filter((p) => p.kind === "story" && !p.story?.length)];
+          if (msg.t === "new_game") result = [];
           if (!accepted) return false;
         }
         return true;
       } catch {
-        if (sessionRef.current === session) setState((s) => ({ ...s, crashed: true }));
+        crashed = true;
         return false;
       } finally {
         if (sessionRef.current === session) {
-          setState((s) => ({ ...s, waiting: false, result: acting ? completed : s.result }));
+          setState((s) => ({ frame, packets, packetTurns, waiting: false, crashed, result: result ?? s.result }));
         }
       }
     },
