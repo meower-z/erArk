@@ -1,13 +1,33 @@
 import type { PluginDef } from "@erark/base";
-import type { ClientMsg, Frame, RpcResult, TurnPacket } from "@erark/protocol";
+import { type ClientMsg, type Frame, type RpcResult, SAVE_SLOTS, type TurnPacket } from "@erark/protocol";
 
 export type RpcTransport = (msg: ClientMsg) => Promise<RpcResult>;
+
+function isSaveSlotInfo(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const slot = value as Record<string, unknown>;
+  return (
+    SAVE_SLOTS.some((id) => id === slot.id) &&
+    slot.kind === (slot.id === "auto" ? "auto" : "manual") &&
+    typeof slot.savedAt === "string" &&
+    Number.isFinite(Date.parse(slot.savedAt)) &&
+    new Date(slot.savedAt).toISOString() === slot.savedAt &&
+    typeof slot.summary === "string" &&
+    typeof slot.now === "number" &&
+    Number.isSafeInteger(slot.now) &&
+    slot.now >= 0
+  );
+}
 
 function isFrame(v: unknown): v is Frame {
   if (typeof v !== "object" || v === null) return false;
   const f = v as Record<string, unknown>;
   const s = f.snapshot as Record<string, unknown> | null | undefined;
   return (
+    (f.screen === undefined || f.screen === "menu" || f.screen === "playing") &&
+    (f.canResume === undefined || typeof f.canResume === "boolean") &&
+    (f.saves === undefined || (Array.isArray(f.saves) && f.saves.every(isSaveSlotInfo))) &&
+    (f.error === undefined || typeof f.error === "string") &&
     Array.isArray(f.enabledPlugins) &&
     f.enabledPlugins.every((id) => typeof id === "string") &&
     Array.isArray(f.packets) &&
