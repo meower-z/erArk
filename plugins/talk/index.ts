@@ -116,7 +116,8 @@ export const talkPlugin: PluginDef = definePlugin({
       scope: "global",
       priority: 0,
       watch: [WATCH_CLOCK, WATCH_ACTIONS, SEEN_EVENTS],
-      trigger: (v, assembly) => v.clock > 0 && nextEvent(v, assembly) !== undefined,
+      trigger: (v, assembly) =>
+        v.clock > 0 && v.actionOf(v.playerId) === undefined && nextEvent(v, assembly) !== undefined,
       handle(w, assembly) {
         const event = nextEvent(w, assembly);
         if (event) w.putGlobalMap(SEEN_EVENTS, event[0], w.clock);

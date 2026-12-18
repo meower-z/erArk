@@ -308,3 +308,56 @@ test("companion reactions skip characters who arrive during the player action", 
   assert.equal(session.crashed, false);
   session.verifyIndexes();
 });
+
+test("upgraded saves narrate newly eligible story events on the next turn instead of swallowing them", () => {
+  const storage = new Map<string, string>();
+  const saveStorage = {
+    read: (slot: string) => storage.get(slot) ?? null,
+    write: (slot: string, content: string) => {
+      storage.set(slot, content);
+    },
+    delete: (slot: string) => storage.delete(slot),
+  };
+  const before = createSession({
+    assembly: assemble([worldPlugin, tinyMap, favorabilityPlugin, talkPlugin]),
+    saveStorage,
+  });
+  before.handle({ t: "new_game" });
+  for (let i = 0; i < 6; i++) before.handle({ t: "act", rev: before.snapshot.rev, choice: TALK_AMIYA });
+  assert.equal(before.handle({ t: "save", slot: "slot-1" }).status, 200);
+
+  const story = [{ kind: "text", text: "milestone" }] as const;
+  const upgradedMap = definePlugin({
+    id: tinyMap.id,
+    requires: [worldPlugin],
+    contributions: [
+      ...(tinyMap.contributions ?? []),
+      contribute(STORY_EVENTS, "tiny.fav3", { characterId: "amiya", minFavorability: 3, notice: "fav3", story }),
+      contribute(STORY_EVENTS, "tiny.fav6", { characterId: "amiya", minFavorability: 6, notice: "fav6", story }),
+    ],
+  });
+  const after = createSession({
+    assembly: assemble([worldPlugin, upgradedMap, favorabilityPlugin, talkPlugin]),
+    saveStorage,
+  });
+  assert.equal(after.handle({ t: "load", slot: "slot-1" }).status, 200);
+  const first = after.handle({ t: "act", rev: after.snapshot.rev, choice: TALK_AMIYA });
+  assert.deepEqual(
+    first.frame.packets.flatMap((packet) =>
+      packet.kind === "story" && packet.facts.action.startsWith("tiny.fav")
+        ? [[packet.facts.now, packet.notice?.[0]?.text]]
+        : [],
+    ),
+    [
+      [70, "fav3"],
+      [70, "fav6"],
+    ],
+  );
+  const second = after.handle({ t: "act", rev: after.snapshot.rev, choice: TALK_AMIYA });
+  assert.equal(
+    second.frame.packets.some((packet) => packet.kind === "story" && packet.facts.action.startsWith("tiny.fav")),
+    false,
+  );
+  assert.equal(after.crashed, false);
+  after.verifyIndexes();
+});
