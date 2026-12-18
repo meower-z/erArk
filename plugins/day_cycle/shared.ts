@@ -20,6 +20,10 @@ export function getDayClock(now: number) {
 export type DayClockView = ReturnType<typeof getDayClock>;
 export const DAY_CLOCK_VIEW: ViewKey<DayClockView> = defineView<DayClockView>("day_cycle.clock");
 
+export function minutesUntilNextMorning(now: number): number {
+  return MINUTES_PER_DAY - (now % MINUTES_PER_DAY);
+}
+
 export function formatDayClock({ day, minuteOfDay, period }: DayClockView): string {
   const hh = String(Math.floor(minuteOfDay / 60)).padStart(2, "0");
   const mm = String(minuteOfDay % 60).padStart(2, "0");

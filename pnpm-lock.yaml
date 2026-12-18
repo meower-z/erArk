@@ -126,6 +126,9 @@ importers:
       '@erark/base':
         specifier: workspace:*
         version: link:../../packages/base
+      '@erark/plugin-stamina':
+        specifier: workspace:*
+        version: link:../stamina
       '@erark/plugin-world':
         specifier: workspace:*
         version: link:../world
@@ -139,6 +142,33 @@ importers:
       '@erark/session':
         specifier: workspace:*
         version: link:../../packages/session
+
+  plugins/stamina:
+    dependencies:
+      '@erark/base':
+        specifier: workspace:*
+        version: link:../../packages/base
+      '@erark/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@erark/plugin-day-cycle':
+        specifier: workspace:*
+        version: link:../day_cycle
+      '@erark/plugin-world':
+        specifier: workspace:*
+        version: link:../world
+      '@erark/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@erark/session':
+        specifier: workspace:*
+        version: link:../../packages/session
+      '@erark/web-kit':
+        specifier: workspace:*
+        version: link:../../packages/web-kit
+      preact:
+        specifier: 10.29.8
+        version: 10.29.8
 
   plugins/talk:
     dependencies:

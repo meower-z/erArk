@@ -1,4 +1,5 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
+import { STAMINA_ROOMS } from "@erark/plugin-stamina";
 import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
 
 export const rhodesIslandPlugin: PluginDef = definePlugin({
@@ -26,6 +27,9 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
       name: "罗德岛食堂",
       exits: ["corridor"],
     }),
+    contribute(STAMINA_ROOMS, "rhodes_island.dorm", { roomId: "dorm", activities: ["sleep", "rest"] }),
+    contribute(STAMINA_ROOMS, "rhodes_island.office", { roomId: "office", activities: ["rest", "work"] }),
+    contribute(STAMINA_ROOMS, "rhodes_island.canteen", { roomId: "canteen", activities: ["rest", "meal"] }),
     contribute(CHARACTERS, "rhodes_island.amiya", {
       id: "amiya",
       name: "阿米娅",

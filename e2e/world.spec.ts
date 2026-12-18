@@ -131,6 +131,40 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   assert.deepEqual(pageErrors, []);
 });
 
+test("stamina follows the player from work to rest, meals and sleep", async (t) => {
+  const running = await startServer();
+  t.after(() => running.close());
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto(running.url);
+  const stamina = page.locator(".er-stamina");
+  assert.equal(await stamina.textContent(), "体力 100/100 · 精力充沛");
+  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往博士办公室");
+  for (let i = 0; i < 6; i++) await choose(page, "处理日常事务");
+  assert.equal(await stamina.textContent(), "体力 26/100 · 略显疲惫");
+  await choose(page, "小憩片刻");
+  assert.equal(await stamina.textContent(), "体力 46/100 · 略显疲惫");
+  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往罗德岛食堂");
+  await choose(page, "享用简餐");
+  assert.equal(await stamina.textContent(), "体力 79/100 · 精力充沛");
+  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往博士办公室");
+  for (let i = 0; i < 4; i++) await choose(page, "处理日常事务");
+  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往博士宿舍");
+  await checkLayout(page);
+  await choose(page, "回床睡觉（至次日 07:00）");
+  assert.equal(await page.locator(".er-clock").textContent(), "第2天 07:00 · 清晨");
+  assert.equal(
+    await page.locator(".er-notice").last().textContent(),
+    "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
+  );
+  assert.equal(await stamina.textContent(), "体力 100/100 · 精力充沛");
+});
+
 test("world runs cleanly in the browser with zero rooms when rhodes_island is toggled off", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "erark-world-empty-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
