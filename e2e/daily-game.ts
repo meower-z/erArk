@@ -22,9 +22,8 @@ export async function openGame(t: TestContext, options: ServerOptions = {}) {
 
 export async function choose(page: Page, name: string, times = 1) {
   for (let i = 0; i < times; i++) {
+    const rev = Number(await page.locator(".er-tail").getAttribute("data-rev"));
     await page.getByRole("button", { name }).click();
-    await page.locator('.er-cue[data-active="true"]').waitFor();
-    await page.locator(".er-viewport").click({ button: "right" });
-    await page.locator(".er-tail").waitFor();
+    await page.locator(`.er-tail[data-rev="${rev + 1}"]`).waitFor();
   }
 }

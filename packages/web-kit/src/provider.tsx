@@ -2,17 +2,7 @@ import { type Assembly, assemble, definePoint, type PluginDef, type Point } from
 import type { ClientMsg, Frame, GameScreen, Json, SaveSlotInfo, Snapshot, TurnPacket, ViewKey } from "@erark/protocol";
 import { Component, type ComponentChildren, type ComponentType, createContext } from "preact";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import {
-  createPagerState,
-  type PagerMetrics,
-  type PagerState,
-  proceedPager,
-  receiveTurn,
-  reconcilePager,
-  replayPager,
-  skipPager,
-} from "./pager.ts";
-import { applyFrame, applyPacketTurns, type RpcTransport, selectEnabledPlugins, shouldReplayActFrame } from "./rpc.ts";
+import { applyFrame, applyPacketTurns, type RpcTransport, selectEnabledPlugins } from "./rpc.ts";
 
 export const PANELS: Point<ComponentType> = definePoint<ComponentType>("web.panels");
 export const CLOCK_HEADER: Point<ComponentType> = definePoint<ComponentType>("web.clock_header");
@@ -20,6 +10,7 @@ export const CLOCK_HEADER: Point<ComponentType> = definePoint<ComponentType>("we
 export interface Game {
   readonly snapshot: Snapshot;
   readonly packets: readonly TurnPacket[];
+  readonly packetTurns: readonly number[];
   readonly waiting: boolean;
   readonly crashed: boolean;
   readonly assembly: Assembly;
@@ -31,13 +22,6 @@ export interface Game {
   readonly act: (choiceId: string) => void;
 }
 
-export interface PagerContextValue {
-  readonly pager: PagerState;
-  readonly reconcile: (metrics: PagerMetrics) => void;
-  readonly proceed: (viewportHeight: number, unreadHeight: number) => void;
-  readonly skip: () => void;
-}
-
 export interface GameProviderProps {
   readonly send: RpcTransport;
   readonly plugins?: readonly PluginDef[];
@@ -46,7 +30,6 @@ export interface GameProviderProps {
 }
 
 const GameContext = createContext<Game | null>(null);
-const PagerContext = createContext<PagerContextValue | null>(null);
 
 export function CrashBanner({ message = "后端已停止运行" }: { readonly message?: string }) {
   return (
@@ -87,11 +70,10 @@ export function GameProvider(props: GameProviderProps) {
 const INITIAL_PROVIDER_STATE: {
   readonly frame: Frame | null;
   readonly packets: readonly TurnPacket[];
-  readonly packetTurns: readonly (number | undefined)[];
-  readonly pager: PagerState;
+  readonly packetTurns: readonly number[];
   readonly waiting: boolean;
   readonly crashed: boolean;
-} = { frame: null, packets: [], packetTurns: [], pager: createPagerState(), waiting: true, crashed: false };
+} = { frame: null, packets: [], packetTurns: [], waiting: true, crashed: false };
 
 function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }: GameProviderProps) {
   const [state, setState] = useState(INITIAL_PROVIDER_STATE);
@@ -108,8 +90,7 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
         if (sessionRef.current !== session) return;
         const packets = applyFrame([], frame);
         const packetTurns = applyPacketTurns([], frame);
-        const pager = replayPager(packets, packetTurns);
-        setState({ frame, packets, packetTurns, pager, waiting: false, crashed: false });
+        setState({ frame, packets, packetTurns, waiting: false, crashed: false });
       },
       () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
     );
@@ -135,11 +116,7 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
           }
           const packets = applyFrame(s.packets, frame);
           const packetTurns = applyPacketTurns(s.packetTurns, frame);
-          const pager =
-            msg.t === "act" && !shouldReplayActFrame(s.packets.length, msg.rev, reply)
-              ? receiveTurn(s.pager, frame.packets)
-              : replayPager(packets, packetTurns);
-          return { frame, packets, packetTurns, pager, waiting: false, crashed: false };
+          return { frame, packets, packetTurns, waiting: false, crashed: false };
         });
         return reply.status === 200;
       } catch {
@@ -152,33 +129,12 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
 
   const act = useCallback(
     (choice: string) => {
-      const { frame, pager } = stateRef.current;
-      if (frame === null || frame.screen === "menu" || pager.slot !== "panel") return;
+      const { frame } = stateRef.current;
+      if (frame === null || frame.screen === "menu") return;
       void sendSession({ t: "act", rev: frame.snapshot.rev, choice });
     },
     [sendSession],
   );
-
-  const reconcile = useCallback((metrics: PagerMetrics) => {
-    setState((s) => {
-      const next = reconcilePager(s.pager, metrics);
-      return next === s.pager ? s : { ...s, pager: next };
-    });
-  }, []);
-
-  const proceed = useCallback((viewportHeight: number, unreadHeight: number) => {
-    setState((s) => {
-      const next = proceedPager(s.pager, viewportHeight, unreadHeight);
-      return next === s.pager ? s : { ...s, pager: next };
-    });
-  }, []);
-
-  const skip = useCallback(() => {
-    setState((s) => {
-      const next = skipPager(s.pager);
-      return next === s.pager ? s : { ...s, pager: next };
-    });
-  }, []);
 
   const enabledKey = state.frame === null ? null : JSON.stringify(state.frame.enabledPlugins);
   const resolvedAssembly = useMemo(() => {
@@ -193,6 +149,7 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
         ? {
             snapshot: state.frame.snapshot,
             packets: state.packets,
+            packetTurns: state.packetTurns,
             waiting: state.waiting,
             crashed: state.crashed,
             assembly: resolvedAssembly,
@@ -204,17 +161,7 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
             act,
           }
         : null,
-    [state.frame, state.packets, state.waiting, state.crashed, resolvedAssembly, sendSession, act],
-  );
-
-  const pagerContext = useMemo<PagerContextValue>(
-    () => ({
-      pager: state.pager,
-      reconcile,
-      proceed,
-      skip,
-    }),
-    [state.pager, reconcile, proceed, skip],
+    [state, resolvedAssembly, sendSession, act],
   );
 
   if (game === null) {
@@ -226,23 +173,13 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
       </main>
     );
   }
-  return (
-    <GameContext.Provider value={game}>
-      <PagerContext.Provider value={pagerContext}>{children}</PagerContext.Provider>
-    </GameContext.Provider>
-  );
+  return <GameContext.Provider value={game}>{children}</GameContext.Provider>;
 }
 
 export function useGame(): Game {
   const game = useContext(GameContext);
   if (game === null) throw new Error("useGame() must be called inside GameProvider");
   return game;
-}
-
-export function usePager(): PagerContextValue {
-  const ctx = useContext(PagerContext);
-  if (ctx === null) throw new Error("usePager() must be called inside GameProvider");
-  return ctx;
 }
 
 export function useView<T extends Json>(key: ViewKey<T>): T {

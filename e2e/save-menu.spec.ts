@@ -6,13 +6,7 @@ import test from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { createFileSlotStorage } from "../apps/server/src/saves.ts";
 import { startServer } from "../apps/server/src/server.ts";
-
-async function choose(page: Page, name: string) {
-  await page.getByRole("button", { name }).click();
-  await page.locator('.er-cue[data-active="true"]').waitFor();
-  await page.locator(".er-viewport").click({ button: "right" });
-  await page.locator(".er-tail").waitFor();
-}
+import { choose } from "./daily-game.ts";
 
 async function checkLayout(page: Page, view: string) {
   const overflow = await page.evaluate(() =>
