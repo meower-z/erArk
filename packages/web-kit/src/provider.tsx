@@ -1,5 +1,5 @@
 import { type Assembly, assemble, definePoint, type PluginDef, type Point } from "@erark/base";
-import type { Frame, Json, Snapshot, TurnPacket, ViewKey } from "@erark/protocol";
+import type { ClientMsg, Frame, GameScreen, Json, SaveSlotInfo, Snapshot, TurnPacket, ViewKey } from "@erark/protocol";
 import { Component, type ComponentChildren, type ComponentType, createContext } from "preact";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
@@ -23,6 +23,11 @@ export interface Game {
   readonly waiting: boolean;
   readonly crashed: boolean;
   readonly assembly: Assembly;
+  readonly screen: GameScreen;
+  readonly canResume: boolean;
+  readonly saves: readonly SaveSlotInfo[] | undefined;
+  readonly error: string | undefined;
+  readonly sendSession: (msg: Exclude<ClientMsg, { t: "hello" | "act" }>) => Promise<boolean>;
   readonly act: (choiceId: string) => void;
 }
 
@@ -113,31 +118,45 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
     };
   }, [send]);
 
-  const act = useCallback(
-    (choiceId: string) => {
+  const sendSession = useCallback(
+    async (msg: Exclude<ClientMsg, { t: "hello" }>) => {
       const cur = stateRef.current;
-      if (cur.frame === null || cur.waiting || cur.crashed || cur.pager.slot !== "panel") return;
+      if (cur.frame === null || cur.waiting || cur.crashed) return false;
       const session = sessionRef.current;
-      const sentRev = cur.frame.snapshot.rev;
       stateRef.current = { ...cur, waiting: true };
       setState((s) => ({ ...s, waiting: true }));
-      send({ t: "act", rev: sentRev, choice: choiceId }).then(
-        (reply) => {
-          if (sessionRef.current !== session) return;
-          const { frame } = reply;
-          setState((s) => {
-            const packets = applyFrame(s.packets, frame);
-            const packetTurns = applyPacketTurns(s.packetTurns, frame);
-            const pager = shouldReplayActFrame(s.packets.length, sentRev, reply)
-              ? replayPager(packets, packetTurns)
-              : receiveTurn(s.pager, frame.packets);
-            return { frame, packets, packetTurns, pager, waiting: false, crashed: false };
-          });
-        },
-        () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
-      );
+      try {
+        const reply = await send(msg);
+        if (sessionRef.current !== session) return false;
+        const { frame } = reply;
+        setState((s) => {
+          if (msg.t !== "act" && frame.offset === s.packets.length && frame.packets.length === 0) {
+            return { ...s, frame, waiting: false };
+          }
+          const packets = applyFrame(s.packets, frame);
+          const packetTurns = applyPacketTurns(s.packetTurns, frame);
+          const pager =
+            msg.t === "act" && !shouldReplayActFrame(s.packets.length, msg.rev, reply)
+              ? receiveTurn(s.pager, frame.packets)
+              : replayPager(packets, packetTurns);
+          return { frame, packets, packetTurns, pager, waiting: false, crashed: false };
+        });
+        return reply.status === 200;
+      } catch {
+        if (sessionRef.current === session) setState((s) => ({ ...s, waiting: false, crashed: true }));
+        return false;
+      }
     },
     [send],
+  );
+
+  const act = useCallback(
+    (choice: string) => {
+      const { frame, pager } = stateRef.current;
+      if (frame === null || frame.screen === "menu" || pager.slot !== "panel") return;
+      void sendSession({ t: "act", rev: frame.snapshot.rev, choice });
+    },
+    [sendSession],
   );
 
   const reconcile = useCallback((metrics: PagerMetrics) => {
@@ -177,10 +196,15 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
             waiting: state.waiting,
             crashed: state.crashed,
             assembly: resolvedAssembly,
+            screen: state.frame.screen ?? "playing",
+            canResume: state.frame.canResume ?? false,
+            saves: state.frame.saves,
+            error: state.frame.error,
+            sendSession,
             act,
           }
         : null,
-    [state.frame, state.packets, state.waiting, state.crashed, resolvedAssembly, act],
+    [state.frame, state.packets, state.waiting, state.crashed, resolvedAssembly, sendSession, act],
   );
 
   const pagerContext = useMemo<PagerContextValue>(

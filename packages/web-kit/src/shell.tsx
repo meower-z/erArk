@@ -13,6 +13,7 @@ import {
 } from "./pager.ts";
 import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePager, usePoint } from "./provider.tsx";
 import { formatGameTime } from "./rpc.ts";
+import { SaveHeaderActions, StartMenu } from "./save-menu.tsx";
 
 export function SectionRule({ title }: { readonly title: string }) {
   return (
@@ -146,16 +147,20 @@ export function Choices() {
 }
 
 export function TailPanel() {
-  const { snapshot, crashed } = useGame();
+  const { snapshot, crashed, saves, error } = useGame();
   const panels = usePoint(PANELS);
   const ClockHeader = usePoint(CLOCK_HEADER).at(-1)?.[1];
   return (
     <section class="er-tail" data-rev={snapshot.rev}>
-      <header class="er-clock">{ClockHeader ? <ClockHeader /> : <time>{formatGameTime(snapshot.now)}</time>}</header>
+      <header class="er-clock">
+        {ClockHeader ? <ClockHeader /> : <time>{formatGameTime(snapshot.now)}</time>}
+        {saves !== undefined && <SaveHeaderActions />}
+      </header>
       {crashed ? (
         <CrashBanner />
       ) : (
         <>
+          {error && <CrashBanner message={error} />}
           <div class="er-panel-slot">
             {panels.map(([key, Panel]) => (
               <Panel key={key} />
@@ -173,6 +178,10 @@ function isFinePointer(): boolean {
 }
 
 export function GameShell() {
+  return useGame().screen === "menu" ? <StartMenu /> : <PlayingGame />;
+}
+
+function PlayingGame() {
   const { snapshot, waiting, crashed, act } = useGame();
   const { pager, reconcile, proceed, skip } = usePager();
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -305,7 +314,10 @@ export function GameShell() {
     if (vp === null) return;
     const onClick = (e: MouseEvent) => {
       if (e.button !== 0) return;
-      if (e.target instanceof Element && e.target.closest("button, a, input, textarea, select, [role='button']")) {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("dialog, button, a, input, textarea, select, [role='button']")
+      ) {
         return;
       }
       const rect = vp.getBoundingClientRect();
@@ -315,6 +327,7 @@ export function GameShell() {
       continueOrFollow();
     };
     const onContextMenu = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest("dialog")) return;
       e.preventDefault();
       setMode("follow");
       skip();
@@ -330,6 +343,7 @@ export function GameShell() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("dialog")) return;
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "PageUp" || e.key === "PageDown") {
         const vp = viewportRef.current;

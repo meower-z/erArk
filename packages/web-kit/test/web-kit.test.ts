@@ -269,3 +269,26 @@ test("formatGameTime formats minutes into day and 24-hour clock", () => {
   assert.equal(formatGameTime(1505), "第2天 01:05");
   assert.equal(formatGameTime(-10), "第1天 00:00");
 });
+
+test("RPC rejects malformed menu metadata and invalid save slots", async () => {
+  const save = { id: "auto", kind: "auto", savedAt: "2026-01-01T12:00:00.000Z", summary: "博士宿舍", now: 0 };
+  const invalidSlots = [
+    null,
+    { ...save, id: "slot-7", kind: "manual" },
+    { ...save, kind: "manual" },
+    { ...save, savedAt: "yesterday" },
+    { ...save, summary: 1 },
+    { ...save, now: -1 },
+  ];
+  for (const fields of [
+    { screen: "unknown" },
+    { canResume: "false" },
+    { error: 409 },
+    { saves: {} },
+    ...invalidSlots.map((slot) => ({ saves: [slot] })),
+  ]) {
+    const body = encodeURIComponent(JSON.stringify({ ...makeFrame(), ...fields }));
+    const send = createRpcTransport(`data:application/json,${body}`);
+    await assert.rejects(() => send({ t: "hello" }), /Invalid frame payload/);
+  }
+});
