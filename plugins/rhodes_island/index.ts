@@ -4,32 +4,14 @@ import { STAMINA_ROOMS } from "@erark/plugin-stamina";
 import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
 import { events } from "./events.ts";
 import { kojo } from "./kojo.ts";
+import { rooms } from "./shared.ts";
 
 export const rhodesIslandPlugin: PluginDef = definePlugin({
   id: "rhodes_island",
   requires: [worldPlugin],
   contributions: [
     contribute(PLAYER_START, "rhodes_island.start", { name: "博士", startRoom: "dorm" }),
-    contribute(ROOMS, "rhodes_island.dorm", {
-      id: "dorm",
-      name: "博士宿舍",
-      exits: ["corridor"],
-    }),
-    contribute(ROOMS, "rhodes_island.corridor", {
-      id: "corridor",
-      name: "罗德岛走廊",
-      exits: ["dorm", "office", "canteen"],
-    }),
-    contribute(ROOMS, "rhodes_island.office", {
-      id: "office",
-      name: "博士办公室",
-      exits: ["corridor"],
-    }),
-    contribute(ROOMS, "rhodes_island.canteen", {
-      id: "canteen",
-      name: "罗德岛食堂",
-      exits: ["corridor"],
-    }),
+    ...Object.entries(rooms).map(([id, room]) => contribute(ROOMS, `rhodes_island.${id}`, { id, ...room })),
     contribute(STAMINA_ROOMS, "rhodes_island.dorm", { roomId: "dorm", activities: ["sleep", "rest"] }),
     contribute(STAMINA_ROOMS, "rhodes_island.office", { roomId: "office", activities: ["rest", "work"] }),
     contribute(STAMINA_ROOMS, "rhodes_island.canteen", { roomId: "canteen", activities: ["rest", "meal"] }),

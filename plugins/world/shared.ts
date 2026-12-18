@@ -12,3 +12,7 @@ export type SceneView = {
 };
 
 export const SCENE_VIEW: ViewKey<SceneView> = defineView<SceneView>("world.scene");
+
+export function moveChoiceId(roomId: string): string {
+  return `world.move.${roomId}`;
+}
