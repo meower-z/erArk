@@ -13,11 +13,34 @@ function start(...entries: CharacterSchedule[]) {
   const fixture = definePlugin({
     id: "fixture",
     contributions: [
-      contribute(ROOMS, "fixture.hall", { id: "hall", name: "Hall", exits: ["home", "office", "annex"] }),
-      contribute(ROOMS, "fixture.home", { id: "home", name: "Home", exits: ["detour", "hall"] }),
-      contribute(ROOMS, "fixture.detour", { id: "detour", name: "Detour", exits: ["home", "hall", "annex"] }),
+      contribute(ROOMS, "fixture.hall", {
+        id: "hall",
+        name: "Hall",
+        exits: [
+          ["home", 5],
+          ["office", 5],
+          ["annex", 5],
+        ],
+      }),
+      contribute(ROOMS, "fixture.home", {
+        id: "home",
+        name: "Home",
+        exits: [
+          ["detour", 5],
+          ["hall", 5],
+        ],
+      }),
+      contribute(ROOMS, "fixture.detour", {
+        id: "detour",
+        name: "Detour",
+        exits: [
+          ["home", 5],
+          ["hall", 5],
+          ["annex", 5],
+        ],
+      }),
       contribute(ROOMS, "fixture.annex", { id: "annex", name: "Annex", exits: [] }),
-      contribute(ROOMS, "fixture.office", { id: "office", name: "Office", exits: ["hall"] }),
+      contribute(ROOMS, "fixture.office", { id: "office", name: "Office", exits: [["hall", 5]] }),
       contribute(CHARACTERS, "fixture.npc", { id: "npc", name: "A", startRoom: "home" }),
       ...entries.map((value, i) => contribute(SCHEDULES, `fixture.entry${i}`, value)),
       ...[5, 60, 61].flatMap((minutes) => {

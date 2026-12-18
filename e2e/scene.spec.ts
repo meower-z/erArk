@@ -28,22 +28,22 @@ test("the map walks each exit on the route and portraits follow the occupants", 
   const saveDir = await mkdtemp(join(tmpdir(), "erark-scene-"));
   t.after(() => rm(saveDir, { recursive: true, force: true }));
   const page = await openGame(t, { saveDir });
-  assert.equal(await room(page, "博士宿舍").getAttribute("aria-current"), "location");
-  assert.ok(await room(page, "博士宿舍").isDisabled());
-  assert.ok(await room(page, "罗德岛食堂").isEnabled());
+  assert.equal(await room(page, "博士房间").getAttribute("aria-current"), "location");
+  assert.ok(await room(page, "博士房间").isDisabled());
+  assert.ok(await room(page, "食堂").isEnabled());
   assert.ok(await room(page, "博士办公室").isEnabled());
   assert.equal(await page.locator(".er-person img").count(), 0);
-  await go(page, "罗德岛走廊");
-  assert.equal(await room(page, "罗德岛走廊").getAttribute("aria-current"), "location");
-  assert.match(await page.locator(".er-clock").innerText(), /07:05/);
-  assert.ok(await room(page, "博士宿舍").isEnabled());
+  await go(page, "走廊");
+  assert.equal(await room(page, "走廊").getAttribute("aria-current"), "location");
+  assert.match(await page.locator(".er-clock").innerText(), /07:01/);
+  assert.ok(await room(page, "博士房间").isEnabled());
   assert.ok(await room(page, "博士办公室").isEnabled());
-  await go(page, "罗德岛食堂");
+  await go(page, "食堂");
   await checkPortrait(page, "阿米娅");
   await page.setViewportSize({ width: 1280, height: 800 });
   await checkPortrait(page, "阿米娅");
   await go(page, "博士办公室");
-  assert.match(await page.locator(".er-clock").innerText(), /07:20/);
+  assert.match(await page.locator(".er-clock").innerText(), /07:24/);
   assert.match(await page.locator(".er-stamina").innerText(), /96\/100/);
   const result = page.getByRole("log");
   assert.match(await result.innerText(), /来到了博士办公室.*-2/s);
@@ -51,7 +51,7 @@ test("the map walks each exit on the route and portraits follow the occupants", 
   assert.equal(await page.getByRole("button", { name: /关闭|行动结果/ }).count(), 0);
   await page.getByRole("button", { name: "行动记录" }).click();
   const history = await page.getByRole("dialog").innerText();
-  assert.match(history, /来到了罗德岛走廊.*来到了罗德岛食堂.*来到了罗德岛走廊.*来到了博士办公室/s);
+  assert.match(history, /来到了走廊.*来到了食堂.*来到了走廊.*来到了博士办公室/s);
   await page.keyboard.press("Escape");
   await checkPortrait(page, "凯尔希");
   await choose(page, "消磨一会儿", 3);
@@ -70,7 +70,7 @@ test("the map walks each exit on the route and portraits follow the occupants", 
     assert.ok(Math.abs((left.left + right.right) / 2 - width / 2) <= 1);
     const stamina = await page.locator(".er-stamina").boundingBox();
     const action = await page.locator(".er-choices").boundingBox();
-    const map = await room(page, "罗德岛走廊").boundingBox();
+    const map = await room(page, "走廊").boundingBox();
     assert.ok(stamina && map && action);
     assert.ok(map.y + map.height <= action.y && stamina.y + stamina.height <= action.y);
     assert.ok(map.x + map.width <= stamina.x || map.y + map.height <= stamina.y);
@@ -89,7 +89,7 @@ test("a route stops when the next choice disappears and blocks concurrent comman
     const frame = await response.json();
     if (choice === "world.move.corridor") {
       await hold.promise;
-      frame.snapshot.choices = frame.snapshot.choices.filter(({ id }: { id: string }) => id !== "world.move.canteen");
+      frame.snapshot.choices = frame.snapshot.choices.filter(({ id }: { id: string }) => id !== "world.move.core_gate");
     }
     await route.fulfill({ response, json: frame });
   });
@@ -124,8 +124,8 @@ test("a story on the first leg opens at the destination and never on another tab
   assert.match((await page.locator(".er-scene-room").textContent()) ?? "", /食堂/);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "行动记录" }).click();
-  assert.match(await story.innerText(), /走廊。.*新的一天.*来到了罗德岛食堂/s);
-  await room(other, "宿舍").click();
+  assert.match(await story.innerText(), /走廊。.*新的一天.*来到了食堂/s);
+  await room(other, "博士房间").click();
   await room(other, "食堂，当前位置").waitFor();
   assert.equal(await other.getByRole("dialog").count(), 0);
   assert.equal(await other.getByRole("log").count(), 0);
@@ -150,4 +150,62 @@ test("a resync mid-route discards superseded arrival notices", async (t) => {
   assert.equal(steps, 2);
   assert.equal(await page.getByRole("log").count(), 0);
   assert.equal(await page.getByRole("dialog").count(), 0);
+});
+
+test("the ship map previews regions without walking, then takes one click to travel", async (t) => {
+  const page = await openGame(t);
+  const atlas = page.getByRole("dialog", { name: "罗德岛全舰地图" });
+  const regions = atlas.getByRole("region", { name: "全舰地图", exact: true });
+  const open = page.getByRole("button", { name: "打开全舰地图" });
+  for (const [width, height] of [
+    [1280, 800],
+    [320, 568],
+    [640, 350],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await open.click();
+    assert.equal(await regions.getByRole("button").count(), 22);
+    assert.equal(await regions.getByRole("button", { disabled: true }).count(), 13);
+    assert.ok(await regions.getByRole("button", { name: "控制中枢，当前所在区域", pressed: true }).isVisible());
+    assert.ok(await regions.getByRole("button", { name: "教育区，暂不开放" }).isDisabled());
+    await regions.getByRole("button", { name: "查看医疗部" }).click();
+    assert.ok(await atlas.getByRole("button", { name: "体检科，暂不开放" }).isDisabled());
+    await regions.getByRole("button", { name: "查看生活娱乐区" }).click();
+    assert.ok(await atlas.getByRole("button", { name: "前往食堂，约 12 分钟" }).isEnabled());
+    if (height >= width) {
+      assert.ok(
+        await atlas.locator(".ri-places").evaluate((el) => {
+          const bottom = el.getBoundingClientRect().bottom;
+          return Array.from(el.querySelectorAll("button:enabled")).every(
+            (b) => b.getBoundingClientRect().bottom <= bottom,
+          );
+        }),
+      );
+    }
+    assert.ok(
+      await atlas.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.scrollHeight <= el.clientHeight &&
+          Array.from(el.querySelectorAll("button")).every(
+            (button) => button.scrollHeight <= button.clientHeight + 1 && button.scrollWidth <= button.clientWidth + 1,
+          ),
+      ),
+    );
+    await atlas.getByRole("button", { name: "关闭" }).click();
+    assert.match(await page.locator(".er-clock").innerText(), /07:00/);
+  }
+  await open.click();
+  await regions.getByRole("button", { name: "查看图书馆" }).click();
+  await atlas.getByRole("button", { name: "前往图书馆，约 19 分钟" }).click();
+  await page.locator('.er-scene[data-room="library"]').waitFor();
+  assert.match(await page.locator(".er-clock").innerText(), /07:19/);
+  assert.equal(await atlas.isVisible(), false);
+  assert.doesNotMatch(await page.locator(".er-choices").innerText(), /前往/);
+  await open.click();
+  assert.ok(await regions.getByRole("button", { name: "图书馆，当前所在区域", pressed: true }).isVisible());
+  await page.keyboard.press("Escape");
+  await go(page, "博士房间");
+  assert.match(await page.locator(".er-clock").innerText(), /07:38/);
 });

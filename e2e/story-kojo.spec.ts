@@ -14,8 +14,8 @@ test("Amiya responds to daily life and remembers conversations and story events 
     await choose(page, "与阿米娅交谈");
     return round.locator('.er-packet[data-packet="story"]').first().innerText();
   };
-  await choose(page, "前往罗德岛走廊");
-  await choose(page, "前往罗德岛食堂");
+  await choose(page, "前往走廊");
+  await choose(page, "前往食堂");
   const breakfast = await talk();
   assert.match(breakfast, /食堂里飘着热腾腾的饭菜香气/);
   assert.doesNotMatch(await talk(), /食堂里飘着热腾腾的饭菜香气/);
@@ -44,7 +44,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
 
   await choose(page, "享用简餐");
   assert.match(await round.innerText(), /和博士一起吃饭/);
-  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
   await choose(page, "处理日常事务");
   assert.match(await round.innerText(), /阿米娅来到了博士办公室/);
@@ -54,12 +54,12 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await choose(page, "小憩片刻");
   assert.match(await round.innerText(), /阿米娅放轻了翻动文件的声音/);
   await choose(page, "处理日常事务", 6);
-  await choose(page, "前往罗德岛走廊");
-  await choose(page, "前往博士宿舍");
+  await choose(page, "前往走廊");
+  await choose(page, "前往博士房间");
   await choose(page, "回床睡觉");
   assert.match(await round.innerText(), /【日常事件】新的一天/);
   assert.match(await round.innerText(), /早安，博士！昨晚睡得好吗？/);
   await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
-  await choose(page, "前往罗德岛走廊");
+  await choose(page, "前往走廊");
   assert.doesNotMatch(await round.innerText(), /【日常事件】/);
 });

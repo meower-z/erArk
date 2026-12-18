@@ -49,7 +49,7 @@ for (const viewport of [
     await checkLayout(page, "start");
     if (mobile) await button("开始新游戏").tap();
     else await button("开始新游戏").click();
-    await choose(page, "前往罗德岛走廊");
+    await choose(page, "前往走廊");
     const savedClock = await clock.innerText();
     const history = await log.innerText();
     await button("存档").click();
@@ -69,13 +69,13 @@ for (const viewport of [
     await slot.getByRole("button", { name: "读取" }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await clock.innerText(), savedClock);
-    assert.equal(await page.locator(".er-scene-room").innerText(), "罗德岛走廊");
-    assert.equal(await log.innerText(), `已读取存档（罗德岛走廊 · ${savedClock}）。`);
+    assert.equal(await page.locator(".er-scene-room").innerText(), "走廊");
+    assert.equal(await log.innerText(), `已读取存档（走廊 · ${savedClock}）。`);
 
     await choose(page, "前往博士办公室");
     for (let i = 0; i < 6; i++) await choose(page, "处理日常事务");
-    await choose(page, "前往罗德岛走廊");
-    await choose(page, "前往博士宿舍");
+    await choose(page, "前往走廊");
+    await choose(page, "前往博士房间");
     const beforeSleep = await clock.innerText();
     await choose(page, "回床睡觉");
     assert.equal(await clock.innerText(), "第2天 07:00 · 清晨");
@@ -87,7 +87,7 @@ for (const viewport of [
     await checkLayout(page, "continue");
     await button("继续游戏").click();
     assert.equal(await clock.innerText(), beforeSleep);
-    assert.equal(await page.locator(".er-scene-room").innerText(), "博士宿舍");
+    assert.equal(await page.locator(".er-scene-room").innerText(), "博士房间");
     await button("主菜单").click();
     await button("读取存档").click();
     await dialog.getByText("自动存档（睡前）").waitFor();

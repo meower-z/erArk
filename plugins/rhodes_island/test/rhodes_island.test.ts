@@ -21,19 +21,40 @@ function act(session: Session, choice: string) {
   return res;
 }
 
-test("rhodes_island registers the 4-room core map and starts the player in the dorm", () => {
+function walk(session: Session, ...rooms: string[]) {
+  for (const room of rooms) act(session, `world.move.${room}`);
+}
+
+const toCanteen = ["core_gate", "medical_gate", "leisure_gate", "hall_a", "canteen"];
+
+test("only open rooms are connected and every destination has a route back to the Doctor's room", () => {
   const world = resolveWorld(assemble([worldPlugin, rhodesIslandPlugin]));
-  assert.deepEqual(
-    [...world.rooms.values()].map((r) => [r.id, r.name, r.exits]),
-    [
-      ["dorm", "博士宿舍", ["corridor"]],
-      ["corridor", "罗德岛走廊", ["dorm", "office", "canteen"]],
-      ["office", "博士办公室", ["corridor"]],
-      ["canteen", "罗德岛食堂", ["corridor"]],
-    ],
-  );
+  assert.equal(world.rooms.size, 36);
+  assert.deepEqual(world.moveToward("training_gate", "canteen")?.args, { from: "training_gate", to: "bath_gate" });
+  assert.deepEqual(world.moveToward("leisure_gate", "gym")?.args, { from: "leisure_gate", to: "bath_gate" });
+  for (const id of world.rooms.keys()) {
+    if (id === "dorm") continue;
+    assert.ok(world.moveToward("dorm", id), id);
+    assert.ok(world.moveToward(id, "dorm"), id);
+  }
   assert.equal(world.playerName, "博士");
   assert.equal(world.playerStartRoom, "dorm");
+});
+
+test("travel follows ship entrances and connecting halls with the original minutes", () => {
+  const session = sessionOf(rhodesIslandPlugin);
+  walk(session, "corridor", "office");
+  assert.equal(session.snapshot.now, 2);
+  walk(session, "corridor", ...toCanteen);
+  assert.equal(session.snapshot.now, 14);
+  walk(session, "hall_a", "hall_b", "games");
+  assert.equal(session.snapshot.now, 17);
+  walk(session, "hall_b", "hall_a", "canteen");
+  walk(session, "hall_a", "leisure_gate", "deck_gate", "deck");
+  assert.equal(session.snapshot.now, 27);
+  const library = sessionOf(rhodesIslandPlugin);
+  walk(library, "corridor", "core_gate", "medical_gate", "leisure_gate", "garden_gate", "library_gate", "library");
+  assert.equal(library.snapshot.now, 19);
 });
 
 test("rhodes_island registers Amiya and Kal'tsit in distinct rooms", () => {
@@ -47,16 +68,16 @@ test("rhodes_island registers Amiya and Kal'tsit in distinct rooms", () => {
 
 test("the default daily map starts the player in the dorm and lets them talk to Amiya and Kal'tsit", () => {
   const session = sessionOf(rhodesIslandPlugin, favorabilityPlugin, talkPlugin);
-  assert.deepEqual(scene(session), { roomId: "dorm", roomName: "博士宿舍", characters: [] });
-  assert.deepEqual(session.snapshot.choices, [{ id: "world.move.corridor", label: "前往罗德岛走廊" }]);
+  assert.deepEqual(scene(session), { roomId: "dorm", roomName: "博士房间", characters: [] });
+  assert.deepEqual(session.snapshot.choices, [{ id: "world.move.corridor", label: "前往走廊" }]);
   assert.deepEqual(session.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 0, kaltsit: 0 });
 
   act(session, "world.move.corridor");
   assert.deepEqual(
     session.snapshot.choices.map((c) => c.label),
-    ["前往博士宿舍", "前往博士办公室", "前往罗德岛食堂"],
+    ["前往控制中枢入口", "前往博士房间", "前往博士办公室", "前往指挥室"],
   );
-  act(session, "world.move.canteen");
+  walk(session, ...toCanteen);
   assert.deepEqual(scene(session).characters, [{ id: "amiya", name: "阿米娅" }]);
   const amiyaTalk = act(session, `${TALK_ACTION}.amiya`);
   assert.deepEqual(amiyaTalk.frame.packets[0]?.kind === "story" ? amiyaTalk.frame.packets[0].story : undefined, [
@@ -64,8 +85,7 @@ test("the default daily map starts the player in the dorm and lets them talk to 
     { kind: "speech", speaker: "阿米娅", text: "博士也来吃饭吗？食堂的厨师们最近换了新菜式，趁热吃才好补充体力哦。" },
   ]);
 
-  act(session, "world.move.corridor");
-  act(session, "world.move.office");
+  walk(session, "hall_a", "leisure_gate", "medical_gate", "core_gate", "corridor", "office");
   assert.deepEqual(scene(session), {
     roomId: "office",
     roomName: "博士办公室",
@@ -85,7 +105,7 @@ test("the default daily map starts the player in the dorm and lets them talk to 
   }
   assert.deepEqual(events, ["3:【干员事件】凯尔希的医嘱", "6:【干员事件】并肩而行"]);
   assert.deepEqual(session.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 1, kaltsit: 7 });
-  assert.equal(session.snapshot.now, 100);
+  assert.equal(session.snapshot.now, 104);
   assert.equal(session.crashed, false);
   session.verifyIndexes();
 });
@@ -103,7 +123,7 @@ test("rhodes_island, favorability, and talk each toggle off cleanly", () => {
 
   const noTalk = sessionOf(rhodesIslandPlugin, favorabilityPlugin);
   act(noTalk, "world.move.corridor");
-  act(noTalk, "world.move.canteen");
+  walk(noTalk, ...toCanteen);
   assert.equal(
     noTalk.snapshot.choices.some((c) => c.id.startsWith(TALK_ACTION)),
     false,

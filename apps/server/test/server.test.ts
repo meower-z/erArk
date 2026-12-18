@@ -191,7 +191,14 @@ test("talk starts and talks cleanly from config with favorability disabled", asy
   await writeFile(configPath, JSON.stringify({ enabled: ["world", "rhodes_island", "talk"] }));
   const session = await createSessionFromConfig({ configPath });
   assert.deepEqual(session.handle({ t: "hello" }).frame.enabledPlugins, ["world", "rhodes_island", "talk"]);
-  for (const choice of ["world.move.corridor", "world.move.canteen"]) {
+  for (const choice of [
+    "world.move.corridor",
+    "world.move.core_gate",
+    "world.move.medical_gate",
+    "world.move.leisure_gate",
+    "world.move.hall_a",
+    "world.move.canteen",
+  ]) {
     assert.equal(session.handle({ t: "act", rev: session.snapshot.rev, choice }).status, 200);
   }
   const lines = new Set<string>();

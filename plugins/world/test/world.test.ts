@@ -24,8 +24,8 @@ const tinyMap = definePlugin({
   id: "tiny",
   requires: [worldPlugin],
   contributions: [
-    contribute(ROOMS, "tiny.office", { id: "office", name: "博士办公室", exits: ["corridor"] }),
-    contribute(ROOMS, "tiny.corridor", { id: "corridor", name: "罗德岛走廊", exits: ["office"] }),
+    contribute(ROOMS, "tiny.office", { id: "office", name: "博士办公室", exits: [["corridor", 5]] }),
+    contribute(ROOMS, "tiny.corridor", { id: "corridor", name: "罗德岛走廊", exits: [["office", 5]] }),
     contribute(CHARACTERS, "tiny.amiya", { id: "amiya", name: "阿米娅", startRoom: "office" }),
   ],
 });
@@ -218,8 +218,8 @@ test("world runs cleanly with zero registered rooms", () => {
 test("world indexes actors in rooms whose ids shadow Object.prototype keys", () => {
   const map = mapPlugin(
     [
-      { id: "constructor", name: "构造间", exits: ["toString"] },
-      { id: "toString", name: "字符间", exits: ["constructor"] },
+      { id: "constructor", name: "构造间", exits: [["toString", 5]] },
+      { id: "toString", name: "字符间", exits: [["constructor", 5]] },
     ],
     [{ id: "amiya", name: "阿米娅", startRoom: "constructor" }],
   );
@@ -244,12 +244,41 @@ test("resolveWorld memoizes one catalog per assembly and collects rooms and char
   const assembly = worldOf(
     mapPlugin(
       [
-        { id: "a", name: "甲", exits: ["b", "c"] },
-        { id: "b", name: "乙", exits: ["a", "d"] },
-        { id: "c", name: "丙", exits: ["a", "d"] },
-        { id: "d", name: "丁", exits: ["b", "c", "e"] },
+        {
+          id: "a",
+          name: "甲",
+          exits: [
+            ["b", 5],
+            ["c", 5],
+          ],
+        },
+        {
+          id: "b",
+          name: "乙",
+          exits: [
+            ["a", 5],
+            ["d", 5],
+          ],
+        },
+        {
+          id: "c",
+          name: "丙",
+          exits: [
+            ["a", 5],
+            ["d", 5],
+          ],
+        },
+        {
+          id: "d",
+          name: "丁",
+          exits: [
+            ["b", 5],
+            ["c", 5],
+            ["e", 5],
+          ],
+        },
         { id: "e", name: "戊", exits: [] },
-        { id: "f", name: "己", exits: ["a"] },
+        { id: "f", name: "己", exits: [["a", 5]] },
       ],
       [{ id: "npc", name: "路人", startRoom: "c" }],
     ),
@@ -260,14 +289,17 @@ test("resolveWorld memoizes one catalog per assembly and collects rooms and char
   assert.deepEqual([...world.rooms.keys()], ["a", "b", "c", "d", "e", "f"]);
   assert.equal(world.playerName, "");
   assert.equal(world.playerStartRoom, "a");
-  assert.deepEqual(world.rooms.get("a")?.exits, ["b", "c"]);
+  assert.deepEqual(world.rooms.get("a")?.exits, [
+    ["b", 5],
+    ["c", 5],
+  ]);
   assert.equal(world.characters.get("npc")?.startRoom, "c");
 });
 
 test("resolveWorld picks the player start from the last PLAYER_START, then the first room", () => {
   const rooms: readonly RoomDef[] = [
-    { id: "a", name: "甲", exits: ["b"] },
-    { id: "b", name: "乙", exits: ["a"] },
+    { id: "a", name: "甲", exits: [["b", 5]] },
+    { id: "b", name: "乙", exits: [["a", 5]] },
   ];
   assert.equal(resolveWorld(worldOf(mapPlugin(rooms))).playerStartRoom, "a");
   const overridden = resolveWorld(
@@ -281,7 +313,11 @@ test("resolveWorld picks the player start from the last PLAYER_START, then the f
 });
 
 test("resolveWorld fails loudly on invalid rooms, characters, and player starts", () => {
-  const room = (id: string, exits: readonly string[] = []): RoomDef => ({ id, name: id, exits });
+  const room = (id: string, exits: readonly string[] = []): RoomDef => ({
+    id,
+    name: id,
+    exits: exits.map((to) => [to, 5]),
+  });
   const ok = [room("a", ["b"]), room("b", ["a"])];
   const npc = (extra: Partial<CharacterDef>): CharacterDef => ({ id: "npc", name: "路人", startRoom: "a", ...extra });
   const cases: readonly (readonly [PluginDef, RegExp])[] = [
@@ -291,6 +327,7 @@ test("resolveWorld fails loudly on invalid rooms, characters, and player starts"
     [mapPlugin([room("a", ["zzz"])]), /unknown room "zzz"/],
     [mapPlugin([room("a", ["a"])]), /cannot exit to itself/],
     [mapPlugin([room("a", ["b", "b"]), room("b")]), /exit twice/],
+    [mapPlugin([{ id: "a", name: "甲", exits: [["b", 0]] }, room("b")]), /minutes/],
     [mapPlugin(ok, [npc({ id: "" })]), /character id/],
     [mapPlugin(ok, [npc({ name: "" })]), /character name/],
     [mapPlugin(ok, [npc({}), npc({})]), /Duplicate character id "npc"/],
@@ -308,8 +345,15 @@ test("map moves describe only the next exit and its two rooms", () => {
   const world = resolveWorld(
     worldOf(
       mapPlugin([
-        { id: "a", name: "A", exits: ["b"] },
-        { id: "b", name: "B", exits: ["a", "c"] },
+        { id: "a", name: "A", exits: [["b", 5]] },
+        {
+          id: "b",
+          name: "B",
+          exits: [
+            ["a", 5],
+            ["c", 5],
+          ],
+        },
         { id: "c", name: "C", exits: [] },
       ]),
     ),
@@ -327,9 +371,25 @@ test("movement prioritizes the shortest route then the declared exit order", () 
   const world = resolveWorld(
     worldOf(
       mapPlugin([
-        { id: "a", name: "A", exits: ["c", "b", "e"] },
-        { id: "b", name: "B", exits: ["d"] },
-        { id: "c", name: "C", exits: ["a", "d", "e"] },
+        {
+          id: "a",
+          name: "A",
+          exits: [
+            ["c", 5],
+            ["b", 5],
+            ["e", 5],
+          ],
+        },
+        { id: "b", name: "B", exits: [["d", 5]] },
+        {
+          id: "c",
+          name: "C",
+          exits: [
+            ["a", 5],
+            ["d", 5],
+            ["e", 5],
+          ],
+        },
         { id: "d", name: "D", exits: [] },
         { id: "e", name: "E", exits: [] },
       ]),
@@ -338,4 +398,33 @@ test("movement prioritizes the shortest route then the declared exit order", () 
   assert.deepEqual(world.moveToward("a", "d")?.args, { from: "a", to: "c" });
   assert.deepEqual(world.moveToward("a", "e")?.args, { from: "a", to: "e" });
   assert.equal(world.moveToward("d", "a"), null);
+});
+
+test("travel uses the fastest directed route and charges the actual minutes of each exit", () => {
+  const assembly = worldOf(
+    mapPlugin([
+      {
+        id: "a",
+        name: "A",
+        exits: [
+          ["c", 8],
+          ["b", 1],
+        ],
+      },
+      { id: "b", name: "B", exits: [["c", 2]] },
+      { id: "c", name: "C", exits: [["a", 4]] },
+    ]),
+  );
+  assert.deepEqual(resolveWorld(assembly).moveToward("a", "c")?.args, { from: "a", to: "b" });
+  const session = createSession({ assembly });
+  for (const [to, now] of [
+    ["b", 1],
+    ["c", 3],
+    ["a", 7],
+    ["c", 15],
+  ] as const) {
+    const result = session.handle({ t: "act", choice: `world.move.${to}`, rev: session.snapshot.rev });
+    assert.equal(result.status, 200);
+    assert.equal(result.frame.snapshot.now, now);
+  }
 });

@@ -67,13 +67,13 @@ test("favorability badge renders on default startup and stays layout-safe on des
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
   await checkLayout(page);
 
-  await move(page, "前往罗德岛走廊", "corridor");
-  await move(page, "前往罗德岛食堂", "canteen");
+  await move(page, "前往走廊", "corridor");
+  await move(page, "前往食堂", "canteen");
   const badge = page.locator('[data-actor="amiya"] .er-favorability-badge');
   assert.equal(await badge.textContent(), "好感度 0");
   await checkLayout(page);
 
-  await move(page, "前往罗德岛走廊", "corridor");
+  await move(page, "前往走廊", "corridor");
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
 
   await move(page, "前往博士办公室", "office");
@@ -170,11 +170,11 @@ test("toggling favorability off in plugins.json cleanly removes its view and web
 
   await page.goto(running.url, { waitUntil: "networkidle" });
   await page.locator('.er-scene[data-room="dorm"]').waitFor();
-  await move(page, "前往罗德岛走廊", "corridor");
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
-  await move(page, "前往罗德岛食堂", "canteen");
+  await move(page, "前往走廊", "corridor");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:01");
+  await move(page, "前往食堂", "canteen");
   const sceneText = (await page.locator(".er-scene").textContent()) ?? "";
-  assert.equal(await page.locator(".er-scene-room").textContent(), "罗德岛食堂");
+  assert.equal(await page.locator(".er-scene-room").textContent(), "食堂");
   assert.match(sceneText, /阿米娅/);
   assert.doesNotMatch(sceneText, /好感度/);
   assert.equal(await page.locator(".er-favorability-badge").count(), 0);
