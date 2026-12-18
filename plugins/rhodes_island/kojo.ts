@@ -1,8 +1,11 @@
 import { contribute } from "@erark/base";
 import { DIALOGUES, type DialogueEntry, TALK_ACTION } from "@erark/plugin-talk";
+import { journal } from "./journal.ts";
+
+type CharacterId = "amiya" | "kaltsit";
 
 function line(
-  characterId: "amiya" | "kaltsit",
+  characterId: CharacterId,
   key: string,
   conditions: Omit<DialogueEntry, "characterId" | "pieces">,
   text: string,
@@ -19,6 +22,22 @@ function line(
         ]
       : [{ kind: "text", text }],
   });
+}
+
+function readingLines(
+  characterId: CharacterId,
+  text: string,
+  speeches: readonly string[] & { length: typeof journal.chapters.length },
+) {
+  return speeches.map((speech, index) =>
+    line(
+      characterId,
+      `react.read.${index}`,
+      { action: "stamina.read", together: true, chapter: { bookId: journal.id, index } },
+      text,
+      speech,
+    ),
+  );
 }
 
 export const kojo = [
@@ -238,20 +257,22 @@ export const kojo = [
     "凯尔希起身接了杯咖啡，也顺带递给你一杯，随后在你身旁坐下片刻。",
     "十五分钟的静休足够让神经缓过来。别急着立刻回去看文件。",
   ),
-  line(
-    "amiya",
-    "react.read",
-    { action: "stamina.read", together: true },
-    "书页翻动的沙沙声里，阿米娅偶尔抬头与你小声交流几句书里的段落。",
+  ...readingLines("amiya", "书页翻动的沙沙声里，阿米娅偶尔抬头与你小声交流几句书里的段落。", [
     "这段记录很有意思呢，博士也这么觉得吗？",
-  ),
-  line(
-    "kaltsit",
-    "react.read",
-    { action: "stamina.read", together: true },
-    "图书馆里安静无声，凯尔希偶尔在页边批注一行极工整的小字。",
+    "多媒体室一个人也会放完旧片呢，下次有空去看看吧，博士。",
+    "推开温室门，把风沙隔在外头那一刻，确实最让人安心呢。",
+    "原来大家路过走廊时，都在看着医疗部和办公室的灯呢。",
+    "柔和的廊灯下，和擦肩的熟人轻轻道声晚安，听起来真舒坦呀。",
+    "真巧，我们正好坐在书里写的地方。博士，明天也挑个角落走走吧。",
+  ]),
+  ...readingLines("kaltsit", "图书馆里安静无声，凯尔希偶尔在页边批注一行极工整的小字。", [
     "保留纸质文献习惯的人不多了。",
-  ),
+    "久坐后去健身区活动筋骨，作者倒很懂得调节状态。",
+    "铁壁与荒原之间留出一座温室，对长途航行而言并非多余。",
+    "医疗部和控制中枢的灯不能熄，但守灯的人必须按时轮换。",
+    "忙完一天能安心放慢语速，在一艘移动舰上已是难得的常态。",
+    "把书放回原位吧。能这样照常迎来明天，本身就是不错的结果。",
+  ]),
   line(
     "amiya",
     "react.chess",

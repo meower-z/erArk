@@ -22,6 +22,7 @@ import {
   maxEnergy,
   readChapter,
   readingLabels,
+  readingProgress,
   readingResult,
 } from "./leisure.ts";
 import { STAMINA_VIEW, type StaminaView } from "./shared.ts";
@@ -178,15 +179,24 @@ function mealAt(now: number) {
   };
 }
 
+function bookHere(r: TriggerView, assembly: Assembly) {
+  const book = staminaRooms(assembly).get(locationOf(r, r.playerId))?.get("read");
+  return typeof book === "object" ? book : undefined;
+}
+
+export function lastReadChapter(r: TriggerView, assembly: Assembly, bookId: string) {
+  if (!assembly.plugins.includes(staminaPlugin)) return undefined;
+  const book = bookHere(r, assembly);
+  return book?.id === bookId ? readingProgress(r, book)?.index : undefined;
+}
+
 function activity(routine: Routine) {
   const { kind, recovery } = routine;
   const id = `stamina.${kind}`;
   const isLeisure = leisure.some((item) => item.kind === kind);
   function details(r: TriggerView, assembly: Assembly, start: number) {
     if (routine.kind === "meal") return mealAt(start);
-    if (routine.kind !== "read") return routine;
-    const book = staminaRooms(assembly).get(locationOf(r, r.playerId))?.get("read");
-    return typeof book === "object" ? book : undefined;
+    return routine.kind === "read" ? bookHere(r, assembly) : routine;
   }
   function available(r: TriggerView, assembly: Assembly) {
     if (!staminaRooms(assembly).get(locationOf(r, r.playerId))?.has(kind)) return false;
