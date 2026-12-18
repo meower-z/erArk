@@ -13,6 +13,10 @@ export type SceneView = {
 
 export const SCENE_VIEW: ViewKey<SceneView> = defineView<SceneView>("world.scene");
 
+export function companionChoiceId(action: string, actor: string) {
+  return `${action}.${actor}`;
+}
+
 export function moveChoiceId(roomId: string): string {
   return `world.move.${roomId}`;
 }

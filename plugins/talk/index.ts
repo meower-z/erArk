@@ -12,7 +12,15 @@ import {
 import { type DayClockView, dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
 import { addFavorability, favorabilityOf, favorabilityPlugin } from "@erark/plugin-favorability";
 import { staminaPlugin, staminaView } from "@erark/plugin-stamina";
-import { locationOf, nameOf, npcsInRoom, resolveWorld, sameRoom, worldPlugin } from "@erark/plugin-world";
+import {
+  companionOf,
+  locationOf,
+  nameOf,
+  npcsInRoom,
+  sameRoom,
+  stayedWithPlayer,
+  worldPlugin,
+} from "@erark/plugin-world";
 import type { NarrativePiece, StoryPacket } from "@erark/protocol";
 import { ACTIONS, EVENTS, FIELDS, INSTRUCTIONS, MAPS, NARRATE } from "@erark/session";
 import { TALK_ACTION, talkChoiceId } from "./shared.ts";
@@ -27,6 +35,7 @@ interface Conditions {
 }
 
 export interface DialogueEntry extends Conditions {
+  readonly together?: boolean;
   readonly characterId: EntityId;
   readonly action: string;
   readonly pieces: readonly NarrativePiece[];
@@ -84,10 +93,16 @@ function specificity(line: DialogueEntry) {
   );
 }
 
-function chooseLine(r: ReadView, assembly: Assembly, target: EntityId, action: string) {
+function chooseLine(r: ReadView, assembly: Assembly, target: EntityId, action: string, together = false) {
   const matchesAction = assembly
     .entries(DIALOGUES)
-    .filter(([, line]) => line.action === action && line.characterId === target && matches(r, assembly, line));
+    .filter(
+      ([, line]) =>
+        line.action === action &&
+        line.characterId === target &&
+        !!line.together === together &&
+        matches(r, assembly, line),
+    );
   if (matchesAction.length < 2) return matchesAction[0];
   const previous = r.getEntity(LAST_TALK, target);
   const alternatives = matchesAction.filter(([id]) => id !== previous);
@@ -164,16 +179,14 @@ export const talkPlugin: PluginDef = definePlugin({
           story: line?.pieces ?? [{ kind: "speech", speaker, text: FALLBACK_LINE }],
         };
       }
-      const world = resolveWorld(assembly);
-      const arrived = new Set(
-        ctx.report.settled
-          .filter((s) => s.who !== r.playerId && world.movementAt(room, s.activity)?.direction === "arrival")
-          .map((s) => s.who),
-      );
+      const companion = companionOf(r, settled.activity);
+      if (companion && !companion.present) return null;
+      const targets = companion
+        ? [companion.id]
+        : npcsInRoom(r, room).filter((id) => stayedWithPlayer(r, id, settled.activity.start));
       const reactions: StoryPacket[] = [];
-      for (const target of npcsInRoom(r, room)) {
-        if (arrived.has(target)) continue;
-        const line = chooseLine(r, assembly, target, action)?.[1];
+      for (const target of targets) {
+        const line = chooseLine(r, assembly, target, action, !!companion)?.[1];
         if (line) reactions.push({ kind: "story", facts: { ...facts, target }, story: line.pieces });
       }
       return reactions;

@@ -12,7 +12,7 @@ export interface CharacterBadgeProps {
 }
 
 export const CHARACTER_BADGES = definePoint<ComponentType<CharacterBadgeProps>>("world.character_badges");
-export const CHARACTER_CHOICES = definePoint<{ id: (actor: string) => string; label: string }>(
+export const CHARACTER_CHOICES = definePoint<{ id: (actor: string) => string; label: string; solo?: string }>(
   "world.character_choices",
 );
 export const CHARACTER_PORTRAITS = definePoint<string>("world.character_portraits");
@@ -63,8 +63,9 @@ function ScenePanel() {
   const commands: Command[] = [];
   for (const [, interaction] of interactions) {
     const choice = target && available.get(interaction.id(target.id));
-    if (choice) commands.push({ ...choice, primary: true });
-    else if (!target && selected !== undefined) commands.push({ label: interaction.label, id: null });
+    if (choice) commands.push({ ...choice, primary: !interaction.solo });
+    else if (!target && selected !== undefined && (!interaction.solo || available.has(interaction.solo)))
+      commands.push({ label: interaction.label, id: null });
     for (const character of scene.characters) available.delete(interaction.id(character.id));
   }
   commands.push(...available.values());

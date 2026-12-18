@@ -1,11 +1,62 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
-import { SCHEDULES } from "@erark/plugin-schedule";
-import { STAMINA_ROOMS } from "@erark/plugin-stamina";
+import { SCHEDULES, type ScheduleSlot } from "@erark/plugin-schedule";
+import { STAMINA_ROOMS, type StaminaActivity } from "@erark/plugin-stamina";
 import { STORY_EVENTS } from "@erark/plugin-talk";
 import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
 import { events } from "./events.ts";
 import { kojo } from "./kojo.ts";
 import { rooms } from "./shared.ts";
+
+function amiyaDay(alternate: boolean): ScheduleSlot[] {
+  return [
+    { from: 0, to: 405, room: "lounge", label: "小憩片刻" },
+    { from: 405, to: 510, room: "canteen", label: "享用早餐" },
+    { from: 510, to: 720, room: "office", label: "协助处理日常事务" },
+    { from: 720, to: 810, room: "canteen", label: "享用午餐" },
+    alternate
+      ? { from: 810, to: 960, room: "command", label: "协调部门排班" }
+      : { from: 810, to: 960, room: "office", label: "整理外勤简报" },
+    alternate
+      ? { from: 960, to: 1080, room: "garden_path", label: "庭院散步透气" }
+      : { from: 960, to: 1080, room: "deck", label: "在甲板吹风" },
+    { from: 1080, to: 1170, room: "canteen", label: "享用晚餐" },
+    alternate
+      ? { from: 1170, to: 1320, room: "games", label: "整理棋具小憩" }
+      : { from: 1170, to: 1320, room: "library", label: "安静阅读" },
+    { from: 1320, to: 1380, room: "office", label: "整理次日日程" },
+    { from: 1380, to: 1440, room: "lounge", label: "小憩片刻" },
+  ];
+}
+
+function kaltsitDay(alternate: boolean): ScheduleSlot[] {
+  return [
+    { from: 0, to: 360, room: "lounge", label: "小憩片刻" },
+    { from: 360, to: 405, room: "canteen", label: "享用早餐" },
+    { from: 405, to: 540, room: "office", label: "核对舰务报告" },
+    { from: 540, to: 720, room: "medical_office", label: "审阅诊疗记录" },
+    { from: 720, to: 780, room: "canteen", label: "简餐" },
+    { from: 780, to: 930, room: "office", label: "审阅医疗与行动记录" },
+    alternate
+      ? { from: 930, to: 1050, room: "library", label: "查阅古籍文献" }
+      : { from: 930, to: 1050, room: "games", label: "静坐复盘棋局" },
+    { from: 1050, to: 1140, room: "canteen", label: "晚餐" },
+    { from: 1140, to: 1380, room: "office", label: "夜间值班" },
+    { from: 1380, to: 1440, room: "lounge", label: "小憩片刻" },
+  ];
+}
+
+const facilities = {
+  dorm: ["sleep", "rest"],
+  office: ["rest", "work"],
+  command: ["work"],
+  canteen: ["rest", "meal"],
+  kitchen: ["cook"],
+  pantry: ["coffee"],
+  shower: ["shower"],
+  lounge: ["rest"],
+  training_lounge: ["rest"],
+  bath_lounge: ["rest"],
+} satisfies Record<string, StaminaActivity[]>;
 
 export const rhodesIslandPlugin: PluginDef = definePlugin({
   id: "rhodes_island",
@@ -13,9 +64,9 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
   contributions: [
     contribute(PLAYER_START, "rhodes_island.start", { name: "博士", startRoom: "dorm" }),
     ...Array.from(rooms.values(), (room) => contribute(ROOMS, `rhodes_island.${room.id}`, room)),
-    contribute(STAMINA_ROOMS, "rhodes_island.dorm", { roomId: "dorm", activities: ["sleep", "rest"] }),
-    contribute(STAMINA_ROOMS, "rhodes_island.office", { roomId: "office", activities: ["rest", "work"] }),
-    contribute(STAMINA_ROOMS, "rhodes_island.canteen", { roomId: "canteen", activities: ["rest", "meal"] }),
+    ...Object.entries(facilities).map(([roomId, activities]) =>
+      contribute(STAMINA_ROOMS, `rhodes_island.${roomId}`, { roomId, activities }),
+    ),
     contribute(CHARACTERS, "rhodes_island.amiya", {
       id: "amiya",
       name: "阿米娅",
@@ -28,29 +79,11 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
     }),
     contribute(SCHEDULES, "rhodes_island.amiya", {
       characterId: "amiya",
-      slots: [
-        { from: 0, to: 420, room: "corridor", label: "夜间巡视" },
-        { from: 420, to: 510, room: "canteen", label: "享用早餐" },
-        { from: 510, to: 720, room: "office", label: "协助处理日常事务" },
-        { from: 720, to: 810, room: "canteen", label: "享用午餐" },
-        { from: 810, to: 1080, room: "office", label: "整理外勤简报" },
-        { from: 1080, to: 1170, room: "canteen", label: "享用晚餐" },
-        { from: 1170, to: 1320, room: "corridor", label: "巡视舰内走廊" },
-        { from: 1320, to: 1440, room: "office", label: "整理次日日程" },
-      ],
+      days: [amiyaDay(false), amiyaDay(true)],
     }),
     contribute(SCHEDULES, "rhodes_island.kaltsit", {
       characterId: "kaltsit",
-      slots: [
-        { from: 0, to: 420, room: "corridor", label: "夜间巡查" },
-        { from: 420, to: 540, room: "office", label: "核对舰务报告" },
-        { from: 540, to: 720, room: "corridor", label: "巡检各部门通道" },
-        { from: 720, to: 780, room: "canteen", label: "简餐" },
-        { from: 780, to: 1050, room: "office", label: "审阅医疗与行动记录" },
-        { from: 1050, to: 1140, room: "canteen", label: "晚餐" },
-        { from: 1140, to: 1380, room: "office", label: "夜间值班" },
-        { from: 1380, to: 1440, room: "corridor", label: "夜间巡查" },
-      ],
+      days: [kaltsitDay(false), kaltsitDay(true)],
     }),
     ...kojo,
     ...Object.entries(events).map(([id, event]) => contribute(STORY_EVENTS, id, event)),

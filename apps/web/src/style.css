@@ -615,6 +615,20 @@ dialog header {
   }
 }
 @media (max-width: 780px) and (max-height: 700px) and (orientation: portrait) {
+  .er-choices {
+    padding-block: 4px max(4px, env(safe-area-inset-bottom));
+  }
+  .er-choices:has(:nth-child(5)) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .er-choice {
+    flex: 1 0 30%;
+    line-height: 1.25;
+  }
+  .er-choice:nth-child(-n + 2) {
+    flex-basis: 40%;
+  }
   .er-panel-slot {
     line-height: 1.25;
     padding-block: 0.3rem;

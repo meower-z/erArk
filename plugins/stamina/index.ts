@@ -2,7 +2,7 @@ import { type Assembly, contribute, definePlugin, definePoint, type PluginDef, t
 import { entityField, globalField, type TriggerView } from "@erark/kernel";
 import { dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
 import { minutesUntilNextMorning } from "@erark/plugin-day-cycle/shared";
-import { locationOf, nameOf, resolveWorld, worldPlugin } from "@erark/plugin-world";
+import { companionChoices, companionOf, locationOf, nameOf, resolveWorld, worldPlugin } from "@erark/plugin-world";
 import {
   ACTIONS,
   AUTOSAVE_BEFORE,
@@ -17,7 +17,8 @@ import { STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
 export { STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
-export type StaminaActivity = "work" | "rest" | "meal" | "sleep";
+type Routine = (typeof ROUTINES)[number];
+export type StaminaActivity = Routine["kind"];
 
 export interface StaminaRoomDef {
   readonly roomId: string;
@@ -27,9 +28,61 @@ export interface StaminaRoomDef {
 export const STAMINA_ROOMS: Point<StaminaRoomDef> = definePoint<StaminaRoomDef>("stamina.rooms");
 
 const ROOMS = new WeakMap<Assembly, ReadonlyMap<string, ReadonlySet<StaminaActivity>>>();
+const DAILY_WORK = 4;
+const MAX_BACKLOG = 2 * DAILY_WORK;
+const PENDING_WORK = globalField<number>("stamina.pending_work", DAILY_WORK);
 const MAX_ENERGY = 100;
+const MAX_SATIETY = 100;
+const MORNING_SATIETY = 35;
+const HUNGRY = 25;
+const MINUTES_PER_POINT = 4;
+const EMPTY_AT = globalField<number>("stamina.empty_at", MORNING_SATIETY * MINUTES_PER_POINT);
 const ENERGY = entityField<number>("stamina.energy", MAX_ENERGY);
 const SLEEP_COUNT = globalField<number>("stamina.sleep_count", 0);
+
+const ROUTINES = [
+  {
+    kind: "work",
+    label: "处理日常事务",
+    together: "共同办公",
+    sharedNotice: (name: string) => `你和${name}并肩核完一批批文，推进得比平时顺手得多。`,
+    notice: "你在桌前理清了一批文件，今日待办少了一项。",
+    minutes: 60,
+    recovery: 0,
+  },
+  { kind: "rest", label: "小憩片刻", notice: "你稍作歇息，精神缓和了些。", minutes: 30, recovery: 20 },
+  { kind: "meal", minutes: 30, recovery: 35 },
+  {
+    kind: "cook",
+    label: "做饭",
+    notice: "你在厨房忙活了一阵，端出几道热腾腾的家常菜。",
+    minutes: 45,
+    recovery: 45,
+    satiety: MAX_SATIETY,
+  },
+  {
+    kind: "coffee",
+    label: "泡咖啡",
+    notice: "你给自己冲了杯热咖啡，苦香很快驱散了些许困意。",
+    minutes: 10,
+    recovery: 8,
+  },
+  {
+    kind: "shower",
+    label: "淋浴",
+    notice: "温热的水流冲去了浑身的疲惫与汗意，整个人清爽了许多。",
+    minutes: 20,
+    recovery: 15,
+  },
+  {
+    kind: "sleep",
+    label: "回床睡觉（至次日 07:00）",
+    notice: "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
+    recovery: MAX_ENERGY,
+    satiety: MORNING_SATIETY,
+  },
+] as const;
+const RECOVERY_ACTIONS = new Set(ROUTINES.filter((entry) => entry.recovery > 0).map(({ kind }) => `stamina.${kind}`));
 
 function staminaRooms(assembly: Assembly) {
   const cached = ROOMS.get(assembly);
@@ -51,43 +104,126 @@ function energyOf(r: TriggerView): number {
   return r.getEntity(ENERGY, r.playerId);
 }
 
+function satietyAt(r: TriggerView, now: number) {
+  return Math.max(0, Math.ceil((r.getGlobal(EMPTY_AT) - now) / MINUTES_PER_POINT));
+}
+
 export function staminaView(r: TriggerView): StaminaView {
   const energy = energyOf(r);
-  const status = { energy, maxEnergy: MAX_ENERGY, sleepCount: r.getGlobal(SLEEP_COUNT) };
+  const satiety = satietyAt(r, r.clock);
+  const status = {
+    energy,
+    maxEnergy: MAX_ENERGY,
+    pendingWork: r.getGlobal(PENDING_WORK),
+    sleepCount: r.getGlobal(SLEEP_COUNT),
+    satiety,
+    maxSatiety: MAX_SATIETY,
+    satietyLabel: satiety === 0 ? "饥肠辘辘" : satiety <= HUNGRY ? "有些饿" : satiety >= 75 ? "饱足" : "正常",
+  };
   if (energy >= 60) return { ...status, level: "fresh", fatigueLabel: "精力充沛" };
   if (energy >= 25) return { ...status, level: "tired", fatigueLabel: "略显疲惫" };
   return { ...status, level: "exhausted", fatigueLabel: "精疲力竭" };
 }
 
-function activity(kind: StaminaActivity, label: string, notice: string, recovery: number) {
+function mealAt(now: number) {
+  const { minuteOfDay } = getDayClock(now);
+  if (minuteOfDay >= 6 * 60 && minuteOfDay < 10 * 60)
+    return {
+      label: "吃早餐",
+      together: "共进早餐",
+      sharedNotice: (name: string) => `你和${name}坐在一起吃完了早餐，气氛轻松舒缓。`,
+      notice: "你吃过一份温热的早餐，精神舒展了不少。",
+      satiety: MAX_SATIETY,
+    };
+  if (minuteOfDay >= 11 * 60 && minuteOfDay < 14 * 60 + 30)
+    return {
+      label: "吃午餐",
+      together: "共进午餐",
+      sharedNotice: (name: string) => `你和${name}边吃午餐边聊起上午的见闻，胃口好了不少。`,
+      notice: "你吃过一顿扎实的午餐，体力和饱腹都恢复了些。",
+      satiety: MAX_SATIETY,
+    };
+  if (minuteOfDay >= 17 * 60 + 30 && minuteOfDay < 21 * 60)
+    return {
+      label: "吃晚餐",
+      together: "共进晚餐",
+      sharedNotice: (name: string) => `你和${name}在食堂慢悠悠地吃过晚餐，卸下了一天的紧绷。`,
+      notice: "你在食堂吃过晚餐，一天的倦意散去不少。",
+      satiety: MAX_SATIETY,
+    };
+  return {
+    label: "享用简餐",
+    together: "一起吃饭",
+    sharedNotice: (name: string) => `你和${name}一起吃过一顿简餐，状态缓和了不少。`,
+    notice: "你吃过一份简餐，体力恢复了不少。",
+    satiety: 65,
+  };
+}
+
+function activity(routine: Routine) {
+  const { kind, recovery } = routine;
   const id = `stamina.${kind}`;
+  function details(now: number) {
+    return routine.kind === "meal" ? mealAt(now) : routine;
+  }
   function available(r: TriggerView, assembly: Assembly) {
     if (!staminaRooms(assembly).get(locationOf(r, r.playerId))?.has(kind)) return false;
     if (kind === "sleep") {
       const { minuteOfDay } = getDayClock(r.clock);
       return minuteOfDay >= 19 * 60 || minuteOfDay < 5 * 60 || energyOf(r) <= 30;
     }
-    return kind === "work" || energyOf(r) < MAX_ENERGY;
+    if (kind === "meal" || kind === "cook") return satietyAt(r, r.clock) <= 50;
+    if (kind === "work") return energyOf(r) > 0 && r.getGlobal(PENDING_WORK) > 0;
+    return energyOf(r) < MAX_ENERGY;
   }
   return [
-    contribute(INSTRUCTIONS, id, (r, assembly) => (available(r, assembly) ? [{ id, label, action: id }] : [])),
+    contribute(INSTRUCTIONS, id, (r, assembly) => {
+      if (!available(r, assembly)) return [];
+      const effect = details(r.clock);
+      const solo = { id, label: effect.label, action: id };
+      if (!("together" in effect)) return [solo];
+      return [solo, ...companionChoices(r, id, (name) => `与${name}${effect.together}`)];
+    }),
     contribute(ACTIONS, id, {
       duration(r, actor, _args, assembly) {
         if (actor !== r.playerId || !available(r, assembly)) throw new RangeError(`Cannot perform "${id}"`);
-        if (kind === "sleep") return minutesUntilNextMorning(r.clock);
-        return kind === "work" ? 60 : 30;
+        return routine.kind === "sleep" ? minutesUntilNextMorning(r.clock) : routine.minutes;
       },
-      end(w, actor) {
-        if (recovery > 0) w.setEntity(ENERGY, actor, Math.min(MAX_ENERGY, energyOf(w) + recovery));
+      end(w, actor, performed) {
+        const { start } = performed;
+        const effect = details(start);
+        let gain: number = recovery;
+        if ("satiety" in effect) w.setGlobal(EMPTY_AT, w.clock + effect.satiety * MINUTES_PER_POINT);
+        else if (satietyAt(w, start) <= HUNGRY) gain = Math.floor(recovery / 2);
+        if (gain > 0) w.setEntity(ENERGY, actor, Math.min(MAX_ENERGY, energyOf(w) + gain));
+        if (kind === "work") {
+          const tasks = companionOf(w, performed)?.present ? 2 : 1;
+          w.setGlobal(PENDING_WORK, Math.max(0, w.getGlobal(PENDING_WORK) - tasks));
+        }
         if (kind === "sleep") w.setGlobal(SLEEP_COUNT, w.getGlobal(SLEEP_COUNT) + 1);
       },
     }),
     contribute(NARRATE, id, (r, ctx) => {
-      if (!ctx.report.settled.some((s) => s.who === r.playerId && s.activity.action === id)) return null;
+      const turn = ctx.report.settled.find((s) => s.who === r.playerId && s.activity.action === id);
+      if (!turn) return null;
+      const effect = details(turn.activity.start);
+      const companion = companionOf(r, turn.activity);
+      const finished = kind === "work" && !r.getGlobal(PENDING_WORK);
+      let text: string = effect.notice;
+      if (companion && "together" in effect) {
+        const { name, present } = companion;
+        if (present)
+          text = finished ? `在${name}的配合下，今天的待办公务已经全部处理完毕。` : effect.sharedNotice(name);
+        else if (kind === "meal") text = `${name}中途先行离开，你独自吃完了剩下的餐点。`;
+        else {
+          text = `${name}中途离开去忙别的事务，你独自理完了手头这批文件。`;
+          if (finished) text += "今天的待办公务已经全部处理完毕。";
+        }
+      } else if (finished) text = "签完最后一份文件，今天的待办公务全部清空了。";
       return {
         kind: "story",
-        facts: { now: ctx.afterNow, actor: r.playerId, action: id },
-        notice: [{ kind: "text", text: notice }],
+        facts: { now: ctx.afterNow, actor: r.playerId, action: id, ...(companion && { target: companion.id }) },
+        notice: [{ kind: "text", text }],
       };
     }),
   ];
@@ -99,26 +235,33 @@ export const staminaPlugin: PluginDef = definePlugin({
   contributions: [
     contribute(AUTOSAVE_BEFORE, "stamina.sleep", "stamina.sleep"),
     contribute(FIELDS, ENERGY.id, ENERGY),
+    contribute(FIELDS, PENDING_WORK.id, PENDING_WORK),
+    contribute(FIELDS, EMPTY_AT.id, EMPTY_AT),
     contribute(FIELDS, SLEEP_COUNT.id, SLEEP_COUNT),
     contributeView(STAMINA_VIEW, staminaView),
     contribute(STATS, ENERGY.id, (r) => [
       { target: r.playerId, targetName: nameOf(r, r.playerId), stat: ENERGY.id, label: "体力", value: energyOf(r) },
     ]),
+    contribute(ON_TIME_ELAPSE, "stamina.work", (w, from, to) => {
+      const days = getDayClock(to).day - getDayClock(from).day;
+      if (days > 0) w.setGlobal(PENDING_WORK, Math.min(MAX_BACKLOG, w.getGlobal(PENDING_WORK) + days * DAILY_WORK));
+    }),
     contribute(ON_TIME_ELAPSE, "stamina.drain", (w, from, to) => {
       const action = w.actionOf(w.playerId)?.action;
-      if (action === "stamina.sleep" || action === "stamina.rest" || action === "stamina.meal") return;
+      if (action && RECOVERY_ACTIONS.has(action)) return;
       const drain = Math.floor(to / 5) - Math.floor(from / 5);
       if (drain > 0) w.setEntity(ENERGY, w.playerId, Math.max(0, energyOf(w) - drain));
     }),
-    ...activity("work", "处理日常事务", "你在桌前处理了一阵日常事务。", 0),
-    ...activity("rest", "小憩片刻", "你稍作歇息，精神缓和了些。", 20),
-    ...activity("meal", "享用简餐", "你吃过一份简餐，体力恢复了不少。", 35),
-    ...activity(
-      "sleep",
-      "回床睡觉（至次日 07:00）",
-      "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
-      MAX_ENERGY,
-    ),
+    ...ROUTINES.flatMap(activity),
+    contribute(NARRATE, "stamina.hunger", (r, { instruction, beforeNow, afterNow }) => {
+      const hungryAt = r.getGlobal(EMPTY_AT) - HUNGRY * MINUTES_PER_POINT;
+      if (instruction.kind === "command" || beforeNow >= hungryAt || afterNow < hungryAt) return null;
+      return {
+        kind: "story",
+        facts: { now: afterNow, actor: r.playerId, action: instruction.action },
+        notice: [{ kind: "text", text: "肚子有些饿了，该去吃点东西。" }],
+      };
+    }),
     contribute(NARRATE, "stamina.exhaustion", (r, { instruction, afterNow, deltas }) => {
       if (instruction.kind === "command" || instruction.action === "stamina.sleep") return null;
       if (!deltas.some((d) => d.target === r.playerId && d.stat === ENERGY.id && d.before > 0 && d.after === 0))

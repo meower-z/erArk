@@ -175,11 +175,11 @@ test("rest shows the whole turn and accepts the next choice without paging", asy
   await choose(page, "前往医疗部入口");
   await choose(page, "前往博士办公室");
   assert.match(await page.locator(".er-clock").innerText(), /11:44/);
-  assert.match(await page.locator(".er-stamina").innerText(), /80\/100/);
+  assert.match(await page.locator(".er-stamina").innerText(), /72\/100/);
   await choose(page, "小憩片刻");
   assert.match(await page.locator(".er-clock").innerText(), /12:14/);
   const log = page.getByRole("log");
-  assert.match(await log.locator(".er-round").last().innerText(), /稍作歇息.*阿米娅离开.*\+20/s);
+  assert.match(await log.locator(".er-round").last().innerText(), /稍作歇息.*阿米娅离开.*\+10/s);
   assert.equal(await log.locator("button").count(), 0);
   assert.equal(await page.locator(".er-spacer, .er-cue").count(), 0);
   await log

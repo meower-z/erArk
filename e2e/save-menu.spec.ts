@@ -73,13 +73,17 @@ for (const viewport of [
     assert.equal(await log.innerText(), `已读取存档（走廊 · ${savedClock}）。`);
 
     await choose(page, "前往博士办公室");
-    for (let i = 0; i < 6; i++) await choose(page, "处理日常事务");
+    await choose(page, "处理日常事务", 3);
+    await choose(page, "消磨一会儿", 6);
+    const work = page.locator(".er-stamina").getByText("今日公务");
+    assert.match(await work.innerText(), /待办 1 项/);
     await choose(page, "前往走廊");
     await choose(page, "前往博士房间");
     const beforeSleep = await clock.innerText();
     await choose(page, "回床睡觉");
     assert.equal(await clock.innerText(), "第2天 07:00 · 清晨");
 
+    assert.match(await work.innerText(), /待办 5 项/);
     await server.close();
     server = await startServer({ saveDir });
     await page.goto(server.url);
@@ -87,6 +91,7 @@ for (const viewport of [
     await checkLayout(page, "continue");
     await button("继续游戏").click();
     assert.equal(await clock.innerText(), beforeSleep);
+    assert.match(await work.innerText(), /待办 1 项/);
     assert.equal(await page.locator(".er-scene-room").innerText(), "博士房间");
     await button("主菜单").click();
     await button("读取存档").click();
