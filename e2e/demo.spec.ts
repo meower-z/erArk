@@ -28,6 +28,7 @@ async function checkLayout(page: Page) {
       ),
     ),
   }));
+  assert.doesNotMatch(await page.locator(".er-command-bar").innerText(), /~\$/);
   assert.equal(m.overflow, false);
   assert.ok(m.minFont >= 14);
   assert.ok(m.minBtn >= 44);
@@ -143,7 +144,6 @@ test("Amiya canteen demo meets the 5-point Tk-parity layout and pacing on deskto
       vpWidth: q(".er-viewport").getBoundingClientRect().width,
       vpOverflowY: style(".er-viewport").overflowY,
       barBottom: q(".er-command-bar").getBoundingClientRect().bottom,
-      prompt: q(".er-prompt").textContent?.trim(),
       badgeVis: style(".er-badge").visibility,
       cueVis: style(".er-cue").visibility,
       badgeWidth: q(".er-badge").getBoundingClientRect().width,
@@ -158,7 +158,6 @@ test("Amiya canteen demo meets the 5-point Tk-parity layout and pacing on deskto
   assert.equal(shell.vpWidth, 1280);
   assert.equal(shell.vpOverflowY, "auto");
   assert.equal(Math.round(shell.barBottom), 800);
-  assert.equal(shell.prompt, "~$");
   assert.equal(shell.badgeVis, "hidden");
   assert.equal(shell.cueVis, "hidden");
   assert.ok(shell.badgeWidth > 50 && shell.cueWidth > 50);

@@ -77,7 +77,7 @@ async function checkLayout(page: Page) {
   assert.ok(m.minBtn >= 44);
 }
 
-test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.85h overflow, ~$ input, browsing mode, and mobile", async (t) => {
+test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.85h overflow, command input, browsing mode, and mobile", async (t) => {
   const history: TurnPacket[] = [];
   let rev = 0;
   let now = 0;
@@ -170,16 +170,14 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
     const app = document.querySelector(".er-app");
     const vp = document.querySelector(".er-viewport");
     const bar = document.querySelector(".er-command-bar");
-    const prompt = document.querySelector(".er-prompt");
     const badge = document.querySelector(".er-badge");
     const cue = document.querySelector(".er-cue");
-    if (!app || !vp || !bar || !prompt || !badge || !cue) throw new Error("Missing shell elements");
+    if (!app || !vp || !bar || !badge || !cue) throw new Error("Missing shell elements");
     return {
       bg: getComputedStyle(app).backgroundColor,
       fg: getComputedStyle(app).color,
       vpWidth: vp.getBoundingClientRect().width,
       barBottom: bar.getBoundingClientRect().bottom,
-      promptText: prompt.textContent?.trim(),
       badgeVis: getComputedStyle(badge).visibility,
       cueVis: getComputedStyle(cue).visibility,
       badgeWidth: badge.getBoundingClientRect().width,
@@ -191,7 +189,6 @@ test("Tk-parity shell: full-width layout, beat pacing, l-076 spacer collapse, 0.
   assert.equal(shellMetrics.fg, "rgb(200, 200, 200)");
   assert.equal(shellMetrics.vpWidth, 1280);
   assert.equal(Math.round(shellMetrics.barBottom), 600);
-  assert.equal(shellMetrics.promptText, "~$");
   assert.equal(shellMetrics.badgeVis, "hidden");
   assert.equal(shellMetrics.cueVis, "hidden");
   assert.ok(shellMetrics.badgeWidth > 50);
