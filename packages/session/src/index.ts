@@ -299,6 +299,8 @@ export class Session {
       if (raw === null) return null;
       const record: Partial<SaveRecord> = JSON.parse(raw);
       const { version, savedAt, enabledPlugins, now, summary, state } = record;
+      const rawState =
+        typeof state === "object" && state !== null && !Array.isArray(state) ? (state as Record<string, Json>) : null;
       if (
         version !== 1 ||
         typeof savedAt !== "string" ||
@@ -310,10 +312,13 @@ export class Session {
         !Number.isSafeInteger(now) ||
         now < 0 ||
         typeof summary !== "string" ||
-        state === undefined
+        rawState === null ||
+        rawState.clock !== now ||
+        typeof rawState.seed !== "string" ||
+        typeof rawState.playerId !== "string"
       )
         return null;
-      return { version, savedAt, enabledPlugins, now, summary, state };
+      return { version, savedAt, enabledPlugins, now, summary, state: rawState };
     } catch {
       return null;
     }
@@ -457,7 +462,7 @@ export class Session {
         this.#autosaveBefore.has(inst.action) &&
         !this.#save(this.#storage, "auto", kernel)
       )
-        return this.#reply(409, 0, "睡前自动存档失败，尚未入睡，请检查存储后重试。");
+        return this.#reply(409, this.#history.length, "睡前自动存档失败，尚未入睡，请检查存储后重试。");
       const report =
         inst.kind === "command"
           ? kernel.runCommand(inst.command, inst.params ?? null)

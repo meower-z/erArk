@@ -147,6 +147,9 @@ test("failed loads preserve the paused game, its choices, revision and history",
       { savedAt: "2026-02-31T00:00:00.000Z" },
       { summary: 12 },
       { state: undefined },
+      { state: null },
+      { state: {} },
+      { now: 1 },
     ].map((change) => JSON.stringify({ ...record, ...change })),
   ]) {
     files.set("slot-1", raw);
@@ -156,10 +159,11 @@ test("failed loads preserve the paused game, its choices, revision and history",
     );
     checkFailure();
   }
-  for (const change of [{ now: 1 }, { state: {} }]) {
-    files.set("slot-1", JSON.stringify({ ...record, ...change }));
-    checkFailure();
-  }
+  files.set(
+    "slot-1",
+    JSON.stringify({ ...record, state: { ...(record.state as Record<string, unknown>), seed: "bad" } }),
+  );
+  checkFailure();
   storage.read = () => {
     throw new Error("unreadable");
   };
@@ -208,28 +212,35 @@ test("write and delete failures surface visible errors and keep the game retryab
   const realWrite = storage.write;
   const realDelete = storage.delete;
   const session = createSession({ assembly, saveStorage: storage });
-  const start = session.handle({ t: "new_game" });
+  session.handle({ t: "new_game" });
+  assert.equal(session.handle({ t: "act", rev: 1, choice: "0" }).status, 200);
+  const beforeFail = session.handle({ t: "hello" });
+  assert.equal(beforeFail.frame.packets.length, 1);
   storage.write = () => {
     throw new Error("full");
   };
   const saveFail = session.handle({ t: "save", slot: "slot-1" });
   assert.equal(saveFail.status, 409);
   assert.equal(saveFail.frame.error, "保存失败，请检查存储后重试。");
-  assert.equal(saveFail.frame.offset, 0);
-  const autoFail = session.handle({ t: "act", rev: 1, choice: "0" });
+  assert.equal(saveFail.frame.offset, 1);
+  assert.deepEqual(saveFail.frame.packets, []);
+  const autoFail = session.handle({ t: "act", rev: 2, choice: "5" });
   assert.equal(autoFail.status, 409);
   assert.equal(autoFail.frame.error, "睡前自动存档失败，尚未入睡，请检查存储后重试。");
-  assert.equal(autoFail.frame.offset, 0);
-  assert.deepEqual(session.handle({ t: "hello" }), start);
+  assert.equal(autoFail.frame.offset, 1);
+  assert.deepEqual(autoFail.frame.packets, []);
+  assert.deepEqual(session.handle({ t: "hello" }), beforeFail);
   storage.write = realWrite;
   assert.equal(session.handle({ t: "save", slot: "slot-1" }).status, 200);
-  assert.equal(session.handle({ t: "act", rev: 1, choice: "0" }).status, 200);
+  assert.equal(session.handle({ t: "act", rev: 2, choice: "5" }).status, 200);
   storage.delete = () => {
     throw new Error("locked");
   };
   const deleteFail = session.handle({ t: "delete_save", slot: "slot-1" });
   assert.equal(deleteFail.status, 409);
   assert.equal(deleteFail.frame.error, "删除存档失败，请重试。");
+  assert.equal(deleteFail.frame.offset, 2);
+  assert.deepEqual(deleteFail.frame.packets, []);
   storage.delete = realDelete;
   assert.equal(session.handle({ t: "delete_save", slot: "slot-1" }).status, 200);
 });
