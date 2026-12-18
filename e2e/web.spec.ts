@@ -83,7 +83,7 @@ async function buildPanelHarness(): Promise<{ readonly dir: string; readonly dis
     join(dir, "entry.tsx"),
     `import { contribute, definePlugin } from "@erark/base";
 import { defineView } from "@erark/protocol";
-import { createRpcTransport, DividerRule, GameProvider, GameShell, PANELS, SectionRule, useView } from "@erark/web-kit";
+import { CLOCK_HEADER, createRpcTransport, DividerRule, GameProvider, GameShell, PANELS, SectionRule, useView } from "@erark/web-kit";
 import { render } from "preact";
 
 const TEST_VIEW = defineView<{ readonly heading: string; readonly detail: string }>("test.panel");
@@ -97,7 +97,11 @@ function SamplePanel() {
     </div>
   );
 }
-const sample = definePlugin({ id: "sample", contributions: [contribute(PANELS, "sample.main", SamplePanel)] });
+const sample = definePlugin({ id: "sample", contributions: [
+  contribute(PANELS, "sample.main", SamplePanel),
+  contribute(CLOCK_HEADER, "sample.first", () => <time>01:00</time>),
+  contribute(CLOCK_HEADER, "sample.last", () => <time>02:00</time>),
+] });
 render(<GameProvider send={createRpcTransport("./rpc")} plugins={[sample]}><GameShell /></GameProvider>, document.getElementById("app")!);
 `,
   );
@@ -347,6 +351,7 @@ test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabled
 
   await page.goto(server.url, { waitUntil: "networkidle" });
   assert.match((await page.getByTestId("sample-panel").textContent()) ?? "", /阶段甲/);
+  assert.equal(await page.locator(".er-clock").textContent(), "02:00");
   const ruleMetrics = await page.evaluate(() => {
     const rule = document.querySelector(".er-section-rule");
     const divider = document.querySelector(".er-divider");
@@ -382,6 +387,7 @@ test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabled
   await page.reload({ waitUntil: "networkidle" });
   await page.getByRole("button", { name: "查看下一条记录" }).waitFor();
   assert.equal(await page.getByTestId("sample-panel").count(), 0);
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:10");
 
   enabledPlugins = ["sample"];
   const mPage = await (

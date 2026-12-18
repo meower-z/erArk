@@ -79,6 +79,24 @@ importers:
         specifier: 10.29.8
         version: 10.29.8
 
+  plugins/day_cycle:
+    dependencies:
+      '@erark/base':
+        specifier: workspace:*
+        version: link:../../packages/base
+      '@erark/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@erark/session':
+        specifier: workspace:*
+        version: link:../../packages/session
+      '@erark/web-kit':
+        specifier: workspace:*
+        version: link:../../packages/web-kit
+      preact:
+        specifier: 10.29.8
+        version: 10.29.8
+
   plugins/favorability:
     dependencies:
       '@erark/base':
