@@ -277,3 +277,34 @@ test("time and fatigue refine room dialogue only when their plugins are enabled"
     assert.equal(afterWaiting(21), "night");
   }
 });
+
+test("companion reactions skip characters who arrive during the player action", () => {
+  const arrival = definePlugin({
+    id: "arrival",
+    requires: [worldPlugin],
+    contributions: [
+      contribute(ROOMS, "arrival.office", { id: "office", name: "博士办公室", exits: ["corridor"] }),
+      contribute(ROOMS, "arrival.corridor", { id: "corridor", name: "罗德岛走廊", exits: ["office"] }),
+      contribute(CHARACTERS, "arrival.amiya", { id: "amiya", name: "阿米娅", startRoom: "corridor" }),
+      contribute(DIALOGUES, "arrival.wait", {
+        characterId: "amiya",
+        action: "day_cycle.wait",
+        pieces: [{ kind: "text", text: "waited together" }],
+      }),
+      contribute(DECIDE_NPC, "arrival.walk", (r, actor) =>
+        actor === "amiya" && locationOf(r, actor) === "corridor"
+          ? { action: "world.move", args: { from: "corridor", to: "office" } }
+          : null,
+      ),
+    ],
+  });
+  const session = createSession({ assembly: assemble([worldPlugin, dayCyclePlugin, talkPlugin, arrival]) });
+  const wait = () =>
+    session
+      .handle({ t: "act", rev: session.snapshot.rev, choice: "day_cycle.wait" })
+      .frame.packets.filter((packet) => packet.kind === "story" && packet.facts.target === "amiya");
+  assert.equal(wait().length, 0);
+  assert.equal(wait().length, 1);
+  assert.equal(session.crashed, false);
+  session.verifyIndexes();
+});

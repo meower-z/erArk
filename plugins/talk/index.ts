@@ -12,7 +12,7 @@ import {
 import { type DayClockView, dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
 import { addFavorability, favorabilityOf, favorabilityPlugin } from "@erark/plugin-favorability";
 import { staminaPlugin, staminaView } from "@erark/plugin-stamina";
-import { locationOf, nameOf, npcsInRoom, sameRoom, worldPlugin } from "@erark/plugin-world";
+import { locationOf, nameOf, npcsInRoom, resolveWorld, sameRoom, worldPlugin } from "@erark/plugin-world";
 import type { NarrativePiece, StoryPacket } from "@erark/protocol";
 import { ACTIONS, EVENTS, FIELDS, INSTRUCTIONS, MAPS, NARRATE } from "@erark/session";
 
@@ -160,8 +160,15 @@ export const talkPlugin: PluginDef = definePlugin({
           story: line?.pieces ?? [{ kind: "speech", speaker, text: FALLBACK_LINE }],
         };
       }
+      const world = resolveWorld(assembly);
+      const arrived = new Set(
+        ctx.report.settled
+          .filter((s) => s.who !== r.playerId && world.movementAt(room, s.activity)?.direction === "arrival")
+          .map((s) => s.who),
+      );
       const reactions: StoryPacket[] = [];
       for (const target of npcsInRoom(r, room)) {
+        if (arrived.has(target)) continue;
         const line = chooseLine(r, assembly, target, action)?.[1];
         if (line) reactions.push({ kind: "story", facts: { ...facts, target }, story: line.pieces });
       }
