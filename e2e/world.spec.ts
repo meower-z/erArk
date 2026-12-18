@@ -73,19 +73,20 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
 
   await page.goto(running.url, { waitUntil: "networkidle" });
   await page.locator('.er-scene[data-room="dorm"]').waitFor();
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:00");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:00 · 清晨");
   assert.match(await sceneText(page), /博士宿舍/);
   assert.equal(await page.locator(".er-scene-empty").textContent(), "（这里没有其他角色）");
-  assert.deepEqual(await page.locator(".er-choice-label").allTextContents(), ["前往罗德岛走廊"]);
+  assert.deepEqual(await page.locator(".er-choice-label").allTextContents(), ["前往罗德岛走廊", "消磨一会儿"]);
   await checkLayout(page);
 
   await choose(page, "前往罗德岛走廊");
   await page.locator('.er-scene[data-room="corridor"]').waitFor();
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:05 · 清晨");
   assert.deepEqual(await page.locator(".er-choice-label").allTextContents(), [
     "前往博士宿舍",
     "前往博士办公室",
     "前往罗德岛食堂",
+    "消磨一会儿",
   ]);
   assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /来到了罗德岛走廊。/);
 
@@ -110,7 +111,11 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
     (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
     /凯尔希：「博士，各部门的常规报告已经汇总完毕，没有异常情况。」/,
   );
-  assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:40");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:40 · 清晨");
+
+  await choose(page, "消磨一会儿");
+  assert.equal(await page.locator(".er-notice").last().textContent(), "你在原地消磨了一会儿时间。");
+  assert.equal(await page.locator(".er-clock").textContent(), "第1天 08:10 · 清晨");
 
   const mobile = await (
     await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "dark" })
@@ -119,6 +124,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   mobile.on("pageerror", (e) => pageErrors.push(String(e)));
   await mobile.goto(running.url, { waitUntil: "networkidle" });
   await mobile.locator('.er-scene[data-room="office"]').waitFor();
+  assert.equal(await mobile.locator(".er-clock").textContent(), "第1天 08:10 · 清晨");
   await checkLayout(mobile);
 
   assert.deepEqual(consoleErrors, []);

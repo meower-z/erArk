@@ -15,6 +15,7 @@ import {
 import { applyFrame, applyPacketTurns, type RpcTransport, selectEnabledPlugins, shouldReplayActFrame } from "./rpc.ts";
 
 export const PANELS: Point<ComponentType> = definePoint<ComponentType>("web.panels");
+export const CLOCK_HEADER: Point<ComponentType> = definePoint<ComponentType>("web.clock_header");
 
 export interface Game {
   readonly snapshot: Snapshot;
