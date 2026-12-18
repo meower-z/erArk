@@ -7,7 +7,8 @@ import {
   worldWebPlugin,
 } from "@erark/plugin-world/web";
 import { FEATURED_STORIES } from "@erark/web-kit";
-import { useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import amiya from "./amiya.png";
 import canteen from "./canteen.png";
 import command from "./command.png";
@@ -24,6 +25,7 @@ import lounge from "./lounge.png";
 import lower from "./lower.png";
 import medical from "./medical.png";
 import office from "./office.png";
+import { districts, type Plan, ship } from "./plans.ts";
 import { regions, rooms } from "./shared.ts";
 import upper from "./upper.png";
 import "./map.css";
@@ -46,37 +48,97 @@ const images: Record<string, string> = {
 };
 const shortcuts = ["dorm", "office", "canteen", "corridor"];
 
+function drawing(plan: Plan, pin: (id: string, label: string) => ComponentChildren) {
+  const { src, width, height, marks } = plan;
+  return (
+    <div key={src} class="ri-plan" style={{ "--w": width, "--h": height }}>
+      <img src={src} width={width} height={height} alt="" draggable={false} />
+      {marks.map(([x, y, label, target]) => {
+        const name = typeof target === "object" ? target.closed : label;
+        return (
+          <span key={`${x}.${y}`} style={{ left: `${(100 * x) / width}%`, top: `${(100 * y) / height}%` }}>
+            {typeof target === "string" ? (
+              pin(target, label)
+            ) : (
+              <button type="button" disabled title={name} aria-label={`${name}，暂不开放`}>
+                {label}
+              </button>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function Viewport({ zoom, children }: { zoom: boolean; children: ComponentChildren }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const view = ref.current;
+    if (!view) return;
+    const focus = zoom && (view.querySelector("[aria-pressed=true]") ?? view.querySelector("[aria-current]"));
+    const pins = focus ? [focus] : [...view.querySelectorAll("button:enabled, [aria-current]")];
+    if (!pins.length) return;
+    const bounds = pins.map((pin) => pin.getBoundingClientRect());
+    const box = view.getBoundingClientRect();
+    const left = Math.min(...bounds.map((b) => b.left));
+    const right = Math.max(...bounds.map((b) => b.right));
+    const top = Math.min(...bounds.map((b) => b.top));
+    const bottom = Math.max(...bounds.map((b) => b.bottom));
+    view.scrollBy((left + right - box.left - box.right) / 2, (top + bottom - box.top - box.bottom) / 2);
+  }, [zoom]);
+  return (
+    <div
+      class="ri-viewport"
+      ref={ref}
+      onPointerDown={(event) => {
+        if (event.pointerType === "mouse" && event.button === 0 && !(event.target instanceof HTMLButtonElement)) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+      }}
+      onPointerMove={(event) => {
+        if (event.pointerType === "mouse" && event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.scrollBy(-event.movementX, -event.movementY);
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 function ShipMap({ roomId, waiting, destination }: RoomMapProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const current = regions.find((region) => region.rooms.some((room) => room.id === roomId));
   const [selected, select] = useState<typeof current>();
+  const [zoom, setZoom] = useState(false);
   const here = rooms.get(roomId)?.name;
 
-  function place(id: string, details: boolean) {
+  function place(id: string, label?: string) {
     const name = rooms.get(id)?.name;
     const trip = destination(id);
     const at = roomId === id;
     return (
       <button
         key={id}
+        title={name}
         type="button"
         disabled={waiting || !trip}
         aria-current={at ? "location" : undefined}
-        aria-label={trip ? `前往${name}，约 ${trip.minutes} 分钟` : `${name}，${at ? "当前位置" : "不可直达"}`}
+        aria-label={trip ? `前往${name}` : `${name}，${at ? "当前位置" : "不可直达"}`}
         onClick={() => {
           dialog.current?.close();
           trip?.go();
         }}
       >
-        {name}
-        {details && trip && <small>{trip.minutes}分钟</small>}
+        {label ?? name}
       </button>
     );
   }
 
   return (
     <nav class="ri-map" aria-label="地图">
-      {shortcuts.map((id) => place(id, false))}
+      {shortcuts.map((id) => place(id))}
       <button
         type="button"
         class="ri-open"
@@ -85,6 +147,7 @@ function ShipMap({ roomId, waiting, destination }: RoomMapProps) {
         disabled={waiting}
         onClick={() => {
           select(current);
+          setZoom(false);
           dialog.current?.showModal();
         }}
       >
@@ -93,45 +156,42 @@ function ShipMap({ roomId, waiting, destination }: RoomMapProps) {
       <dialog class="ri-atlas" ref={dialog} aria-label="罗德岛全舰地图" onClose={() => select(undefined)}>
         <header>
           <h2>罗德岛全舰地图</h2>
+          <button type="button" aria-pressed={zoom} onClick={() => setZoom(!zoom)}>
+            {zoom ? "缩小" : "放大"}
+          </button>
           <button type="button" onClick={() => dialog.current?.close()}>
             关闭
           </button>
         </header>
         {selected && (
-          <>
+          <div class="ri-charts" data-zoom={zoom || undefined}>
             <section class="ri-regions" aria-label="全舰地图">
-              {regions.map((region) => {
-                const at = current === region;
-                const closed = !region.rooms.length;
-                return (
-                  <button
-                    key={region.key}
-                    type="button"
-                    style={{ gridArea: region.key }}
-                    disabled={closed || (!at && !region.rooms.some((room) => destination(room.id)))}
-                    aria-current={at ? "location" : undefined}
-                    aria-pressed={selected === region}
-                    aria-label={
-                      closed ? `${region.name}，暂不开放` : at ? `${region.name}，当前所在区域` : `查看${region.name}`
-                    }
-                    onClick={() => select(region)}
-                  >
-                    <span>{region.name}</span>
-                  </button>
-                );
-              })}
+              <Viewport zoom={zoom}>
+                {drawing(ship, (key, label) => {
+                  const region = regions.find((area) => area.key === key);
+                  if (!region) return null;
+                  const at = current === region;
+                  return (
+                    <button
+                      type="button"
+                      title={region.name}
+                      disabled={!at && !region.rooms.some((room) => destination(room.id))}
+                      aria-current={at ? "location" : undefined}
+                      aria-pressed={selected === region}
+                      aria-label={at ? `${region.name}，当前所在区域` : `查看${region.name}`}
+                      onClick={() => select(region)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </Viewport>
             </section>
             <section key={selected.key} class="ri-places" aria-label={selected.name}>
               <h2>{selected.name}</h2>
-              {selected.rooms.map((room) => place(room.id, true))}
-              {selected.closed.length > 0 && <h3>暂不开放</h3>}
-              {selected.closed.map((name) => (
-                <button key={name} type="button" disabled aria-label={`${name}，暂不开放`}>
-                  {name}
-                </button>
-              ))}
+              <Viewport zoom={zoom}>{districts[selected.key]?.map((plan) => drawing(plan, place))}</Viewport>
             </section>
-          </>
+          </div>
         )}
       </dialog>
     </nav>
