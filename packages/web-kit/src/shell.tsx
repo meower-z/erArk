@@ -1,7 +1,9 @@
-import type { NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { definePoint } from "@erark/base";
+import type { ComponentChildren, ComponentType } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { createInputHistory, newerInput, olderInput, rememberInput } from "./input-history.ts";
 import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePoint } from "./provider.tsx";
+import { History, Result } from "./results.tsx";
 import { formatGameTime } from "./rpc.ts";
 import { SaveHeaderActions, StartMenu } from "./save-menu.tsx";
 
@@ -17,190 +19,90 @@ export function DividerRule() {
   return <hr class="er-divider" />;
 }
 
-function renderPieces(pieces: readonly NarrativePiece[]) {
-  return pieces.map((p, i) =>
-    p.kind === "speech" ? (
-      <p key={i}>
-        <span class="er-speaker">{p.speaker}：</span>「{p.text}」
-      </p>
-    ) : (
-      <p key={i}>{p.text}</p>
-    ),
-  );
-}
+export const PLAY_LAYOUT = definePoint<ComponentType>("web.play_layout");
+export type Placement = "inline" | "hidden" | "primary";
+type Placements = ReadonlyMap<string, Placement>;
 
-export function StoryPacketView({ packet }: { readonly packet: StoryPacket }) {
-  const notice = packet.notice?.length ? packet.notice : null;
-  const story = packet.story?.length ? packet.story : null;
-  if (!notice && !story) return null;
-  return (
-    <article class="er-packet er-story" data-packet="story">
-      {notice && <div class="er-notice">{renderPieces(notice)}</div>}
-      {story && <div class="er-story-body">{renderPieces(story)}</div>}
-    </article>
-  );
-}
-
-export function SummaryPacketView({ packet }: { readonly packet: SummaryPacket }) {
-  if (packet.deltas.length === 0) return null;
-  return (
-    <article class="er-packet er-summary" data-packet="summary">
-      <ul class="er-deltas">
-        {packet.deltas.map((d) => (
-          <li class="er-delta" key={`${d.target}:${d.stat}`}>
-            <span>
-              {d.targetName} {d.label}
-            </span>
-            <span class="er-delta-num" data-sign={d.delta > 0 ? "pos" : d.delta < 0 ? "neg" : "zero"}>
-              {d.delta > 0 ? `+${d.delta}` : d.delta}
-            </span>
-            <span class="er-delta-range">
-              {d.before} → {d.after}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </article>
-  );
-}
-
-function renderPacket(packet: TurnPacket, key: number) {
-  return packet.kind === "story" ? (
-    <StoryPacketView key={key} packet={packet} />
-  ) : (
-    <SummaryPacketView key={key} packet={packet} />
-  );
-}
-
-export function Scrollback() {
-  const { packets, packetTurns } = useGame();
-  return useMemo(() => {
-    const rounds: TurnPacket[][] = [];
-    let turn: number | undefined;
-    for (const [i, packet] of packets.entries()) {
-      const visible =
-        packet.kind === "summary"
-          ? packet.deltas.length > 0
-          : packet.notice?.some((p) => p.text.trim()) || packet.story?.some((p) => p.text.trim());
-      if (!visible) continue;
-      const last = rounds.at(-1);
-      if (last && turn === packetTurns[i]) last.push(packet);
-      else rounds.push([packet]);
-      turn = packetTurns[i];
-    }
-    return (
-      <div class="er-scrollback">
-        {rounds.map((round, i) => (
-          <div class="er-round" key={i}>
-            {round.map(renderPacket)}
-          </div>
-        ))}
-      </div>
-    );
-  }, [packets, packetTurns]);
-}
-
-export function Choices() {
+export function ChoiceButton({
+  index,
+  children,
+  primary = false,
+}: {
+  index: number;
+  children?: ComponentChildren;
+  primary?: boolean;
+}) {
   const { snapshot, waiting, crashed, act } = useGame();
-  if (snapshot.choices.length === 0) return null;
+  const choice = snapshot.choices[index];
+  if (!choice) return null;
   return (
-    <div class="er-choices">
-      {snapshot.choices.map((c, idx) => (
-        <button
-          type="button"
-          class="er-choice"
-          key={c.id}
-          data-choice-index={idx}
-          disabled={waiting || crashed}
-          onClick={() => act(c.id)}
-        >
-          <span class="er-choice-index">[{idx}]</span>
-          <span class="er-choice-label">{c.label}</span>
-        </button>
-      ))}
-    </div>
+    <button
+      type="button"
+      class={children ? undefined : "er-choice"}
+      aria-label={choice.label}
+      data-primary={primary || undefined}
+      data-choice-index={index}
+      aria-keyshortcuts={String(index)}
+      disabled={waiting || crashed}
+      onClick={() => act(choice.id)}
+    >
+      <kbd>{index}</kbd>
+      <span class="er-choice-label">{children ?? choice.label}</span>
+    </button>
   );
 }
 
-export function TailPanel() {
-  const { snapshot, crashed, saves, error } = useGame();
-  const panels = usePoint(PANELS);
-  const ClockHeader = usePoint(CLOCK_HEADER).at(-1)?.[1];
+export function Choices({ placements }: { placements?: Placements | undefined }) {
+  const { snapshot } = useGame();
+  const buttons = snapshot.choices.flatMap((choice, index) => {
+    const place = placements?.get(choice.id);
+    return place === "hidden" || place === "inline"
+      ? []
+      : [<ChoiceButton key={choice.id} index={index} primary={place === "primary"} />];
+  });
   return (
-    <section class="er-tail" data-rev={snapshot.rev}>
-      <header class="er-clock">
-        {ClockHeader ? <ClockHeader /> : <time>{formatGameTime(snapshot.now)}</time>}
-        {saves !== undefined && <SaveHeaderActions />}
-      </header>
-      {crashed ? (
-        <CrashBanner />
-      ) : (
-        <>
-          {error && <CrashBanner message={error} />}
-          <div class="er-panel-slot">
-            {panels.map(([key, Panel]) => (
-              <Panel key={key} />
-            ))}
-          </div>
-          <Choices />
-        </>
-      )}
+    <section class="er-choices" aria-label="可执行指令">
+      {buttons.length ? buttons : "暂无可用指令"}
     </section>
   );
 }
 
-function isFinePointer(): boolean {
-  return typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches;
-}
-
-export function GameShell() {
-  return useGame().screen === "menu" ? <StartMenu /> : <PlayingGame />;
-}
-
-function PlayingGame() {
+function CommandInput({ placements }: { placements?: Placements | undefined }) {
   const { snapshot, waiting, crashed, act } = useGame();
-  const logRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const history = useRef(createInputHistory());
   const [input, setInput] = useState("");
-  const [browsing, setBrowsing] = useState(false);
-
-  function follow() {
-    logRef.current?.scrollTo({ top: 0 });
-    setBrowsing(false);
-    if (isFinePointer()) inputRef.current?.focus({ preventScroll: true });
-  }
-
   useLayoutEffect(() => {
-    logRef.current?.querySelector(".er-round:last-child")?.scrollIntoView({ block: "start" });
-    if (isFinePointer()) inputRef.current?.focus({ preventScroll: true });
+    if (window.matchMedia("(pointer: fine)").matches) inputRef.current?.focus({ preventScroll: true });
   }, [snapshot.rev]);
-
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof Element && e.target.closest("dialog")) return;
+    function keydown(e: KeyboardEvent) {
       if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key !== "PageUp" && e.key !== "PageDown") return;
-      const log = logRef.current;
-      if (!log) return;
-      e.preventDefault();
-      log.scrollTop += log.clientHeight * (e.key === "PageUp" ? -0.85 : 0.85);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+      if (e.target instanceof Element && e.target.closest("dialog, textarea, [contenteditable], input:not(.er-input)"))
+        return;
+      if (e.key === "PageUp" || e.key === "PageDown") {
+        const log = document.querySelector(".er-log");
+        if (log) {
+          e.preventDefault();
+          log.scrollTop += log.clientHeight * (e.key === "PageUp" ? -0.85 : 0.85);
+        }
+      } else if (/^\d$/.test(e.key) && e.target !== inputRef.current) {
+        e.preventDefault();
+        inputRef.current?.focus({ preventScroll: true });
+        setInput((s) => s + e.key);
+      }
+    }
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
   }, []);
-
   function onInputKeyDown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (input === "" && (e.key === "Enter" || e.key === " ")) {
-      e.preventDefault();
-      follow();
-    } else if (e.key === "Enter") {
+    if (e.key === "Enter") {
       e.preventDefault();
       const trimmed = input.trim();
       if (waiting || crashed || !/^\d+$/.test(trimmed)) return;
       const choice = snapshot.choices[Number(trimmed)];
-      if (!choice) return;
+      if (!choice || placements?.get(choice.id) === "hidden") return;
       history.current = rememberInput(history.current, trimmed);
       setInput("");
       act(choice.id);
@@ -209,41 +111,81 @@ function PlayingGame() {
       const next = e.key === "ArrowUp" ? olderInput(history.current, input) : newerInput(history.current);
       history.current = next.state;
       if (next.text !== null) setInput(next.text);
-    }
+    } else if (e.key === "Escape") setInput("");
   }
-
   return (
-    <main class="er-app">
-      <TailPanel />
-      <div
-        class="er-log"
-        role="log"
-        aria-live="polite"
-        ref={logRef}
-        onScroll={(e) => setBrowsing(e.currentTarget.scrollTop < -1)}
-      >
-        <Scrollback />
-      </div>
-      <div class="er-command-bar">
-        <input
-          ref={inputRef}
-          class="er-input"
-          type="text"
-          inputMode="numeric"
-          value={input}
-          disabled={crashed}
-          aria-label="指令输入"
-          autoComplete="off"
-          spellcheck={false}
-          onInput={(e) => setInput(e.currentTarget.value)}
-          onKeyDown={onInputKeyDown}
-        />
-        {browsing && (
-          <button type="button" class="er-badge" onClick={follow}>
-            ↓最新
+    <input
+      ref={inputRef}
+      class="er-input"
+      type="text"
+      inputMode="numeric"
+      value={input}
+      disabled={crashed}
+      aria-label="指令输入"
+      autoComplete="off"
+      spellcheck={false}
+      placeholder=" "
+      onInput={(e) => setInput(e.currentTarget.value)}
+      onKeyDown={onInputKeyDown}
+    />
+  );
+}
+
+interface PlayProps {
+  title?: ComponentChildren;
+  backdrop?: ComponentChildren;
+  side?: ComponentChildren;
+  status?: ComponentChildren;
+  children?: ComponentChildren;
+  placements?: Placements | undefined;
+}
+
+export function TailPanel({ title, backdrop, side, status, children, placements }: PlayProps) {
+  const { snapshot, crashed, saves, error } = useGame();
+  const panels = usePoint(PANELS);
+  const ClockHeader = usePoint(CLOCK_HEADER).at(-1)?.[1];
+  const [history, setHistory] = useState(false);
+  return (
+    <main class="er-app er-tail" aria-label="日常游玩主界面" data-rev={snapshot.rev}>
+      {backdrop}
+      <header class="er-top">
+        {title}
+        <div class="er-clock">{ClockHeader ? <ClockHeader /> : <time>{formatGameTime(snapshot.now)}</time>}</div>
+        <div class="er-tools">
+          <button type="button" aria-haspopup="dialog" aria-label="行动记录" onClick={() => setHistory(true)}>
+            记录
           </button>
-        )}
-      </div>
+          {saves !== undefined && <SaveHeaderActions />}
+        </div>
+      </header>
+      {crashed ? (
+        <CrashBanner />
+      ) : (
+        <>
+          <div class="er-play">
+            {side}
+            <div class="er-stage">
+              {children}
+              <Result />
+            </div>
+            <aside class="er-panel-slot">
+              {panels.map(([key, Panel]) => (
+                <Panel key={key} />
+              ))}
+              {status}
+            </aside>
+          </div>
+          <Choices placements={placements} />
+          <CommandInput placements={placements} />
+        </>
+      )}
+      {error && <CrashBanner message={error} />}
+      {history && <History onClose={() => setHistory(false)} />}
     </main>
   );
+}
+
+export function GameShell() {
+  const Layout = usePoint(PLAY_LAYOUT).at(-1)?.[1] ?? TailPanel;
+  return useGame().screen === "menu" ? <StartMenu /> : <Layout />;
 }

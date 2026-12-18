@@ -211,24 +211,30 @@ test("apps/web dist renders behind path prefix, handles choices, 409 resync, rel
   assert.equal(await page.locator('.er-packet[data-packet="summary"]').count(), 1);
   assert.equal(await page.locator(".er-tail").count(), 1);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:05");
-  assert.match((await page.locator(".er-scrollback").textContent()) ?? "", /向导：「系统运行正常。」/);
+  assert.match((await page.locator(".er-log").textContent()) ?? "", /向导：「系统运行正常。」/);
   assert.deepEqual(consoleErrors, []);
 
   await page.getByRole("button", { name: "触发同步" }).click();
   await page.getByRole("button", { name: "断开连接" }).waitFor();
-  assert.equal(await page.locator(".er-packet").count(), 3);
+  await page.getByRole("button", { name: "行动记录" }).click();
+  assert.equal(await page.getByRole("dialog").locator(".er-packet").count(), 3);
+  await page.keyboard.press("Escape");
 
   consoleErrors.length = 0;
   await page.reload({ waitUntil: "networkidle" });
   await page.getByRole("button", { name: "断开连接" }).waitFor();
-  assert.equal(await page.locator(".er-packet").count(), 3);
+  await page.getByRole("button", { name: "行动记录" }).click();
+  assert.equal(await page.getByRole("dialog").locator(".er-packet").count(), 3);
+  await page.keyboard.press("Escape");
   assert.deepEqual(consoleErrors, []);
 
   failNext = true;
   await page.getByRole("button", { name: "断开连接" }).click();
   await page.getByRole("alert").waitFor();
   assert.equal(await page.getByRole("alert").textContent(), "后端已停止运行");
-  assert.equal(await page.locator(".er-packet").count(), 3);
+  await page.getByRole("button", { name: "行动记录" }).click();
+  assert.equal(await page.getByRole("dialog").locator(".er-packet").count(), 3);
+  await page.keyboard.press("Escape");
   assert.deepEqual(pageErrors, []);
 });
 

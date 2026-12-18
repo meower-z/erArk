@@ -100,7 +100,7 @@ for (const viewport of [
     await button("存档").click();
     await slot.getByRole("button", { name: "覆盖" }).click();
     await dialog.getByText("已保存至存档 1。").waitFor();
-    await button("关闭").click();
+    await dialog.getByRole("button", { name: "关闭" }).click();
     await button("主菜单").click();
     await button("继续游戏").click();
     assert.equal(await clock.innerText(), officeClock);
@@ -108,7 +108,7 @@ for (const viewport of [
     await slot.getByRole("button", { name: "删除" }).click();
     await dialog.getByText("已删除存档。").waitFor();
     await slot.getByText("空槽位").waitFor();
-    await button("关闭").click();
+    await dialog.getByRole("button", { name: "关闭" }).click();
 
     await choose(page, "消磨一会儿");
     const progress = await clock.innerText();
@@ -123,13 +123,13 @@ for (const viewport of [
     assert.ok(createFileSlotStorage(saveDir).delete("auto"));
     await button("读取").click();
     await dialog.getByText("该存档无法读取，当前进度未受影响。").waitFor();
-    await button("关闭").click();
+    await dialog.getByRole("button", { name: "关闭" }).click();
     assert.equal(await clock.innerText(), progress);
     assert.equal(await log.innerText(), scrollback);
     await button("主菜单").click();
     await button("开始新游戏").click();
     assert.equal(await clock.innerText(), "第1天 07:00 · 清晨");
-    assert.equal(await page.getByRole("log", { includeHidden: true }).textContent(), "");
+    assert.equal(await page.getByRole("log").count(), 0);
     assert.deepEqual(errors, []);
   });
 }
@@ -174,7 +174,7 @@ test("manual save, delete, and pre-sleep autosave failures show visible errors a
   failWrite = false;
   await slot.getByRole("button", { name: "保存" }).click();
   await dialog.getByText("已保存至存档 1。").waitFor();
-  await button("关闭").click();
+  await dialog.getByRole("button", { name: "关闭" }).click();
 
   failDelete = true;
   await button("读档").click();
@@ -183,7 +183,7 @@ test("manual save, delete, and pre-sleep autosave failures show visible errors a
   failDelete = false;
   await slot.getByRole("button", { name: "删除" }).click();
   await dialog.getByText("已删除存档。").waitFor();
-  await button("关闭").click();
+  await dialog.getByRole("button", { name: "关闭" }).click();
 
   for (let i = 0; i < 24; i++) await choose(page, "消磨一会儿");
   const bedtime = await clock.innerText();

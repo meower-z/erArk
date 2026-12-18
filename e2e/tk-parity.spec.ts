@@ -78,7 +78,7 @@ async function checkLayout(page: Page) {
   assert.ok(m.minBtn >= 44);
 }
 
-test("The full-width scene stays playable while reading history on desktop and mobile", async (t) => {
+test("The scene stays playable while scrolling the current result on desktop and mobile", async (t) => {
   const history: TurnPacket[] = [];
   let rev = 0;
   let now = 0;
@@ -168,8 +168,7 @@ test("The full-width scene stays playable while reading history on desktop and m
   await page.locator(".er-tail").waitFor();
 
   const log = page.getByRole("log");
-  const latest = page.getByRole("button", { name: "↓最新" });
-  assert.equal(await log.evaluate((el) => el.clientWidth), 1280);
+  assert.equal(await log.count(), 0);
   await checkLayout(page);
 
   const input = page.locator(".er-input");
@@ -228,19 +227,16 @@ test("The full-width scene stays playable while reading history on desktop and m
     const before = await choices.boundingBox();
     assert.ok(before && before.y >= 0 && before.y + before.height <= size.height);
     await input.press("PageDown");
-    await latest.waitFor();
+    assert.ok(await log.evaluate((el) => el.scrollTop > 0));
     assert.deepEqual(await choices.boundingBox(), before);
-    await latest.click();
-    await latest.waitFor({ state: "hidden" });
-    assert.ok(
-      await log.evaluate(
-        (el) => el.lastElementChild?.getBoundingClientRect().bottom === el.getBoundingClientRect().bottom,
-      ),
-    );
     await input.press("PageUp");
-    await latest.waitFor();
+    assert.equal(await log.evaluate((el) => el.scrollTop), 0);
+    await log.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    assert.ok(await log.evaluate((el) => el.scrollTop > 0));
     await choose(page, "短剧情测试");
-    await latest.waitFor({ state: "hidden" });
+    assert.equal(await log.evaluate((el) => el.scrollTop), 0);
     assert.match(await log.locator(".er-round").last().innerText(), /回合提示.*回合的对话.*记录/s);
   }
   assert.deepEqual(consoleErrors, []);
@@ -312,13 +308,17 @@ test("Tk-parity shell reconciles 409 resync from empty history and overlapping f
 
   await page.getByRole("button", { name: "空历史冲突同步" }).click();
   await page.locator('.er-tail[data-rev="1"]').waitFor();
-  assert.equal(await page.locator(".er-packet").count(), 2);
-  assert.equal(await page.locator(".er-round").count(), 2);
+  await page.getByRole("button", { name: "行动记录" }).click();
+  const records = page.getByRole("dialog");
+  assert.equal(await records.locator(".er-packet").count(), 2);
+  assert.equal(await records.locator(".er-round").count(), 2);
+  await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "重叠帧同步" }).click();
   await page.locator('.er-tail[data-rev="2"]').waitFor();
-  assert.equal(await page.locator(".er-packet").count(), 3);
-  assert.equal(await page.locator(".er-round").count(), 3);
+  await page.getByRole("button", { name: "行动记录" }).click();
+  assert.equal(await records.locator(".er-packet").count(), 3);
+  assert.equal(await records.locator(".er-round").count(), 3);
   const text = (await page.locator(".er-scrollback").textContent()) ?? "";
   assert.equal(text.split("第二回合内容。").length - 1, 1);
   assert.match(text, /第三回合覆盖内容。/);
