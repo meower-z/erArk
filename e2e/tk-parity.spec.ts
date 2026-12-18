@@ -177,7 +177,7 @@ test("The scene stays playable while scrolling the current result on desktop and
   assert.equal(await page.locator(".er-summary").count(), 1);
   await page.getByRole("button", { name: "静默切换面板" }).click();
   await page.locator('.er-tail[data-rev="2"]').waitFor();
-  assert.equal(await log.locator(".er-round").count(), 1);
+  assert.equal(await log.count(), 0);
   for (const size of [
     { width: 1280, height: 600 },
     { width: 390, height: 844 },
@@ -208,7 +208,7 @@ test("The scene stays playable while scrolling the current result on desktop and
     assert.ok(await log.evaluate((el) => el.scrollTop > 0));
     await choose(page, "短剧情测试");
     assert.equal(await log.evaluate((el) => el.scrollTop), 0);
-    assert.match(await log.locator(".er-round").last().innerText(), /回合提示.*回合的对话.*记录/s);
+    assert.match(await log.locator(".er-round").last().innerText(), /回合的对话.*记录/s);
   }
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);

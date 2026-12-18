@@ -144,10 +144,13 @@ test("stamina follows the player from work to rest, meals and sleep", async (t) 
   await checkLayout(page);
   await choose(page, "回床睡觉（至次日 07:00）");
   assert.equal(await page.locator(".er-clock").textContent(), "第2天 07:00 · 清晨");
+  await page.getByRole("button", { name: "关闭结果并继续" }).click();
+  await page.getByRole("button", { name: "行动记录" }).click();
   assert.equal(
     await page.locator(".er-round").last().locator(".er-notice").first().textContent(),
     "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
   );
+  await page.keyboard.press("Escape");
   assert.equal(await stamina.getAttribute("aria-valuetext"), "100/100，精力充沛");
 });
 

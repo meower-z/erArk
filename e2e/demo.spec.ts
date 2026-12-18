@@ -86,7 +86,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await page.keyboard.press("1");
   await choose(page, "与阿米娅交谈");
   await page.locator(".er-summary").waitFor();
-  assert.match(await page.getByRole("log").innerText(), /阿米娅：.*0 → 1/s);
+  assert.match(await page.getByRole("log").innerText(), /阿米娅：.*好感度.*\+1/s);
   assert.equal(await badge.textContent(), "好感度 1");
   const other = watch(await desktop.newPage());
   await other.goto(running.url, { waitUntil: "networkidle" });
@@ -119,14 +119,15 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await choose(page, "与阿米娅交谈");
   assert.match(await page.locator(".er-round").last().innerText(), /【干员事件】阿米娅的咖啡.*2 → 3/s);
   assert.equal(await badge.textContent(), "好感度 3");
+  await page.getByRole("button", { name: "关闭结果并继续" }).click();
   await assertRoundBoundaries(page, [2, 1, 1, 2, 3]);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:40");
   await checkLayout(page);
 
   await page.reload({ waitUntil: "networkidle" });
-  await page.locator('.er-packet[data-packet="summary"]').waitFor();
   await page.locator(".er-tail").waitFor();
-  assert.equal(await page.locator('.er-packet[data-packet="story"]').count(), 2);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.equal(await page.getByRole("log").count(), 0);
   assert.equal(await badge.textContent(), "好感度 3");
   await assertRoundBoundaries(page, [2, 1, 1, 2, 3]);
 
@@ -141,7 +142,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
     ).newPage(),
   );
   await mobile.goto(running.url, { waitUntil: "networkidle" });
-  await mobile.locator('.er-packet[data-packet="summary"]').waitFor();
+  await mobile.locator(".er-tail").waitFor();
   await choose(mobile, "与阿米娅交谈");
   assert.equal(await mobile.locator('[data-actor="amiya"] .er-favorability-badge').textContent(), "好感度 4");
   assert.equal(await mobile.getByRole("textbox").count(), 0);
@@ -176,7 +177,7 @@ test("rest shows the whole turn and accepts the next choice without paging", asy
   await choose(page, "小憩片刻");
   assert.match(await page.locator(".er-clock").innerText(), /12:20/);
   const log = page.getByRole("log");
-  assert.match(await log.locator(".er-round").last().innerText(), /稍作歇息.*阿米娅离开.*80 → 100/s);
+  assert.match(await log.locator(".er-round").last().innerText(), /稍作歇息.*阿米娅离开.*\+20/s);
   assert.equal(await log.locator("button").count(), 0);
   assert.equal(await page.locator(".er-spacer, .er-cue").count(), 0);
   await log

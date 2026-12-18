@@ -2,7 +2,7 @@ import { definePoint } from "@erark/base";
 import type { ComponentChildren, ComponentType } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePoint } from "./provider.tsx";
-import { LogDialog, Stage, type StageContent } from "./results.tsx";
+import { LogDialog, Result } from "./results.tsx";
 import { formatGameTime } from "./rpc.ts";
 import { SaveHeaderActions, StartMenu } from "./save-menu.tsx";
 
@@ -19,23 +19,26 @@ export function DividerRule() {
 }
 
 export const PLAY_LAYOUT = definePoint<ComponentType>("web.play_layout");
-export type Placement = "hidden" | "primary";
-type Placements = ReadonlyMap<string, Placement>;
+export interface Command {
+  readonly id: string | null;
+  readonly label: string;
+  readonly primary?: boolean;
+}
 
-export function Choices({ placements }: { placements?: Placements | undefined }) {
+export function Choices({ commands }: { commands?: readonly Command[] | undefined }) {
   const { snapshot, waiting, crashed, act } = useGame();
-  const choices = snapshot.choices.filter(({ id }) => placements?.get(id) !== "hidden");
+  const choices: readonly Command[] = commands ?? snapshot.choices;
   return (
     <section class="er-choices" aria-label="可执行指令">
       {choices.length
-        ? choices.map(({ id, label }) => (
+        ? choices.map(({ id, label, primary }) => (
             <button
-              key={id}
+              key={id ?? label}
               type="button"
               class="er-choice"
-              data-primary={placements?.get(id) === "primary" || undefined}
-              disabled={waiting || crashed}
-              onClick={() => act(id)}
+              data-primary={primary}
+              disabled={id === null || waiting || crashed}
+              onClick={id === null ? undefined : () => act(id)}
             >
               {label}
             </button>
@@ -50,11 +53,11 @@ interface PlayProps {
   backdrop?: ComponentChildren;
   side?: ComponentChildren;
   status?: ComponentChildren;
-  children?: StageContent;
-  placements?: Placements | undefined;
+  children?: ComponentChildren;
+  commands?: readonly Command[] | undefined;
 }
 
-export function TailPanel({ title, backdrop, side, status, children, placements }: PlayProps) {
+export function TailPanel({ title, backdrop, side, status, children, commands }: PlayProps) {
   const { snapshot, crashed, saves, error } = useGame();
   const panels = usePoint(PANELS);
   const ClockHeader = usePoint(CLOCK_HEADER).at(-1)?.[1];
@@ -91,7 +94,10 @@ export function TailPanel({ title, backdrop, side, status, children, placements 
         <>
           <div class="er-play">
             {side}
-            <Stage>{children}</Stage>
+            <div class="er-stage">
+              {children}
+              <Result />
+            </div>
             <aside class="er-panel-slot">
               {panels.map(([key, Panel]) => (
                 <Panel key={key} />
@@ -99,7 +105,7 @@ export function TailPanel({ title, backdrop, side, status, children, placements 
               {status}
             </aside>
           </div>
-          <Choices placements={placements} />
+          <Choices commands={commands} />
         </>
       )}
       {error && <CrashBanner message={error} />}

@@ -200,6 +200,11 @@ dialog button,
   min-width: 45%;
   justify-self: center;
 }
+.er-choice:disabled {
+  color: #93a4b2;
+  background: #17222d;
+  border-color: var(--border);
+}
 .er-choice[data-primary] {
   background: #dce7e8;
   color: #0b1923;
@@ -261,15 +266,39 @@ dialog button,
 .er-delta-num[data-sign="neg"] {
   color: var(--accent-pink);
 }
-.er-result {
+.er-result,
+.er-feedback {
   position: absolute;
   bottom: var(--result-offset, 0);
   width: min(97%, 44rem);
   justify-self: center;
   max-height: var(--result-limit, 60%);
+  background: #08131df7;
+}
+.er-feedback {
+  width: fit-content;
+  max-width: 97%;
+  border-bottom: 1px solid var(--border);
+}
+.er-feedback .er-round {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  flex-wrap: wrap;
+  padding: 0.42rem 0.9rem;
+  gap: 0.2rem 0.8rem;
+}
+.er-log .er-delta-range,
+.er-log .er-notice:has(+ .er-story-body) {
+  display: none;
+}
+.er-log .er-deltas {
+  border: 0;
+  padding: 0;
+}
+.er-result {
   display: flex;
   flex-direction: column;
-  background: #08131df7;
   border-top: 2px solid var(--accent-gold);
   box-shadow: 0 10px 26px #02080e70;
 }
@@ -279,7 +308,7 @@ dialog button,
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-.er-log .er-round {
+.er-result .er-round {
   padding-right: 46px;
 }
 .er-result button {
@@ -321,6 +350,10 @@ dialog header {
   max-height: 96dvh;
   display: flex;
   flex-direction: column;
+}
+.er-history[data-featured] .er-notice {
+  color: var(--accent-gold);
+  font: 700 1.2rem / 1.5 var(--serif);
 }
 .er-scrollback > p {
   padding: 1rem;

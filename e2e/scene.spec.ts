@@ -45,6 +45,10 @@ test("the map walks each exit on the route and portraits follow the occupants", 
   await go(page, "博士办公室");
   assert.match(await page.locator(".er-clock").innerText(), /07:20/);
   assert.match(await page.locator(".er-stamina").innerText(), /96\/100/);
+  const result = page.getByRole("log");
+  assert.match(await result.innerText(), /来到了博士办公室.*-2/s);
+  assert.doesNotMatch(await result.innerText(), /走廊|-1/);
+  assert.equal(await page.getByRole("button", { name: /关闭|行动结果/ }).count(), 0);
   await page.getByRole("button", { name: "行动记录" }).click();
   const history = await page.getByRole("dialog").innerText();
   assert.match(history, /来到了罗德岛走廊.*来到了罗德岛食堂.*来到了罗德岛走廊.*来到了博士办公室/s);
@@ -101,4 +105,28 @@ test("a route stops when the next choice disappears and blocks concurrent comman
   assert.ok(await room(page, "食堂").isDisabled());
   await go(page, "博士办公室");
   assert.deepEqual(requests, ["world.move.corridor", "world.move.office"]);
+});
+
+test("a story on the first leg opens at the destination and never on another tab's resync", async (t) => {
+  const page = await openGame(t);
+  await go(page, "博士办公室");
+  await choose(page, "消磨一会儿", 45);
+  await choose(page, "小憩片刻");
+  const browser = page.context().browser();
+  assert.ok(browser);
+  const other = await browser.newPage();
+  await other.goto(page.url());
+  await room(other, "食堂").waitFor();
+  await room(page, "食堂").click();
+  const story = page.getByRole("dialog");
+  await story.waitFor();
+  assert.match(await story.innerText(), /新的一天.*早安，博士.*-2/s);
+  assert.match((await page.locator(".er-scene-room").textContent()) ?? "", /食堂/);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "行动记录" }).click();
+  assert.match(await story.innerText(), /走廊。.*新的一天.*来到了罗德岛食堂/s);
+  await room(other, "宿舍").click();
+  await room(other, "食堂，当前位置").waitFor();
+  assert.equal(await other.getByRole("dialog").count(), 0);
+  assert.equal(await other.getByRole("log").count(), 0);
 });

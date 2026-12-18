@@ -13,6 +13,7 @@
     "@erark/plugin-stamina": "workspace:*",
     "@erark/plugin-talk": "workspace:*",
     "@erark/plugin-world": "workspace:*",
+    "@erark/web-kit": "workspace:*",
     "preact": "10.29.8"
   },
   "devDependencies": {
