@@ -232,16 +232,46 @@ test("all nine districts show the original plans with every reachable room and e
     const drawings = atlas.locator("img");
     assert.equal(await drawings.count(), name === "宿舍区" ? 3 : 2);
     await drawings.evaluateAll((images: HTMLImageElement[]) => Promise.all(images.map((image) => image.decode())));
-    const clipped = await area.locator(".ri-viewport").evaluate((view) => {
-      const box = view.getBoundingClientRect();
-      return Array.from(view.querySelectorAll("button:enabled,button[aria-current]"))
-        .filter((button) => {
-          const r = button.getBoundingClientRect();
-          return r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom;
-        })
-        .map((button) => button.textContent);
-    });
-    assert.deepEqual(clipped, [], name);
+    for (const [width, height] of [
+      [320, 320],
+      [480, 320],
+      [568, 320],
+      [320, 568],
+      [390, 844],
+      [1440, 900],
+      [844, 390],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const issues = await atlas.locator(".ri-viewport").evaluateAll((views) =>
+        views.flatMap((view) => {
+          const box = view.getBoundingClientRect();
+          const errors: string[] = [];
+          const labels: DOMRect[] = [];
+          for (const item of view.querySelectorAll("img,button:enabled,button[aria-current]")) {
+            const image = item instanceof HTMLImageElement;
+            const rect = (item.firstElementChild ?? item).getBoundingClientRect();
+            if (rect.left < box.left || rect.right > box.right || rect.top < box.top || rect.bottom > box.bottom) {
+              errors.push(`clipped ${image ? item.src : item.textContent}`);
+            }
+            if (image) continue;
+            if (
+              labels.some(
+                (r) => r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top,
+              )
+            ) {
+              errors.push(`overlap at ${item.textContent}`);
+            }
+            labels.push(rect);
+            for (const r of [rect, item.getBoundingClientRect()]) {
+              const hit = document.elementFromPoint(Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2));
+              if (!item.contains(hit)) errors.push(`obscured ${item.textContent}`);
+            }
+          }
+          return errors;
+        }),
+      );
+      assert.deepEqual(issues, [], `${name} ${width}×${height}`);
+    }
   }
   const hull = atlas.getByRole("region", { name: "全舰地图", exact: true }).locator("img");
   const compact = await hull.boundingBox();

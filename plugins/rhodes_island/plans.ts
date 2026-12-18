@@ -2,7 +2,13 @@ export interface Plan {
   readonly src: string;
   readonly width: number;
   readonly height: number;
-  readonly marks: readonly (readonly [x: number, y: number, label: string, target?: string | { closed: string }])[];
+  readonly marks: readonly (readonly [
+    x: number,
+    y: number,
+    label: string,
+    target?: string | { closed: string },
+    compactOffset?: readonly [dx: number, dy: number],
+  ])[];
 }
 
 export const ship: Plan = {
@@ -11,22 +17,22 @@ export const ship: Plan = {
   height: 728,
   marks: [
     [1250, 322, "中枢", "core"],
-    [680, 350, "甲板", "deck"],
+    [680, 350, "甲板", "deck", [-2, -10]],
     [150, 434, "访客", { closed: "访客区" }],
     [350, 434, "贸易", { closed: "贸易区" }],
     [540, 434, "文职", { closed: "文职区" }],
-    [660, 434, "书", "library"],
-    [850, 434, "疗养庭院", "garden"],
+    [660, 434, "书", "library", [-10, 0]],
+    [850, 434, "疗养庭院", "garden", [4, -1]],
     [1340, 434, "教", { closed: "教育区" }],
-    [1230, 462, "医疗", "medical"],
-    [1040, 490, "生娱", "leisure"],
+    [1230, 462, "医疗", "medical", [8, -1]],
+    [1040, 490, "生娱", "leisure", [5, 7]],
     [140, 546, "卫", { closed: "保卫科" }],
     [450, 546, "科研", { closed: "科研部" }],
     [630, 546, "动力", { closed: "动力区" }],
-    [760, 546, "训练", "training"],
-    [900, 546, "大浴场", "baths"],
+    [760, 546, "训练", "training", [-7, 5]],
+    [900, 546, "大浴场", "baths", [5, 15]],
     [280, 602, "机库"],
-    [1240, 602, "宿舍", "housing"],
+    [1240, 602, "宿舍", "housing", [7, 2]],
     [430, 630, "工程", { closed: "工程区" }],
     [590, 630, "制造加工", { closed: "制造加工区" }],
     [820, 630, "仓储", { closed: "仓储区" }],
@@ -56,10 +62,10 @@ const core: Plan = {
     [120, 154, "博士房间", "dorm"],
     [440, 238, "指挥室", "command"],
     [210, 322, "走廊", "corridor"],
-    [90, 378, "博士办公室", "office"],
+    [90, 378, "博士办公室", "office", [0, 7]],
     [130, 462, "会议室"],
-    [290, 490, "茶水间", "pantry"],
-    [430, 490, "休息室", "lounge"],
+    [290, 490, "茶水间", "pantry", [-7, 0]],
+    [430, 490, "休息室", "lounge", [7, 0]],
     [205, 574, "入口", "core_gate"],
   ],
 };
@@ -116,11 +122,11 @@ const leisure: Plan = {
     [310, 294, "叙拉古往事", { closed: "“叙拉古往事”" }],
     [530, 294, "企鹅物流安全屋"],
     [315, 378, "走廊C"],
-    [855, 378, "走廊B", "hall_b"],
-    [1075, 378, "走廊A", "hall_a"],
-    [1300, 378, "食堂", "canteen"],
-    [780, 434, "多媒体室", "cinema"],
-    [930, 434, "棋牌室", "games"],
+    [855, 378, "走廊B", "hall_b", [-11, -7]],
+    [1075, 378, "走廊A", "hall_a", [-1, -7]],
+    [1300, 378, "食堂", "canteen", [6, -7]],
+    [780, 434, "多媒体室", "cinema", [-16, 6]],
+    [930, 434, "棋牌室", "games", [13, 6]],
     [90, 462, "炎式厅堂"],
     [320, 462, "伦蒂尼姆站台", { closed: "伦蒂尼姆火车站台" }],
     [530, 462, "兰赛拉尔宴会厅"],
@@ -189,7 +195,7 @@ const baths: Plan = {
     [90, 182, "桑拿", { closed: "蒸汽桑拿房" }],
     [190, 182, "水疗", { closed: "多索雷斯私人水疗室" }],
     [400, 182, "休息区", "bath_lounge"],
-    [290, 238, "淋浴", "shower"],
+    [290, 238, "淋浴", "shower", [-6, 4]],
     [140, 322, "温泉", { closed: "恒温热泵温泉" }],
     [400, 322, "更衣室", "changing"],
     [380, 462, "走廊", "bath_hall"],
@@ -211,8 +217,8 @@ const housing: Plan = {
     [125, 462, "4区", { closed: "宿舍4区入口" }],
     [125, 546, "3区", { closed: "宿舍3区入口" }],
     [125, 630, "2区", { closed: "宿舍2区入口" }],
-    [125, 714, "1区", "housing_one"],
-    [115, 770, "入口", "housing_gate"],
+    [125, 714, "1区", "housing_one", [0, -5]],
+    [115, 770, "入口", "housing_gate", [0, 5]],
   ],
 };
 const housingOne: Plan = {

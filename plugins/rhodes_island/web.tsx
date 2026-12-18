@@ -48,17 +48,17 @@ const images: Record<string, string> = {
 };
 const shortcuts = ["dorm", "office", "canteen", "corridor"];
 
-function drawing(plan: Plan, pin: (id: string, label: string) => ComponentChildren) {
+function drawing(plan: Plan, pin: (id: string, label: ComponentChildren) => ComponentChildren) {
   const { src, width, height, marks } = plan;
   return (
     <div key={src} class="ri-plan" style={{ "--w": width, "--h": height }}>
       <img src={src} width={width} height={height} alt="" draggable={false} />
-      {marks.map(([x, y, label, target]) => {
+      {marks.map(([x, y, label, target, offset]) => {
         const name = typeof target === "object" ? target.closed : label;
         return (
           <span key={`${x}.${y}`} style={{ left: `${(100 * x) / width}%`, top: `${(100 * y) / height}%` }}>
             {typeof target === "string" ? (
-              pin(target, label)
+              pin(target, offset ? <span style={{ "--dx": offset[0], "--dy": offset[1] }}>{label}</span> : label)
             ) : (
               <button type="button" disabled title={name} aria-label={`${name}，暂不开放`}>
                 {label}
@@ -75,8 +75,8 @@ function Viewport({ zoom, children }: { zoom: boolean; children: ComponentChildr
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const view = ref.current;
-    if (!view) return;
-    const focus = zoom && (view.querySelector("[aria-pressed=true]") ?? view.querySelector("[aria-current]"));
+    if (!view || !zoom) return;
+    const focus = view.querySelector("[aria-pressed=true]") ?? view.querySelector("[aria-current]");
     const pins = focus ? [focus] : [...view.querySelectorAll("button:enabled, [aria-current]")];
     if (!pins.length) return;
     const bounds = pins.map((pin) => pin.getBoundingClientRect());
@@ -92,7 +92,8 @@ function Viewport({ zoom, children }: { zoom: boolean; children: ComponentChildr
       class="ri-viewport"
       ref={ref}
       onPointerDown={(event) => {
-        if (event.pointerType === "mouse" && event.button === 0 && !(event.target instanceof HTMLButtonElement)) {
+        if (!zoom || (event.target instanceof Element && event.target.closest("button"))) return;
+        if (event.pointerType === "mouse" && event.button === 0) {
           event.currentTarget.setPointerCapture(event.pointerId);
         }
       }}
@@ -114,7 +115,7 @@ function ShipMap({ roomId, waiting, destination }: RoomMapProps) {
   const [zoom, setZoom] = useState(false);
   const here = rooms.get(roomId)?.name;
 
-  function place(id: string, label?: string) {
+  function place(id: string, label?: ComponentChildren) {
     const name = rooms.get(id)?.name;
     const trip = destination(id);
     const at = roomId === id;

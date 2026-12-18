@@ -71,14 +71,20 @@
   container-type: size;
   display: flex;
   flex: 1;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 18px;
-  gap: 10px;
+  overflow: clip;
+  padding: 8px 18px;
+  --gap: 6px;
+  gap: var(--gap);
   user-select: none;
 }
+.ri-regions .ri-viewport {
+  padding: 4px;
+}
 [data-zoom] .ri-viewport {
+  padding: 18px;
   cursor: grab;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 [data-zoom] .ri-viewport:active {
   cursor: grabbing;
@@ -88,18 +94,14 @@
   container-type: inline-size;
   margin: auto;
   flex: none;
-  width: clamp(var(--w) * clamp(0.32px, 0.125cqw, 0.38px), min(100cqw, 100cqh * var(--w) / var(--h)), var(--w) * 1px);
+  --fit: min(100cqh * var(--w) / var(--h), var(--w) * 1px);
+  width: min(100cqw, var(--fit));
 }
 .ri-plan:has(+ .ri-plan) {
-  width: clamp(90px, 20cqw, 100cqh * var(--w) / var(--h));
+  width: min(21cqw, var(--fit));
 }
 .ri-plan + .ri-plan {
-  width: max(360px, min(80cqw - 10px, 100cqh * var(--w) / var(--h)));
-}
-@container (height < 310px) {
-  .ri-plan + .ri-plan {
-    margin-bottom: 0;
-  }
+  width: min(79cqw - var(--gap), var(--fit));
 }
 [data-zoom] .ri-plan {
   width: calc(var(--w) * 1px);
@@ -113,8 +115,11 @@
   position: absolute;
   transform: translate(-50%, -50%);
   white-space: nowrap;
-  font-size: max(10px, 2000cqw / var(--w));
+  font-size: clamp(6px, 2200cqw / var(--w), 20px);
   line-height: 1.3;
+}
+.ri-plan > span:has(:enabled, [aria-current]) {
+  z-index: 1;
 }
 .ri-map .ri-plan button {
   display: block;
@@ -127,14 +132,28 @@
 .ri-plan button:enabled,
 .ri-plan button[aria-current] {
   color: #81f7ec;
-  font-size: max(clamp(12px, 2.5cqw, 14px), 1em);
+  font-size: max(clamp(13px, 2.5cqw, 14px), 1em);
   font-weight: 600;
   min-width: 24px;
   background: #0a3237;
-  border: 2px solid transparent;
-  margin: -2px;
-  background-clip: padding-box;
-  line-height: 1.35;
+}
+@container (width < 600px) {
+  .ri-charts:not([data-zoom]) .ri-plan button:has(> span) {
+    min-width: 0;
+    width: 8px;
+    height: 8px;
+  }
+  .ri-charts:not([data-zoom]) .ri-plan button > span {
+    --spread: max(0px, 2px - 500cqw / var(--w));
+    position: absolute;
+    left: calc(50% + var(--dx) * var(--spread));
+    top: calc(50% + var(--dy) * var(--spread));
+    transform: translate(-50%, -50%);
+    min-width: 24px;
+    padding: 0 1px;
+    background: inherit;
+    outline: inherit;
+  }
 }
 .ri-plan button[aria-current] {
   background-color: var(--accent-gold);
@@ -164,7 +183,7 @@
   }
   .ri-charts {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-rows: minmax(0, 42fr) minmax(0, 58fr);
   }
 }
 @media (max-width: 860px), (max-height: 580px) {
@@ -187,12 +206,20 @@
     padding: 0 12px;
   }
 }
-@media (max-height: 360px) and (min-width: 520px) {
+@media (max-height: 480px) {
   .ri-places h2 {
     position: absolute;
     left: 45%;
     top: 0;
     height: 48px;
     align-content: center;
+  }
+}
+@media (max-height: 480px) and (max-width: 519px) {
+  .ri-places h2 {
+    left: 0;
+  }
+  .ri-atlas header h2 {
+    visibility: hidden;
   }
 }
