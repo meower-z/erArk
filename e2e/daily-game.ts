@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import { chromium, type Page } from "playwright-core";
+import { type ServerOptions, startServer } from "../apps/server/src/server.ts";
+
+export async function openGame(t: TestContext, options: ServerOptions = {}) {
+  const running = await startServer(options);
+  t.after(() => running.close());
+  const executablePath = process.env.CHROMIUM_PATH;
+  const browser = await chromium.launch(executablePath ? { executablePath } : {});
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
+  t.after(() => assert.deepEqual(errors, []));
+  await page.goto(running.url);
+  if (options.saveDir) await page.getByRole("button", { name: "开始新游戏" }).click();
+  await page.locator(".er-tail").waitFor();
+  return page;
+}
+
+export async function choose(page: Page, name: string, times = 1) {
+  for (let i = 0; i < times; i++) {
+    await page.getByRole("button", { name }).click();
+    await page.locator('.er-cue[data-active="true"]').waitFor();
+    await page.locator(".er-viewport").click({ button: "right" });
+    await page.locator(".er-tail").waitFor();
+  }
+}

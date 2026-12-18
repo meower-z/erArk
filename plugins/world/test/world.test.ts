@@ -251,7 +251,7 @@ test("resolveWorld memoizes one catalog per assembly and collects rooms and char
         { id: "e", name: "戊", exits: [] },
         { id: "f", name: "己", exits: ["a"] },
       ],
-      [{ id: "npc", name: "路人", startRoom: "c", talkLines: ["你好。"] }],
+      [{ id: "npc", name: "路人", startRoom: "c" }],
     ),
   );
   const world = resolveWorld(assembly);

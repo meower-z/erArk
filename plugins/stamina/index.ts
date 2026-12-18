@@ -51,7 +51,7 @@ function energyOf(r: TriggerView): number {
   return r.getEntity(ENERGY, r.playerId);
 }
 
-function staminaView(r: TriggerView): StaminaView {
+export function staminaView(r: TriggerView): StaminaView {
   const energy = energyOf(r);
   const status = { energy, maxEnergy: MAX_ENERGY, sleepCount: r.getGlobal(SLEEP_COUNT) };
   if (energy >= 60) return { ...status, level: "fresh", fatigueLabel: "精力充沛" };

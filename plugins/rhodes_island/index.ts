@@ -2,6 +2,8 @@ import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { SCHEDULES } from "@erark/plugin-schedule";
 import { STAMINA_ROOMS } from "@erark/plugin-stamina";
 import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
+import { events } from "./events.ts";
+import { kojo } from "./kojo.ts";
 
 export const rhodesIslandPlugin: PluginDef = definePlugin({
   id: "rhodes_island",
@@ -35,21 +37,11 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
       id: "amiya",
       name: "阿米娅",
       startRoom: "canteen",
-      talkLines: [
-        "博士，刚才整理完今天的日程，正好能和您多聊一会儿。",
-        "博士，罗德岛的大家都很放心您坐镇在这里呢。",
-        "博士，只要能和您这样聊聊天，再忙也不觉得累了。",
-      ],
     }),
     contribute(CHARACTERS, "rhodes_island.kaltsit", {
       id: "kaltsit",
       name: "凯尔希",
       startRoom: "office",
-      talkLines: [
-        "博士，各部门的常规报告已经汇总完毕，没有异常情况。",
-        "罗德岛的运转需要保持规律的节奏，你也别忘了留意自己的精力。",
-        "既然你抽空过来，那我们就把近期的值守安排再核对一遍吧。",
-      ],
     }),
     contribute(SCHEDULES, "rhodes_island.amiya", {
       characterId: "amiya",
@@ -77,6 +69,8 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
         { from: 1380, to: 1440, room: "corridor", label: "夜间巡查" },
       ],
     }),
+    ...kojo,
+    ...events,
   ],
 });
 

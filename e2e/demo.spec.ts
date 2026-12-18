@@ -84,10 +84,13 @@ async function assertRoundBoundaries(page: Page, expectedPacketCounts: readonly 
   }
 }
 
-async function talk(page: Page, turn: number) {
+async function talk(page: Page, turn: number, storyCount = 1) {
   await page.getByRole("button", { name: "与阿米娅交谈" }).click();
   await page.locator('.er-cue[data-active="true"]').waitFor();
-  await page.locator(".er-viewport").click();
+  for (let i = 0; i < storyCount; i++) {
+    await page.locator(".er-round").last().locator('.er-packet[data-packet="story"]').nth(i).waitFor();
+    await page.locator(".er-viewport").click();
+  }
   await page.locator('.er-packet[data-packet="summary"]').nth(turn).waitFor();
   await page.locator(".er-viewport").click();
   await page.locator(".er-tail").waitFor();
@@ -223,7 +226,7 @@ test("Amiya canteen demo meets the 5-point Tk-parity layout and pacing on deskto
     summary: (await page.locator('.er-packet[data-packet="summary"]').first().textContent()) ?? "",
   };
   assert.match(first.story, /你与阿米娅交谈了一会儿。/);
-  assert.match(first.story, /阿米娅：「博士，刚才整理完今天的日程，正好能和您多聊一会儿。」/);
+  assert.match(first.story, /阿米娅：「博士也来吃饭吗？食堂的厨师们最近换了新菜式，趁热吃才好补充体力哦。」/);
   assert.match(first.summary, /阿米娅 好感度/);
   assert.match(first.summary, /\+1/);
   assert.match(first.summary, /0 → 1/);
@@ -303,25 +306,25 @@ test("Amiya canteen demo meets the 5-point Tk-parity layout and pacing on deskto
   assert.deepEqual(await counts(page), { tail: 1, spacer: 0, cue: 0, summary: 2, panelInScrollback: 0 });
   assert.match(
     (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
-    /博士，罗德岛的大家都很放心您坐镇在这里呢。/,
+    /阿米娅：「(博士，今天的日程|外勤干员们|虽然偶尔)/,
   );
   assert.match((await page.locator('.er-packet[data-packet="summary"]').nth(1).textContent()) ?? "", /1 → 2/);
 
-  const third = await talk(page, 2);
-  assert.match(third.story, /博士，只要能和您这样聊聊天，再忙也不觉得累了。/);
+  const third = await talk(page, 2, 2);
+  assert.match(third.story, /【干员事件】阿米娅的咖啡/);
   assert.match(third.summary, /2 → 3/);
   assert.equal(await badge.textContent(), "好感度 3");
-  await assertRoundBoundaries(page, [2, 1, 1, 2, 2]);
+  await assertRoundBoundaries(page, [2, 1, 1, 2, 3]);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:40");
   await checkLayout(page);
 
   await page.reload({ waitUntil: "networkidle" });
   await page.locator('.er-packet[data-packet="summary"]').nth(2).waitFor();
   await page.locator(".er-tail").waitFor();
-  assert.equal(await page.locator('.er-packet[data-packet="story"]').count(), 5);
+  assert.equal(await page.locator('.er-packet[data-packet="story"]').count(), 6);
   assert.deepEqual(await counts(page), { tail: 1, spacer: 0, cue: 0, summary: 3, panelInScrollback: 0 });
   assert.equal(await badge.textContent(), "好感度 3");
-  await assertRoundBoundaries(page, [2, 1, 1, 2, 2]);
+  await assertRoundBoundaries(page, [2, 1, 1, 2, 3]);
 
   const mobile = watch(
     await (

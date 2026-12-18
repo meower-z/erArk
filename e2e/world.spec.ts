@@ -98,7 +98,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   await choose(page, "与阿米娅交谈");
   assert.match(
     (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
-    /阿米娅：「博士，刚才整理完今天的日程，正好能和您多聊一会儿。」/,
+    /阿米娅：「博士也来吃饭吗？食堂的厨师们最近换了新菜式，趁热吃才好补充体力哦。」/,
   );
 
   await choose(page, "前往罗德岛走廊");
@@ -109,7 +109,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   await choose(page, "与凯尔希交谈");
   assert.match(
     (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
-    /凯尔希：「博士，各部门的常规报告已经汇总完毕，没有异常情况。」/,
+    /凯尔希：「罗德岛的核心始终是医疗部门。无论外勤如何扩张，不要忽视后方的诊疗与药物储备。」/,
   );
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:40 · 清晨");
 
@@ -159,7 +159,7 @@ test("stamina follows the player from work to rest, meals and sleep", async (t) 
   await choose(page, "回床睡觉（至次日 07:00）");
   assert.equal(await page.locator(".er-clock").textContent(), "第2天 07:00 · 清晨");
   assert.equal(
-    await page.locator(".er-notice").last().textContent(),
+    await page.locator(".er-round").last().locator(".er-notice").first().textContent(),
     "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
   );
   assert.equal(await stamina.textContent(), "体力 100/100 · 精力充沛");

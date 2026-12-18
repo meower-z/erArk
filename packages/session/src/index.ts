@@ -513,8 +513,11 @@ export class Session {
           deltas: Object.freeze(deltas),
         });
         const packets: TurnPacket[] = [];
-        for (const { owner, value } of this.#narrators)
-          packets.push(...normalizeStories(value(r.forPlugin(owner), ctx, this.#assembly)));
+        for (const { owner, key, value } of this.#narrators) {
+          const stories = normalizeStories(value(r.forPlugin(owner), ctx, this.#assembly));
+          if (inst.kind !== "command" && key === inst.action) packets.unshift(...stories);
+          else packets.push(...stories);
+        }
         if (deltas.length > 0) {
           const summary: SummaryPacket = { kind: "summary", now: afterNow, deltas };
           packets.push(freezeJson(summary as unknown as Json) as unknown as SummaryPacket);

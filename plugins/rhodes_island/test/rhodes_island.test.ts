@@ -36,15 +36,13 @@ test("rhodes_island registers the 4-room core map and starts the player in the d
   assert.equal(world.playerStartRoom, "dorm");
 });
 
-test("rhodes_island registers Amiya and Kal'tsit with distinct talk lines", () => {
+test("rhodes_island registers Amiya and Kal'tsit in distinct rooms", () => {
   const world = resolveWorld(assemble([worldPlugin, rhodesIslandPlugin]));
   assert.deepEqual([...world.characters.keys()], ["amiya", "kaltsit"]);
   const amiya = world.characters.get("amiya");
   const kaltsit = world.characters.get("kaltsit");
   assert.deepEqual([amiya?.name, amiya?.startRoom], ["阿米娅", "canteen"]);
   assert.deepEqual([kaltsit?.name, kaltsit?.startRoom], ["凯尔希", "office"]);
-  for (const def of [amiya, kaltsit]) assert.equal(def?.talkLines?.length, 3);
-  assert.equal(new Set([...(amiya?.talkLines ?? []), ...(kaltsit?.talkLines ?? [])]).size, 6);
 });
 
 test("the default daily map starts the player in the dorm and lets them talk to Amiya and Kal'tsit", () => {
@@ -62,7 +60,8 @@ test("the default daily map starts the player in the dorm and lets them talk to 
   assert.deepEqual(scene(session).characters, [{ id: "amiya", name: "阿米娅" }]);
   const amiyaTalk = act(session, `${TALK_ACTION}.amiya`);
   assert.deepEqual(amiyaTalk.frame.packets[0]?.kind === "story" ? amiyaTalk.frame.packets[0].story : undefined, [
-    { kind: "speech", speaker: "阿米娅", text: "博士，刚才整理完今天的日程，正好能和您多聊一会儿。" },
+    { kind: "text", text: "食堂里飘着热腾腾的饭菜香气，阿米娅端着餐盘向你挥了挥手。" },
+    { kind: "speech", speaker: "阿米娅", text: "博士也来吃饭吗？食堂的厨师们最近换了新菜式，趁热吃才好补充体力哦。" },
   ]);
 
   act(session, "world.move.corridor");
@@ -72,20 +71,21 @@ test("the default daily map starts the player in the dorm and lets them talk to 
     roomName: "博士办公室",
     characters: [{ id: "kaltsit", name: "凯尔希" }],
   });
-  const lines: string[] = [];
-  for (let i = 0; i < 4; i += 1) {
-    const packet = act(session, `${TALK_ACTION}.kaltsit`).frame.packets[0];
-    const piece = packet?.kind === "story" ? packet.story?.[0] : undefined;
-    lines.push(piece?.kind === "speech" ? `${piece.speaker}:${piece.text}` : "");
+  const events: string[] = [];
+  let previous: string | undefined;
+  for (let i = 1; i <= 7; i++) {
+    const { packets } = act(session, `${TALK_ACTION}.kaltsit`).frame;
+    const [talk, event] = packets;
+    assert.ok(talk?.kind === "story");
+    const line = talk.story?.find((piece) => piece.kind === "speech");
+    assert.equal(line?.speaker, "凯尔希");
+    assert.notEqual(line?.text, previous);
+    previous = line?.text;
+    if (event?.kind === "story") events.push(`${i}:${event.notice?.[0]?.text}`);
   }
-  assert.deepEqual(lines, [
-    "凯尔希:博士，各部门的常规报告已经汇总完毕，没有异常情况。",
-    "凯尔希:罗德岛的运转需要保持规律的节奏，你也别忘了留意自己的精力。",
-    "凯尔希:既然你抽空过来，那我们就把近期的值守安排再核对一遍吧。",
-    "凯尔希:既然你抽空过来，那我们就把近期的值守安排再核对一遍吧。",
-  ]);
-  assert.deepEqual(session.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 1, kaltsit: 4 });
-  assert.equal(session.snapshot.now, 70);
+  assert.deepEqual(events, ["3:【干员事件】凯尔希的医嘱", "6:【干员事件】并肩而行"]);
+  assert.deepEqual(session.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 1, kaltsit: 7 });
+  assert.equal(session.snapshot.now, 100);
   assert.equal(session.crashed, false);
   session.verifyIndexes();
 });

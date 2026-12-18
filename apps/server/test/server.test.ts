@@ -194,6 +194,7 @@ test("talk starts and talks cleanly from config with favorability disabled", asy
   for (const choice of ["world.move.corridor", "world.move.canteen"]) {
     assert.equal(session.handle({ t: "act", rev: session.snapshot.rev, choice }).status, 200);
   }
+  const lines = new Set<string>();
   for (let i = 0; i < 2; i += 1) {
     const res = session.handle({ t: "act", rev: session.snapshot.rev, choice: "talk.talk.amiya" });
     assert.equal(res.status, 200);
@@ -202,9 +203,11 @@ test("talk starts and talks cleanly from config with favorability disabled", asy
       ["story"],
     );
     const packet = res.frame.packets[0];
-    const piece = packet?.kind === "story" ? packet.story?.[0] : undefined;
-    assert.equal(piece?.kind === "speech" ? piece.text : "", "博士，刚才整理完今天的日程，正好能和您多聊一会儿。");
+    const piece = packet?.kind === "story" ? packet.story?.find((item) => item.kind === "speech") : undefined;
+    assert.ok(piece && piece.speaker === "阿米娅");
+    lines.add(piece.text);
   }
+  assert.equal(lines.size, 2);
   assert.equal(session.crashed, false);
   session.verifyIndexes();
 });
