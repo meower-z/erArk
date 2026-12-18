@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG_PATH, DEFAULT_DIST_DIR, startServer } from "./server.ts";
+import { DEFAULT_CONFIG_PATH, DEFAULT_DIST_DIR, DEFAULT_SAVE_DIR, startServer } from "./server.ts";
 
 const host = process.env.HOST ?? "127.0.0.1";
 const rawPort = process.env.PORT;
@@ -9,6 +9,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
 
 const running = await startServer({
   host,
+  saveDir: process.env.ERARK_SAVE_DIR ?? DEFAULT_SAVE_DIR,
   port,
   configPath: process.env.ERARK_PLUGINS_CONFIG ?? DEFAULT_CONFIG_PATH,
   distDir: process.env.ERARK_WEB_DIST ?? DEFAULT_DIST_DIR,

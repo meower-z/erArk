@@ -171,6 +171,7 @@ test("apps/web dist renders behind path prefix, handles choices, 409 resync, rel
         body: { enabledPlugins: [], snapshot: { rev, now, views: {}, choices }, packets: history, offset: 0 },
       };
     }
+    assert.equal(msg.t, "act");
     if (msg.choice === "first") {
       const offset = history.length;
       rev += 1;

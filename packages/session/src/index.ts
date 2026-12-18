@@ -1,131 +1,61 @@
+import type { Assembly, OwnedContribution, Point } from "@erark/base";
 import {
-  type Assembly,
-  type Contribution,
-  contribute,
-  definePoint,
-  type OwnedContribution,
-  type Point,
-} from "@erark/base";
-import {
-  type ActionCall,
-  type Activity,
-  type AnyField,
-  type AnyIndex,
-  type AnyMap,
   createKernel,
   type DecideNpc,
-  type EntityId,
   type EventDef,
   freezeJson,
+  type InitHook,
   type Json,
   type Kernel,
+  type KernelSpec,
   type ReadView,
-  type TriggerView,
-  type TurnReport,
-  type WatchTarget,
-  type WriteHandle,
 } from "@erark/kernel";
-import type {
-  Choice,
-  ClientMsg,
-  DeltaEntry,
-  Frame,
-  RpcResult,
-  Snapshot,
-  StoryPacket,
-  SummaryPacket,
-  TurnPacket,
-  ViewKey,
+import {
+  type Choice,
+  type ClientMsg,
+  type DeltaEntry,
+  type Frame,
+  MANUAL_SAVE_SLOTS,
+  type RpcResult,
+  SAVE_SLOTS,
+  type SaveSlot,
+  type SaveSlotInfo,
+  type Snapshot,
+  type StoryPacket,
+  type SummaryPacket,
+  type TurnPacket,
 } from "@erark/protocol";
+import {
+  ACTIONS,
+  AUTOSAVE_BEFORE,
+  CLAMP_TIME_ELAPSE,
+  COMMANDS,
+  DECIDE_NPC,
+  EVENTS,
+  type EventContribution,
+  FIELDS,
+  INDEXES,
+  INSTRUCTIONS,
+  type Instruction,
+  type InstructionProvider,
+  MAPS,
+  NARRATE,
+  type NarrateContext,
+  type Narrator,
+  NEW_GAME,
+  ON_TIME_ELAPSE,
+  SAVE_SUMMARY,
+  type SaveSummaryProvider,
+  type SessionOptions,
+  type SlotStorage,
+  STATS,
+  type StatCollector,
+  type StatReading,
+  VIEWS,
+  type ViewBuilder,
+} from "./points.ts";
 
-export type TimeFn = (w: WriteHandle, from: number, to: number, assembly: Assembly) => void;
-export type ClampTimeFn = (v: TriggerView, from: number, to: number, assembly: Assembly) => number;
-export type DecideNpcFn = (r: ReadView, actor: EntityId, assembly: Assembly) => ActionCall | null;
-export type NewGameHook = (w: WriteHandle, assembly: Assembly) => void;
-export type ViewBuilder<T extends Json = Json> = (r: ReadView, assembly: Assembly) => T;
-export interface ActionContribution {
-  readonly duration: (r: ReadView, actor: EntityId, args: Json, assembly: Assembly) => number;
-  readonly start?: (w: WriteHandle, actor: EntityId, activity: Activity, assembly: Assembly) => void;
-  readonly end: (w: WriteHandle, actor: EntityId, activity: Activity, assembly: Assembly) => void;
-}
-export interface CommandContribution {
-  readonly run: (w: WriteHandle, params: Json, assembly: Assembly) => void;
-}
-interface EventContributionBase {
-  readonly priority: number;
-  readonly watch: readonly WatchTarget[];
-}
-export interface GlobalEventContribution extends EventContributionBase {
-  readonly scope: "global";
-  readonly trigger: (v: TriggerView, assembly: Assembly) => boolean;
-  readonly handle: (w: WriteHandle, assembly: Assembly) => void;
-}
-export interface ActorEventContribution extends EventContributionBase {
-  readonly scope: "per-actor";
-  readonly trigger: (v: TriggerView, actor: EntityId, assembly: Assembly) => boolean;
-  readonly handle: (w: WriteHandle, actor: EntityId, assembly: Assembly) => void;
-}
-export type EventContribution = GlobalEventContribution | ActorEventContribution;
-export type Instruction =
-  | {
-      readonly id: string;
-      readonly label: string;
-      readonly kind?: "action";
-      readonly action: string;
-      readonly args?: Json;
-    }
-  | {
-      readonly id: string;
-      readonly label: string;
-      readonly kind: "command";
-      readonly command: string;
-      readonly params?: Json;
-    };
-export type InstructionProvider = (r: ReadView, assembly: Assembly) => readonly Instruction[];
-export interface StatReading {
-  readonly target: string;
-  readonly targetName: string;
-  readonly stat: string;
-  readonly label: string;
-  readonly value: number;
-}
-export type StatCollector = (r: ReadView, assembly: Assembly) => readonly StatReading[];
-export interface NarrateContext {
-  readonly instruction: Instruction;
-  readonly report: TurnReport;
-  readonly beforeNow: number;
-  readonly afterNow: number;
-  readonly deltas: readonly DeltaEntry[];
-}
-export type Narrator = (
-  r: ReadView,
-  ctx: NarrateContext,
-  assembly: Assembly,
-) => StoryPacket | readonly StoryPacket[] | null | undefined;
-export interface SessionOptions {
-  readonly assembly: Assembly;
-  readonly playerId?: EntityId;
-  readonly seed?: bigint;
-}
-
-export const FIELDS: Point<AnyField> = definePoint<AnyField>("kernel.fields");
-export const MAPS: Point<AnyMap> = definePoint<AnyMap>("kernel.maps");
-export const INDEXES: Point<AnyIndex> = definePoint<AnyIndex>("kernel.indexes");
-export const ACTIONS: Point<ActionContribution> = definePoint<ActionContribution>("kernel.actions");
-export const COMMANDS: Point<CommandContribution> = definePoint<CommandContribution>("kernel.commands");
-export const EVENTS: Point<EventContribution> = definePoint<EventContribution>("kernel.events");
-export const ON_TIME_ELAPSE: Point<TimeFn> = definePoint<TimeFn>("kernel.on_time_elapse");
-export const CLAMP_TIME_ELAPSE: Point<ClampTimeFn> = definePoint<ClampTimeFn>("kernel.clamp_time_elapse");
-export const DECIDE_NPC: Point<DecideNpcFn> = definePoint<DecideNpcFn>("kernel.decide_npc");
-export const NEW_GAME: Point<NewGameHook> = definePoint<NewGameHook>("session.new_game");
-export const VIEWS: Point<ViewBuilder> = definePoint<ViewBuilder>("session.views");
-export const INSTRUCTIONS: Point<InstructionProvider> = definePoint<InstructionProvider>("session.instructions");
-export const STATS: Point<StatCollector> = definePoint<StatCollector>("session.stats");
-export const NARRATE: Point<Narrator> = definePoint<Narrator>("session.narrate");
-
-export function contributeView<T extends Json>(key: ViewKey<T>, build: ViewBuilder<T>): Contribution<ViewBuilder> {
-  return contribute(VIEWS, key.id, build);
-}
+export * from "./points.ts";
 
 function checkKey(pid: string, key: string, pointId: string): void {
   if (key !== pid && !key.startsWith(`${pid}.`)) {
@@ -220,20 +150,40 @@ function bindEvent(owner: string, key: string, value: EventContribution, assembl
       };
 }
 
+interface SaveRecord {
+  readonly version: 1;
+  readonly savedAt: string;
+  readonly enabledPlugins: readonly string[];
+  readonly now: number;
+  readonly summary: string;
+  readonly state: Json;
+}
+
+interface Game {
+  readonly kernel: Kernel;
+  readonly snapshot: Snapshot;
+  readonly available: ReadonlyMap<string, Instruction>;
+  mode: "playing" | "paused";
+}
+
+const TITLE = Object.freeze({ rev: 0, now: 0, views: Object.freeze({}), choices: Object.freeze([]) });
+
 export class Session {
   readonly enabledPlugins: readonly string[];
   readonly #assembly: Assembly;
-  readonly #kernel: Kernel;
+  readonly #spec: KernelSpec;
+  readonly #setup: readonly InitHook[];
+  readonly #storage: SlotStorage | undefined;
+  readonly #autosaveBefore: ReadonlySet<string>;
+  readonly #summaries: readonly OwnedContribution<SaveSummaryProvider>[];
   readonly #views: readonly OwnedContribution<ViewBuilder>[];
   readonly #instructions: readonly OwnedContribution<InstructionProvider>[];
   readonly #stats: readonly OwnedContribution<StatCollector>[];
   readonly #narrators: readonly OwnedContribution<Narrator>[];
   readonly #history: TurnPacket[] = [];
   readonly #packetTurns: number[] = [];
-  #rev = 0;
+  #game: Game | undefined;
   #crashed = false;
-  #snapshot: Snapshot;
-  #available = new Map<string, Instruction>();
 
   constructor(options: SessionOptions) {
     const { assembly } = options;
@@ -255,7 +205,14 @@ export class Session {
     this.#instructions = collect(assembly, INSTRUCTIONS, checkKey);
     this.#stats = collect(assembly, STATS, checkKey);
     this.#narrators = collect(assembly, NARRATE, checkKey);
-    this.#kernel = createKernel({
+    this.#storage = options.saveStorage;
+    this.#autosaveBefore = new Set(collect(assembly, AUTOSAVE_BEFORE, checkKey).map((entry) => entry.value));
+    this.#summaries = collect(assembly, SAVE_SUMMARY, checkKey);
+    this.#setup = collect(assembly, NEW_GAME, checkKey).map(({ owner, value }) => ({
+      owner,
+      run: (w) => value(w, assembly),
+    }));
+    this.#spec = {
       playerId: options.playerId ?? "player",
       ...(options.seed === undefined ? {} : { seed: options.seed }),
       fields: collect(assembly, FIELDS, (pid, key, pointId, v) => checkDesc(pid, key, v.id, pointId)).map(
@@ -290,29 +247,30 @@ export class Session {
             value(v, from, to, assembly),
       ),
       ...(decideNpc === undefined ? {} : { decideNpc }),
-    });
-    this.#kernel.setup(
-      collect(assembly, NEW_GAME, checkKey).map(({ owner, value }) => ({ owner, run: (w) => value(w, assembly) })),
-    );
-    const initial = this.#buildSnapshot(0);
-    this.#snapshot = initial.snapshot;
-    this.#available = initial.available;
+    };
+    if (!this.#storage) this.#game = this.#newGame(0);
+  }
+
+  #newGame(rev: number): Game {
+    const kernel = createKernel(this.#spec);
+    kernel.setup(this.#setup);
+    return this.#buildSnapshot(kernel, rev);
   }
 
   get crashed(): boolean {
-    return this.#crashed || this.#kernel.crashed;
+    return this.#crashed || this.#game?.kernel.crashed === true;
   }
 
   get snapshot(): Snapshot {
-    return this.#snapshot;
+    return this.#game?.snapshot ?? TITLE;
   }
 
   get history(): readonly TurnPacket[] {
     return Object.freeze([...this.#history]);
   }
 
-  #buildSnapshot(rev: number): { readonly snapshot: Snapshot; readonly available: Map<string, Instruction> } {
-    return this.#kernel.read("session", (r) => {
+  #buildSnapshot(kernel: Kernel, rev: number): Game {
+    return kernel.read<Game>("session", (r) => {
       const views: Record<string, Json> = {};
       for (const { owner, key, value } of this.#views) {
         views[key] = freezeJson(value(r.forPlugin(owner), this.#assembly));
@@ -327,41 +285,183 @@ export class Session {
         }
       }
       return {
+        mode: "playing",
+        kernel,
         snapshot: Object.freeze({ rev, now: r.clock, views: Object.freeze(views), choices: Object.freeze(choices) }),
         available,
       };
     });
   }
 
-  #frame(
-    packets: readonly TurnPacket[],
-    offset: number,
-    packetTurns: readonly number[] = Object.freeze([...this.#packetTurns]),
-  ): Frame {
-    return Object.freeze({
+  #readSave(storage: SlotStorage, slot: SaveSlot): SaveRecord | null {
+    try {
+      const raw = storage.read(slot);
+      if (raw === null) return null;
+      const record: Partial<SaveRecord> = JSON.parse(raw);
+      const { version, savedAt, enabledPlugins, now, summary, state } = record;
+      if (
+        version !== 1 ||
+        typeof savedAt !== "string" ||
+        new Date(savedAt).toISOString() !== savedAt ||
+        !Array.isArray(enabledPlugins) ||
+        enabledPlugins.length !== this.enabledPlugins.length ||
+        !enabledPlugins.every((id, i) => id === this.enabledPlugins[i]) ||
+        typeof now !== "number" ||
+        !Number.isSafeInteger(now) ||
+        now < 0 ||
+        typeof summary !== "string" ||
+        state === undefined
+      )
+        return null;
+      return { version, savedAt, enabledPlugins, now, summary, state };
+    } catch {
+      return null;
+    }
+  }
+
+  #save(storage: SlotStorage, slot: SaveSlot, kernel: Kernel): boolean {
+    try {
+      const summary = kernel.read("session", (r) =>
+        this.#summaries
+          .map(({ owner, value }) => value(r.forPlugin(owner), this.#assembly))
+          .filter(Boolean)
+          .join(" · "),
+      );
+      const state = kernel.exportState();
+      const record: SaveRecord = {
+        version: 1,
+        savedAt: new Date().toISOString(),
+        enabledPlugins: this.enabledPlugins,
+        now: state.clock,
+        summary,
+        state,
+      };
+      storage.write(slot, JSON.stringify(record));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  #load(record: SaveRecord): boolean {
+    try {
+      const kernel = createKernel(this.#spec);
+      kernel.restoreState(record.state);
+      const game = this.#buildSnapshot(kernel, this.snapshot.rev + 1);
+      if (game.snapshot.now !== record.now) return false;
+      const text = record.summary ? `已读取存档（${record.summary}）。` : "已读取存档。";
+      const notice = normalizeStories({
+        kind: "story",
+        facts: { now: record.now, actor: this.#spec.playerId, action: "session.load" },
+        notice: [{ kind: "text", text }],
+      });
+      this.#game = game;
+      this.#history.splice(0, this.#history.length, ...notice);
+      this.#packetTurns.splice(0, this.#packetTurns.length, game.snapshot.rev);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  #list(storage: SlotStorage): readonly SaveSlotInfo[] {
+    const saves: SaveSlotInfo[] = [];
+    for (const id of SAVE_SLOTS) {
+      const record = this.#readSave(storage, id);
+      if (record === null) continue;
+      const { savedAt, summary, now } = record;
+      saves.push(Object.freeze({ id, kind: id === "auto" ? "auto" : "manual", savedAt, summary, now }));
+    }
+    return Object.freeze(saves);
+  }
+
+  #reply(status: RpcResult["status"], offset = 0, error?: string): RpcResult {
+    const frame: Frame = {
       enabledPlugins: this.enabledPlugins,
-      snapshot: this.#snapshot,
-      packets,
-      packetTurns,
+      snapshot: this.snapshot,
+      packets: Object.freeze(this.#history.slice(offset)),
+      packetTurns: Object.freeze(this.#packetTurns.slice(offset)),
       offset,
-    });
+      ...(this.#storage && {
+        screen: this.#game?.mode === "playing" ? "playing" : "menu",
+        canResume: this.#game?.mode === "paused",
+        saves: this.#list(this.#storage),
+      }),
+      ...(error === undefined ? {} : { error }),
+    };
+    return Object.freeze({ status, frame: Object.freeze(frame) });
   }
 
   handle(msg: ClientMsg): RpcResult {
     if (this.crashed) throw new Error("session is crashed");
-    if (msg.t === "hello") return Object.freeze({ status: 200, frame: this.#frame(this.history, 0) });
-    const inst = msg.rev === this.#rev ? this.#available.get(msg.choice) : undefined;
-    if (inst === undefined) return Object.freeze({ status: 409, frame: this.#frame(this.history, 0) });
+    if (msg.t === "hello") return this.#reply(200);
+    const game = this.#game;
+    const storage = this.#storage;
+    if (msg.t === "act") {
+      if (game?.mode !== "playing" || msg.rev !== game.snapshot.rev) return this.#reply(409);
+      const inst = game.available.get(msg.choice);
+      return inst ? this.#act(game.kernel, inst) : this.#reply(409);
+    }
+    if (!storage) return this.#reply(409);
+    const offset = this.#history.length;
+    switch (msg.t) {
+      case "new_game":
+        this.#game = this.#newGame(this.snapshot.rev + 1);
+        this.#history.length = 0;
+        this.#packetTurns.length = 0;
+        return this.#reply(200);
+      case "open_menu":
+        if (game) game.mode = "paused";
+        return this.#reply(200, offset);
+      case "resume_game":
+        if (game?.mode !== "paused") return this.#reply(409, offset);
+        game.mode = "playing";
+        return this.#reply(200, offset);
+      case "save": {
+        const slot = MANUAL_SAVE_SLOTS.find((id) => id === msg.slot);
+        return this.#reply(
+          game?.mode === "playing" && slot && this.#save(storage, slot, game.kernel) ? 200 : 409,
+          offset,
+        );
+      }
+      case "load": {
+        const slot = SAVE_SLOTS.find((id) => id === msg.slot);
+        const record = slot && this.#readSave(storage, slot);
+        return record && this.#load(record)
+          ? this.#reply(200)
+          : this.#reply(409, offset, "该存档无法读取，当前进度未受影响。");
+      }
+      case "delete_save": {
+        const slot = SAVE_SLOTS.find((id) => id === msg.slot);
+        try {
+          return this.#reply(slot && storage.delete(slot) ? 200 : 409, offset);
+        } catch {
+          return this.#reply(409, offset);
+        }
+      }
+      default:
+        return this.#reply(409);
+    }
+  }
+
+  #act(kernel: Kernel, inst: Instruction): RpcResult {
     try {
-      const before = this.#kernel.read("session", (r) => ({
+      const before = kernel.read("session", (r) => ({
         now: r.clock,
         stats: collectStats(r, this.#stats, this.#assembly),
       }));
+      if (
+        this.#storage &&
+        inst.kind !== "command" &&
+        this.#autosaveBefore.has(inst.action) &&
+        !this.#save(this.#storage, "auto", kernel)
+      )
+        return this.#reply(409);
       const report =
         inst.kind === "command"
-          ? this.#kernel.runCommand(inst.command, inst.params ?? null)
-          : this.#kernel.play({ action: inst.action, ...(inst.args === undefined ? {} : { args: inst.args }) });
-      const turnPackets = this.#kernel.read("session", (r) => {
+          ? kernel.runCommand(inst.command, inst.params ?? null)
+          : kernel.play({ action: inst.action, ...(inst.args === undefined ? {} : { args: inst.args }) });
+      const turnPackets = kernel.read("session", (r) => {
         const afterNow = r.clock;
         const deltas = diffStats(before.stats, collectStats(r, this.#stats, this.#assembly));
         const ctx: NarrateContext = Object.freeze({
@@ -380,16 +480,12 @@ export class Session {
         }
         return Object.freeze(packets);
       });
-      const nextRev = this.#rev + 1;
-      const next = this.#buildSnapshot(nextRev);
+      const nextRev = this.snapshot.rev + 1;
+      this.#game = this.#buildSnapshot(kernel, nextRev);
       const offset = this.#history.length;
-      const packetTurns = Object.freeze(turnPackets.map(() => nextRev));
       this.#history.push(...turnPackets);
-      this.#packetTurns.push(...packetTurns);
-      this.#rev = nextRev;
-      this.#snapshot = next.snapshot;
-      this.#available = next.available;
-      return Object.freeze({ status: 200, frame: this.#frame(turnPackets, offset, packetTurns) });
+      this.#packetTurns.push(...turnPackets.map(() => nextRev));
+      return this.#reply(200, offset);
     } catch (err) {
       this.#crashed = true;
       throw err;
@@ -398,7 +494,7 @@ export class Session {
 
   verifyIndexes(): void {
     if (this.crashed) throw new Error("session is crashed");
-    this.#kernel.verifyIndexes();
+    this.#game?.kernel.verifyIndexes();
   }
 }
 

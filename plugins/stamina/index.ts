@@ -3,7 +3,16 @@ import { entityField, globalField, type TriggerView } from "@erark/kernel";
 import { dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
 import { minutesUntilNextMorning } from "@erark/plugin-day-cycle/shared";
 import { locationOf, nameOf, resolveWorld, worldPlugin } from "@erark/plugin-world";
-import { ACTIONS, contributeView, FIELDS, INSTRUCTIONS, NARRATE, ON_TIME_ELAPSE, STATS } from "@erark/session";
+import {
+  ACTIONS,
+  AUTOSAVE_BEFORE,
+  contributeView,
+  FIELDS,
+  INSTRUCTIONS,
+  NARRATE,
+  ON_TIME_ELAPSE,
+  STATS,
+} from "@erark/session";
 import { STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
 export { STAMINA_VIEW, type StaminaView } from "./shared.ts";
@@ -88,6 +97,7 @@ export const staminaPlugin: PluginDef = definePlugin({
   id: "stamina",
   requires: [worldPlugin, dayCyclePlugin],
   contributions: [
+    contribute(AUTOSAVE_BEFORE, "stamina.sleep", "stamina.sleep"),
     contribute(FIELDS, ENERGY.id, ENERGY),
     contribute(FIELDS, SLEEP_COUNT.id, SLEEP_COUNT),
     contributeView(STAMINA_VIEW, staminaView),

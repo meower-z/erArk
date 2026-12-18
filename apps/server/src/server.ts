@@ -5,7 +5,10 @@ import { extname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assemble, type PluginDef } from "@erark/base";
 import type { ClientMsg } from "@erark/protocol";
-import { createSession, type Session } from "@erark/session";
+import { createSession, type Session, type SlotStorage } from "@erark/session";
+import { createFileSlotStorage } from "./saves.ts";
+
+export const DEFAULT_SAVE_DIR = resolve(import.meta.dirname, "../../../saves");
 
 export const DEFAULT_CONFIG_PATH: string = resolve(import.meta.dirname, "../../../config/plugins.json");
 export const DEFAULT_DIST_DIR: string = resolve(import.meta.dirname, "../../web/dist");
@@ -27,6 +30,8 @@ export interface SessionConfigOptions {
   readonly configPath?: string;
   readonly playerId?: string;
   readonly seed?: bigint;
+  readonly saveDir?: string;
+  readonly saveStorage?: SlotStorage;
 }
 
 export interface ServerOptions extends SessionConfigOptions {
@@ -72,7 +77,10 @@ export function loadPlugins(configPath: string, pluginsDir: string = PLUGINS_DIR
 }
 
 export async function createSessionFromConfig(options: SessionConfigOptions = {}): Promise<Session> {
+  const saveStorage =
+    options.saveStorage ?? (options.saveDir === undefined ? undefined : createFileSlotStorage(options.saveDir));
   return createSession({
+    ...(saveStorage && { saveStorage }),
     assembly: assemble(await loadPlugins(options.configPath ?? DEFAULT_CONFIG_PATH)),
     ...(options.playerId === undefined ? {} : { playerId: options.playerId }),
     ...(options.seed === undefined ? {} : { seed: options.seed }),
@@ -98,7 +106,10 @@ function parseClientMsg(raw: string): ClientMsg | null {
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
   const obj = parsed as Record<string, unknown>;
-  if (obj.t === "hello") return { t: "hello" };
+  if (obj.t === "hello" || obj.t === "new_game" || obj.t === "open_menu" || obj.t === "resume_game")
+    return { t: obj.t };
+  if ((obj.t === "save" || obj.t === "load" || obj.t === "delete_save") && typeof obj.slot === "string")
+    return { t: obj.t, slot: obj.slot };
   if (
     obj.t === "act" &&
     typeof obj.rev === "number" &&

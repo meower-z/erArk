@@ -11,7 +11,28 @@ export function defineView<T extends Json>(id: string): ViewKey<T> {
   return Object.freeze({ id });
 }
 
-export type ClientMsg = { readonly t: "hello" } | { readonly t: "act"; readonly rev: number; readonly choice: string };
+export const MANUAL_SAVE_SLOTS = Object.freeze(["slot-1", "slot-2", "slot-3", "slot-4", "slot-5", "slot-6"] as const);
+export const SAVE_SLOTS = Object.freeze(["auto", ...MANUAL_SAVE_SLOTS] as const);
+export type ManualSaveSlot = (typeof MANUAL_SAVE_SLOTS)[number];
+export type SaveSlot = (typeof SAVE_SLOTS)[number];
+export type GameScreen = "menu" | "playing";
+export type SaveSlotInfo = {
+  readonly id: SaveSlot;
+  readonly kind: "auto" | "manual";
+  readonly savedAt: string;
+  readonly summary: string;
+  readonly now: number;
+};
+
+export type ClientMsg =
+  | { readonly t: "hello" }
+  | { readonly t: "act"; readonly rev: number; readonly choice: string }
+  | { readonly t: "new_game" }
+  | { readonly t: "open_menu" }
+  | { readonly t: "resume_game" }
+  | { readonly t: "save"; readonly slot: string }
+  | { readonly t: "load"; readonly slot: string }
+  | { readonly t: "delete_save"; readonly slot: string };
 
 export type Choice = {
   readonly id: string;
@@ -68,6 +89,10 @@ export type Frame = {
   readonly packets: readonly TurnPacket[];
   readonly packetTurns?: readonly number[];
   readonly offset: number;
+  readonly screen?: GameScreen;
+  readonly canResume?: boolean;
+  readonly saves?: readonly SaveSlotInfo[];
+  readonly error?: string;
 };
 
 export interface RpcResult {

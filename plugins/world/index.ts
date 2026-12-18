@@ -1,6 +1,15 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { defineIndex, type EntityId, entityField, type Json, type TriggerView, WATCH_ROSTER } from "@erark/kernel";
-import { ACTIONS, contributeView, FIELDS, INDEXES, INSTRUCTIONS, NARRATE, NEW_GAME } from "@erark/session";
+import {
+  ACTIONS,
+  contributeView,
+  FIELDS,
+  INDEXES,
+  INSTRUCTIONS,
+  NARRATE,
+  NEW_GAME,
+  SAVE_SUMMARY,
+} from "@erark/session";
 import { type RoomDef, resolveWorld, type WorldCatalog } from "./catalog.ts";
 import { SCENE_VIEW, type SceneView } from "./shared.ts";
 
@@ -100,6 +109,11 @@ function buildSceneView(v: TriggerView, world: WorldCatalog): SceneView {
 export const worldPlugin: PluginDef = definePlugin({
   id: "world",
   contributions: [
+    contribute(
+      SAVE_SUMMARY,
+      "world.room",
+      (r, assembly) => resolveWorld(assembly).rooms.get(locationOf(r, r.playerId))?.name ?? null,
+    ),
     contribute(FIELDS, "world.location", LOCATION),
     contribute(FIELDS, "world.name", NAME),
     contribute(INDEXES, "world.entities_in_room", ENTITIES_IN_ROOM),
