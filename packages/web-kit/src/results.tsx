@@ -1,7 +1,7 @@
 import { definePoint } from "@erark/base";
 import type { DeltaEntry, NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
+import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { type Game, useGame } from "./provider.tsx";
 
 function renderPieces(pieces: readonly NarrativePiece[]) {
@@ -101,31 +101,11 @@ export function Scrollback() {
   );
 }
 
-interface PointerStart {
-  readonly x: number;
-  readonly y: number;
-  readonly scrollTop: number;
-  readonly scrollLeft: number;
-  readonly selection: string;
-}
-
-function selectedText(): string {
-  const selection = window.getSelection();
-  return selection && !selection.isCollapsed ? selection.toString() : "";
-}
-
-function advanceReading(el: HTMLElement): boolean {
-  const maxScroll = el.scrollHeight - el.clientHeight;
-  if (maxScroll - el.scrollTop <= 1) return false;
-  const line = Number.parseFloat(getComputedStyle(el.querySelector("p") ?? el).lineHeight);
-  const overlap = Number.isFinite(line) ? line : 0;
-  const step = Math.max(
-    1,
-    Math.round(Math.min(el.clientHeight * 0.85, Math.max(el.clientHeight * 0.5, el.clientHeight - overlap))),
-  );
-  const before = el.scrollTop;
-  el.scrollTop = Math.min(maxScroll, before + step);
-  return el.scrollTop > before;
+function advanceReading(el: HTMLElement, dismiss: () => void) {
+  const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
+  if (remaining <= 1) return dismiss();
+  const lineHeight = Number.parseFloat(getComputedStyle(el.querySelector("p") ?? el).lineHeight) || 0;
+  el.scrollTop += Math.max(el.clientHeight / 2, el.clientHeight - lineHeight);
 }
 
 function ReadingBox({
@@ -140,69 +120,46 @@ function ReadingBox({
   readonly children: ComponentChildren;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const dismissRef = useRef(onDismiss);
-  dismissRef.current = onDismiss;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    let down: PointerStart | null = null;
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) {
-        down = null;
+    let press: { x: number; y: number; top: number; selected: string | undefined } | undefined;
+    const remember = (event: PointerEvent) => {
+      press = { x: event.clientX, y: event.clientY, top: el.scrollTop, selected: window.getSelection()?.toString() };
+    };
+    const cancel = () => {
+      press = undefined;
+    };
+    const preventWordSelection = (event: MouseEvent) => {
+      if (event.button === 0 && event.detail >= 2) event.preventDefault();
+    };
+    const read = (event: MouseEvent) => {
+      const start = press;
+      cancel();
+      if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
         return;
-      }
-      down = {
-        x: e.clientX,
-        y: e.clientY,
-        scrollTop: el.scrollTop,
-        scrollLeft: el.scrollLeft,
-        selection: selectedText(),
-      };
+      if (
+        event.detail &&
+        (!start || start.top !== el.scrollTop || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8)
+      )
+        return;
+      if (
+        el.scrollHeight > el.clientHeight &&
+        event.clientX >= el.getBoundingClientRect().left + el.clientLeft + el.clientWidth
+      )
+        return;
+      const selected = window.getSelection()?.toString();
+      if (selected && selected !== start?.selected) return;
+      advanceReading(el, onDismiss);
     };
-    const onPointerCancel = () => {
-      down = null;
-    };
-    const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 0 && e.detail >= 2) e.preventDefault();
-    };
-    const onClick = (e: MouseEvent) => {
-      const start = down;
-      down = null;
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (e.target instanceof Element && e.target.closest("button, a, input, textarea, select")) return;
-      if (e.detail !== 0) {
-        const rect = el.getBoundingClientRect();
-        if (
-          (el.scrollHeight > el.clientHeight && e.clientX >= rect.left + el.clientLeft + el.clientWidth) ||
-          (el.scrollWidth > el.clientWidth && e.clientY >= rect.top + el.clientTop + el.clientHeight)
-        ) {
-          return;
-        }
-        if (
-          start &&
-          (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8 ||
-            Math.abs(el.scrollTop - start.scrollTop) > 1 ||
-            Math.abs(el.scrollLeft - start.scrollLeft) > 1)
-        ) {
-          return;
-        }
-      }
-      const selection = selectedText();
-      if (selection && (!start || selection !== start.selection)) return;
-      e.stopPropagation();
-      if (!advanceReading(el)) dismissRef.current();
-    };
-    el.addEventListener("pointerdown", onPointerDown);
-    el.addEventListener("pointercancel", onPointerCancel);
-    el.addEventListener("mousedown", onMouseDown);
-    el.addEventListener("click", onClick);
-    return () => {
-      el.removeEventListener("pointerdown", onPointerDown);
-      el.removeEventListener("pointercancel", onPointerCancel);
-      el.removeEventListener("mousedown", onMouseDown);
-      el.removeEventListener("click", onClick);
-    };
-  }, []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    el.addEventListener("pointerdown", remember, { signal });
+    el.addEventListener("pointercancel", cancel, { signal });
+    el.addEventListener("mousedown", preventWordSelection, { signal });
+    el.addEventListener("click", read, { signal });
+    return () => controller.abort();
+  }, [onDismiss]);
   return (
     <div ref={box} role={role} class={`${className} er-reading`}>
       {children}
