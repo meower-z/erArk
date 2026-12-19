@@ -1,5 +1,5 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
-import { SCHEDULES, type ScheduleSlot } from "@erark/plugin-schedule";
+import { END_FOLLOW_ON, SCHEDULES, type ScheduleSlot } from "@erark/plugin-schedule";
 import { STAMINA_ROOMS, type StaminaActivity } from "@erark/plugin-stamina";
 import { STORY_EVENTS } from "@erark/plugin-talk";
 import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
@@ -86,6 +86,7 @@ export const rhodesIslandPlugin: PluginDef = definePlugin({
       name: "凯尔希",
       startRoom: "office",
     }),
+    contribute(END_FOLLOW_ON, "stamina.sleep", true),
     contribute(SCHEDULES, "rhodes_island.amiya", {
       characterId: "amiya",
       days: [amiyaDay(false), amiyaDay(true)],

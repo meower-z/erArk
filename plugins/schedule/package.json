@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./index.ts",
-    "./shared": "./shared.ts"
+    "./shared": "./shared.ts",
+    "./web": "./web.tsx"
   },
   "dependencies": {
     "@erark/base": "workspace:*",

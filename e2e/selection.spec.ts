@@ -21,7 +21,7 @@ test("only the selected operator can be addressed by the talk command", async (t
   const clock = await page.locator(".er-clock").textContent();
   assert.equal(await page.getByRole("log").count(), 1);
   await page.setViewportSize({ width: 568, height: 320 });
-  assert.ok(await page.locator(".ri-map").evaluate((map) => map.scrollHeight <= map.clientHeight));
+  assert.ok(await page.locator(".er-side").evaluate((side) => side.scrollHeight <= side.clientHeight));
   const amiya = portraits.getByRole("button", { name: "阿米娅" });
   await amiya.click({ trial: true });
   await page.setViewportSize({ width: 320, height: 568 });
@@ -33,7 +33,7 @@ test("only the selected operator can be addressed by the talk command", async (t
   assert.equal(await talk.count(), 1);
   assert.deepEqual(
     (await commands.getByRole("button").allTextContents()).sort(),
-    ["聊天", "休息", "处理公务", "等待五分钟", "等待一个小时"].sort(),
+    ["聊天", "邀请同行", "休息", "处理公务", "等待五分钟", "等待一个小时"].sort(),
   );
   assert.equal(await page.locator(".er-clock").textContent(), clock);
   await talk.click();
