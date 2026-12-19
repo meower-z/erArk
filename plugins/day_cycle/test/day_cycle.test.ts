@@ -182,6 +182,66 @@ test("diary records moves with multi-hop coalescing, solo actions, partner actio
   assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 3, text: "等待五分钟" }]);
 });
 
+test("diary splits multi-hop moves on reversal or backtracking while coalescing across same-named rooms", () => {
+  const session = createSession({ assembly: assemble([worldPlugin, dayCyclePlugin, makeWorldFixture()]) });
+
+  // Immediate multi-hop round-trip dorm -> corridor -> canteen -> corridor -> dorm keeps canteen
+  act(session, "world.move.corridor");
+  act(session, "world.move.canteen");
+  act(session, "world.move.corridor");
+  act(session, "world.move.dorm");
+  // Immediate multi-hop detour dorm -> corridor -> hotel -> corridor -> canteen keeps hotel
+  act(session, "world.move.corridor");
+  act(session, "world.move.hotel");
+  act(session, "world.move.corridor");
+  act(session, "world.move.canteen");
+
+  assert.deepEqual(diaryOf(session).entries, [
+    { minuteOfDay: 420, text: "博士房间 → 食堂" },
+    { minuteOfDay: 423, text: "食堂 → 博士房间" },
+    { minuteOfDay: 426, text: "博士房间 → 旅馆房间" },
+    { minuteOfDay: 430, text: "旅馆房间 → 食堂" },
+  ]);
+
+  const sameNameFixture = definePlugin({
+    id: "same_name",
+    requires: [worldPlugin, dayCyclePlugin],
+    contributions: [
+      contribute(PLAYER_START, "same_name.start", { name: "博士", startRoom: "dorm" }),
+      contribute(ROOMS, "same_name.dorm", { id: "dorm", name: "博士房间", exits: [["hall_a", 1]] }),
+      contribute(ROOMS, "same_name.hall_a", {
+        id: "hall_a",
+        name: "走廊",
+        exits: [
+          ["dorm", 1],
+          ["hall_b", 1],
+        ],
+      }),
+      contribute(ROOMS, "same_name.hall_b", {
+        id: "hall_b",
+        name: "走廊",
+        exits: [
+          ["hall_a", 1],
+          ["canteen", 1],
+        ],
+      }),
+      contribute(ROOMS, "same_name.canteen", { id: "canteen", name: "食堂", exits: [["hall_b", 1]] }),
+    ],
+  });
+  const homonymSession = createSession({ assembly: assemble([worldPlugin, dayCyclePlugin, sameNameFixture]) });
+  act(homonymSession, "world.move.hall_a");
+  act(homonymSession, "world.move.hall_b");
+  act(homonymSession, "world.move.canteen");
+  act(homonymSession, "world.move.hall_b");
+  act(homonymSession, "world.move.hall_a");
+  act(homonymSession, "world.move.dorm");
+
+  assert.deepEqual(diaryOf(homonymSession).entries, [
+    { minuteOfDay: 420, text: "博士房间 → 食堂" },
+    { minuteOfDay: 423, text: "食堂 → 博士房间" },
+  ]);
+});
+
 test("save/load isolates playthrough journals and restores legacy saves without diary fields", () => {
   const storage = memorySaves();
   const session = createSession({

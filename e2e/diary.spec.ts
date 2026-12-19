@@ -307,3 +307,87 @@ test("diary dialog fits desktop and compact mobile viewports without overflow", 
     await dialog.waitFor({ state: "hidden" });
   }
 });
+
+test("diary keeps roundtrips, reflects cross-tab clears, and warns on storage quota failure", async (t) => {
+  const page = await openGame(t);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Immediate multi-hop round-trip preserves the turnaround destination instead of collapsing to corridor hops
+  await choose(page, "前往食堂");
+  await choose(page, "前往博士房间");
+
+  let dialog = await openDiary(page);
+  const items = await dialog.getByRole("listitem").allInnerTexts();
+  assert.deepEqual(
+    items.map((line) => line.replace(/\s+/g, " ").trim()),
+    ["07:00 博士房间 → 食堂", "07:12 食堂 → 博士房间"],
+  );
+  await dialog.getByLabel("个人附言").fill("书架边的记录");
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await dialog.waitFor({ state: "hidden" });
+
+  // Clearing the note in a second tab must not resurface from an in-memory mirror in the first tab
+  const tab = await page.context().newPage();
+  await tab.setViewportSize({ width: 1280, height: 800 });
+  await tab.goto(page.url());
+  await tab.locator(".er-tail").waitFor();
+  const tabDialog = await openDiary(tab);
+  assert.equal(await tabDialog.getByLabel("个人附言").inputValue(), "书架边的记录");
+  await tabDialog.getByRole("button", { name: "清空附言" }).click();
+  assert.equal(await tabDialog.getByRole("status").innerText(), "已清空个人附言。");
+  await tabDialog.getByRole("button", { name: "关闭" }).click();
+  await tabDialog.waitFor({ state: "hidden" });
+  await tab.close();
+
+  dialog = await openDiary(page);
+  assert.equal(await dialog.getByLabel("个人附言").inputValue(), "");
+  await dialog.getByLabel("个人附言").fill("一");
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await dialog.waitFor({ state: "hidden" });
+
+  // Quota failure must warn and keep the unsaved draft across reopen instead of reverting to stale storage
+  await page.evaluate(() => {
+    let amount = 0;
+    for (let step = 1024 * 1024; step > 0; step = Math.floor(step / 2)) {
+      for (;;) {
+        try {
+          window.localStorage.setItem("erark.test.quota", "q".repeat(amount + step));
+          amount += step;
+        } catch {
+          break;
+        }
+      }
+    }
+  });
+  try {
+    dialog = await openDiary(page);
+    await dialog.getByLabel("个人附言").fill("我的新日记内容被保存了吗？");
+    assert.equal(await dialog.getByLabel("个人附言").inputValue(), "我的新日记内容被保存了吗？");
+    assert.match(await dialog.getByRole("status").innerText(), /未保存草稿/);
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    dialog = await openDiary(page);
+    assert.equal(await dialog.getByLabel("个人附言").inputValue(), "我的新日记内容被保存了吗？");
+    assert.match(await dialog.getByRole("status").innerText(), /未保存草稿/);
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.waitFor({ state: "hidden" });
+  } finally {
+    await page.evaluate(() => {
+      window.localStorage.removeItem("erark.test.quota");
+    });
+  }
+
+  // Once storage space returns, editing persists again and clears the unsaved-draft warning
+  dialog = await openDiary(page);
+  await dialog.getByLabel("个人附言").fill("恢复保存后的附言");
+  assert.equal(await dialog.getByRole("status").innerText(), "");
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await dialog.waitFor({ state: "hidden" });
+
+  dialog = await openDiary(page);
+  assert.equal(await dialog.getByLabel("个人附言").inputValue(), "恢复保存后的附言");
+  assert.equal(await dialog.getByRole("status").innerText(), "");
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await dialog.waitFor({ state: "hidden" });
+});
