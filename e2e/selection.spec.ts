@@ -162,3 +162,31 @@ test("a double-click cannot replace a finished meal or rest with a wait", async 
   await page.getByRole("button", { name: "阿米娅", pressed: false }).click();
   await finish("品尝美食", "13:12");
 });
+
+test("a double-click still waits twice when rest becomes available", async (t) => {
+  const page = await openGame(t);
+  const wait = page.getByRole("button", { name: "等待一个小时", exact: true });
+  const slot = await wait.boundingBox();
+  assert.ok(slot);
+  await page.mouse.dblclick(slot.x + slot.width / 2, slot.y + slot.height / 2, { delay: 90 });
+  await page.locator('.er-tail[data-rev="2"]').waitFor({ timeout: 3000 });
+  assert.match(await page.locator(".er-clock").innerText(), /09:00/);
+  assert.deepEqual(await wait.boundingBox(), slot);
+});
+
+test("a second click on interrupted work cannot start an hour of waiting", async (t) => {
+  const page = await openGame(t);
+  await choose(page, "前往博士办公室");
+  await waitMinutes(page, 30);
+  await choose(page, "休息");
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  const work = page.getByRole("button", { name: "处理公务", exact: true });
+  const slot = await work.boundingBox();
+  assert.ok(slot);
+  await choose(page, "处理公务");
+  await page.mouse.click(slot.x + slot.width / 2, slot.y + slot.height / 2);
+  await page.locator(".er-choice:enabled").first().waitFor();
+  assert.match(await page.locator(".er-clock").innerText(), /09:02/);
+  assert.ok(await work.isDisabled());
+  assert.deepEqual(await work.boundingBox(), slot);
+});
