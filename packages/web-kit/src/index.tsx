@@ -1,3 +1,4 @@
+export { RESULT_PANELS, type ResultPanel } from "./panels.ts";
 export {
   CLOCK_HEADER,
   CrashBanner,

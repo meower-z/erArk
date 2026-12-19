@@ -1,7 +1,18 @@
 import { type Assembly, assemble, definePoint, type PluginDef, type Point } from "@erark/base";
-import type { ClientMsg, Frame, GameScreen, Json, SaveSlotInfo, Snapshot, TurnPacket, ViewKey } from "@erark/protocol";
+import type {
+  Choice,
+  ClientMsg,
+  Frame,
+  GameScreen,
+  Json,
+  SaveSlotInfo,
+  Snapshot,
+  TurnPacket,
+  ViewKey,
+} from "@erark/protocol";
 import { Component, type ComponentChildren, type ComponentType, createContext } from "preact";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { filterTopLevelChoices, hasResultPanel } from "./panels.ts";
 import { applyFrame, applyPacketTurns, type RpcTransport, selectEnabledPlugins } from "./rpc.ts";
 
 export const PANELS: Point<ComponentType> = definePoint<ComponentType>("web.panels");
@@ -15,6 +26,7 @@ export interface Game {
   readonly result: ActionResult;
   readonly dismissResult: () => void;
   readonly snapshot: Snapshot;
+  readonly allChoices: readonly Choice[];
   readonly packets: readonly TurnPacket[];
   readonly packetTurns: readonly number[];
   readonly waiting: boolean;
@@ -107,6 +119,13 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
     };
   }, [send]);
 
+  const enabledKey = state.frame === null ? null : JSON.stringify(state.frame.enabledPlugins);
+  const resolvedAssembly = useMemo(() => {
+    if (fixedAssembly !== undefined) return fixedAssembly;
+    if (enabledKey === null) return null;
+    return assemble(selectEnabledPlugins(plugins ?? [], JSON.parse(enabledKey) as readonly string[]));
+  }, [fixedAssembly, plugins, enabledKey]);
+
   const sendSession = useCallback(
     async (...steps: [SessionCommand] | string[]) => {
       const cur = stateRef.current;
@@ -144,6 +163,8 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
             generation += 1;
           }
           if (msg.t === "new_game") result = [];
+          if (accepted && msg.t === "open_menu" && resolvedAssembly && hasResultPanel(resolvedAssembly, cur.result))
+            result = [];
           if (!accepted) return false;
         }
         return true;
@@ -164,38 +185,32 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
         }
       }
     },
-    [send],
+    [send, resolvedAssembly],
   );
 
-  const enabledKey = state.frame === null ? null : JSON.stringify(state.frame.enabledPlugins);
-  const resolvedAssembly = useMemo(() => {
-    if (fixedAssembly !== undefined) return fixedAssembly;
-    if (enabledKey === null) return null;
-    return assemble(selectEnabledPlugins(plugins ?? [], JSON.parse(enabledKey) as readonly string[]));
-  }, [fixedAssembly, plugins, enabledKey]);
-
-  const game = useMemo<Game | null>(
-    () =>
-      state.frame && resolvedAssembly
-        ? {
-            snapshot: state.frame.snapshot,
-            result: state.result,
-            dismissResult: () => setState((s) => ({ ...s, result: [] })),
-            packets: state.packets,
-            packetTurns: state.packetTurns,
-            waiting: state.waiting,
-            crashed: state.crashed,
-            assembly: resolvedAssembly,
-            screen: state.frame.screen ?? "playing",
-            canResume: state.frame.canResume ?? false,
-            saves: state.frame.saves,
-            error: state.frame.error,
-            sendSession,
-            act: sendSession,
-          }
-        : null,
-    [state, resolvedAssembly, sendSession],
-  );
+  const game = useMemo<Game | null>(() => {
+    if (!state.frame || !resolvedAssembly) return null;
+    const rawSnapshot = state.frame.snapshot;
+    const choices = filterTopLevelChoices(resolvedAssembly, rawSnapshot.choices);
+    const snapshot = choices === rawSnapshot.choices ? rawSnapshot : { ...rawSnapshot, choices };
+    return {
+      snapshot,
+      allChoices: rawSnapshot.choices,
+      result: state.result,
+      dismissResult: () => setState((s) => ({ ...s, result: [] })),
+      packets: state.packets,
+      packetTurns: state.packetTurns,
+      waiting: state.waiting,
+      crashed: state.crashed,
+      assembly: resolvedAssembly,
+      screen: state.frame.screen ?? "playing",
+      canResume: state.frame.canResume ?? false,
+      saves: state.frame.saves,
+      error: state.frame.error,
+      sendSession,
+      act: sendSession,
+    };
+  }, [state, resolvedAssembly, sendSession]);
 
   if (game === null) {
     return (
