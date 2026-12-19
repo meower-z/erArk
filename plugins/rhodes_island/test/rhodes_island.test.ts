@@ -210,6 +210,8 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
     /凯尔希离开了|转身离开|转身就跑|从凯尔希的视野里消失|被医疗干员叫走|决定让她离开|选择了独自前行/;
   const nonConsensualAccept =
     /强硬的把|发现落单.*袭击|飞快的啄了一下|以检查.*为由|图谋着|无法躲避|让她有些许不适|显示出她略微的不适|试图避开|强迫自己保持|杀气|掷出窗外/;
+  const romanticOrIntimateContact =
+    /握住了.*的手|抓住了.*的手|将头埋在.*肩上|勾勒出.*脸部轮廓|睫毛的颤动和唇间|曼妙的身姿|整理衣领|好太太|归拢耳边散乱的鬓发|甜腻的恋情|抚上她的脊背|湿润的吻痕/;
   for (const entry of catalog.byId.values()) {
     if (entry.outcome !== "leave") {
       assert.doesNotMatch(
@@ -225,7 +227,31 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
         `non-consensual accept text in ${entry.id}: ${entry.template}`,
       );
     }
+    if (!adultActions.has(entry.action) && !entry.adultOnly) {
+      assert.doesNotMatch(
+        entry.template,
+        romanticOrIntimateContact,
+        `unflagged intimate non-adult-relation entry ${entry.id}: ${entry.template}`,
+      );
+    }
   }
+  for (const id of [
+    "watch_movie:1",
+    "watch_movie:4",
+    "watch_movie:12",
+    "photography:3",
+    "photography:7",
+    "photography:11",
+    "kaltsit:4",
+    "kaltsit:20",
+    "kaltsit:22",
+    "kaltsit:176",
+  ]) {
+    const entry = catalog.byId.get(id);
+    assert.ok(entry, `expected audited entry ${id}`);
+    assert.equal(entry.adultOnly, true, `audited intimate entry ${id} must declare adultOnly: true`);
+  }
+  assert.ok(catalog.byId.get("kaltsit:176")?.premises.includes("love_ge_3"));
   for (const entry of catalog.byId.values()) {
     const npcInitiated = entry.premises.includes("sys_1") || entry.premises.includes("sys_4");
     for (const npcName of ["阿米娅", "凯尔希"]) {

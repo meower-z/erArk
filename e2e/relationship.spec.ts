@@ -223,3 +223,42 @@ test("Kal'tsit accepted office interactions stay consensual and never narrate an
   }
   assert.equal((await favorability(page)).kaltsit, 12);
 });
+
+test("watching a movie with Kal'tsit after a hand-holding refusal never narrates hand-holding", async (t) => {
+  const page = await openGame(t);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const actAndClear = async (name: string) => {
+    await choose(page, name);
+    const text = await page.locator(".er-round").last().innerText();
+    if (await page.getByRole("dialog", { name: "行动结果" }).isVisible()) {
+      await dismissDialogs(page);
+    } else if (await page.getByRole("log").isVisible()) {
+      await dismissResult(page);
+    }
+    return text;
+  };
+
+  await choose(page, "前往博士办公室");
+  await actAndClear("邀请同行");
+  await travel(page, "图书馆", "图书馆");
+  await selectPerson(page, "凯尔希");
+  for (const name of ["读书", "聊天", "聊天", "赠送礼物"]) await actAndClear(name);
+  await travel(page, "多媒体室", "生活娱乐区");
+  await waitMinutes(page, 15);
+  assert.equal((await favorability(page)).kaltsit, 5);
+
+  const refusal = await actAndClear("牵手");
+  assert.match(refusal, /手就不必牵了/);
+
+  for (let i = 0; i < 3; i++) {
+    const movie = await actAndClear("看电影");
+    assert.doesNotMatch(movie, /抓住了凯尔希的手|握住了博士的手|将头埋在博士的肩上/);
+  }
+  assert.equal((await favorability(page)).kaltsit, 5);
+
+  await actAndClear("聊天");
+  assert.equal((await favorability(page)).kaltsit, 6);
+  const acceptedHand = await actAndClear("牵手");
+  assert.doesNotMatch(acceptedHand, /手就不必牵了/);
+  assert.equal((await favorability(page)).kaltsit, 7);
+});

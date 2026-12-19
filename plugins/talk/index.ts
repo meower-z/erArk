@@ -43,6 +43,7 @@ import {
   clearLeave,
   coolOffDuration,
   decideLeave,
+  hasIntimateConsent,
   isTalkInterrupted,
   moodOf,
   onRelationTimeElapse,
@@ -85,7 +86,9 @@ export {
 export { evaluatePremises, KOJO_ROOM_TAGS, type KojoRoomTagsDef, type PremiseContext } from "./premises.ts";
 export {
   characterIdByAdv,
+  hasIntimateConsent,
   isAdultRomanceEligible,
+  isIntimateWilling,
   moodOf,
   RELATION_PROFILES,
   RELATION_ROOMS,
@@ -105,6 +108,7 @@ export {
   GIVE_GIFT_ACTION,
   HAND_IN_HAND_ACTION,
   type InteractionOutcome,
+  isAdultRelationAction,
   KISS_ACTION,
   LISTEN_COMPLAINT_ACTION,
   MASSAGE_ACTION,
@@ -202,6 +206,7 @@ interface LineFilter {
   readonly together?: boolean;
   readonly outcome?: InteractionOutcome;
   readonly clock?: number;
+  readonly intimateConsented?: boolean;
 }
 
 function previousLineId(r: ReadView, entity: EntityId, action: string): string {
@@ -213,7 +218,7 @@ function recordLineId(w: WriteHandle, entity: EntityId, action: string, id: stri
 }
 
 function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action: string, filter: LineFilter = {}) {
-  const { together = false, outcome, clock = r.clock } = filter;
+  const { together = false, outcome, clock = r.clock, intimateConsented } = filter;
   const angry = action === TALK_ACTION && moodOf(r, target) === "angry";
   const previous = previousLineId(r, target, action);
   const entry = chooseKojo(r, assembly, {
@@ -221,6 +226,7 @@ function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action:
     target,
     previousId: previous,
     clock,
+    ...(intimateConsented !== undefined ? { intimateConsented } : {}),
     ...(angry ? { outcome: "refuse" as const } : { together, ...(outcome !== undefined ? { outcome } : {}) }),
   });
   if (entry) return entry.id;
@@ -244,7 +250,12 @@ function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action:
   return r.rng("talk.line", target).choice(best.filter(([, line]) => (line.minFavorability ?? 0) === stage))?.[0];
 }
 
-function selectReactions(w: WriteHandle, activity: Activity, assembly: Assembly): readonly ReactionLine[] {
+function selectReactions(
+  w: WriteHandle,
+  activity: Activity,
+  assembly: Assembly,
+  preConsented: ReadonlySet<EntityId>,
+): readonly ReactionLine[] {
   const { action, args, start } = activity;
   const room = locationOf(w, w.playerId);
   const explicitTarget = targetFromArgs(args);
@@ -257,7 +268,11 @@ function selectReactions(w: WriteHandle, activity: Activity, assembly: Assembly)
   const reactions: ReactionLine[] = [];
   let hasTargetKojo = false;
   for (const target of targets) {
-    const id = chooseLineId(w, assembly, target, action, { together: !!companion, clock: start });
+    const id = chooseLineId(w, assembly, target, action, {
+      together: !!companion,
+      clock: start,
+      intimateConsented: preConsented.has(target),
+    });
     if (!id) continue;
     recordLineId(w, target, action, id);
     if (resolveKojoCatalog(assembly).byId.has(id)) hasTargetKojo = true;
@@ -322,13 +337,20 @@ export const talkPlugin: PluginDef = definePlugin({
       onRelationTimeElapse(w, from, to, assembly),
     ),
     contribute(ON_TURN, "talk.reactions", {
-      after(w, ctx, _prepared, assembly) {
+      before(r, _instruction, assembly) {
+        const room = locationOf(r, r.playerId);
+        return npcsInRoom(r, room).filter((id) => hasIntimateConsent(r, assembly, id, room));
+      },
+      after(w, ctx, prepared, assembly) {
         const settled = ctx.report.settled.find((s) => s.who === w.playerId);
         if (!settled || settled.activity.action === TALK_ACTION || isRelationAction(settled.activity.action)) {
           w.setGlobal(TURN_REACTIONS, []);
           return;
         }
-        w.setGlobal(TURN_REACTIONS, selectReactions(w, settled.activity, assembly));
+        const preConsented = new Set(
+          Array.isArray(prepared) ? prepared.filter((id): id is EntityId => typeof id === "string") : [],
+        );
+        w.setGlobal(TURN_REACTIONS, selectReactions(w, settled.activity, assembly, preConsented));
       },
     }),
     contribute(DECIDE_NPC, "talk.leave", (r, actor, assembly) => decideLeave(r, actor, assembly)),
@@ -362,8 +384,12 @@ export const talkPlugin: PluginDef = definePlugin({
         }
         setTalkInterrupted(w, target, false);
         const angry = moodOf(w, target) === "angry";
+        const consented = hasIntimateConsent(w, assembly, target, locationOf(w, w.playerId));
         if (!angry && assembly.plugins.includes(favorabilityPlugin)) addFavorability(w, target, 1);
-        const id = chooseLineId(w, assembly, target, TALK_ACTION, { clock: activity.start });
+        const id = chooseLineId(w, assembly, target, TALK_ACTION, {
+          clock: activity.start,
+          intimateConsented: consented,
+        });
         w.setEntity(LAST_TALK, target, id ?? "");
         recordLineId(w, target, TALK_ACTION, id);
       },

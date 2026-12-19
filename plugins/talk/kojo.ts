@@ -5,8 +5,8 @@ import { locationOf, nameOf, npcsInRoom, resolveWorld } from "@erark/plugin-worl
 import type { NarrativePiece } from "@erark/protocol";
 import { interpolateKojo, parseKojoPieces } from "./format.ts";
 import { evaluatePremises } from "./premises.ts";
-import { isAdultRomanceEligible } from "./relation-state.ts";
-import type { InteractionOutcome } from "./shared.ts";
+import { hasIntimateConsent, isAdultRomanceEligible } from "./relation-state.ts";
+import { type InteractionOutcome, isAdultRelationAction } from "./shared.ts";
 
 export interface KojoEntry {
   readonly id: string;
@@ -113,6 +113,7 @@ export interface KojoQuery {
   readonly previousId?: string;
   readonly perspective?: "player" | "npc";
   readonly clock?: number;
+  readonly intimateConsented?: boolean;
 }
 
 function weightedPickTier(r: ReadView, salt: string, tiers: readonly (readonly [number, readonly KojoEntry[]])[]) {
@@ -142,7 +143,11 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
 
   const room = locationOf(r, r.playerId);
   const { target, outcome, together = false, previousId, perspective = "player" } = query;
-  const adultEligible = target !== undefined && isAdultRomanceEligible(assembly, target);
+  const adultAllowed =
+    target !== undefined &&
+    (isAdultRelationAction(query.action)
+      ? isAdultRomanceEligible(assembly, target)
+      : query.intimateConsented !== false && hasIntimateConsent(r, assembly, target, room));
 
   const matched: { readonly entry: KojoEntry; readonly weight: number }[] = [];
   for (const entry of candidates) {
@@ -151,7 +156,7 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
     if (entry.requiresTarget && target === undefined) continue;
     if (entry.soloOnly && target !== undefined) continue;
     if (entry.togetherOnly && !together) continue;
-    if (entry.adultOnly && !adultEligible) continue;
+    if (entry.adultOnly && !adultAllowed) continue;
 
     const baseWeight = evaluatePremises(entry.premises, {
       view: r,

@@ -204,6 +204,14 @@ export function relationOf(v: TriggerView, assembly: Assembly, who: EntityId): R
   };
 }
 
+export function isIntimateWilling(rel: RelationshipSnapshot, room: RoomContext): boolean {
+  return rel.intimateReady && (rel.stage === "lover" || room.effective !== "public");
+}
+
+export function hasIntimateConsent(v: TriggerView, assembly: Assembly, who: EntityId, roomId: string): boolean {
+  return isIntimateWilling(relationOf(v, assembly, who), roomPrivacyOf(v, assembly, roomId));
+}
+
 export function setTalkInterrupted(w: WriteHandle, target: EntityId, interrupted: boolean): void {
   w.setEntity(LAST_OUTCOME, target, interrupted ? { action: "talk.talk", outcome: "interrupted" } : null);
 }
