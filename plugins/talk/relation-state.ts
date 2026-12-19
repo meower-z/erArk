@@ -155,6 +155,10 @@ export function applyMildStress(w: WriteHandle, target: EntityId, delta: number,
   }
 }
 
+export function isPlayerAdult(v: TriggerView, assembly: Assembly): boolean {
+  return profilesOf(assembly).get(v.playerId)?.adult === true;
+}
+
 export function isAdultRomanceEligible(assembly: Assembly, who: EntityId): boolean {
   const profile = profilesOf(assembly).get(who);
   return profile?.adult === true && profile.romanceEligible === true;

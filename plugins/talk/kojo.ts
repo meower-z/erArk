@@ -5,8 +5,8 @@ import { locationOf, nameOf, npcsInRoom, resolveWorld } from "@erark/plugin-worl
 import type { NarrativePiece } from "@erark/protocol";
 import { interpolateKojo, parseKojoPieces } from "./format.ts";
 import { evaluatePremises } from "./premises.ts";
-import { hasIntimateConsent, isAdultRomanceEligible } from "./relation-state.ts";
-import { type InteractionOutcome, isAdultRelationAction } from "./shared.ts";
+import { hasIntimateConsent, isAdultRomanceEligible, isPlayerAdult } from "./relation-state.ts";
+import { type InteractionOutcome, isAdultRelationAction, isIntimateAction } from "./shared.ts";
 
 export interface KojoEntry {
   readonly id: string;
@@ -160,9 +160,11 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
   const { target, outcome, together = false, perspective = "player" } = query;
   const adultAllowed =
     target !== undefined &&
-    (isAdultRelationAction(query.action)
-      ? isAdultRomanceEligible(assembly, target)
-      : query.intimateConsented !== false && hasIntimateConsent(r, assembly, target, room));
+    (isIntimateAction(query.action)
+      ? isPlayerAdult(r, assembly) && isAdultRomanceEligible(assembly, target)
+      : isAdultRelationAction(query.action)
+        ? isAdultRomanceEligible(assembly, target)
+        : query.intimateConsented !== false && hasIntimateConsent(r, assembly, target, room));
 
   const matched: WeightedKojo[] = [];
   for (const entry of candidates) {
