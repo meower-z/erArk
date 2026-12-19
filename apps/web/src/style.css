@@ -302,6 +302,8 @@ dialog button,
 .er-story-body .er-quote {
   color: #fff4dd;
   font-weight: 600;
+}
+.er-history .er-story-body .er-quote {
   font-size: 1.04em;
 }
 .er-story-body .er-quote[data-separate="true"] {
@@ -333,9 +335,9 @@ dialog button,
   width: min(97%, 44rem);
   justify-self: center;
   background: #08131df7;
+  max-height: var(--result-limit, 60%);
 }
 .er-feedback {
-  max-height: var(--result-limit, 60%);
   width: fit-content;
   max-width: 97%;
   border-bottom: 1px solid var(--border);
@@ -359,10 +361,16 @@ dialog button,
 .er-result {
   display: flex;
   flex-direction: column;
-  max-height: min(calc(100% - var(--result-offset, 0px)), max(10.25rem, var(--result-limit, 60%)));
-  padding-block: 0.6rem;
+  --line: round(1.55rem, 1px);
+  --pad: 0.6rem;
+  box-sizing: content-box;
+  max-height: round(down, var(--result-limit, 60%) - 2 * var(--pad) - 1px, var(--line));
+  padding-block: var(--pad);
   border-top: 1px solid var(--accent-gold);
   box-shadow: 0 10px 26px #02080e70;
+}
+.er-result .er-story-body {
+  line-height: var(--line);
 }
 .er-result .er-round {
   padding: 0 1rem;
@@ -570,7 +578,7 @@ dialog header {
     padding-top: 0.4rem;
   }
   .er-result {
-    padding-block: 0.45rem;
+    --pad: 0.45rem;
   }
   .er-result .er-round {
     padding-inline: 0.75rem;
@@ -689,10 +697,12 @@ dialog header {
 }
 @media (max-height: 700px) {
   .er-result {
-    padding-block: 0.3rem;
+    --pad: 0.2rem;
+    --line: round(1.35rem, 1px);
   }
-  .er-result .er-story-body {
-    line-height: 1.45;
+  .er-result .er-round {
+    gap: 0;
+    line-height: var(--line);
   }
   .er-history header,
   .er-feedback .er-round {

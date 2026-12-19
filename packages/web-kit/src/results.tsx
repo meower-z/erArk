@@ -126,41 +126,39 @@ function isOutside(el: Element, event: MouseEvent) {
 }
 
 function groupParagraphs(el: HTMLElement) {
-  const paragraphs = Array.from(el.querySelectorAll<HTMLElement>(".er-story-body p"));
   const round = el.querySelector<HTMLElement>(".er-round");
-  if (!round || paragraphs.length < 2) return;
+  if (!round) return;
+  const blocks = [...round.querySelectorAll<HTMLElement>(".er-story-body p, .er-summary, .er-notice:only-child")];
   let anchor = 0;
   const remember = () => {
     const top = el.getBoundingClientRect().top;
-    anchor = paragraphs.findIndex((p) => p.getBoundingClientRect().bottom > top + 1);
+    anchor = blocks.findIndex((p) => p.getBoundingClientRect().bottom > top + 1);
   };
   const layout = () => {
-    for (const p of paragraphs) p.style.removeProperty("margin-block-start");
+    for (const block of blocks) block.style.removeProperty("margin-block-start");
     round.style.removeProperty("padding-block-end");
     const height = el.clientHeight;
     if (!height || el.scrollHeight <= height + 1) return;
-    const origin = el.getBoundingClientRect().top - el.scrollTop;
-    const end = origin + el.scrollHeight;
-    const rects = paragraphs.map((p) => p.getBoundingClientRect());
-    let start = origin;
+    const rects = blocks.map((block) => block.getBoundingClientRect());
+    const { top, bottom: end } = round.getBoundingClientRect();
+    let start = top;
     let resume = 0;
     for (const [i, rect] of rects.entries()) {
-      const bottom = i === rects.length - 1 ? end : rect.bottom;
-      const previous = rects[i - 1];
-      if (!previous || bottom <= start + height) continue;
-      if (previous.bottom <= start + height) {
-        paragraphs[i]?.style.setProperty("margin-block-start", `${start + height - rect.top}px`);
+      const bottom = end - rect.top <= height ? end : rect.bottom;
+      if (rect.top > start && bottom > start + height) {
+        blocks[i]?.style.setProperty("margin-block-start", `${start + height - rect.top}px`);
+        start = rect.top;
+        if (i <= anchor) resume = i;
       }
-      start = rect.top;
-      if (i <= anchor) resume = i;
+      while (rect.bottom > start + height) start += height;
     }
     round.style.paddingBlockEnd = `${Math.max(0, height - (end - start))}px`;
-    const first = paragraphs[resume];
+    const first = blocks[resume];
     if (first) el.scrollTop += first.getBoundingClientRect().top - el.getBoundingClientRect().top;
   };
   const observer = new ResizeObserver(layout);
   observer.observe(el);
-  for (const p of paragraphs) observer.observe(p);
+  for (const block of blocks) observer.observe(block);
   el.addEventListener("scroll", remember);
   return () => {
     observer.disconnect();
@@ -171,15 +169,9 @@ function groupParagraphs(el: HTMLElement) {
 function advanceReading(el: HTMLElement, dismiss: () => void) {
   const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
   if (remaining <= 1) return dismiss();
-  const { top, bottom } = el.getBoundingClientRect();
-  for (const paragraph of el.querySelectorAll(".er-story-body p")) {
-    const rect = paragraph.getBoundingClientRect();
-    if (rect.bottom <= bottom + 1) continue;
-    if (rect.top > top + 1 && rect.top <= bottom + 1) {
-      el.scrollTop += rect.top - top;
-      return;
-    }
-    break;
+  if (el.closest(".er-result")) {
+    el.scrollTop = (Math.floor(el.scrollTop / el.clientHeight) + 1) * el.clientHeight;
+    return;
   }
   const lineHeight = Number.parseFloat(getComputedStyle(el.querySelector("p") ?? el).lineHeight) || 0;
   el.scrollTop += Math.max(el.clientHeight / 2, el.clientHeight - lineHeight);

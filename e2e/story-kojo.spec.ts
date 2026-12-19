@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { Page } from "playwright-core";
 import type { Frame } from "../packages/protocol/src/index.ts";
 import { waitMinutes } from "./daily-actions.ts";
 import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
@@ -229,6 +230,16 @@ test("everyday chats with Amiya across canteen and office mix character and gene
   assert.ok(lines.some((line) => !/凯尔希医生教导过我|作为罗德岛的领导者/.test(line)));
 });
 
+async function showDialogue(page: Page, lines: readonly string[]) {
+  const story = lines.map((text) => ({ kind: "text", text }));
+  await page.route("**/rpc", async (route) => {
+    const response = await route.fetch();
+    const frame = (await response.json()) as Frame;
+    const packets = frame.packets.map((p) => (p.kind === "story" && p.story?.length ? { ...p, story } : p));
+    await route.fulfill({ response, json: { ...frame, packets } });
+  });
+}
+
 test("quoted dialogue pages with its narration and retains the original paragraphs in history", async (t) => {
   const page = await openGame(t);
   await travel(page, "食堂", "生活娱乐区");
@@ -240,13 +251,7 @@ test("quoted dialogue pages with its narration and retains the original paragrap
     "阿米娅微微一笑，轻声回答道：“谢谢您，博士，我会的。”",
     "两人继续聊了些工作上的事情。",
   ];
-  const story = lines.map((text) => ({ kind: "text", text }));
-  await page.route("**/rpc", async (route) => {
-    const response = await route.fetch();
-    const frame = (await response.json()) as Frame;
-    const packets = frame.packets.map((p) => (p.kind === "story" && p.story?.length ? { ...p, story } : p));
-    await route.fulfill({ response, json: { ...frame, packets } });
-  });
+  await showDialogue(page, lines);
   await choose(page, "聊天");
   const log = page.getByRole("log");
   const paragraphs = log.locator(".er-story-body p");
@@ -294,13 +299,7 @@ test("small screens keep the face visible and page through each line and the sum
     "“博士早上好。我还好，就是很多事情还需要您多多指导，您不用担心我，我会努力尽快适应的。”阿米娅的声音很轻，带着一丝少女特有的软糯，她努力想表现得自信一些。",
     "博士看着她略显局促的模样，微微一笑，起身走到桌前，轻轻地拍了拍桌子，示意她放松一些，然后继续和她进行简单的沟通，让阿米娅不要太紧张，慢慢适应就好。",
   ];
-  const story = lines.map((text) => ({ kind: "text", text }));
-  await page.route("**/rpc", async (route) => {
-    const response = await route.fetch();
-    const frame = (await response.json()) as Frame;
-    const packets = frame.packets.map((p) => (p.kind === "story" && p.story?.length ? { ...p, story } : p));
-    await route.fulfill({ response, json: { ...frame, packets } });
-  });
+  await showDialogue(page, lines);
   for (const viewport of [
     { width: 568, height: 320 },
     { width: 390, height: 844 },
@@ -310,8 +309,8 @@ test("small screens keep the face visible and page through each line and the sum
     const log = page.getByRole("log");
     await log.waitFor();
     const image = await page.locator(".er-person img").first().boundingBox();
-    const box = await page.locator(".er-result").boundingBox();
-    assert.ok(image && box && box.y >= image.y + image.height / 2);
+    const reader = await page.locator(".er-result").boundingBox();
+    assert.ok(image && reader && reader.y >= image.y + image.height / 2);
     let read = "";
     let summaries = 0;
     for (let i = 0; i < 20 && (await log.isVisible()); i++) {
@@ -336,7 +335,10 @@ test("small screens keep the face visible and page through each line and the sum
       });
       assert.ok(visible.text || visible.summary);
       read += visible.text;
-      if (visible.summary) summaries++;
+      if (visible.summary) {
+        assert.equal(read, lines.join(""));
+        summaries++;
+      }
       await log.click();
     }
     assert.equal(read, lines.join(""));
