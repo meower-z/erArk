@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, type PluginDef } from "@erark/base";
 import { FAVORABILITY_VIEW, favorabilityPlugin } from "@erark/plugin-favorability";
-import { resolveKojoCatalog, TALK_ACTION, talkPlugin } from "@erark/plugin-talk";
+import { DIALOGUES, resolveKojoCatalog, TALK_ACTION, talkPlugin } from "@erark/plugin-talk";
 import { resolveWorld, SCENE_VIEW, type SceneView, worldPlugin } from "@erark/plugin-world";
 import { createSession, type Session } from "@erark/session";
 import { rhodesIslandPlugin } from "../index.ts";
@@ -157,6 +157,21 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
       assert.equal(entry.adultOnly, true, `Adult action entry ${entry.id} must declare adultOnly: true`);
     }
   }
+  const coveredPairs = new Set([...catalog.byId.values()].map((entry) => `${entry.action}:${entry.outcome ?? "*"}`));
+  for (const [id, line] of assembly.entries(DIALOGUES)) {
+    assert.equal(
+      coveredPairs.has(`${line.action}:${line.outcome ?? "*"}`),
+      false,
+      `Hand-written dialogue ${id} must not shadow KOJO_BANKS`,
+    );
+  }
+  const giftLines = assembly
+    .entries(DIALOGUES)
+    .filter(([, line]) => line.action === "talk.give_gift" && line.outcome === "accept" && !line.stages);
+  const byChar = new Map(giftLines.map(([, line]) => [line.characterId, line.pieces.map((p) => p.text).join("")]));
+  assert.match(byChar.get("amiya") ?? "", /日程本/);
+  assert.match(byChar.get("kaltsit") ?? "", /烘焙度/);
+  assert.notEqual(byChar.get("amiya"), byChar.get("kaltsit"));
 });
 
 test("rhodes_island, favorability, and talk each toggle off cleanly", () => {

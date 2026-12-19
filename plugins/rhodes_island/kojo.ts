@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { contribute } from "@erark/base";
-import { KOJO_BANKS, KOJO_ROOM_TAGS, parseKojoJsonl } from "@erark/plugin-talk";
+import { DIALOGUES, KOJO_BANKS, KOJO_ROOM_TAGS, parseKojoJsonl } from "@erark/plugin-talk";
 import { relationContent } from "./profiles.ts";
 
 const ROOM_KOJO_TAGS: readonly (readonly [string, readonly string[]])[] = [
@@ -89,6 +89,28 @@ function loadKojoBanks() {
 
 export const kojo = [
   ...relationContent,
+  contribute(DIALOGUES, "rhodes_island.amiya.react.deck_walk", {
+    characterId: "amiya",
+    action: "stamina.deck_walk",
+    together: true,
+    pieces: [
+      { kind: "text", text: "荒原上的风扬起阿米娅的发梢，她扶着栏杆望向远方。" },
+      {
+        kind: "speech",
+        speaker: "阿米娅",
+        text: "每次站到甲板上，都会觉得虽然前路还很长，但罗德岛一直在稳稳向前走呢。",
+      },
+    ],
+  }),
+  contribute(DIALOGUES, "rhodes_island.amiya.react.garden_walk", {
+    characterId: "amiya",
+    action: "stamina.garden_walk",
+    together: true,
+    pieces: [
+      { kind: "text", text: "阿米娅在小径旁停下脚步，轻声细数新抽芽的绿植。" },
+      { kind: "speech", speaker: "阿米娅", text: "疗养庭院总是这么安静。博士累了的时候，随时都可以来这里走走。" },
+    ],
+  }),
   ...ROOM_KOJO_TAGS.map(([roomId, tags]) =>
     contribute(KOJO_ROOM_TAGS, `rhodes_island.kojo_tags.${roomId}`, { roomId, tags }),
   ),
