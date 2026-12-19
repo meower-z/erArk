@@ -19,6 +19,13 @@ export type TimeFn = (w: WriteHandle, from: number, to: number, assembly: Assemb
 export type ClampTimeFn = (v: TriggerView, from: number, to: number, assembly: Assembly) => number;
 export type DecideNpcFn = (r: ReadView, actor: EntityId, assembly: Assembly) => ActionCall | null;
 export type NewGameHook = (w: WriteHandle, assembly: Assembly) => void;
+export type LoadContext = {
+  readonly slot: SaveSlot;
+  readonly savedAt: string;
+  readonly now: number;
+  readonly summary: string;
+};
+export type LoadHook = (w: WriteHandle, ctx: LoadContext, assembly: Assembly) => void;
 export type ViewBuilder<T extends Json = Json> = (r: ReadView, assembly: Assembly) => T;
 export interface ActionContribution {
   readonly duration: (r: ReadView, actor: EntityId, args: Json, assembly: Assembly) => number;
@@ -67,11 +74,17 @@ export interface StatReading {
   readonly value: number;
 }
 export type StatCollector = (r: ReadView, assembly: Assembly) => readonly StatReading[];
-export interface NarrateContext {
+export interface TurnContext {
   readonly instruction: Instruction;
   readonly report: TurnReport;
   readonly beforeNow: number;
   readonly afterNow: number;
+}
+export interface TurnHook {
+  readonly before?: (r: ReadView, instruction: Instruction, assembly: Assembly) => Json | undefined;
+  readonly after: (w: WriteHandle, ctx: TurnContext, prepared: Json, assembly: Assembly) => void;
+}
+export interface NarrateContext extends TurnContext {
   readonly deltas: readonly DeltaEntry[];
 }
 export type Narrator = (
@@ -105,6 +118,8 @@ export const DECIDE_NPC: Point<DecideNpcFn> = definePoint<DecideNpcFn>("kernel.d
 export const AUTOSAVE_BEFORE: Point<string> = definePoint<string>("session.autosave_before");
 export const SAVE_SUMMARY: Point<SaveSummaryProvider> = definePoint<SaveSummaryProvider>("session.save_summary");
 export const NEW_GAME: Point<NewGameHook> = definePoint<NewGameHook>("session.new_game");
+export const ON_LOAD: Point<LoadHook> = definePoint<LoadHook>("session.on_load");
+export const ON_TURN: Point<TurnHook> = definePoint<TurnHook>("session.on_turn");
 export const VIEWS: Point<ViewBuilder> = definePoint<ViewBuilder>("session.views");
 export const INSTRUCTIONS: Point<InstructionProvider> = definePoint<InstructionProvider>("session.instructions");
 export const STATS: Point<StatCollector> = definePoint<StatCollector>("session.stats");

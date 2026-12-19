@@ -1,19 +1,17 @@
-import type { Assembly, OwnedContribution, Point } from "@erark/base";
+import type { Assembly, OwnedContribution } from "@erark/base";
 import {
   createKernel,
   type DecideNpc,
-  type EventDef,
   freezeJson,
   type InitHook,
   type Json,
   type Kernel,
   type KernelSpec,
-  type ReadView,
+  type WriteHandle,
 } from "@erark/kernel";
 import {
   type Choice,
   type ClientMsg,
-  type DeltaEntry,
   type Frame,
   MANUAL_SAVE_SLOTS,
   type RpcResult,
@@ -21,10 +19,21 @@ import {
   type SaveSlot,
   type SaveSlotInfo,
   type Snapshot,
-  type StoryPacket,
   type SummaryPacket,
   type TurnPacket,
 } from "@erark/protocol";
+import {
+  bindEvent,
+  checkDesc,
+  checkKey,
+  collect,
+  collectStats,
+  diffStats,
+  encodeTurnPayload,
+  normalizeStories,
+  parseLoadContext,
+  type TurnPayload,
+} from "./helpers.ts";
 import {
   ACTIONS,
   AUTOSAVE_BEFORE,
@@ -32,123 +41,34 @@ import {
   COMMANDS,
   DECIDE_NPC,
   EVENTS,
-  type EventContribution,
   FIELDS,
   INDEXES,
   INSTRUCTIONS,
   type Instruction,
   type InstructionProvider,
+  type LoadContext,
+  type LoadHook,
   MAPS,
   NARRATE,
   type NarrateContext,
   type Narrator,
   NEW_GAME,
+  ON_LOAD,
   ON_TIME_ELAPSE,
+  ON_TURN,
   SAVE_SUMMARY,
   type SaveSummaryProvider,
   type SessionOptions,
   type SlotStorage,
   STATS,
   type StatCollector,
-  type StatReading,
+  type TurnContext,
+  type TurnHook,
   VIEWS,
   type ViewBuilder,
 } from "./points.ts";
 
 export * from "./points.ts";
-
-function checkKey(pid: string, key: string, pointId: string): void {
-  if (key !== pid && !key.startsWith(`${pid}.`)) {
-    throw new Error(`Plugin "${pid}" contributed key "${key}" to "${pointId}" without "${pid}." prefix`);
-  }
-}
-
-function checkDesc(pid: string, key: string, id: string, pointId: string): void {
-  checkKey(pid, key, pointId);
-  if (!id.startsWith(`${pid}.`)) {
-    throw new Error(`Plugin "${pid}" contributed "${id}" to "${pointId}" without "${pid}." prefix`);
-  }
-}
-
-function collect<T>(
-  assembly: Assembly,
-  point: Point<T>,
-  validate: (pid: string, key: string, pointId: string, value: NoInfer<T>) => void,
-): readonly OwnedContribution<T>[] {
-  const entries = assembly.contributions(point);
-  for (const { owner, key, value } of entries) validate(owner, key, point.id, value);
-  return entries;
-}
-
-function collectStats(
-  r: ReadView,
-  collectors: readonly OwnedContribution<StatCollector>[],
-  assembly: Assembly,
-): Map<string, StatReading> {
-  const out = new Map<string, StatReading>();
-  for (const { owner, value } of collectors) {
-    for (const reading of value(r.forPlugin(owner), assembly)) {
-      if (!Number.isFinite(reading.value)) throw new TypeError(`Non-finite stat ${reading.target}:${reading.stat}`);
-      const key = `${reading.target}\0${reading.stat}`;
-      if (out.has(key)) throw new Error(`Duplicate stat reading for ${reading.target}:${reading.stat}`);
-      out.set(key, reading);
-    }
-  }
-  return out;
-}
-
-function diffStats(before: ReadonlyMap<string, StatReading>, after: ReadonlyMap<string, StatReading>): DeltaEntry[] {
-  const deltas: DeltaEntry[] = [];
-  for (const [key, cur] of after) {
-    const prev = before.get(key);
-    if (prev !== undefined && prev.value !== cur.value) {
-      deltas.push({
-        target: cur.target,
-        targetName: cur.targetName,
-        stat: cur.stat,
-        label: cur.label,
-        before: prev.value,
-        after: cur.value,
-        delta: cur.value - prev.value,
-      });
-    }
-  }
-  return deltas;
-}
-
-function normalizeStories(raw: StoryPacket | readonly StoryPacket[] | null | undefined): StoryPacket[] {
-  if (raw === null || raw === undefined) return [];
-  return (Array.isArray(raw) ? raw : [raw]).map((item) => {
-    const frozen = freezeJson(item as unknown as Json) as unknown as StoryPacket;
-    if (frozen.kind !== "story" || ((frozen.notice?.length ?? 0) === 0 && (frozen.story?.length ?? 0) === 0)) {
-      throw new Error("NARRATE must return a StoryPacket with non-empty notice or story");
-    }
-    return frozen;
-  });
-}
-
-function bindEvent(owner: string, key: string, value: EventContribution, assembly: Assembly): EventDef {
-  const { priority, watch } = value;
-  return value.scope === "global"
-    ? {
-        id: key,
-        owner,
-        priority,
-        watch,
-        scope: "global",
-        trigger: (v) => value.trigger(v, assembly),
-        handle: (w) => value.handle(w, assembly),
-      }
-    : {
-        id: key,
-        owner,
-        priority,
-        watch,
-        scope: "per-actor",
-        trigger: (v, actor) => value.trigger(v, actor, assembly),
-        handle: (w, actor) => value.handle(w, actor, assembly),
-      };
-}
 
 interface SaveRecord {
   readonly version: 1;
@@ -173,6 +93,11 @@ export class Session {
   readonly #assembly: Assembly;
   readonly #spec: KernelSpec;
   readonly #setup: readonly InitHook[];
+  readonly #loadHooks: readonly OwnedContribution<LoadHook>[];
+  readonly #turnHooks: readonly OwnedContribution<TurnHook>[];
+  readonly #loadHookCommand: string | undefined;
+  readonly #turnHookCommand: string | undefined;
+  readonly #internalCommands: ReadonlySet<string>;
   readonly #storage: SlotStorage | undefined;
   readonly #slotCache = new Map<SaveSlot, { readonly raw: string; readonly info: SaveSlotInfo | null }>();
   readonly #autosaveBefore: ReadonlySet<string>;
@@ -213,6 +138,47 @@ export class Session {
       owner,
       run: (w) => value(w, assembly),
     }));
+    this.#loadHooks = collect(assembly, ON_LOAD, checkKey);
+    this.#turnHooks = collect(assembly, ON_TURN, checkKey);
+    const commands = collect(assembly, COMMANDS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
+      ({ owner, key, value }) => ({
+        id: key,
+        owner,
+        run: (w: WriteHandle, params: Json) => value.run(w, params, assembly),
+      }),
+    );
+    const enabledSet = new Set(this.enabledPlugins);
+    let internalOwner = "session";
+    while (enabledSet.has(internalOwner)) internalOwner = `${internalOwner}_`;
+    this.#loadHookCommand = this.#loadHooks.length > 0 ? `${internalOwner}.on_load` : undefined;
+    this.#turnHookCommand = this.#turnHooks.length > 0 ? `${internalOwner}.on_turn` : undefined;
+    const internalCommands = new Set<string>();
+    if (this.#loadHookCommand !== undefined) {
+      internalCommands.add(this.#loadHookCommand);
+      commands.push({
+        id: this.#loadHookCommand,
+        owner: internalOwner,
+        run: (w, params) => {
+          const ctx = parseLoadContext(params);
+          for (const { owner, value } of this.#loadHooks) value(w.forPlugin(owner), ctx, assembly);
+        },
+      });
+    }
+    if (this.#turnHookCommand !== undefined) {
+      internalCommands.add(this.#turnHookCommand);
+      commands.push({
+        id: this.#turnHookCommand,
+        owner: internalOwner,
+        run: (w, params) => {
+          const { instruction, report, beforeNow, prepared } = params as unknown as TurnPayload;
+          const ctx: TurnContext = Object.freeze({ instruction, report, beforeNow, afterNow: w.clock });
+          for (const [i, { owner, value }] of this.#turnHooks.entries()) {
+            value.after(w.forPlugin(owner), ctx, prepared[i] ?? null, assembly);
+          }
+        },
+      });
+    }
+    this.#internalCommands = internalCommands;
     this.#spec = {
       playerId: options.playerId ?? "player",
       ...(options.seed === undefined ? {} : { seed: options.seed }),
@@ -232,9 +198,7 @@ export class Session {
           end: (w, actor, act) => end(w, actor, act, assembly),
         }),
       ),
-      commands: collect(assembly, COMMANDS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
-        ({ owner, key, value }) => ({ id: key, owner, run: (w, params) => value.run(w, params, assembly) }),
-      ),
+      commands,
       events: collect(assembly, EVENTS, (pid, key, pointId) => checkDesc(pid, key, key, pointId)).map(
         ({ owner, key, value }) => bindEvent(owner, key, value, assembly),
       ),
@@ -281,6 +245,9 @@ export class Session {
       for (const { owner, value } of this.#instructions) {
         for (const inst of value(r.forPlugin(owner), this.#assembly)) {
           if (available.has(inst.id)) throw new Error(`Duplicate instruction id "${inst.id}"`);
+          if (inst.kind === "command" && this.#internalCommands.has(inst.command)) {
+            throw new Error(`Instruction "${inst.id}" cannot invoke internal command "${inst.command}"`);
+          }
           available.set(inst.id, inst);
           choices.push(Object.freeze({ id: inst.id, label: inst.label }));
         }
@@ -327,12 +294,13 @@ export class Session {
     }
   }
 
-  #restore(record: SaveRecord, rev: number): Game | null {
+  #restore(record: SaveRecord, rev: number, load?: LoadContext): Game | null {
     try {
       const kernel = createKernel(this.#spec);
       kernel.restoreState(record.state);
+      if (kernel.read("session", (r) => r.clock) !== record.now) return null;
+      if (load !== undefined && this.#loadHookCommand !== undefined) kernel.runCommand(this.#loadHookCommand, load);
       const game = this.#buildSnapshot(kernel, rev);
-      if (game.snapshot.now !== record.now) return null;
       kernel.read("session", (r) => collectStats(r, this.#stats, this.#assembly));
       return game;
     } catch {
@@ -364,8 +332,14 @@ export class Session {
     }
   }
 
-  #load(record: SaveRecord): boolean {
-    const game = this.#restore(record, this.snapshot.rev + 1);
+  #load(slot: SaveSlot, record: SaveRecord): boolean {
+    const load: LoadContext = Object.freeze({
+      slot,
+      savedAt: record.savedAt,
+      now: record.now,
+      summary: record.summary,
+    });
+    const game = this.#restore(record, this.snapshot.rev + 1, load);
     if (game === null) return false;
     const text = record.summary ? `已读取存档（${record.summary}）。` : "已读取存档。";
     const notice = normalizeStories({
@@ -467,7 +441,7 @@ export class Session {
       case "load": {
         const slot = SAVE_SLOTS.find((id) => id === msg.slot);
         const record = slot && this.#readSave(storage, slot);
-        return record && this.#load(record)
+        return slot && record && this.#load(slot, record)
           ? this.#reply(200)
           : this.#reply(409, offset, "该存档无法读取，当前进度未受影响。");
       }
@@ -490,6 +464,9 @@ export class Session {
       const before = kernel.read("session", (r) => ({
         now: r.clock,
         stats: collectStats(r, this.#stats, this.#assembly),
+        prepared: this.#turnHooks.map(
+          ({ owner, value }) => value.before?.(r.forPlugin(owner), inst, this.#assembly) ?? null,
+        ),
       }));
       if (
         this.#storage &&
@@ -502,6 +479,11 @@ export class Session {
         inst.kind === "command"
           ? kernel.runCommand(inst.command, inst.params ?? null)
           : kernel.play({ action: inst.action, ...(inst.args === undefined ? {} : { args: inst.args }) });
+      if (this.#turnHooks.length > 0) {
+        if (this.#turnHookCommand !== undefined) {
+          kernel.runCommand(this.#turnHookCommand, encodeTurnPayload(inst, report, before.now, before.prepared));
+        }
+      }
       const turnPackets = kernel.read("session", (r) => {
         const afterNow = r.clock;
         const deltas = diffStats(before.stats, collectStats(r, this.#stats, this.#assembly));
