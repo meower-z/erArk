@@ -52,7 +52,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.doesNotMatch(await round.innerText(), /博士辛苦啦/);
   await choose(page, "处理公务");
   assert.match(await round.innerText(), /博士辛苦啦/);
-  await page.getByRole("button", { name: "行动结果" }).click();
+  await page.getByRole("button", { name: "行动记录" }).click();
   assert.match(await round.innerText(), /悄悄把一杯温热的咖啡放到你手边/);
   await page.keyboard.press("Escape");
   await choose(page, "休息");

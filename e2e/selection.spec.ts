@@ -39,8 +39,12 @@ test("only the selected operator can be addressed by the talk command", async (t
   await talk.click();
   await page.getByRole("region", { name: "凯尔希状态" }).getByText("好感度:2(G)").waitFor();
   assert.match(await page.getByRole("log").innerText(), /凯尔希/);
+  assert.equal(await page.locator(".er-result button").count(), 0);
   const before = await commands.boundingBox();
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  for (let i = 0; i < 4 && (await page.getByRole("log").isVisible()); i++) {
+    await page.getByRole("log").click();
+  }
+  assert.equal(await page.getByRole("log").count(), 0);
   assert.deepEqual(await commands.boundingBox(), before);
   await page.getByRole("button", { name: "行动记录" }).click();
   assert.equal(await page.getByRole("dialog").locator(".er-round").count(), 11);
@@ -61,13 +65,16 @@ test("only the selected operator can be addressed by the talk command", async (t
   assert.match(await page.locator(".er-clock").innerText(), /09:12/);
 });
 
-test("short dialogue stays on stage, one-time stories open first and close once", async (t) => {
+test("short dialogue stays on stage, one-time stories open first and close by clicking text", async (t) => {
   const page = await openGame(t);
   await page.setViewportSize({ width: 320, height: 568 });
   await choose(page, "前往走廊");
   await choose(page, "前往食堂");
-  await choose(page, "聊天");
   const preview = page.getByRole("log");
+  await preview.locator("p").first().click();
+  assert.equal(await preview.count(), 0);
+  await choose(page, "聊天");
+  assert.equal(await page.locator(".er-result button").count(), 0);
   assert.match(await preview.innerText(), /阿米娅：.*好感度.*\+1/s);
   assert.doesNotMatch(await preview.innerText(), /交谈了一会儿|→/);
   assert.ok(
@@ -76,37 +83,51 @@ test("short dialogue stays on stage, one-time stories open first and close once"
       return first && first.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom;
     }),
   );
-  await page.getByRole("button", { name: "行动结果" }).click();
-  const dialog = page.getByRole("dialog", { name: "行动结果" });
-  assert.match(await dialog.innerText(), /博士也来吃饭吗/);
+  const beforeScroll = await preview.evaluate((el) => [el.scrollTop, el.scrollHeight, el.clientHeight] as const);
+  assert.ok(beforeScroll[1] > beforeScroll[2]);
+  await preview.locator(".er-speaker").first().click();
+  assert.ok(await preview.isVisible());
+  assert.ok(await preview.evaluate((el) => el.scrollTop > 0));
+  await preview.click();
+  assert.equal(await preview.count(), 0);
+  await page.getByRole("button", { name: "行动记录" }).click();
+  const history = page.getByRole("dialog", { name: "行动记录" });
+  assert.match(await history.locator(".er-round").last().innerText(), /博士也来吃饭吗/);
+  await history.locator("p").last().click();
+  assert.ok(await history.isVisible());
   await page.keyboard.press("Escape");
   await choose(page, "聊天", 2);
+  const dialog = page.getByRole("dialog", { name: "行动结果" });
   await dialog.waitFor();
   assert.match(await dialog.innerText(), /阿米娅的咖啡.*我学会了.*2 → 3.*94 → 92/s);
   assert.match(await dialog.locator(".er-round p").first().innerText(), /阿米娅的咖啡/);
-  await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
+  for (let i = 0; i < 6 && (await dialog.isVisible()); i++) {
+    await dialog.locator(".er-scrollback").click();
+  }
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await preview.count(), 0);
   await choose(page, "休息");
   assert.equal(await preview.count(), 1);
+  await preview.locator("p").first().click();
+  assert.ok(await preview.evaluate((el) => el.scrollTop > 0));
+  await preview.click();
+  assert.equal(await preview.count(), 0);
 });
 
-test("shared activities show the whole reply first and expand to the original turn", async (t) => {
+test("shared activities show the whole reply first and keep the original turn in history", async (t) => {
   const page = await openGame(t);
   await page.setViewportSize({ width: 320, height: 568 });
   await choose(page, "前往食堂");
   await choose(page, "品尝美食");
   const preview = page.getByRole("log");
+  assert.equal(await page.locator(".er-result button").count(), 0);
   assert.match(await preview.innerText(), /^阿米娅：「和博士一起吃饭.*体力.*\+2/s);
   assert.doesNotMatch(await preview.innerText(), /坐在桌对面|吃完了早餐/);
-  await page.getByRole("button", { name: "行动结果" }).click();
+  await page.getByRole("button", { name: "行动记录" }).click();
   const dialog = page.getByRole("dialog");
-  const full = await dialog.locator(".er-round").innerText();
+  const full = await dialog.locator(".er-round").last().innerText();
   assert.match(full, /坐在桌对面.*和博士一起吃饭.*98 → 100/s);
   assert.match(full, /吃完了早餐/);
-  await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
-  await page.getByRole("button", { name: "行动记录" }).click();
-  assert.equal(await dialog.locator(".er-round").last().innerText(), full);
   await page.keyboard.press("Escape");
   await choose(page, "前往博士办公室");
   await choose(page, "处理公务");
@@ -179,7 +200,8 @@ test("a second click on interrupted work cannot start an hour of waiting", async
   await choose(page, "前往博士办公室");
   await waitMinutes(page, 30);
   await choose(page, "休息");
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("log").click();
+  assert.equal(await page.getByRole("log").count(), 0);
   const work = page.getByRole("button", { name: "处理公务", exact: true });
   const slot = await work.boundingBox();
   assert.ok(slot);

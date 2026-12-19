@@ -20,9 +20,11 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await travel(page, "棋牌室");
   await choose(page, "下棋");
   assert.match(await page.getByRole("log").innerText(), /^凯尔希：「你习惯在局势未明时保留后手/);
-  await button("行动结果").click();
-  assert.match(await dialog.innerText(), /落子封住中腹.*你习惯在局势未明时保留后手/s);
-  await button("关闭结果并继续").click();
+  await button("行动记录").click();
+  assert.match(await dialog.locator(".er-round").last().innerText(), /落子封住中腹.*你习惯在局势未明时保留后手/s);
+  await button("关闭行动记录").click();
+  await page.getByRole("log").click();
+  assert.equal(await page.getByRole("log").count(), 0);
   assert.equal(await favor.innerText(), "好感度:1(G)");
   await button("凯尔希").click();
   assert.equal(await page.getByRole("button", { pressed: true }).count(), 0);
