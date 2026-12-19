@@ -181,7 +181,7 @@ test("rest shows the whole turn and accepts the next choice without paging", asy
   await choose(page, "休息");
   assert.match(await page.locator(".er-clock").innerText(), /12:14/);
   const log = page.getByRole("log");
-  assert.match(await log.locator(".er-round").last().innerText(), /博士.*阿米娅离开.*\+10/s);
+  assert.match(await log.locator(".er-round").last().innerText(), /博士.*\+10.*阿米娅离开/s);
   assert.equal(await log.locator("button").count(), 0);
   assert.equal(await page.locator(".er-spacer, .er-cue").count(), 0);
   await log.locator("p").first().dblclick();

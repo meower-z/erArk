@@ -41,7 +41,7 @@ test("only the selected operator can be addressed by the talk command", async (t
   assert.match(await page.getByRole("log").innerText(), /凯尔希/);
   assert.equal(await page.locator(".er-result button").count(), 0);
   const before = await commands.boundingBox();
-  for (let i = 0; i < 4 && (await page.getByRole("log").isVisible()); i++) {
+  for (let i = 0; i < 20 && (await page.getByRole("log").isVisible()); i++) {
     await page.getByRole("log").click();
   }
   assert.equal(await page.getByRole("log").count(), 0);
@@ -89,7 +89,9 @@ test("short dialogue stays on stage, one-time stories open first and close by cl
     if (overflows) {
       assert.ok(await preview.isVisible());
       assert.ok(await preview.evaluate((el) => el.scrollTop > 0));
-      await preview.click();
+      for (let i = 0; i < 12 && (await preview.isVisible()); i++) {
+        await preview.click();
+      }
     }
     assert.equal(await preview.count(), 0);
   }

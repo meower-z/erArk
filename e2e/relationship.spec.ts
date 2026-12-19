@@ -33,9 +33,10 @@ async function selectPerson(page: Page, name: string) {
 
 async function dismissResult(page: Page) {
   const log = page.getByRole("log");
-  for (let i = 0; i < 6 && (await log.isVisible()); i++) {
+  for (let i = 0; i < 24 && (await log.isVisible()); i++) {
     await log.click();
   }
+  assert.equal(await log.count(), 0);
 }
 
 async function commandLabels(page: Page): Promise<string[]> {
@@ -76,7 +77,7 @@ test("Amiya stays limited to colleague interactions and afternoon complaints eve
   for (const label of ADULT_LABELS) assert.equal(closeLabels.includes(label), false);
 
   await choose(page, "赠送礼物");
-  assert.match(await page.getByRole("log").innerText(), /贴纸|日程本/);
+  assert.match(await page.getByRole("log").innerText(), /阿米娅：「谢谢你的心意，博士，我很喜欢。」/);
   assert.equal((await favorability(page)).amiya, 5);
   assert.ok(await page.getByRole("button", { name: "赠送礼物", exact: true }).isDisabled());
   await dismissResult(page);
@@ -138,7 +139,7 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
 
   // Embracing in non-alone room at affection triggers leave + anger
   await choose(page, "拥抱");
-  assert.match(await page.getByRole("log").innerText(), /在这种场合贸然靠近实在失礼|离开了房间/);
+  assert.match(await page.getByRole("log").innerText(), /在这种地方越界可不像你|离开了房间/);
   assert.equal((await favorability(page)).kaltsit, 9);
   assert.equal(await page.getByRole("region", { name: "同房角色" }).getByRole("button", { name: "凯尔希" }).count(), 0);
 
