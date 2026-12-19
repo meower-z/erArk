@@ -41,6 +41,7 @@ function play({
           "play_house",
           "exercise",
           "meal",
+          "rest",
           "sleep",
         ],
       }),
@@ -76,8 +77,17 @@ function label(session: Session, kind: string) {
   return session.snapshot.choices.find((choice) => choice.id === `stamina.${kind}`)?.label;
 }
 
-test("all seven activities expose exact legacy titles, durations, energy rules and hunger halving", () => {
+test("all seven activities expose exact legacy titles, durations, stamina drain and fatigue gates", () => {
   const s = play();
+  const seven = [
+    "training",
+    "photography",
+    "play_water",
+    "rehearse_dance",
+    "play_arcade_game",
+    "swimming",
+    "play_house",
+  ] as const;
   assert.equal(label(s, "training"), "战斗训练");
   assert.equal(label(s, "photography"), "摄影");
   assert.equal(label(s, "play_water"), "玩水");
@@ -86,14 +96,12 @@ test("all seven activities expose exact legacy titles, durations, energy rules a
   assert.equal(label(s, "swimming"), "游泳");
   assert.equal(label(s, "play_house"), "过家家");
 
-  // Combat training: 120 min, effort 2 (-48 energy), +2 maxEnergy
   const firstTrain = act(s, "stamina.training");
   assert.equal(s.snapshot.now, 120);
   assert.equal(status(s).energy, 52);
   assert.equal(status(s).maxEnergy, 102);
   assert.match(firstTrain, /你在木桩房.*累计完成 1 次战斗训练.*体力上限提升至 102/);
 
-  // Second combat training on the same day drains remaining 48 energy without raising maxEnergy again
   act(s, "world.move.range");
   const secondTrain = act(s, "stamina.training");
   assert.equal(s.snapshot.now, 245);
@@ -103,45 +111,63 @@ test("all seven activities expose exact legacy titles, durations, energy rules a
   assert.doesNotMatch(secondTrain, /体力上限提升/);
   assert.equal(label(s, "training"), undefined);
 
-  // Return to dummy room at 2 energy and hungry (satiety = 0): strenuous activities blocked, leisure halves recovery
   act(s, "world.move.dummy");
-  assert.equal(status(s).energy, 2);
+  act(s, "day_cycle.wait", 2);
+  assert.equal(status(s).energy, 0);
   assert.equal(status(s).satiety, 0);
-  assert.equal(label(s, "training"), undefined);
-  assert.equal(label(s, "swimming"), undefined);
+  for (const kind of seven) assert.equal(label(s, kind), undefined, `${kind} at 0 energy`);
   assert.equal(label(s, "exercise"), undefined);
 
-  // Hungry recreation recovers half (+6, +7, +10, +6, +6) and advances legacy minutes (60 / 120)
+  act(s, "stamina.rest");
+  assert.equal(status(s).energy, 10);
+  for (const kind of seven) assert.equal(label(s, kind), undefined, `${kind} at 10 energy`);
+
+  act(s, "stamina.rest");
+  assert.equal(status(s).energy, 20);
+  assert.equal(label(s, "training"), undefined);
+  assert.equal(label(s, "rehearse_dance"), undefined);
+  assert.equal(label(s, "photography"), "摄影");
+  assert.equal(label(s, "play_water"), "玩水");
+  assert.equal(label(s, "play_arcade_game"), "玩街机游戏");
+  assert.equal(label(s, "swimming"), "游泳");
+  assert.equal(label(s, "play_house"), "过家家");
+
   assert.match(act(s, "stamina.photography"), /相册进度 1\/4/);
-  assert.equal(s.snapshot.now, 310);
+  assert.equal(s.snapshot.now, 380);
   assert.equal(status(s).energy, 8);
+  for (const kind of seven) assert.equal(label(s, kind), undefined, `${kind} at 8 energy`);
+
+  act(s, "stamina.meal");
+  assert.equal(s.snapshot.now, 410);
+  assert.equal(status(s).energy, 43);
+  assert.equal(label(s, "training"), undefined);
+  assert.equal(label(s, "rehearse_dance"), "排演舞剧");
+
+  assert.match(act(s, "stamina.rehearse_dance"), /排演进度 1\/4/);
+  assert.equal(s.snapshot.now, 530);
+  assert.equal(status(s).energy, 19);
+  assert.equal(label(s, "rehearse_dance"), undefined);
 
   assert.match(act(s, "stamina.play_water"), /累计玩水 1 次/);
-  assert.equal(s.snapshot.now, 370);
-  assert.equal(status(s).energy, 15);
+  assert.equal(s.snapshot.now, 590);
+  assert.equal(status(s).energy, 7);
 
-  // Now energy >= 12 unlocks swimming (60 min, -12 energy, +1 maxEnergy)
-  assert.equal(label(s, "swimming"), "游泳");
+  act(s, "stamina.rest", 2);
+  assert.equal(status(s).energy, 47);
   const firstSwim = act(s, "stamina.swimming");
-  assert.equal(s.snapshot.now, 430);
-  assert.equal(status(s).energy, 3);
+  assert.equal(s.snapshot.now, 710);
+  assert.equal(status(s).energy, 35);
   assert.equal(status(s).maxEnergy, 103);
   assert.match(firstSwim, /累计游泳 1 次.*体力上限提升至 103/);
 
-  assert.match(act(s, "stamina.rehearse_dance"), /排演进度 1\/4/);
-  assert.equal(s.snapshot.now, 550);
-  assert.equal(status(s).energy, 13);
-
-  // Eat to remove hunger, then arcade (+12) and play_house (+12) give full recovery
-  act(s, "stamina.meal");
-  assert.equal(status(s).energy, 48);
   assert.match(act(s, "stamina.play_arcade_game"), /街机纪录：第 1 阶段/);
-  assert.equal(s.snapshot.now, 640);
-  assert.equal(status(s).energy, 60);
+  assert.equal(s.snapshot.now, 770);
+  assert.equal(status(s).energy, 23);
 
   assert.match(act(s, "stamina.play_house"), /小剧场第 1 幕/);
-  assert.equal(s.snapshot.now, 700);
-  assert.equal(status(s).energy, 72);
+  assert.equal(s.snapshot.now, 830);
+  assert.equal(status(s).energy, 11);
+  for (const kind of seven) assert.equal(label(s, kind), undefined, `${kind} at 11 energy`);
 });
 
 test("combat training, swimming and gym exercise stack conditioning caps independently across days", () => {
@@ -164,34 +190,48 @@ test("combat training, swimming and gym exercise stack conditioning caps indepen
 test("activity progressions persist across days and saves and cycle cleanly", () => {
   const { storage } = memorySaves();
   const s = play({ saveStorage: storage });
+  const topUp = (needed: number) => {
+    while (status(s).energy < needed) {
+      if (label(s, "meal")) act(s, "stamina.meal");
+      else if (label(s, "sleep")) act(s, "stamina.sleep");
+      else act(s, "stamina.rest");
+    }
+  };
   assert.equal(s.handle({ t: "new_game" }).status, 200);
   assert.equal(s.handle({ t: "save", slot: "slot-1" }).status, 200);
 
-  // Advance dance rehearsal through 4 acts and into round 2
   assert.match(act(s, "stamina.rehearse_dance"), /第一幕.*排演进度 1\/4/);
   assert.match(act(s, "stamina.rehearse_dance"), /第二幕.*排演进度 2\/4/);
   assert.equal(s.handle({ t: "save", slot: "slot-2" }).status, 200);
+  topUp(24);
   assert.match(act(s, "stamina.rehearse_dance"), /第三幕.*排演进度 3\/4/);
+  topUp(24);
   assert.match(act(s, "stamina.rehearse_dance"), /排演进度 4\/4（已完成整场彩排）/);
+  topUp(24);
   assert.match(act(s, "stamina.rehearse_dance"), /第 2 轮排演进度 1\/4/);
 
-  // Advance arcade through top of leaderboard and winning streak
-  assert.match(act(s, "stamina.play_arcade_game"), /街机纪录：第 1 阶段/);
-  assert.match(act(s, "stamina.play_arcade_game"), /街机纪录：第 2 阶段/);
-  assert.match(act(s, "stamina.play_arcade_game"), /街机纪录：第 3 阶段/);
-  assert.match(act(s, "stamina.play_arcade_game"), /街机纪录：登顶榜首/);
-  assert.match(act(s, "stamina.play_arcade_game"), /守住机台榜首.*榜首连胜第 2 次/);
+  for (const pattern of [
+    /街机纪录：第 1 阶段/,
+    /街机纪录：第 2 阶段/,
+    /街机纪录：第 3 阶段/,
+    /街机纪录：登顶榜首/,
+    /守住机台榜首.*榜首连胜第 2 次/,
+  ]) {
+    topUp(12);
+    assert.match(act(s, "stamina.play_arcade_game"), pattern);
+  }
 
-  // Advance photography through a full roll into roll 2
-  for (let i = 1; i <= 4; i++) act(s, "stamina.photography");
+  for (let i = 1; i <= 4; i++) {
+    topUp(12);
+    act(s, "stamina.photography");
+  }
+  topUp(12);
   assert.match(act(s, "stamina.photography"), /第 2 卷相册进度 1\/4/);
 
-  // Load mid save: rehearsal resumes at act 3, arcade & photography reset cleanly
   assert.equal(s.handle({ t: "load", slot: "slot-2" }).status, 200);
   assert.match(act(s, "stamina.rehearse_dance"), /排演进度 3\/4/);
   assert.match(act(s, "stamina.play_arcade_game"), /街机纪录：第 1 阶段/);
 
-  // Load baseline save (before any conditioning/progress keys existed) and continue into Day 2
   assert.equal(s.handle({ t: "load", slot: "slot-1" }).status, 200);
   assert.equal(status(s).maxEnergy, 100);
   act(s, "stamina.training");

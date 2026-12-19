@@ -58,46 +58,55 @@ test("all seven venue actions work across rooms, sleep into Day 2 and restore cl
   assert.equal(await meter.getAttribute("max"), "103");
   assert.match(await log.innerText(), /累计游泳 1 次.*体力上限提升至 103/);
 
-  // Refuel at canteen, then run the 3 leisure venues in 生活娱乐区
   await choose(page, "前往食堂");
   await choose(page, "品尝美食");
 
-  // 3009: 摄影 in 摄影爱好者影棚 (60m)
   await travel(page, "摄影爱好者影棚");
   const beforePhoto = await snapshotOf(page);
   await choose(page, "摄影");
-  assert.equal((await snapshotOf(page)).now - beforePhoto.now, 60);
+  const afterPhoto = await snapshotOf(page);
+  assert.equal(afterPhoto.now - beforePhoto.now, 60);
+  assert.equal(beforePhoto.stamina.energy - afterPhoto.stamina.energy, 12);
   assert.match(await log.innerText(), /相册进度 1\/4/);
 
-  // 3010: 玩水 in 大水坑快活体验屋 (60m)
   await travel(page, "大水坑快活体验屋");
   const beforeWater = await snapshotOf(page);
   await choose(page, "玩水");
-  assert.equal((await snapshotOf(page)).now - beforeWater.now, 60);
+  const afterWater = await snapshotOf(page);
+  assert.equal(afterWater.now - beforeWater.now, 60);
+  assert.equal(beforeWater.stamina.energy - afterWater.stamina.energy, 12);
   assert.match(await log.innerText(), /累计玩水 1 次/);
 
-  // 3015: 排演舞剧 in 糖果仙子宴会厅 (120m)
   await travel(page, "糖果仙子宴会厅");
   const beforeDance = await snapshotOf(page);
   await choose(page, "排演舞剧");
-  assert.equal((await snapshotOf(page)).now - beforeDance.now, 120);
+  const afterDance = await snapshotOf(page);
+  assert.equal(afterDance.now - beforeDance.now, 120);
+  assert.equal(beforeDance.stamina.energy - afterDance.stamina.energy, 24);
+  assert.ok(await button("排演舞剧").isDisabled());
   assert.match(await log.innerText(), /排演进度 1\/4/);
 
-  // 3016: 玩街机游戏 in 前卫街机厅 (60m)
   await travel(page, "前卫街机厅", "贸易区");
   const beforeArcade = await snapshotOf(page);
   await choose(page, "玩街机游戏");
-  assert.equal((await snapshotOf(page)).now - beforeArcade.now, 60);
+  const afterArcade = await snapshotOf(page);
+  assert.equal(afterArcade.now - beforeArcade.now, 60);
+  assert.equal(beforeArcade.stamina.energy - afterArcade.stamina.energy, 12);
+  assert.ok(await button("玩街机游戏").isDisabled());
   assert.match(await log.innerText(), /街机纪录：第 1 阶段/);
 
-  // 3023: 过家家 in 黄澄澄游戏室 (60m)
+  await choose(page, "前往食堂");
+  await choose(page, "品尝美食");
+  await choose(page, "休息");
+
   await travel(page, "黄澄澄游戏室", "教育区");
   const beforeHouse = await snapshotOf(page);
   await choose(page, "过家家");
-  assert.equal((await snapshotOf(page)).now - beforeHouse.now, 60);
+  const afterHouse = await snapshotOf(page);
+  assert.equal(afterHouse.now - beforeHouse.now, 60);
+  assert.equal(beforeHouse.stamina.energy - afterHouse.stamina.energy, 12);
   assert.match(await log.innerText(), /小剧场第 1 幕/);
 
-  // Save on Day 1, return to dorm, sleep into Day 2
   await button("存档").click();
   await slot.getByRole("button", { name: "保存" }).click();
   await dialog.getByText("已保存至存档 1。").waitFor();
@@ -106,7 +115,10 @@ test("all seven venue actions work across rooms, sleep into Day 2 and restore cl
   await choose(page, "前往博士房间");
   if ((await button("睡觉").count()) === 0) await choose(page, "等待一个小时");
   await choose(page, "睡觉");
-  if ((await dialog.count()) > 0) await button("关闭结果并继续").click();
+  for (let i = 0; i < 6 && (await dialog.isVisible()); i++) {
+    await dialog.locator(".er-scrollback").click();
+  }
+  await dialog.waitFor({ state: "hidden" });
   assert.match(await page.locator(".er-clock").innerText(), /第2天/);
   assert.equal(await meter.getAttribute("aria-valuetext"), "103/103");
 
