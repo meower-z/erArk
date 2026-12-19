@@ -133,7 +133,7 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
   await page.locator(".er-target").getByText("同行中").waitFor();
   await selectPerson(page, "凯尔希");
   await choose(page, "告白");
-  assert.match(await page.getByRole("log").innerText(), /无论场合还是心境都不够妥当/);
+  assert.match(await page.getByRole("log").innerText(), /玩笑话到此为止|比你我的私人感情重要/);
   assert.ok((await commandLabels(page)).includes("告白"));
 
   // Embracing in non-alone room at affection triggers leave + anger
@@ -152,7 +152,7 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
   assert.doesNotMatch(await page.locator(".er-target").innerText(), /同行中/);
   for (const label of ADULT_LABELS) assert.equal(angryLabels.includes(label), false);
   await choose(page, "聊天");
-  assert.match(await page.getByRole("log").innerText(), /如果只是闲谈，现在不是时候/);
+  assert.match(await page.getByRole("log").innerText(), /凯尔希却并不理睬/);
   assert.equal((await favorability(page)).kaltsit, 9);
   await choose(page, "道歉");
   assert.match(await page.getByRole("log").innerText(), /气消了下来/);

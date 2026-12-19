@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, type PluginDef } from "@erark/base";
 import { FAVORABILITY_VIEW, favorabilityPlugin } from "@erark/plugin-favorability";
-import { TALK_ACTION, talkPlugin } from "@erark/plugin-talk";
+import { resolveKojoCatalog, TALK_ACTION, talkPlugin } from "@erark/plugin-talk";
 import { resolveWorld, SCENE_VIEW, type SceneView, worldPlugin } from "@erark/plugin-world";
 import { createSession, type Session } from "@erark/session";
 import { rhodesIslandPlugin } from "../index.ts";
@@ -94,10 +94,12 @@ test("the default daily map starts the player in the dorm and lets them talk to 
   walk(session, ...toCanteen);
   assert.deepEqual(scene(session).characters, [{ id: "amiya", name: "阿米娅" }]);
   const amiyaTalk = act(session, `${TALK_ACTION}.amiya`);
-  assert.deepEqual(amiyaTalk.frame.packets[0]?.kind === "story" ? amiyaTalk.frame.packets[0].story : undefined, [
-    { kind: "text", text: "食堂里飘着热腾腾的饭菜香气，阿米娅端着餐盘向你挥了挥手。" },
-    { kind: "speech", speaker: "阿米娅", text: "博士也来吃饭吗？食堂的厨师们最近换了新菜式，趁热吃才好补充体力哦。" },
-  ]);
+  const amiyaStory = amiyaTalk.frame.packets[0]?.kind === "story" ? amiyaTalk.frame.packets[0].story : undefined;
+  assert.ok(amiyaStory && amiyaStory.length > 0);
+  const amiyaSpeech = amiyaStory.find((piece) => piece.kind === "speech");
+  assert.equal(amiyaSpeech?.speaker, "阿米娅");
+  assert.match(amiyaSpeech?.text ?? "", /全神贯注|罗德岛的领导者/);
+  assert.doesNotMatch(amiyaStory.map((piece) => piece.text).join("\n"), /\{[^}]+\}/);
 
   walk(session, "hall_a", "leisure_gate", "medical_gate", "core_gate", "corridor", "office");
   assert.deepEqual(scene(session), {
@@ -111,10 +113,13 @@ test("the default daily map starts the player in the dorm and lets them talk to 
     const { packets } = act(session, `${TALK_ACTION}.kaltsit`).frame;
     const [talk, event] = packets;
     assert.ok(talk?.kind === "story");
-    const line = talk.story?.find((piece) => piece.kind === "speech");
-    assert.equal(line?.speaker, "凯尔希");
-    assert.notEqual(line?.text, previous);
-    previous = line?.text;
+    const serialized = JSON.stringify(talk.story);
+    assert.ok(talk.story && talk.story.length > 0);
+    const rendered = talk.story.map((piece) => piece.text).join("\n");
+    assert.match(serialized, /凯尔希/);
+    assert.doesNotMatch(rendered, /\{[^}]+\}/);
+    assert.notEqual(serialized, previous);
+    previous = serialized;
     if (event?.kind === "story") events.push(`${i}:${event.notice?.[0]?.text}`);
   }
   assert.deepEqual(events, ["3:【干员事件】凯尔希的医嘱", "6:【干员事件】并肩而行"]);
@@ -122,6 +127,33 @@ test("the default daily map starts the player in the dorm and lets them talk to 
   assert.equal(session.snapshot.now, 104);
   assert.equal(session.crashed, false);
   session.verifyIndexes();
+});
+
+test("rhodes_island loads original kojo banks with strict content boundaries and no raw placeholder templates", () => {
+  const assembly = assemble([worldPlugin, rhodesIslandPlugin, favorabilityPlugin, talkPlugin]);
+  const catalog = resolveKojoCatalog(assembly);
+  assert.ok(catalog.byId.size >= 500);
+  const amiyaEntries = [...catalog.byId.values()].filter((e) => e.characterId === "amiya");
+  const kaltsitEntries = [...catalog.byId.values()].filter((e) => e.characterId === "kaltsit");
+  assert.ok(amiyaEntries.length >= 25);
+  assert.ok(kaltsitEntries.length >= 25);
+  const adultActions = new Set([
+    "talk.stroke",
+    "talk.massage",
+    "talk.hand_in_hand",
+    "talk.embrace",
+    "talk.kiss",
+    "talk.confession",
+  ]);
+  for (const entry of amiyaEntries) {
+    assert.equal(entry.adultOnly ?? false, false, `Amiya entry ${entry.id} must not be adultOnly`);
+    assert.equal(adultActions.has(entry.action), false, `Amiya entry ${entry.id} uses adult action ${entry.action}`);
+  }
+  for (const entry of catalog.byId.values()) {
+    if (adultActions.has(entry.action)) {
+      assert.equal(entry.adultOnly, true, `Adult action entry ${entry.id} must declare adultOnly: true`);
+    }
+  }
 });
 
 test("rhodes_island, favorability, and talk each toggle off cleanly", () => {

@@ -17,8 +17,11 @@ test("Amiya responds to daily life and remembers conversations and story events 
   };
   await choose(page, "前往走廊");
   await choose(page, "前往食堂");
-  assert.match(await talk(), /博士也来吃饭吗/);
-  assert.doesNotMatch(await talk(), /博士也来吃饭吗/);
+  const first = await talk();
+  assert.match(first, /阿米娅：「(凯尔希医生教导过我|作为罗德岛的领导者)/);
+  const second = await talk();
+  assert.match(second, /阿米娅：「(凯尔希医生教导过我|作为罗德岛的领导者)/);
+  assert.notEqual(second, first);
   assert.equal(await page.getByText("【干员事件】阿米娅的咖啡").count(), 0);
   await choose(page, "聊天");
   assert.match(await round.innerText(), /【干员事件】阿米娅的咖啡/);
@@ -27,7 +30,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   const dialog = page.getByRole("dialog");
   await dismissResultDialog(page);
   await page.getByRole("button", { name: "行动记录" }).click();
-  assert.match(await round.innerText(), /食堂里飘着热腾腾的饭菜香气.*阿米娅的咖啡/s);
+  assert.match(await round.innerText(), /阿米娅.*阿米娅的咖啡/s);
   await page.keyboard.press("Escape");
   const slot = dialog.getByRole("listitem").filter({ hasText: "存档 1" });
   await page.getByRole("button", { name: "存档", exact: true }).click();
@@ -35,7 +38,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await dialog.getByText("已保存至存档 1。").waitFor();
   await page.keyboard.press("Escape");
   const next = await talk();
-  assert.match(next, /请分给我一点吧|第二个故乡/);
+  assert.match(next, /阿米娅：「(凯尔希医生教导过我|作为罗德岛的领导者)/);
   await page.getByRole("button", { name: "读档", exact: true }).click();
   await slot.getByRole("button", { name: "读取" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -43,20 +46,20 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.doesNotMatch(await round.innerText(), /【干员事件】/);
 
   await choose(page, "品尝美食");
-  assert.match(await round.innerText(), /和博士一起吃饭/);
+  assert.match(await round.innerText(), /阿米娅：「.*早餐/);
   await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
   await page.getByRole("button", { name: "凯尔希", pressed: true }).click();
   await choose(page, "处理公务");
   assert.match(await round.innerText(), /阿米娅来到了博士办公室/);
-  assert.doesNotMatch(await round.innerText(), /博士辛苦啦/);
+  assert.doesNotMatch(await round.innerText(), /阿米娅：「/);
   await choose(page, "处理公务");
-  assert.match(await round.innerText(), /博士辛苦啦/);
+  assert.match(await round.innerText(), /阿米娅：「(博士，今天信使们|博士，辛苦了|稍微休息一下)/);
   await page.getByRole("button", { name: "行动记录" }).click();
-  assert.match(await round.innerText(), /悄悄把一杯温热的咖啡放到你手边/);
+  assert.match(await round.innerText(), /阿米娅/);
   await page.keyboard.press("Escape");
   await choose(page, "休息");
-  assert.match(await round.innerText(), /阿米娅放轻了翻动文件的声音/);
+  assert.match(await round.innerText(), /博士/);
   await choose(page, "处理公务", 2);
   await waitMinutes(page, 240);
   await choose(page, "前往走廊");

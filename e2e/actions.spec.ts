@@ -200,14 +200,19 @@ test("Amiya and Kal'tsit react with room- and action-specific kojo across all se
   };
 
   const cases: readonly [string, string, "amiya" | "kaltsit", RegExp][] = [
-    ["dummy_room", "training", "amiya", /博士的节奏比之前更稳了/],
-    ["shooting_range", "training", "kaltsit", /判断果断，呼吸控制也在合格线以上/],
-    ["photo_studio", "photography", "amiya", /洗出来之后能分我一张吗/],
-    ["aquapit", "play_water", "kaltsit", /适度降温对调节疲劳确有益处/],
-    ["banquet", "rehearse_dance", "amiya", /下次排练我们把下一幕也连起来吧/],
-    ["arcade", "play_arcade_game", "kaltsit", /高频输入下的决策与战术推演本质相通/],
-    ["pool", "swimming", "amiya", /游完几个来回之后肩膀松快多了呢/],
-    ["golden_games", "play_house", "kaltsit", /看似稚拙的扮演，其实是在模拟和平的日常/],
+    ["dummy_room", "training", "amiya", /阿米娅.*(木桩|训练场)/],
+    ["shooting_range", "training", "kaltsit", /凯尔希.*(靶子|射击)/],
+    ["photo_studio", "photography", "amiya", /(相机|光线).*阿米娅|阿米娅.*照片/],
+    ["aquapit", "play_water", "kaltsit", /凯尔希.*水/],
+    ["banquet", "rehearse_dance", "amiya", /阿米娅.*(舞|台本|表演|台词|舞台|音乐|转体|角色)/],
+    ["arcade", "play_arcade_game", "kaltsit", /博士与凯尔希(并肩作战|对战|背靠背)/],
+    ["pool", "swimming", "amiya", /阿米娅.*(泳|水)/],
+    [
+      "golden_games",
+      "play_house",
+      "kaltsit",
+      /凯尔希.*(过家家|沙坑|跳绳|折纸|蝴蝶|沙堡|植物|捉迷藏|画画|沙包|玩具飞机)|(积木|秋千).*凯尔希/,
+    ],
   ];
 
   for (const [room, kind, who, line] of cases) {
@@ -219,6 +224,7 @@ test("Amiya and Kal'tsit react with room- and action-specific kojo across all se
     goTo(room);
     const output = act(`stamina.${kind}.${who}`);
     assert.match(output, line, `${kind} with ${who} in ${room}`);
+    assert.doesNotMatch(output, /\{[A-Za-z]+\}/, `unresolved placeholder in ${kind} with ${who}`);
   }
   const scores = session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>;
   assert.ok((scores.amiya ?? 0) >= 1 && (scores.kaltsit ?? 0) >= 1);

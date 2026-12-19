@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { choose, openGame, travel } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
 
 test("one room reservation covers all four Trade District lodgings until noon", async (t) => {
   const page = await openGame(t);
@@ -17,8 +17,7 @@ test("one room reservation covers all four Trade District lodgings until noon", 
     assert.ok(await sleep.isEnabled());
   }
   await choose(page, "睡觉");
-  const close = page.getByRole("button", { name: "关闭结果并继续" });
-  if (await close.count()) await close.click();
+  if (await page.getByRole("dialog", { name: "行动结果" }).isVisible()) await dismissResultDialog(page);
   assert.match(await page.locator(".er-clock").innerText(), /第2天 07:00/);
   await choose(page, "等待一个小时", 5);
   assert.match(await log.innerText(), /自动退房/);

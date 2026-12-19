@@ -128,7 +128,7 @@ test("food bag panel closes on target switch, targets the selected companion, an
   await choose(page, "食物背包");
   assert.equal(await stageButton("食用").count(), 1);
   await choose(page, "食用");
-  assert.match(await page.getByRole("log").innerText(), /和阿米娅分着吃完了一份便当/);
+  assert.match(await page.getByRole("log").innerText(), /阿米娅：「.*便当/);
   assert.equal((await dailyStatus(page)).stamina.satiety, 100);
 
   await waitMinutes(page, 210);
