@@ -1,7 +1,7 @@
 import { contribute, definePlugin, definePoint, type PluginDef } from "@erark/base";
 import { type Command, PLAY_LAYOUT, TailPanel, useGame, usePoint, useView } from "@erark/web-kit";
 import type { ComponentChildren, ComponentType } from "preact";
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { moveChoiceId, type RoomMap, routesFrom, SCENE_VIEW, type SceneCharacter } from "./shared.ts";
 import "./scene.css";
 
@@ -60,7 +60,14 @@ function ScenePanel() {
       />
     );
   }
-  const commands: Command[] = [];
+  const previous = useRef<{ room: string; slots: Map<string, Command> }>();
+  const slots = new Map<string, Command>();
+  if (previous.current?.room === scene.roomId && (waiting || result.length > 0)) {
+    for (const [key, { label }] of previous.current.slots) slots.set(key, { label, id: null });
+  }
+  useLayoutEffect(() => {
+    if (!waiting) previous.current = { room: scene.roomId, slots };
+  });
   const interrupted = result
     .at(-1)
     ?.find(
@@ -70,19 +77,19 @@ function ScenePanel() {
         !scene.characters.some((character) => character.id === packet.facts.target),
     );
   const interruptedAction = interrupted?.kind === "story" && interrupted.facts.action;
-  for (const [, interaction] of interactions) {
+  for (const [key, interaction] of interactions) {
     const choice = target && available.get(interaction.id(target.id));
     for (const character of scene.characters) available.delete(interaction.id(character.id));
     if (interaction.solo) {
       const solo = available.get(interaction.solo);
       available.delete(interaction.solo);
-      if (interaction.solo === interruptedAction) commands.push({ label: interaction.label, id: null });
-      else if (choice) commands.push(choice);
-      else if (solo) commands.push(target ? { label: solo.label, id: null } : solo);
-    } else if (choice) commands.push({ ...choice, primary: true });
-    else if (selected !== undefined) commands.push({ label: interaction.label, id: null });
+      if (interaction.solo === interruptedAction) slots.set(key, { label: interaction.label, id: null });
+      else if (choice) slots.set(key, choice);
+      else if (solo) slots.set(key, target ? { label: solo.label, id: null } : solo);
+    } else if (choice) slots.set(key, { ...choice, primary: true });
+    else if (selected !== undefined) slots.set(key, { label: interaction.label, id: null });
   }
-  commands.push(...available.values());
+  for (const [id, choice] of available) slots.set(id, choice);
   const status = target && badges.length > 0 && (
     <section class="er-target" data-actor={target.id} aria-label={`${target.name}状态`}>
       <h2>{target.name}</h2>
@@ -97,7 +104,7 @@ function ScenePanel() {
       backdrop={image && <img class="er-backdrop" src={image} alt="" />}
       side={side}
       status={status}
-      commands={commands}
+      commands={[...slots.values()]}
     >
       <section class="er-scene" data-room={scene.roomId} aria-label="同房角色">
         {scene.characters.map(({ id, name }) => {

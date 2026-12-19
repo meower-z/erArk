@@ -139,3 +139,26 @@ test("a second click on a finished lunch cannot select the remaining operator", 
   assert.equal(await page.getByRole("button", { pressed: true }).count(), 0);
   assert.deepEqual(await meal.boundingBox(), slot);
 });
+
+test("a double-click cannot replace a finished meal or rest with a wait", async (t) => {
+  const page = await openGame(t);
+  const finish = async (label: string, time: string) => {
+    const action = page.getByRole("button", { name: label, exact: true });
+    const slot = await action.boundingBox();
+    assert.ok(slot);
+    const rev = Number(await page.locator(".er-tail").getAttribute("data-rev"));
+    await page.mouse.dblclick(slot.x + slot.width / 2, slot.y + slot.height / 2, { delay: 90 });
+    await page.locator(".er-choice:enabled").first().waitFor();
+    assert.equal(await page.locator(".er-tail").getAttribute("data-rev"), String(rev + 1));
+    assert.ok((await page.locator(".er-clock").innerText()).includes(time));
+    assert.ok(await action.isDisabled());
+    assert.deepEqual(await action.boundingBox(), slot);
+  };
+  await choose(page, "前往食堂");
+  await choose(page, "休息");
+  await waitMinutes(page, 30);
+  await finish("休息", "08:42");
+  await waitMinutes(page, 240);
+  await page.getByRole("button", { name: "阿米娅", pressed: false }).click();
+  await finish("品尝美食", "13:12");
+});

@@ -176,7 +176,7 @@ dialog button,
 }
 .er-choices {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(18%, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
   gap: 0.7rem;
   padding: 1.25rem var(--edge) max(1.4rem, env(safe-area-inset-bottom));
   background: #08121be6;
@@ -194,9 +194,6 @@ dialog button,
   padding: 0.3rem;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.er-choice:where(:nth-child(4)):last-child {
-  grid-column: span 2;
 }
 .er-choice:only-child {
   max-width: 24rem;
@@ -490,6 +487,9 @@ dialog header {
   .er-panel-slot h2 {
     font-size: 1.1rem;
   }
+  .er-choices {
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  }
 }
 @media (max-width: 900px), (max-aspect-ratio: 6 / 5), (max-height: 519px) {
   .er-top {
@@ -588,20 +588,6 @@ dialog header {
   .er-choices {
     grid-template-columns: repeat(2, 1fr);
   }
-  .er-choices:has(:nth-child(5)) {
-    display: flex;
-    flex-wrap: wrap;
-  }
-  .er-choice {
-    flex: 1 0 30%;
-    line-height: 1.25;
-  }
-  .er-choice:nth-child(-n + 2) {
-    flex-basis: 40%;
-  }
-  .er-choice:where(:nth-child(4)):last-child {
-    grid-column: auto;
-  }
   .er-choice:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
@@ -638,16 +624,27 @@ dialog header {
     padding: 0.4rem;
   }
   .er-choices {
+    grid-template-columns: repeat(auto-fit, minmax(5.75rem, 1fr));
     padding-block: 0.35rem;
   }
   .er-choice {
-    padding-inline: 0;
     line-height: 1.25;
   }
 }
 @media (max-width: 780px) and (max-height: 700px) and (orientation: portrait) {
   .er-choices {
     padding-block: 4px max(4px, env(safe-area-inset-bottom));
+  }
+  .er-choices:has(:nth-child(5)) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .er-choice {
+    flex: 1 0 30%;
+    line-height: 1.25;
+  }
+  .er-choice:nth-child(-n + 2) {
+    flex-basis: 40%;
   }
   .er-panel-slot {
     line-height: 1.25;
