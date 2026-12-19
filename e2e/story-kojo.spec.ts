@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { waitMinutes } from "./daily-actions.ts";
-import { choose, dismissResultDialog, openGame } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
 
 test("Amiya responds to daily life and remembers conversations and story events after loading", async (t) => {
   const saveDir = await mkdtemp(join(tmpdir(), "erark-story-"));
@@ -59,7 +59,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.match(await round.innerText(), /阿米娅/);
   await page.keyboard.press("Escape");
   await choose(page, "休息");
-  assert.match(await round.innerText(), /博士/);
+  assert.match(await round.innerText(), /阿米娅放轻了翻动文件的声音/);
   await choose(page, "处理公务", 2);
   await waitMinutes(page, 240);
   await choose(page, "前往走廊");
@@ -70,4 +70,28 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await dismissResultDialog(page);
   await choose(page, "前往走廊");
   assert.doesNotMatch(await round.innerText(), /【日常事件】/);
+});
+
+test("Kal'tsit comments on each chapter when reading together", async (t) => {
+  const page = await openGame(t);
+  await choose(page, "前往走廊");
+  await choose(page, "前往博士办公室");
+  await choose(page, "邀请同行");
+  await travel(page, "图书馆", "图书馆");
+  for (const reply of [/保留纸质文献/, /久坐后/, /铁壁与荒原/, /医疗部和控制中枢/, /忙完一天/, /把书放回原位/]) {
+    await choose(page, "读书");
+    assert.match(await page.getByRole("dialog").innerText(), reply);
+    await dismissResultDialog(page);
+  }
+});
+
+test("Kal'tsit responds to lunch before becoming close", async (t) => {
+  const page = await openGame(t);
+  await waitMinutes(page, 300);
+  await choose(page, "前往走廊");
+  await choose(page, "前往食堂");
+  const kaltsit = page.getByRole("button", { name: "凯尔希", exact: true });
+  if ((await kaltsit.getAttribute("aria-pressed")) !== "true") await kaltsit.click();
+  await choose(page, "品尝美食");
+  assert.match(await page.getByRole("log").innerText(), /午休时间就只用来进食与放松/);
 });
