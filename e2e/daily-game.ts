@@ -41,3 +41,12 @@ export async function travel(page: Page, room: string, region?: string) {
     .click();
   await page.getByRole("heading", { name: room, exact: true }).waitFor();
 }
+
+export async function dismissResultDialog(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "行动结果" });
+  await dialog.waitFor();
+  for (let i = 0; i < 8 && (await dialog.isVisible()); i++) {
+    await dialog.locator(".er-scrollback").click();
+  }
+  await dialog.waitFor({ state: "hidden" });
+}

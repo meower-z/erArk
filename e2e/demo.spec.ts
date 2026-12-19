@@ -9,7 +9,7 @@ import { rhodesIslandPlugin } from "../plugins/rhodes_island/index.ts";
 import { talkPlugin } from "../plugins/talk/index.ts";
 import { PLAYER_START, worldPlugin } from "../plugins/world/index.ts";
 import { waitMinutes } from "./daily-actions.ts";
-import { choose, openGame } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame } from "./daily-game.ts";
 
 function launchBrowser() {
   const executablePath = process.env.CHROMIUM_PATH;
@@ -120,7 +120,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await choose(page, "聊天");
   assert.match(await page.locator(".er-round").last().innerText(), /【干员事件】阿米娅的咖啡.*2 → 3/s);
   assert.equal(await badge.textContent(), "好感度:3(G)");
-  await page.getByRole("button", { name: "关闭结果并继续" }).click();
+  await dismissResultDialog(page);
   await assertRoundBoundaries(page, [2, ...Array<number>(10).fill(1), 2, 3]);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 00:52");
   await checkLayout(page);

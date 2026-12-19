@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { waitMinutes } from "./daily-actions.ts";
-import { choose, openGame } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame } from "./daily-game.ts";
 
 test("Amiya responds to daily life and remembers conversations and story events after loading", async (t) => {
   const saveDir = await mkdtemp(join(tmpdir(), "erark-story-"));
@@ -25,7 +25,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.match(await round.innerText(), /我学会了您习惯的口味/);
 
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
+  await dismissResultDialog(page);
   await page.getByRole("button", { name: "行动记录" }).click();
   assert.match(await round.innerText(), /食堂里飘着热腾腾的饭菜香气.*阿米娅的咖啡/s);
   await page.keyboard.press("Escape");
@@ -64,7 +64,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await choose(page, "睡觉");
   assert.match(await round.innerText(), /【日常事件】新的一天/);
   assert.match(await round.innerText(), /早安，博士！昨晚睡得好吗？/);
-  await dialog.getByRole("button", { name: "关闭结果并继续" }).click();
+  await dismissResultDialog(page);
   await choose(page, "前往走廊");
   assert.doesNotMatch(await round.innerText(), /【日常事件】/);
 });

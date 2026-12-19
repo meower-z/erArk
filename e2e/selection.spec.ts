@@ -96,13 +96,21 @@ test("short dialogue stays on stage, one-time stories open first and close by cl
   await readPreview(".er-speaker");
   await page.getByRole("button", { name: "行动记录" }).click();
   const history = page.getByRole("dialog", { name: "行动记录" });
+  assert.equal(await history.locator("header h2").innerText(), "行动记录");
+  assert.equal(await history.getByRole("button", { name: "关闭行动记录" }).count(), 1);
   assert.match(await history.locator(".er-round").last().innerText(), /博士也来吃饭吗/);
   await history.locator("p").last().click();
+  assert.ok(await history.isVisible());
+  const historyBox = await history.boundingBox();
+  assert.ok(historyBox && historyBox.y > 4);
+  await page.mouse.click(historyBox.x + historyBox.width / 2, historyBox.y / 2);
   assert.ok(await history.isVisible());
   await page.keyboard.press("Escape");
   await choose(page, "聊天", 2);
   const dialog = page.getByRole("dialog", { name: "行动结果" });
   await dialog.waitFor();
+  assert.equal(await dialog.locator("header, h2, button").count(), 0);
+  assert.doesNotMatch(await dialog.innerText(), /行动结果|关闭/);
   assert.match(await dialog.innerText(), /阿米娅的咖啡.*我学会了.*2 → 3.*94 → 92/s);
   assert.match(await dialog.locator(".er-round p").first().innerText(), /阿米娅的咖啡/);
   for (let i = 0; i < 6 && (await dialog.isVisible()); i++) {
@@ -212,4 +220,67 @@ test("a second click on interrupted work cannot start an hour of waiting", async
   assert.match(await page.locator(".er-clock").innerText(), /09:02/);
   assert.ok(await work.isDisabled());
   assert.deepEqual(await work.boundingBox(), slot);
+});
+
+test("result modal omits chrome and dismisses on backdrop click or Escape, never on drags", async (t) => {
+  const page = await openGame(t);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await choose(page, "前往食堂");
+  await choose(page, "聊天", 3);
+  const dialog = page.getByRole("dialog", { name: "行动结果" });
+  await dialog.waitFor();
+  assert.equal(await dialog.locator("header, h2, button").count(), 0);
+  assert.doesNotMatch(await dialog.innerText(), /行动结果|关闭/);
+
+  const box = await dialog.boundingBox();
+  assert.ok(box && box.y > 16);
+  const backdrop = { x: box.x + box.width / 2, y: box.y / 2 };
+  const line = dialog.locator(".er-story-body p").first();
+  const lineBox = await line.boundingBox();
+  assert.ok(lineBox);
+  const lineY = lineBox.y + lineBox.height / 2;
+  const lineEndX = Math.min(lineBox.x + 120, lineBox.x + lineBox.width - 12);
+
+  await page.mouse.move(lineBox.x + 12, lineY);
+  await page.mouse.down();
+  await page.mouse.move(lineEndX, lineY, { steps: 6 });
+  await page.mouse.up();
+  assert.ok(await dialog.isVisible());
+  assert.ok((await page.evaluate(() => window.getSelection()?.toString().length ?? 0)) > 0);
+
+  await page.mouse.move(lineBox.x + 12, lineY);
+  await page.mouse.down();
+  await page.mouse.move(backdrop.x, backdrop.y, { steps: 6 });
+  await page.mouse.up();
+  assert.ok(await dialog.isVisible());
+
+  await page.mouse.move(backdrop.x, backdrop.y);
+  await page.mouse.down();
+  await page.mouse.move(lineBox.x + 60, lineY, { steps: 6 });
+  await page.mouse.up();
+  assert.ok(await dialog.isVisible());
+
+  await page.mouse.move(backdrop.x - 24, backdrop.y);
+  await page.mouse.down();
+  await page.mouse.move(backdrop.x + 24, backdrop.y, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await dialog.isVisible());
+
+  await page.mouse.click(backdrop.x, backdrop.y);
+  await dialog.waitFor({ state: "hidden" });
+
+  await choose(page, "前往博士办公室");
+  await choose(page, "聊天", 3);
+  await dialog.waitFor();
+  assert.equal(await dialog.locator("header, h2, button").count(), 0);
+  assert.match(await dialog.innerText(), /凯尔希的医嘱/);
+  await page.setViewportSize({ width: 320, height: 220 });
+  const scrollback = dialog.locator(".er-scrollback");
+  if (await scrollback.evaluate((el) => el.scrollHeight > el.clientHeight + 1)) {
+    await scrollback.click();
+    assert.ok(await dialog.isVisible());
+    assert.ok(await scrollback.evaluate((el) => el.scrollTop > 0));
+  }
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
 });

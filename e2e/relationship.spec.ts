@@ -18,10 +18,11 @@ async function favorability(page: Page): Promise<Record<string, number>> {
 }
 
 async function dismissDialogs(page: Page) {
-  const close = page.getByRole("button", { name: "关闭结果并继续" });
-  for (let i = 0; i < 4 && (await close.isVisible()); i++) {
-    await close.click();
+  const dialog = page.getByRole("dialog", { name: "行动结果" });
+  for (let i = 0; i < 8 && (await dialog.isVisible()); i++) {
+    await dialog.locator(".er-scrollback").click();
   }
+  await dialog.waitFor({ state: "hidden" });
 }
 
 async function selectPerson(page: Page, name: string) {

@@ -13,7 +13,7 @@ import { createSession } from "../packages/session/src/index.ts";
 import { rhodesIslandPlugin } from "../plugins/rhodes_island/index.ts";
 import { PLAYER_START, worldPlugin } from "../plugins/world/index.ts";
 import { waitMinutes } from "./daily-actions.ts";
-import { choose } from "./daily-game.ts";
+import { choose, dismissResultDialog } from "./daily-game.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -148,7 +148,7 @@ test("stamina follows the player from work to rest, meals and sleep", async (t) 
   await checkLayout(page);
   await choose(page, "睡觉");
   assert.equal(await page.locator(".er-clock").textContent(), "第2天 07:00 · 清晨");
-  await page.getByRole("button", { name: "关闭结果并继续" }).click();
+  await dismissResultDialog(page);
   await page.getByRole("button", { name: "行动记录" }).click();
   assert.equal(
     await page.locator(".er-round").last().locator(".er-notice").first().textContent(),
