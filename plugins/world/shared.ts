@@ -11,7 +11,16 @@ export type SceneView = {
   readonly characters: readonly SceneCharacter[];
 };
 
+export type ActorPosition = {
+  readonly id: string;
+  readonly name: string;
+  readonly roomId: string;
+  readonly roomName: string;
+};
+
 export const SCENE_VIEW: ViewKey<SceneView> = defineView<SceneView>("world.scene");
+export const POSITIONS_VIEW: ViewKey<readonly ActorPosition[]> =
+  defineView<readonly ActorPosition[]>("world.positions");
 
 export function companionChoiceId(action: string, actor: string) {
   return `${action}.${actor}`;

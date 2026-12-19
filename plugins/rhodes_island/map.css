@@ -1,9 +1,5 @@
 .ri-map {
-  display: grid;
-  gap: 0.6rem;
-  width: min(100%, 14rem);
-  max-height: 100%;
-  overflow: auto;
+  display: contents;
 }
 .ri-map > button {
   min-height: max(44px, 3.25rem);
@@ -15,13 +11,17 @@
 }
 .ri-map > .ri-open {
   -webkit-tap-highlight-color: transparent;
+  display: flex;
+  flex-wrap: wrap;
+  place-content: center;
+  align-items: center;
+  column-gap: 0.7em;
   background: #0c1823ea;
   border-color: var(--border-hover);
   color: var(--text);
 }
 .ri-open strong {
   color: var(--accent-gold);
-  margin-right: 0.7em;
 }
 .ri-map > button:disabled {
   background: #0c151ed4;
@@ -186,14 +186,6 @@
   }
 }
 @media (max-aspect-ratio: 6 / 5), (max-width: 780px) and (min-height: 520px) {
-  .ri-map {
-    width: 100%;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .ri-map > .ri-open {
-    grid-column: span 2;
-  }
   .ri-atlas[open] {
     height: 94dvh;
   }
@@ -222,14 +214,6 @@
   }
   .ri-atlas header button {
     padding: 0 12px;
-  }
-}
-@media (max-height: 519px) and (min-aspect-ratio: 6 / 5) {
-  .ri-map {
-    gap: 2px;
-  }
-  .ri-map > button {
-    min-height: 40px;
   }
 }
 @media (max-height: 480px) {

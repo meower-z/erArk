@@ -11,6 +11,7 @@ import {
   npcs,
   npcsInRoom,
   PLAYER_START,
+  POSITIONS_VIEW,
   ROOMS,
   type RoomDef,
   resolveWorld,
@@ -427,4 +428,28 @@ test("travel uses the fastest directed route and charges the actual minutes of e
     assert.equal(result.status, 200);
     assert.equal(result.frame.snapshot.now, now);
   }
+});
+
+test("POSITIONS_VIEW reports every NPC room from world state and stays empty without characters", () => {
+  const empty = createSession({ assembly: assemble([worldPlugin]) });
+  assert.deepEqual(empty.snapshot.views[POSITIONS_VIEW.id], []);
+
+  const session = createSession({
+    assembly: worldOf(
+      mapPlugin(
+        [
+          { id: "office", name: "博士办公室", exits: [["corridor", 5]] },
+          { id: "corridor", name: "罗德岛走廊", exits: [["office", 5]] },
+        ],
+        [
+          { id: "amiya", name: "阿米娅", startRoom: "office" },
+          { id: "kaltsit", name: "凯尔希", startRoom: "corridor" },
+        ],
+      ),
+    ),
+  });
+  assert.deepEqual(session.snapshot.views[POSITIONS_VIEW.id], [
+    { id: "amiya", name: "阿米娅", roomId: "office", roomName: "博士办公室" },
+    { id: "kaltsit", name: "凯尔希", roomId: "corridor", roomName: "罗德岛走廊" },
+  ]);
 });

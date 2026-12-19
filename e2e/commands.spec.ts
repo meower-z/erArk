@@ -98,7 +98,7 @@ test("additional command rows keep existing actions and wait buttons fixed acros
             return rect.top < containerRect.bottom - 1 && rect.bottom > containerRect.bottom + 1;
           })
         : false;
-      const map = document.querySelector(".ri-map");
+      const map = document.querySelector(".er-side");
       return {
         horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
         hasDigits: /\d/.test(dock?.textContent ?? ""),

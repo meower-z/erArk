@@ -19,7 +19,14 @@ import {
   SAVE_SUMMARY,
 } from "@erark/session";
 import { type RoomDef, resolveWorld, type WorldCatalog } from "./catalog.ts";
-import { companionChoiceId, moveChoiceId, SCENE_VIEW, type SceneView } from "./shared.ts";
+import {
+  type ActorPosition,
+  companionChoiceId,
+  moveChoiceId,
+  POSITIONS_VIEW,
+  SCENE_VIEW,
+  type SceneView,
+} from "./shared.ts";
 
 export {
   CHARACTERS,
@@ -31,7 +38,13 @@ export {
   resolveWorld,
   type WorldCatalog,
 } from "./catalog.ts";
-export { SCENE_VIEW, type SceneCharacter, type SceneView } from "./shared.ts";
+export {
+  type ActorPosition,
+  POSITIONS_VIEW,
+  SCENE_VIEW,
+  type SceneCharacter,
+  type SceneView,
+} from "./shared.ts";
 
 const EMPTY_ACTORS: readonly EntityId[] = Object.freeze([]);
 const UNSET_SCENE: SceneView = Object.freeze({ roomId: "", roomName: "未设定", characters: Object.freeze([]) });
@@ -137,6 +150,14 @@ function buildSceneView(v: TriggerView, world: WorldCatalog): SceneView {
   };
 }
 
+function buildPositionsView(v: TriggerView, world: WorldCatalog): readonly ActorPosition[] {
+  return npcs(v).map((id) => {
+    const roomId = locationOf(v, id);
+    const roomName = roomId === "" ? "未设定" : (world.rooms.get(roomId)?.name ?? roomId);
+    return { id, name: nameOf(v, id), roomId, roomName };
+  });
+}
+
 export const worldPlugin: PluginDef = definePlugin({
   id: "world",
   contributions: [
@@ -194,6 +215,7 @@ export const worldPlugin: PluginDef = definePlugin({
       };
     }),
     contributeView(SCENE_VIEW, (r, assembly) => buildSceneView(r, resolveWorld(assembly))),
+    contributeView(POSITIONS_VIEW, (r, assembly) => buildPositionsView(r, resolveWorld(assembly))),
   ],
 });
 

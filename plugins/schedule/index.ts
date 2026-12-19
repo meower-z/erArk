@@ -1,12 +1,43 @@
 import { type Assembly, contribute, definePlugin, definePoint, type PluginDef, type Point } from "@erark/base";
-import type { EntityId } from "@erark/kernel";
+import { type EntityId, globalField, type Json, type TriggerView, WATCH_ACTIONS } from "@erark/kernel";
 import { dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
-import { locationOf, nameOf, npcsInRoom, resolveWorld, worldPlugin } from "@erark/plugin-world";
+import {
+  locationOf,
+  nameOf,
+  npcs,
+  npcsInRoom,
+  resolveWorld,
+  sameRoom,
+  stayedWithPlayer,
+  worldPlugin,
+} from "@erark/plugin-world";
 import type { StoryPacket } from "@erark/protocol";
-import { ACTIONS, contributeView, DECIDE_NPC, NARRATE } from "@erark/session";
-import { NPC_ACTIVITY_VIEW } from "./shared.ts";
+import { ACTIONS, contributeView, DECIDE_NPC, EVENTS, FIELDS, INSTRUCTIONS, NARRATE } from "@erark/session";
+import {
+  END_FOLLOW_ACTION,
+  END_FOLLOW_LABEL,
+  endFollowChoiceId,
+  FOLLOW_ACTION,
+  FOLLOW_LABEL,
+  FOLLOW_VIEW,
+  FOLLOWING_STATUS,
+  followChoiceId,
+  NPC_ACTIVITY_VIEW,
+} from "./shared.ts";
 
-export { NPC_ACTIVITY_VIEW, type NpcActivityView } from "./shared.ts";
+export {
+  END_FOLLOW_ACTION,
+  END_FOLLOW_LABEL,
+  endFollowChoiceId,
+  FOLLOW_ACTION,
+  FOLLOW_LABEL,
+  FOLLOW_VIEW,
+  FOLLOWING_STATUS,
+  type FollowView,
+  followChoiceId,
+  NPC_ACTIVITY_VIEW,
+  type NpcActivityView,
+} from "./shared.ts";
 
 export interface ScheduleSlot {
   readonly from: number;
@@ -21,8 +52,11 @@ export interface CharacterSchedule {
 }
 
 export const SCHEDULES: Point<CharacterSchedule> = definePoint<CharacterSchedule>("schedule.entries");
+export const END_FOLLOW_ON = definePoint<true>("schedule.end_follow_on");
 const SCHEDULE_CACHE = new WeakMap<Assembly, ReadonlyMap<EntityId, CharacterSchedule["days"]>>();
 const ROUTINE = "schedule.routine";
+const FOLLOWER = globalField<string>("schedule.follower", "");
+const FOLLOW_MINUTES = 5;
 
 function schedules(assembly: Assembly) {
   const cached = SCHEDULE_CACHE.get(assembly);
@@ -59,11 +93,62 @@ function activeSlot(
   return slots?.find(({ from, to }) => from <= minute && minute < to);
 }
 
+function targetOf(args: Json): EntityId | undefined {
+  return args && typeof args === "object" && "target" in args && typeof args.target === "string"
+    ? args.target
+    : undefined;
+}
+
+export function followerOf(r: TriggerView): EntityId | undefined {
+  const id = r.getGlobal(FOLLOWER);
+  return id !== "" && r.hasActor(id) ? id : undefined;
+}
+
+export function isFollowing(r: TriggerView, actor: EntityId): boolean {
+  return followerOf(r) === actor;
+}
+
+function activityOf(
+  r: TriggerView,
+  entries: ReadonlyMap<EntityId, CharacterSchedule["days"]>,
+  clock: ReturnType<typeof getDayClock>,
+  follower: EntityId | undefined,
+  actor: EntityId,
+): string | undefined {
+  if (actor === follower) return FOLLOWING_STATUS;
+  const slot = activeSlot(entries.get(actor), clock);
+  return slot ? (slot.room === locationOf(r, actor) ? slot.label : "移动中") : undefined;
+}
+
 export const schedulePlugin: PluginDef = definePlugin({
   id: "schedule",
   requires: [worldPlugin, dayCyclePlugin],
   contributions: [
+    contribute(FIELDS, FOLLOWER.id, FOLLOWER),
+    contribute(EVENTS, "schedule.separate", {
+      scope: "global",
+      priority: 0,
+      watch: [WATCH_ACTIONS, FOLLOWER],
+      trigger(v, assembly) {
+        const action = v.actionOf(v.playerId)?.action;
+        return action !== undefined && followerOf(v) !== undefined && assembly.get(END_FOLLOW_ON, action) === true;
+      },
+      handle(w) {
+        const follower = followerOf(w);
+        if (follower === undefined) return;
+        w.setGlobal(FOLLOWER, "");
+        w.interrupt(follower);
+      },
+    }),
     contribute(DECIDE_NPC, "schedule.decide", (r, actor, assembly) => {
+      const playerAction = r.actionOf(r.playerId);
+      if (playerAction?.action === FOLLOW_ACTION && targetOf(playerAction.args) === actor) return null;
+      if (isFollowing(r, actor)) {
+        if (!sameRoom(r, r.playerId, actor)) {
+          return resolveWorld(assembly).moveToward(locationOf(r, actor), locationOf(r, r.playerId));
+        }
+        return playerAction?.action === "world.move" ? { action: playerAction.action, args: playerAction.args } : null;
+      }
       const slot = activeSlot(schedules(assembly).get(actor), getDayClock(r.clock));
       if (!slot) return null;
       const from = locationOf(r, actor);
@@ -78,24 +163,131 @@ export const schedulePlugin: PluginDef = definePlugin({
       },
       end: () => {},
     }),
+    contribute(ACTIONS, FOLLOW_ACTION, {
+      duration(r, actor, args) {
+        const target = targetOf(args);
+        if (
+          actor !== r.playerId ||
+          target === undefined ||
+          !stayedWithPlayer(r, target, r.clock) ||
+          followerOf(r) === target
+        ) {
+          throw new RangeError(`"${actor}" cannot invite "${String(target)}" to follow`);
+        }
+        return FOLLOW_MINUTES;
+      },
+      start(w, _actor, activity) {
+        const target = targetOf(activity.args);
+        if (target !== undefined) w.interrupt(target);
+      },
+      end(w, _actor, activity) {
+        const target = targetOf(activity.args);
+        if (target === undefined || !w.hasActor(target) || !sameRoom(w, w.playerId, target)) return;
+        const previous = followerOf(w);
+        if (previous !== undefined && previous !== target) w.interrupt(previous);
+        w.setGlobal(FOLLOWER, target);
+        w.interrupt(target);
+      },
+    }),
+    contribute(ACTIONS, END_FOLLOW_ACTION, {
+      duration(r, actor, args) {
+        const target = targetOf(args);
+        if (actor !== r.playerId || target === undefined || followerOf(r) !== target || !sameRoom(r, actor, target)) {
+          throw new RangeError(`"${actor}" cannot end follow with "${String(target)}"`);
+        }
+        return FOLLOW_MINUTES;
+      },
+      end(w, _actor, activity) {
+        const target = targetOf(activity.args);
+        if (target === undefined || followerOf(w) !== target) return;
+        w.setGlobal(FOLLOWER, "");
+        w.interrupt(target);
+      },
+    }),
+    contribute(INSTRUCTIONS, FOLLOW_ACTION, (r) => {
+      const follower = followerOf(r);
+      return npcsInRoom(r, locationOf(r, r.playerId))
+        .filter((target) => target !== follower && stayedWithPlayer(r, target, r.clock))
+        .map((target) => ({
+          id: followChoiceId(target),
+          label: FOLLOW_LABEL,
+          action: FOLLOW_ACTION,
+          args: { target },
+        }));
+    }),
+    contribute(INSTRUCTIONS, END_FOLLOW_ACTION, (r) => {
+      const follower = followerOf(r);
+      if (follower === undefined || !stayedWithPlayer(r, follower, r.clock)) return [];
+      return [
+        {
+          id: endFollowChoiceId(follower),
+          label: END_FOLLOW_LABEL,
+          action: END_FOLLOW_ACTION,
+          args: { target: follower },
+        },
+      ];
+    }),
     contributeView(NPC_ACTIVITY_VIEW, (r, assembly) => {
       const room = locationOf(r, r.playerId);
       const clock = getDayClock(r.clock);
       const entries = schedules(assembly);
+      const follower = followerOf(r);
       const activities = Object.create(null) as Record<string, string>;
       for (const actor of npcsInRoom(r, room)) {
-        const slot = activeSlot(entries.get(actor), clock);
-        if (slot) activities[actor] = slot.room === room ? slot.label : "移动中";
+        const label = activityOf(r, entries, clock, follower, actor);
+        if (label !== undefined) activities[actor] = label;
       }
       return activities;
+    }),
+    contributeView(FOLLOW_VIEW, (r, assembly) => {
+      const clock = getDayClock(r.clock);
+      const entries = schedules(assembly);
+      const follower = followerOf(r);
+      const activities = Object.create(null) as Record<string, string>;
+      for (const actor of npcs(r)) {
+        const label = activityOf(r, entries, clock, follower, actor);
+        if (label !== undefined) activities[actor] = label;
+      }
+      return { follower: follower ?? null, activities };
+    }),
+    contribute(NARRATE, FOLLOW_ACTION, (r, ctx) => {
+      const settled = ctx.report.settled.find((s) => s.who === r.playerId && s.activity.action === FOLLOW_ACTION);
+      if (!settled) return null;
+      const target = targetOf(settled.activity.args);
+      if (target === undefined) return null;
+      const name = nameOf(r, target);
+      const text =
+        followerOf(r) === target
+          ? `你邀请${name}同行，${name}点了点头，跟在你身旁。`
+          : `${name}已先一步离开，未能与你同行。`;
+      return {
+        kind: "story",
+        facts: { now: ctx.afterNow, actor: r.playerId, action: FOLLOW_ACTION, target },
+        notice: [{ kind: "text", text }],
+      };
+    }),
+    contribute(NARRATE, END_FOLLOW_ACTION, (r, ctx) => {
+      const settled = ctx.report.settled.find((s) => s.who === r.playerId && s.activity.action === END_FOLLOW_ACTION);
+      if (!settled) return null;
+      const target = targetOf(settled.activity.args);
+      if (target === undefined) return null;
+      const name = nameOf(r, target);
+      return {
+        kind: "story",
+        facts: { now: ctx.afterNow, actor: r.playerId, action: END_FOLLOW_ACTION, target },
+        notice: [{ kind: "text", text: `你与${name}结束了同行。` }],
+      };
     }),
     contribute(NARRATE, "schedule.move", (r, ctx, assembly) => {
       if (ctx.afterNow - ctx.beforeNow > 60) return null;
       const world = resolveWorld(assembly);
       const roomId = locationOf(r, r.playerId);
+      const follower = followerOf(r);
+      const playerMoved = ctx.report.settled.some((s) => s.who === r.playerId && s.activity.action === "world.move");
       const stories: StoryPacket[] = [];
       for (const { who, activity } of ctx.report.settled) {
         if (who === r.playerId) continue;
+        if (playerMoved && who === follower) continue;
         const movement = world.movementAt(roomId, activity);
         if (!movement) continue;
         const verb = movement.direction === "arrival" ? "来到了" : "离开了";
