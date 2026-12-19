@@ -6,14 +6,27 @@ import { panelActionsFor } from "./panels.ts";
 import { type Game, useGame } from "./provider.tsx";
 import "./results.css";
 
+function renderText(text: string) {
+  const parts = text.split(/(“[^“”]+”|「[^「」]+」)/u);
+  return parts.map((part, i) => {
+    if (i % 2 === 0) return part;
+    const separate = /[：:]\s*$/u.test(parts[i - 1] ?? "") && i === parts.length - 2 && !parts[i + 1];
+    return (
+      <span class="er-quote" data-separate={separate} key={i}>
+        {part}
+      </span>
+    );
+  });
+}
+
 function renderPieces(pieces: readonly NarrativePiece[]) {
   return pieces.map((p, i) =>
     p.kind === "speech" ? (
-      <p key={i}>
+      <p class="er-quote" key={i}>
         <span class="er-speaker">{p.speaker}：</span>「{p.text}」
       </p>
     ) : (
-      <p key={i}>{p.text}</p>
+      <p key={i}>{renderText(p.text)}</p>
     ),
   );
 }
@@ -112,9 +125,62 @@ function isOutside(el: Element, event: MouseEvent) {
   return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
 }
 
+function groupParagraphs(el: HTMLElement) {
+  const paragraphs = Array.from(el.querySelectorAll<HTMLElement>(".er-story-body p"));
+  const round = el.querySelector<HTMLElement>(".er-round");
+  if (!round || paragraphs.length < 2) return;
+  let anchor = 0;
+  const remember = () => {
+    const top = el.getBoundingClientRect().top;
+    anchor = paragraphs.findIndex((p) => p.getBoundingClientRect().bottom > top + 1);
+  };
+  const layout = () => {
+    for (const p of paragraphs) p.style.removeProperty("margin-block-start");
+    round.style.removeProperty("padding-block-end");
+    const height = el.clientHeight;
+    if (!height || el.scrollHeight <= height + 1) return;
+    const origin = el.getBoundingClientRect().top - el.scrollTop;
+    const end = origin + el.scrollHeight;
+    const rects = paragraphs.map((p) => p.getBoundingClientRect());
+    let start = origin;
+    let resume = 0;
+    for (const [i, rect] of rects.entries()) {
+      const bottom = i === rects.length - 1 ? end : rect.bottom;
+      const previous = rects[i - 1];
+      if (!previous || bottom <= start + height) continue;
+      if (previous.bottom <= start + height) {
+        paragraphs[i]?.style.setProperty("margin-block-start", `${start + height - rect.top}px`);
+      }
+      start = rect.top;
+      if (i <= anchor) resume = i;
+    }
+    round.style.paddingBlockEnd = `${Math.max(0, height - (end - start))}px`;
+    const first = paragraphs[resume];
+    if (first) el.scrollTop += first.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  };
+  const observer = new ResizeObserver(layout);
+  observer.observe(el);
+  for (const p of paragraphs) observer.observe(p);
+  el.addEventListener("scroll", remember);
+  return () => {
+    observer.disconnect();
+    el.removeEventListener("scroll", remember);
+  };
+}
+
 function advanceReading(el: HTMLElement, dismiss: () => void) {
   const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
   if (remaining <= 1) return dismiss();
+  const { top, bottom } = el.getBoundingClientRect();
+  for (const paragraph of el.querySelectorAll(".er-story-body p")) {
+    const rect = paragraph.getBoundingClientRect();
+    if (rect.bottom <= bottom + 1) continue;
+    if (rect.top > top + 1 && rect.top <= bottom + 1) {
+      el.scrollTop += rect.top - top;
+      return;
+    }
+    break;
+  }
   const lineHeight = Number.parseFloat(getComputedStyle(el.querySelector("p") ?? el).lineHeight) || 0;
   el.scrollTop += Math.max(el.clientHeight / 2, el.clientHeight - lineHeight);
 }
@@ -134,6 +200,9 @@ function ReadingBox({
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    const frame = el.closest<HTMLElement>(".er-result");
+    const surface = frame ?? el;
+    const stopGrouping = frame && groupParagraphs(el);
     let press: { x: number; y: number; top: number; selected: string | undefined } | undefined;
     const remember = (event: PointerEvent) => {
       press = { x: event.clientX, y: event.clientY, top: el.scrollTop, selected: window.getSelection()?.toString() };
@@ -175,12 +244,15 @@ function ReadingBox({
     };
     const controller = new AbortController();
     const { signal } = controller;
-    el.addEventListener("pointerdown", remember, { signal });
-    el.addEventListener("pointercancel", cancel, { signal });
-    el.addEventListener("mousedown", preventWordSelection, { signal });
-    el.addEventListener("click", read, { signal });
+    surface.addEventListener("pointerdown", remember, { signal });
+    surface.addEventListener("pointercancel", cancel, { signal });
+    surface.addEventListener("mousedown", preventWordSelection, { signal });
+    surface.addEventListener("click", read, { signal });
     if (role === "log") window.addEventListener("keydown", pageLog, { signal });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      stopGrouping?.();
+    };
   }, [onDismiss]);
   return (
     <div

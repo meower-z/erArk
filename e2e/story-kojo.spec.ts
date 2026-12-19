@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { Frame } from "../packages/protocol/src/index.ts";
 import { waitMinutes } from "./daily-actions.ts";
 import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
 
@@ -226,4 +227,61 @@ test("everyday chats with Amiya across canteen and office mix character and gene
   for (let i = 1; i < lines.length; i++) assert.notEqual(lines[i], lines[i - 1]);
   assert.ok(lines.some((line) => /凯尔希医生教导过我|作为罗德岛的领导者/.test(line)));
   assert.ok(lines.some((line) => !/凯尔希医生教导过我|作为罗德岛的领导者/.test(line)));
+});
+
+test("quoted dialogue pages with its narration and retains the original paragraphs in history", async (t) => {
+  const page = await openGame(t);
+  await travel(page, "食堂", "生活娱乐区");
+  const lines = [
+    "博士放下手中的文件，语气温和地问道：“最近工作还适应吗？”",
+    "“一切都还好，博士。”她抬起头。",
+    "博士点了点头。",
+    "博士说：“那就好，如果有任何问题，一定要及时告诉我，不用觉得不好意思。”",
+    "阿米娅微微一笑，轻声回答道：“谢谢您，博士，我会的。”",
+    "两人继续聊了些工作上的事情。",
+  ];
+  const story = lines.map((text) => ({ kind: "text", text }));
+  await page.route("**/rpc", async (route) => {
+    const response = await route.fetch();
+    const frame = (await response.json()) as Frame;
+    const packets = frame.packets.map((p) => (p.kind === "story" && p.story?.length ? { ...p, story } : p));
+    await route.fulfill({ response, json: { ...frame, packets } });
+  });
+  await choose(page, "聊天");
+  const log = page.getByRole("log");
+  const paragraphs = log.locator(".er-story-body p");
+  assert.deepEqual(await paragraphs.allTextContents(), lines);
+  const quote = paragraphs.first().getByText("“最近工作还适应吗？”", { exact: true });
+  assert.ok(
+    (await quote.evaluate((el) => Number(getComputedStyle(el).fontWeight))) >
+      (await paragraphs.first().evaluate((el) => Number(getComputedStyle(el).fontWeight))),
+  );
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await paragraphs.first().scrollIntoViewIfNeeded();
+    let seen = 0;
+    while (seen < lines.length) {
+      const visible = await log.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return Array.from(el.querySelectorAll(".er-story-body p")).flatMap((p) => {
+          const rect = p.getBoundingClientRect();
+          if (rect.top >= box.bottom - 1 || rect.bottom <= box.top + 1) return [];
+          return [rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1 ? p.textContent : "cut"];
+        });
+      });
+      assert.ok(visible.length > 0);
+      if (!seen && viewport.width === 1440) assert.ok(visible.length > 1);
+      assert.deepEqual(visible, lines.slice(seen, seen + visible.length));
+      seen += visible.length;
+      if (seen < lines.length) await log.click();
+    }
+  }
+  await page.locator(".er-result").click({ position: { x: 8, y: 3 } });
+  await log.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "行动记录" }).click();
+  const history = page.getByRole("dialog", { name: "行动记录" });
+  assert.deepEqual(await history.locator(".er-round").last().locator(".er-story-body p").allTextContents(), lines);
 });

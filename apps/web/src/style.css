@@ -292,9 +292,20 @@ dialog button,
   color: var(--accent-gold);
 }
 .er-story-body {
-  font: 600 1.1rem / 1.65 var(--serif);
-  border-left: 2px solid var(--accent-gold);
-  padding-left: 0.8rem;
+  display: grid;
+  gap: 0.6em;
+  color: var(--muted);
+  font: 1rem / 1.62 var(--serif);
+  line-break: strict;
+  text-wrap: pretty;
+}
+.er-story-body .er-quote {
+  color: #fff4dd;
+  font-weight: 600;
+  font-size: 1.04em;
+}
+.er-story-body .er-quote[data-separate="true"] {
+  display: block;
 }
 .er-deltas {
   list-style: none;
@@ -321,10 +332,10 @@ dialog button,
   bottom: var(--result-offset, 0);
   width: min(97%, 44rem);
   justify-self: center;
-  max-height: var(--result-limit, 60%);
   background: #08131df7;
 }
 .er-feedback {
+  max-height: var(--result-limit, 60%);
   width: fit-content;
   max-width: 97%;
   border-bottom: 1px solid var(--border);
@@ -348,8 +359,13 @@ dialog button,
 .er-result {
   display: flex;
   flex-direction: column;
-  border-top: 2px solid var(--accent-gold);
+  max-height: min(calc(100% - var(--result-offset, 0px)), max(10.25rem, var(--result-limit, 60%)));
+  padding-block: 0.6rem;
+  border-top: 1px solid var(--accent-gold);
   box-shadow: 0 10px 26px #02080e70;
+}
+.er-result .er-round {
+  padding: 0 1rem;
 }
 .er-log,
 .er-scrollback {
@@ -357,6 +373,7 @@ dialog button,
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
+.er-result,
 .er-reading {
   cursor: pointer;
   touch-action: manipulation;
@@ -391,9 +408,6 @@ dialog header {
 }
 .er-scrollback > p {
   padding: 1rem;
-}
-.er-history[data-featured] .er-story-body p + p {
-  margin-top: 0.5em;
 }
 @media (hover: hover) {
   :is(.er-tools, .er-start, dialog, .er-choices) button:enabled:hover {
@@ -552,29 +566,14 @@ dialog header {
     gap: 0.4rem;
     padding: 0.6rem;
   }
-  .er-story-body {
-    border: 0;
-    padding: 0;
-    font-size: 15px;
-  }
   .er-deltas {
     padding-top: 0.4rem;
   }
   .er-result {
-    --line: clamp(20px, 2.75dvh, 24px);
-    box-sizing: content-box;
-    padding-block: 3px;
-    max-height: max(3 * var(--line), round(down, var(--result-limit, 60%), var(--line)));
+    padding-block: 0.45rem;
   }
   .er-result .er-round {
-    padding-block: 0;
-    gap: 0;
-  }
-  .er-result .er-story-body,
-  .er-result .er-notice,
-  .er-result .er-deltas {
-    line-height: var(--line);
-    row-gap: 0;
+    padding-inline: 0.75rem;
   }
   .er-panel-slot {
     font-size: 14px;
@@ -689,6 +688,12 @@ dialog header {
   }
 }
 @media (max-height: 700px) {
+  .er-result {
+    padding-block: 0.3rem;
+  }
+  .er-result .er-story-body {
+    line-height: 1.45;
+  }
   .er-history header,
   .er-feedback .er-round {
     padding-block: 0.25rem;
