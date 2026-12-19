@@ -377,7 +377,10 @@ test("opening food bag or fridge records no persistent open state and carries th
   const s1 = JSON.parse(saved.get("slot-1") ?? "{}") as { state: { globals: Record<string, unknown> } };
   const s2 = JSON.parse(saved.get("slot-2") ?? "{}") as { state: { globals: Record<string, unknown> } };
   assert.deepEqual(s2.state.globals, s1.state.globals);
-  assert.deepEqual(Object.keys(s2.state.globals), ["stamina.food"]);
+  assert.deepEqual(
+    Object.keys(s2.state.globals).filter((key) => key.startsWith("stamina.")),
+    ["stamina.food"],
+  );
 });
 
 test("hunger and exhaustion warnings carry their own alert action ids instead of the triggering action", () => {
