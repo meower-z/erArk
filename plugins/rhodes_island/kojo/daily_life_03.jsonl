@@ -13,7 +13,5 @@
 {"id":"end_follow:4","action":"schedule.end_follow","premises":["sys_0"],"template":"{Name}因为有其他事要办，所以得和{TargetName}先暂时分别","requiresTarget":true}
 {"id":"end_follow:5","action":"schedule.end_follow","premises":["sys_0"],"template":"{Name}和{TargetName}一起行动的过程中有了足够的收获，于是和{TargetName}作别","requiresTarget":true}
 {"id":"end_follow:6","action":"schedule.end_follow","premises":["sys_0"],"template":"{Name}需要一点自己的个人空间，于是不再让{TargetName}跟着自己","requiresTarget":true}
-{"id":"end_follow:7","action":"schedule.end_follow","premises":["sys_0"],"template":"{Name}希望{TargetName}能够有更多的自由，于是选择了独自前行","requiresTarget":true}
 {"id":"end_follow:8","action":"schedule.end_follow","premises":["sys_0"],"template":"{Name}为了让{TargetName}能够专注于自己的事情，决定暂时分开行动","requiresTarget":true}
-{"id":"end_follow:9","action":"schedule.end_follow","premises":["sys_0"],"template":"{Name}相信{TargetName}需要时间去做她自己的事情，于是决定让她离开","requiresTarget":true}
 {"id":"end_follow:10","action":"schedule.end_follow","premises":["sys_0"],"template":"{Name}觉得让{TargetName}跟随自己的目的已经达到了，现在是该分开的时候了","requiresTarget":true}

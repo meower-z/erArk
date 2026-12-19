@@ -179,11 +179,52 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
     "amiya:69",
     "amiya:70",
     "chat:10006",
+    "end_follow:7",
+    "end_follow:9",
+    "kaltsit:6",
+    "kaltsit:11",
+    "kaltsit:13",
+    "kaltsit:16",
     "kaltsit:19",
+    "kaltsit:34",
+    "kaltsit:51",
+    "kaltsit:52",
+    "kaltsit:55",
     "make_coffee:10006",
     "play_water:12",
+    "stroke:3",
+    "stroke:4",
+    "stroke:10001",
+    "stroke:10002",
+    "stroke:10003",
+    "stroke:10005",
+    "stroke:10006",
+    "stroke:10007",
+    "stroke:10008",
+    "stroke:10009",
+    "stroke:10010",
   ]) {
     assert.equal(catalog.byId.has(excluded), false, `excluded entry ${excluded} must not be loaded`);
+  }
+  const unperformedDeparture =
+    /凯尔希离开了|转身离开|转身就跑|从凯尔希的视野里消失|被医疗干员叫走|决定让她离开|选择了独自前行/;
+  const nonConsensualAccept =
+    /强硬的把|发现落单.*袭击|飞快的啄了一下|以检查.*为由|图谋着|无法躲避|让她有些许不适|显示出她略微的不适|试图避开|强迫自己保持|杀气|掷出窗外/;
+  for (const entry of catalog.byId.values()) {
+    if (entry.outcome !== "leave") {
+      assert.doesNotMatch(
+        entry.template,
+        unperformedDeparture,
+        `state-contradicting departure in ${entry.id}: ${entry.template}`,
+      );
+    }
+    if (adultActions.has(entry.action) && entry.outcome === "accept") {
+      assert.doesNotMatch(
+        entry.template,
+        nonConsensualAccept,
+        `non-consensual accept text in ${entry.id}: ${entry.template}`,
+      );
+    }
   }
   for (const entry of catalog.byId.values()) {
     const npcInitiated = entry.premises.includes("sys_1") || entry.premises.includes("sys_4");
