@@ -242,7 +242,8 @@ test("kojo engine enforces premise fail-closed rules, weights, room tags, interp
   const readStory = read.frame.packets.find(
     (p) => p.kind === "story" && p.facts.target === "amiya" && p.story?.some((x) => x.kind === "speech"),
   );
-  assert.deepEqual(readStory?.story, [{ kind: "speech", speaker: "阿米娅", text: "博士在读《测试典籍》吗？" }]);
+  assert.ok(readStory?.kind === "story");
+  assert.deepEqual(readStory.story, [{ kind: "speech", speaker: "阿米娅", text: "博士在读《测试典籍》吗？" }]);
 
   assert.equal(session.handle({ t: "save", slot: "slot-1" }).status, 200);
   const beforeReload = act(session, `${TALK_ACTION}.amiya`).frame.packets.find((p) => p.kind === "story")?.story;
@@ -255,7 +256,8 @@ test("kojo engine enforces premise fail-closed rules, weights, room tags, interp
   const mealStory = meal.frame.packets.find(
     (p) => p.kind === "story" && p.facts.target === "amiya" && p.story?.some((x) => x.kind === "speech"),
   );
-  assert.deepEqual(mealStory?.story, [{ kind: "speech", speaker: "阿米娅", text: "今天的早餐很香呢。" }]);
+  assert.ok(mealStory?.kind === "story");
+  assert.deepEqual(mealStory.story, [{ kind: "speech", speaker: "阿米娅", text: "今天的早餐很香呢。" }]);
 
   const soloRoom = definePlugin({
     id: "solo_room",
