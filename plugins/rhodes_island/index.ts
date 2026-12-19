@@ -48,6 +48,10 @@ function kaltsitDay(alternate: boolean): ScheduleSlot[] {
 
 const facilities = {
   dorm: ["sleep", "rest"],
+  iberia_resort: ["hotel"],
+  columbia_hotel: ["hotel"],
+  kjerag_inn: ["hotel"],
+  tribal_inn: ["hotel"],
   office: ["rest", "work"],
   command: ["work"],
   canteen: ["rest", "meal"],

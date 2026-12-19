@@ -6,6 +6,7 @@ import { companionChoices, companionOf, locationOf, nameOf, resolveWorld, worldP
 import {
   ACTIONS,
   AUTOSAVE_BEFORE,
+  COMMANDS,
   contributeView,
   FIELDS,
   INSTRUCTIONS,
@@ -31,7 +32,7 @@ import { HUNGRY, SHARED_ACTIVITIES, STAMINA_VIEW, type StaminaView } from "./sha
 export { STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
 type Routine = (typeof ROUTINES)[number];
-type Facility = Exclude<Routine["kind"], "eat"> | FoodFacility;
+type Facility = Exclude<Routine["kind"], "eat"> | FoodFacility | "hotel";
 export type StaminaActivity = Exclude<Facility, "read"> | Book;
 
 export interface StaminaRoomDef {
@@ -52,6 +53,8 @@ const MINUTES_PER_POINT = 4;
 const MINUTES_PER_DRAIN = 5;
 const EMPTY_AT = globalField<number>("stamina.empty_at", MORNING_SATIETY * MINUTES_PER_POINT);
 const ENERGY = entityField<number>("stamina.energy", INITIAL_ENERGY);
+const BOOK_ROOM = "stamina.order_hotel_room";
+const CHECKOUT_DAY = globalField<number>("stamina.checkout_day", 0);
 const SLEEP_COUNT = globalField<number>("stamina.sleep_count", 0);
 
 const meal = { minutes: 30, recovery: 35 } as const;
@@ -176,8 +179,18 @@ function mealAt(now: number) {
   };
 }
 
+function facilitiesHere(r: TriggerView, assembly: Assembly) {
+  return staminaRooms(assembly).get(locationOf(r, r.playerId));
+}
+
+function hasBooking(r: TriggerView, now: number) {
+  const { day, minuteOfDay } = getDayClock(now);
+  const checkout = r.getGlobal(CHECKOUT_DAY);
+  return day < checkout || (day === checkout && minuteOfDay < 12 * 60);
+}
+
 function bookHere(r: TriggerView, assembly: Assembly) {
-  const book = staminaRooms(assembly).get(locationOf(r, r.playerId))?.get("read");
+  const book = facilitiesHere(r, assembly)?.get("read");
   return typeof book === "object" ? book : undefined;
 }
 
@@ -204,11 +217,14 @@ function activity(routine: Routine) {
   }
   function available(r: TriggerView, assembly: Assembly) {
     if (kind === "eat") return canEat(r) && canEatPackedMeal(r);
-    if (!staminaRooms(assembly).get(locationOf(r, r.playerId))?.has(kind)) return false;
+    const here = facilitiesHere(r, assembly);
+    if (!here) return false;
     if (kind === "sleep") {
+      const bed = here.has("sleep") || (here.has("hotel") && hasBooking(r, r.clock));
       const { minuteOfDay } = getDayClock(r.clock);
-      return minuteOfDay >= 19 * 60 || minuteOfDay < 5 * 60 || energyOf(r) <= 30;
+      return bed && (minuteOfDay >= 19 * 60 || minuteOfDay < 5 * 60 || energyOf(r) <= 30);
     }
+    if (!here.has(kind)) return false;
     if (kind === "meal" || kind === "cook") return canEat(r);
     if (kind === "work") return energyOf(r) > 0 && r.getGlobal(PENDING_WORK) > 0;
     if ("effort" in routine) return energyOf(r) >= (routine.minutes / MINUTES_PER_DRAIN) * routine.effort;
@@ -291,6 +307,7 @@ export const staminaPlugin: PluginDef = definePlugin({
     contribute(FIELDS, PENDING_WORK.id, PENDING_WORK),
     contribute(FIELDS, EMPTY_AT.id, EMPTY_AT),
     contribute(FIELDS, SLEEP_COUNT.id, SLEEP_COUNT),
+    contribute(FIELDS, CHECKOUT_DAY.id, CHECKOUT_DAY),
     contributeView(STAMINA_VIEW, staminaView),
     contribute(STATS, ENERGY.id, (r) => [
       { target: r.playerId, targetName: nameOf(r, r.playerId), stat: ENERGY.id, label: "体力", value: energyOf(r) },
@@ -305,8 +322,31 @@ export const staminaPlugin: PluginDef = definePlugin({
       const drain = (Math.floor(to / MINUTES_PER_DRAIN) - Math.floor(from / MINUTES_PER_DRAIN)) * rate;
       if (drain > 0) w.setEntity(ENERGY, w.playerId, Math.max(0, energyOf(w) - drain));
     }),
+    contribute(INSTRUCTIONS, BOOK_ROOM, (r, assembly) =>
+      facilitiesHere(r, assembly)?.has("hotel")
+        ? [{ id: BOOK_ROOM, label: "预定房间", kind: "command", command: BOOK_ROOM }]
+        : [],
+    ),
+    contribute(COMMANDS, BOOK_ROOM, {
+      run(w) {
+        if (!hasBooking(w, w.clock)) w.setGlobal(CHECKOUT_DAY, getDayClock(w.clock).day + 1);
+      },
+    }),
+    contribute(NARRATE, BOOK_ROOM, (r, { instruction, beforeNow, afterNow }) => {
+      let text: string;
+      if (instruction.id === BOOK_ROOM) {
+        text = `已预订标间，各处旅宿通用。第${r.getGlobal(CHECKOUT_DAY)}天12:00退房。`;
+      } else if (hasBooking(r, beforeNow) && !hasBooking(r, afterNow)) {
+        text = "已到中午，标间已自动退房。";
+      } else return null;
+      return {
+        kind: "story",
+        facts: { now: afterNow, actor: r.playerId, action: BOOK_ROOM },
+        notice: [{ kind: "text", text }],
+      };
+    }),
     ...ROUTINES.flatMap(activity),
-    ...foodCommands((r, assembly) => staminaRooms(assembly).get(locationOf(r, r.playerId)), canEat),
+    ...foodCommands(facilitiesHere, canEat),
     contribute(NARRATE, "stamina.hunger", (r, { instruction, beforeNow, afterNow }) => {
       const hungryAt = r.getGlobal(EMPTY_AT) - HUNGRY * MINUTES_PER_POINT;
       if (instruction.kind === "command" || beforeNow >= hungryAt || afterNow < hungryAt) return null;
