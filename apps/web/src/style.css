@@ -671,10 +671,6 @@ dialog header {
     --choice-gap: 4px;
     --choice-peek: 7px;
     padding-top: 4px;
-  }
-}
-@media (max-height: 360px) and (min-aspect-ratio: 6 / 5) {
-  .er-choices {
     --choice-rows: 1;
   }
 }

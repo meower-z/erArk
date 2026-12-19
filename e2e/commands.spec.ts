@@ -18,6 +18,9 @@ const VIEWPORTS = [
   [390, 844],
   [320, 568],
   [568, 320],
+  [740, 361],
+  [667, 375],
+  [844, 390],
 ] as const;
 
 test("additional command rows keep existing actions and wait buttons fixed across viewports", async (t) => {
@@ -117,9 +120,7 @@ test("additional command rows keep existing actions and wait buttons fixed acros
     assert.equal(metrics.moreDown, true, `${width}x${height} missing bottom overflow cue`);
     assert.equal(metrics.peeking, true, `${width}x${height} next row should peek into view`);
     assert.equal(metrics.stageAboveDock, true, `${width}x${height} dock overlapped stage`);
-    if (width === 568 && height === 320) {
-      assert.equal(metrics.mapFits, true, "568x320 map overflowed");
-    }
+    assert.equal(metrics.mapFits, true, `${width}x${height} map overflowed`);
 
     const portrait = page.getByRole("region", { name: "同房角色" }).getByRole("button").first();
     await portrait.click({ trial: true });
