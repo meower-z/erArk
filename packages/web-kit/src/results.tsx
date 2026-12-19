@@ -11,8 +11,7 @@ function clauses(text: string) {
   return parts.map((part, i) => (i ? [<span class="er-pause" key={i} />, part] : part));
 }
 
-function renderText(text: string) {
-  const parts = text.split(/(“[^“”]+”|「[^「」]+」)/u);
+function renderParagraph(parts: readonly string[]) {
   return parts.map((part, i) => {
     if (i % 2 === 0) {
       const afterQuote = /[。！？][”」]$/u.test(parts[i - 1] ?? "") && /^\p{L}/u.test(part);
@@ -27,16 +26,44 @@ function renderText(text: string) {
   });
 }
 
+function renderText(lines: readonly string[], first: number) {
+  // 在连续正文中配对引号，再按原段落边界交替取出旁白与引语。
+  const quotes = lines.join("").matchAll(/“[^“”]+”|「[^「」]+」/gu);
+  let quote = quotes.next().value;
+  let offset = 0;
+  return lines.map((line, i) => {
+    const parts: string[] = [];
+    let cursor = 0;
+    while (quote && quote.index < offset + line.length) {
+      const open = Math.max(0, quote.index - offset);
+      const end = quote.index + quote[0].length - offset;
+      parts.push(line.slice(cursor, open), line.slice(open, end));
+      cursor = end;
+      if (end > line.length) break;
+      quote = quotes.next().value;
+    }
+    parts.push(line.slice(cursor));
+    offset += line.length;
+    return <p key={first + i}>{renderParagraph(parts)}</p>;
+  });
+}
+
 function renderPieces(pieces: readonly NarrativePiece[]) {
-  return pieces.map((p, i) =>
-    p.kind === "speech" ? (
-      <p class="er-quote" key={i}>
-        <span class="er-speaker">{p.speaker}：</span>「{clauses(p.text)}」
-      </p>
-    ) : (
-      <p key={i}>{renderText(p.text)}</p>
-    ),
-  );
+  const lines: string[] = [];
+  return pieces.flatMap((p, i) => {
+    if (p.kind === "speech") {
+      return (
+        <p class="er-quote" key={i}>
+          <span class="er-speaker">{p.speaker}：</span>「{clauses(p.text)}」
+        </p>
+      );
+    }
+    lines.push(p.text);
+    if (pieces[i + 1]?.kind === "text") return [];
+    const paragraphs = renderText(lines, i + 1 - lines.length);
+    lines.length = 0;
+    return paragraphs;
+  });
 }
 
 export function StoryPacketView({ packet }: { readonly packet: StoryPacket }) {
