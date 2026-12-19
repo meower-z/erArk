@@ -1,5 +1,13 @@
 import { defineView, type ViewKey } from "@erark/protocol";
 
+export type DoorType = "none" | "room" | "cubicle";
+export type DoorState = "open" | "room" | "cubicle";
+
+export const LOCK_DOOR_ACTION = "world.lock_door";
+export const UNLOCK_DOOR_ACTION = "world.unlock_door";
+export const LOCK_DOOR_LABEL = "锁上门内侧锁";
+export const UNLOCK_DOOR_LABEL = "解开门内侧锁";
+
 export type SceneCharacter = {
   readonly id: string;
   readonly name: string;
@@ -11,6 +19,13 @@ export type SceneView = {
   readonly characters: readonly SceneCharacter[];
 };
 
+export type DoorView = {
+  readonly roomId: string;
+  readonly type: DoorType;
+  readonly state: DoorState;
+  readonly blockedRooms: readonly string[];
+};
+
 export type ActorPosition = {
   readonly id: string;
   readonly name: string;
@@ -19,6 +34,7 @@ export type ActorPosition = {
 };
 
 export const SCENE_VIEW: ViewKey<SceneView> = defineView<SceneView>("world.scene");
+export const DOOR_VIEW: ViewKey<DoorView> = defineView<DoorView>("world.door");
 export const POSITIONS_VIEW: ViewKey<readonly ActorPosition[]> =
   defineView<readonly ActorPosition[]>("world.positions");
 
@@ -34,11 +50,13 @@ export interface RoomDef {
   readonly id: string;
   readonly name: string;
   readonly exits: readonly (readonly [to: string, minutes: number])[];
+  readonly door?: DoorType;
+  readonly owner?: string;
 }
 
 export type RoomMap = ReadonlyMap<string, Omit<RoomDef, "id">>;
 
-export function routesFrom(rooms: RoomMap, from: string) {
+export function routesFrom(rooms: RoomMap, from: string, blocked?: ReadonlySet<string>) {
   const routes = new Map<string, { minutes: number; first?: string; previous?: string }>([[from, { minutes: 0 }]]);
   const pending = new Set([from]);
   while (pending.size) {
@@ -53,6 +71,7 @@ export function routesFrom(rooms: RoomMap, from: string) {
     }
     pending.delete(room);
     for (const [exit, cost] of rooms.get(room)?.exits ?? []) {
+      if (blocked?.has(exit)) continue;
       const minutes = shortest + cost;
       if (minutes >= (routes.get(exit)?.minutes ?? Infinity)) continue;
       routes.set(exit, { minutes, first: routes.get(room)?.first ?? exit, previous: room });

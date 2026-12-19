@@ -3,10 +3,35 @@ import type { Snapshot } from "@erark/protocol";
 import { type Command, PLAY_LAYOUT, TailPanel, useGame, usePoint, useView } from "@erark/web-kit";
 import type { ComponentChildren, ComponentType } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { moveChoiceId, POSITIONS_VIEW, type RoomMap, routesFrom, SCENE_VIEW, type SceneCharacter } from "./shared.ts";
+import {
+  DOOR_VIEW,
+  type DoorView,
+  LOCK_DOOR_ACTION,
+  moveChoiceId,
+  POSITIONS_VIEW,
+  type RoomMap,
+  routesFrom,
+  SCENE_VIEW,
+  type SceneCharacter,
+  UNLOCK_DOOR_ACTION,
+} from "./shared.ts";
 import "./scene.css";
 
-export { type ActorPosition, POSITIONS_VIEW, SCENE_VIEW, type SceneCharacter, type SceneView } from "./shared.ts";
+export {
+  type ActorPosition,
+  DOOR_VIEW,
+  type DoorState,
+  type DoorType,
+  type DoorView,
+  LOCK_DOOR_ACTION,
+  LOCK_DOOR_LABEL,
+  POSITIONS_VIEW,
+  SCENE_VIEW,
+  type SceneCharacter,
+  type SceneView,
+  UNLOCK_DOOR_ACTION,
+  UNLOCK_DOOR_LABEL,
+} from "./shared.ts";
 
 export interface CharacterBadgeProps {
   readonly character: SceneCharacter;
@@ -79,11 +104,13 @@ function ScenePanel() {
   }, [scene.roomId, selected, target?.id, waiting]);
   const map = assembly.get(ROOM_MAPS, scene.roomId);
   const image = assembly.get(ROOM_IMAGES, scene.roomId);
+  const door = snapshot.views[DOOR_VIEW.id] as DoorView | undefined;
+  const blockedRooms = door?.blockedRooms.length ? new Set(door.blockedRooms) : undefined;
   const available = new Map(snapshot.choices.map((choice) => [choice.id, choice]));
   let destination: (id: string) => { minutes: number; go(): void } | undefined;
   let mapPanel: ComponentChildren;
   if (map) {
-    const routes = routesFrom(map.rooms, scene.roomId);
+    const routes = routesFrom(map.rooms, scene.roomId, blockedRooms);
     const exits = new Set<string>();
     for (const id of map.rooms.keys()) {
       if (available.delete(moveChoiceId(id))) exits.add(id);
@@ -160,6 +187,15 @@ function ScenePanel() {
     } else if (choice) slots.set(slotKey, { ...choice, primary: true });
     else if (selected !== undefined) slots.set(slotKey, { label: interaction.label, id: null });
   }
+  const doorChoice = available.get(LOCK_DOOR_ACTION) ?? available.get(UNLOCK_DOOR_ACTION);
+  available.delete(LOCK_DOOR_ACTION);
+  available.delete(UNLOCK_DOOR_ACTION);
+  if (doorChoice) {
+    const prior = previous?.slots.get("world.door");
+    if (!prior || prior.id === null || prior.id === doorChoice.id) {
+      slots.set("world.door", doorChoice);
+    }
+  }
   for (const [id, choice] of available) slots.set(id, choice);
   const targetTags = target
     ? actorStatuses
@@ -189,7 +225,7 @@ function ScenePanel() {
       status={status}
       commands={[...slots.values()]}
     >
-      <section class="er-scene" data-room={scene.roomId} aria-label="同房角色">
+      <section class="er-scene" data-room={scene.roomId} data-door={door?.state} aria-label="同房角色">
         {scene.characters.map(({ id, name }) => {
           const src = assembly.get(CHARACTER_PORTRAITS, id);
           return (
