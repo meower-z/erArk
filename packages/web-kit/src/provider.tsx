@@ -80,7 +80,8 @@ const INITIAL_PROVIDER_STATE: {
   readonly packetTurns: readonly number[];
   readonly waiting: boolean;
   readonly crashed: boolean;
-} = { frame: null, result: [], packets: [], packetTurns: [], waiting: true, crashed: false };
+  readonly generation: number;
+} = { frame: null, result: [], packets: [], packetTurns: [], waiting: true, crashed: false, generation: 0 };
 
 function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }: GameProviderProps) {
   const [state, setState] = useState(INITIAL_PROVIDER_STATE);
@@ -97,7 +98,7 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
         if (sessionRef.current !== session) return;
         const packets = applyFrame([], frame);
         const packetTurns = applyPacketTurns([], frame);
-        setState({ frame, packets, packetTurns, result: [], waiting: false, crashed: false });
+        setState({ frame, packets, packetTurns, result: [], waiting: false, crashed: false, generation: 0 });
       },
       () => sessionRef.current === session && setState((s) => ({ ...s, waiting: false, crashed: true })),
     );
@@ -116,7 +117,7 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
       stateRef.current = { ...cur, waiting: true, result: acting ? [] : cur.result };
       setState(stateRef.current);
       let frame = cur.frame;
-      let { packets, packetTurns } = cur;
+      let { packets, packetTurns, generation } = cur;
       let result: ActionResult | undefined = acting ? completed : undefined;
       let crashed = false;
       try {
@@ -138,8 +139,10 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
             packets = applyFrame(packets, frame);
             packetTurns = applyPacketTurns(packetTurns, frame);
           }
-          if (accepted && msg.t === "load")
+          if (accepted && msg.t === "load") {
             result = [frame.packets.filter((p) => p.kind === "story" && !p.story?.length)];
+            generation += 1;
+          }
           if (msg.t === "new_game") result = [];
           if (!accepted) return false;
         }
@@ -149,7 +152,15 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
         return false;
       } finally {
         if (sessionRef.current === session) {
-          setState((s) => ({ frame, packets, packetTurns, waiting: false, crashed, result: result ?? s.result }));
+          setState((s) => ({
+            frame,
+            packets,
+            packetTurns,
+            waiting: false,
+            crashed,
+            result: result ?? s.result,
+            generation,
+          }));
         }
       }
     },
@@ -195,7 +206,11 @@ function GameProviderInner({ send, plugins, assembly: fixedAssembly, children }:
       </main>
     );
   }
-  return <GameContext.Provider value={game}>{children}</GameContext.Provider>;
+  return (
+    <GameContext.Provider key={state.generation} value={game}>
+      {children}
+    </GameContext.Provider>
+  );
 }
 
 export function useGame(): Game {

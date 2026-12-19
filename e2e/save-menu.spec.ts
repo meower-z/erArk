@@ -203,3 +203,88 @@ test("manual save, delete, and pre-sleep autosave failures show visible errors a
   assert.equal(await clock.innerText(), "第2天 07:00 · 清晨");
   assert.equal(await page.getByRole("alert").count(), 0);
 });
+
+for (const viewport of [
+  { width: 1280, height: 800 },
+  { width: 390, height: 844 },
+]) {
+  test(`loading a save in the same room resets scene selection while save, delete, actions, and failed loads preserve it at ${viewport.width}px`, async (t) => {
+    const saveDir = await mkdtemp(join(tmpdir(), "erark-restore-"));
+    t.after(() => rm(saveDir, { recursive: true, force: true }));
+    const server = await startServer({ saveDir });
+    t.after(() => server.close());
+    const executablePath = process.env.CHROMIUM_PATH;
+    const browser = await chromium.launch(executablePath ? { executablePath } : {});
+    t.after(() => browser.close());
+    const mobile = viewport.width === 390;
+    const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const dialog = page.getByRole("dialog");
+    const slot1 = dialog.getByRole("listitem").filter({ hasText: "存档 1" });
+    const slot2 = dialog.getByRole("listitem").filter({ hasText: "存档 2" });
+    const clock = page.locator(".er-clock > time");
+    const log = page.getByRole("log");
+    const selected = () => page.locator('.er-person[aria-pressed="true"]').allInnerTexts();
+
+    await page.goto(server.url);
+    await button("开始新游戏").click();
+    await choose(page, "前往博士办公室");
+    const savedClock = await clock.innerText();
+    assert.deepEqual(await selected(), ["凯尔希"]);
+    assert.equal(await button("聊天").isEnabled(), true);
+
+    await button("存档").click();
+    await slot1.getByRole("button", { name: "保存" }).click();
+    await dialog.getByText("已保存至存档 1。").waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+
+    await page.locator(".er-person").first().click();
+    assert.deepEqual(await selected(), []);
+    assert.equal(await button("聊天").isEnabled(), false);
+
+    await button("存档").click();
+    await slot2.getByRole("button", { name: "保存" }).click();
+    await dialog.getByText("已保存至存档 2。").waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await selected(), []);
+
+    await button("读档").click();
+    await slot2.getByRole("button", { name: "删除" }).click();
+    await dialog.getByText("已删除存档。").waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await selected(), []);
+
+    await choose(page, "等待五分钟");
+    assert.deepEqual(await selected(), []);
+
+    await button("存档").click();
+    await slot2.getByRole("button", { name: "保存" }).click();
+    await dialog.getByText("已保存至存档 2。").waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+
+    await button("读档").click();
+    assert.ok(createFileSlotStorage(saveDir).delete("slot-2"));
+    await slot2.getByRole("button", { name: "读取" }).click();
+    await dialog.getByText("该存档无法读取，当前进度未受影响。").waitFor();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await selected(), []);
+
+    await button("读档").click();
+    await slot1.getByRole("button", { name: "读取" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await clock.innerText(), savedClock);
+    assert.deepEqual(await selected(), ["凯尔希"]);
+    assert.equal(await button("聊天").isEnabled(), true);
+    assert.equal(await log.innerText(), `已读取存档（博士办公室 · ${savedClock}）。`);
+    await page.keyboard.press("Escape");
+    assert.equal(await log.count(), 0);
+    assert.deepEqual(errors, []);
+  });
+}
