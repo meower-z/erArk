@@ -209,22 +209,32 @@ interface LineFilter {
   readonly intimateConsented?: boolean;
 }
 
-function previousLineId(r: ReadView, entity: EntityId, action: string): string {
-  return r.getEntityMap(LAST_ACTION_LINE, entity, action) ?? r.getEntity(LAST_TALK, entity);
+const RECENT_LINE_LIMIT = 4;
+
+function recentLineIds(r: ReadView, entity: EntityId, action: string): readonly string[] {
+  const stored = r.getEntityMap(LAST_ACTION_LINE, entity, action);
+  if (stored !== undefined) return stored.split("\n").filter((id) => id.length > 0);
+  const legacy = r.getEntity(LAST_TALK, entity);
+  return legacy.length > 0 ? [legacy] : [];
 }
 
 function recordLineId(w: WriteHandle, entity: EntityId, action: string, id: string | undefined): void {
-  if (id) w.putEntityMap(LAST_ACTION_LINE, entity, action, id);
+  if (!id) return;
+  const stored = w.getEntityMap(LAST_ACTION_LINE, entity, action);
+  const prior = stored !== undefined ? stored.split("\n").filter((item) => item.length > 0) : [];
+  const next = [...prior.filter((seen) => seen !== id), id].slice(-RECENT_LINE_LIMIT);
+  w.putEntityMap(LAST_ACTION_LINE, entity, action, next.join("\n"));
 }
 
 function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action: string, filter: LineFilter = {}) {
   const { together = false, outcome, clock = r.clock, intimateConsented } = filter;
   const angry = action === TALK_ACTION && moodOf(r, target) === "angry";
-  const previous = previousLineId(r, target, action);
+  const recent = recentLineIds(r, target, action);
+  const previous = recent[recent.length - 1] ?? "";
   const entry = chooseKojo(r, assembly, {
     action,
     target,
-    previousId: previous,
+    recentIds: recent,
     clock,
     ...(intimateConsented !== undefined ? { intimateConsented } : {}),
     ...(angry ? { outcome: "refuse" as const } : { together, ...(outcome !== undefined ? { outcome } : {}) }),
@@ -282,7 +292,7 @@ function selectReactions(
     const id = chooseKojo(w, assembly, {
       action,
       clock: start,
-      previousId: previousLineId(w, w.playerId, action),
+      recentIds: recentLineIds(w, w.playerId, action),
     })?.id;
     if (id) {
       recordLineId(w, w.playerId, action, id);

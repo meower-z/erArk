@@ -75,7 +75,7 @@ test("short dialogue stays on stage, one-time stories open first and close by cl
   assert.equal(await preview.count(), 0);
   await choose(page, "聊天");
   assert.equal(await page.locator(".er-result button").count(), 0);
-  assert.match(await preview.innerText(), /“.*好感度.*\+1/s);
+  assert.match(await preview.innerText(), /(?:阿米娅|作为罗德岛的领导者).*好感度.*\+1/s);
   assert.doesNotMatch(await preview.innerText(), /交谈了一会儿|→/);
   assert.ok(
     await preview.evaluate((el) => {
@@ -100,7 +100,7 @@ test("short dialogue stays on stage, one-time stories open first and close by cl
   const history = page.getByRole("dialog", { name: "行动记录" });
   assert.equal(await history.locator("header h2").innerText(), "行动记录");
   assert.equal(await history.getByRole("button", { name: "关闭行动记录" }).count(), 1);
-  assert.match(await history.locator(".er-round").last().innerText(), /凯尔希医生教导过我|作为罗德岛的领导者/);
+  assert.match(await history.locator(".er-round").last().innerText(), /阿米娅|作为罗德岛的领导者/);
   await history.locator("p").last().click();
   assert.ok(await history.isVisible());
   const historyBox = await history.boundingBox();

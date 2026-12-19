@@ -111,9 +111,25 @@ export interface KojoQuery {
   readonly target?: EntityId;
   readonly together?: boolean;
   readonly previousId?: string;
+  readonly recentIds?: readonly string[];
   readonly perspective?: "player" | "npc";
   readonly clock?: number;
   readonly intimateConsented?: boolean;
+}
+
+interface WeightedKojo {
+  readonly entry: KojoEntry;
+  readonly weight: number;
+}
+
+function avoidRecent(matched: readonly WeightedKojo[], recentIds: readonly string[]): readonly WeightedKojo[] {
+  if (matched.length <= 1 || recentIds.length === 0) return matched;
+  for (let start = 0; start < recentIds.length; start++) {
+    const blocked = new Set(recentIds.slice(start));
+    const fresh = matched.filter(({ entry }) => !blocked.has(entry.id));
+    if (fresh.length > 0) return fresh;
+  }
+  return matched;
 }
 
 function weightedPickTier(r: ReadView, salt: string, tiers: readonly (readonly [number, readonly KojoEntry[]])[]) {
@@ -149,7 +165,7 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
       ? isAdultRomanceEligible(assembly, target)
       : query.intimateConsented !== false && hasIntimateConsent(r, assembly, target, room));
 
-  const matched: { readonly entry: KojoEntry; readonly weight: number }[] = [];
+  const matched: WeightedKojo[] = [];
   for (const entry of candidates) {
     if (entry.outcome !== outcome) continue;
     if (entry.characterId !== undefined && entry.characterId !== target) continue;
@@ -173,10 +189,8 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
   }
 
   if (matched.length === 0) return undefined;
-  const charSpecific = matched.filter(({ entry }) => entry.characterId !== undefined);
-  const scoped = charSpecific.length > 0 ? charSpecific : matched;
-  const filtered = previousId && scoped.length > 1 ? scoped.filter(({ entry }) => entry.id !== previousId) : scoped;
-  const pool = filtered.length > 0 ? filtered : scoped;
+  const recentIds = query.recentIds ?? (previousId ? [previousId] : []);
+  const pool = avoidRecent(matched, recentIds);
 
   const byWeight = new Map<number, KojoEntry[]>();
   for (const { entry, weight } of pool) {

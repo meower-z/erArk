@@ -18,9 +18,9 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await choose(page, "前往走廊");
   await choose(page, "前往食堂");
   const first = await talk();
-  assert.match(first, /“(凯尔希医生教导过我|作为罗德岛的领导者)/);
+  assert.match(first, /阿米娅|作为罗德岛的领导者/);
   const second = await talk();
-  assert.match(second, /“(凯尔希医生教导过我|作为罗德岛的领导者)/);
+  assert.match(second, /阿米娅|作为罗德岛的领导者/);
   assert.notEqual(second, first);
   assert.equal(await page.getByText("【干员事件】阿米娅的咖啡").count(), 0);
   await choose(page, "聊天");
@@ -38,7 +38,9 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await dialog.getByText("已保存至存档 1。").waitFor();
   await page.keyboard.press("Escape");
   const next = await talk();
-  assert.match(next, /“(凯尔希医生教导过我|作为罗德岛的领导者)/);
+  assert.match(next, /阿米娅|作为罗德岛的领导者/);
+  assert.notEqual(next, first);
+  assert.notEqual(next, second);
   await page.getByRole("button", { name: "读档", exact: true }).click();
   await slot.getByRole("button", { name: "读取" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -196,4 +198,32 @@ test("solo work exhaustion warning stays visible alongside solo kojo", async (t)
     workNotices.some((text) => text.includes("你在桌前理清了一批文件")),
     false,
   );
+});
+
+test("everyday chats with Amiya across canteen and office mix character and general kojo", async (t) => {
+  const page = await openGame(t);
+  const chat = async () => {
+    await choose(page, "聊天");
+    if (await page.getByRole("dialog", { name: "行动结果" }).isVisible()) await dismissResultDialog(page);
+  };
+
+  await travel(page, "食堂", "生活娱乐区");
+  for (let i = 0; i < 4; i++) await chat();
+  await choose(page, "邀请同行");
+  await travel(page, "博士办公室", "控制中枢");
+  for (let i = 0; i < 3; i++) await chat();
+
+  await page.getByRole("button", { name: "行动记录" }).click();
+  const history = page.getByRole("dialog", { name: "行动记录" });
+  const lines = await history
+    .locator('.er-packet[data-packet="story"]')
+    .filter({ hasText: "你与阿米娅交谈了一会儿。" })
+    .locator(".er-story-body")
+    .allInnerTexts();
+
+  assert.equal(lines.length, 7);
+  assert.ok(new Set(lines).size >= 5, `expected >= 5 distinct replies, got ${new Set(lines).size}`);
+  for (let i = 1; i < lines.length; i++) assert.notEqual(lines[i], lines[i - 1]);
+  assert.ok(lines.some((line) => /凯尔希医生教导过我|作为罗德岛的领导者/.test(line)));
+  assert.ok(lines.some((line) => !/凯尔希医生教导过我|作为罗德岛的领导者/.test(line)));
 });

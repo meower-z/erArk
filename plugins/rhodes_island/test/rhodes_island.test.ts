@@ -109,7 +109,7 @@ test("the default daily map starts the player in the dorm and lets them talk to 
     true,
   );
   const amiyaText = amiyaStory.map((piece) => piece.text).join("\n");
-  assert.match(amiyaText, /“.*(全神贯注|罗德岛的领导者)/);
+  assert.match(amiyaText, /阿米娅|罗德岛的领导者/);
   assert.doesNotMatch(amiyaText, /\{[^}]+\}/);
 
   walk(session, "hall_a", "leisure_gate", "medical_gate", "core_gate", "corridor", "office");

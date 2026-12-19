@@ -12,6 +12,7 @@ import {
   evaluatePremises,
   KOJO_BANKS,
   type KojoEntry,
+  RELATION_PROFILES,
   TALK_ACTION,
   talkPlugin,
 } from "../index.ts";
@@ -358,4 +359,103 @@ test("solo kojo actions never share facts.action with stamina hunger or exhausti
   assert.equal(exhaustionNotice.facts.action, "stamina.exhaustion");
   assert.notEqual(exhaustionNotice.facts.action, workKojo.facts.action);
   session.verifyIndexes();
+});
+
+test("weighted kojo keeps general lines eligible with character lines and adult bounds", () => {
+  const entries: readonly KojoEntry[] = [
+    {
+      id: "char.1",
+      action: TALK_ACTION,
+      characterId: "amiya",
+      requiresTarget: true,
+      premises: ["sys_0"],
+      template: "“角色专属台词一。”",
+    },
+    {
+      id: "char.2",
+      action: TALK_ACTION,
+      characterId: "amiya",
+      requiresTarget: true,
+      premises: ["sys_0"],
+      template: "“角色专属台词二。”",
+    },
+    {
+      id: "gen.1",
+      action: TALK_ACTION,
+      requiresTarget: true,
+      premises: ["sys_0"],
+      template: "{Name}和{TargetName}聊了聊今天的日程。",
+    },
+    {
+      id: "gen.2",
+      action: TALK_ACTION,
+      requiresTarget: true,
+      premises: ["sys_0"],
+      template: "{Name}和{TargetName}聊起了食堂的新菜单。",
+    },
+    {
+      id: "gen.3",
+      action: TALK_ACTION,
+      requiresTarget: true,
+      premises: ["sys_0"],
+      template: "{Name}和{TargetName}聊起了最近的音乐。",
+    },
+    {
+      id: "gen.adult",
+      action: TALK_ACTION,
+      requiresTarget: true,
+      adultOnly: true,
+      premises: ["sys_0", "high_999"],
+      template: "绝不应向非成年角色展示的成人台词。",
+    },
+  ];
+  const fixture = definePlugin({
+    id: "mixed_pool_fixture",
+    requires: [worldPlugin],
+    contributions: [
+      contribute(ROOMS, "mp.canteen", { id: "canteen", name: "食堂", exits: [] }),
+      contribute(PLAYER_START, "mp.start", { name: "博士", startRoom: "canteen" }),
+      contribute(CHARACTERS, "mp.amiya", { id: "amiya", name: "阿米娅", startRoom: "canteen" }),
+      contribute(RELATION_PROFILES, "mp.amiya.profile", {
+        characterId: "amiya",
+        adult: false,
+        romanceEligible: false,
+      }),
+      contribute(KOJO_BANKS, "mp.bank", { id: "mp.bank", entries }),
+    ],
+  });
+
+  const storage = new Map<string, string>();
+  const saveStorage = {
+    read: (slot: string) => storage.get(slot) ?? null,
+    write: (slot: string, content: string) => {
+      storage.set(slot, content);
+    },
+    delete: (slot: string) => storage.delete(slot),
+  };
+
+  const assembly = assemble([worldPlugin, dayCyclePlugin, favorabilityPlugin, talkPlugin, fixture]);
+  const session = createSession({ assembly, saveStorage });
+  assert.equal(session.handle({ t: "new_game" }).status, 200);
+
+  const lines: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    const [line] = storyTexts(act(session, `${TALK_ACTION}.amiya`), (action) => action === TALK_ACTION);
+    assert.ok(line);
+    assert.doesNotMatch(line, /成人台词/);
+    if (lines.length > 0) assert.notEqual(line, lines[lines.length - 1]);
+    lines.push(line);
+  }
+  assert.ok(new Set(lines).size >= 4, `expected >= 4 distinct lines, got ${new Set(lines).size}`);
+  assert.ok(lines.some((line) => line.includes("角色专属台词")));
+  assert.ok(lines.some((line) => line.includes("博士和阿米娅")));
+
+  assert.equal(session.handle({ t: "save", slot: "slot-1" }).status, 200);
+  const [nextBeforeReload] = storyTexts(act(session, `${TALK_ACTION}.amiya`), (action) => action === TALK_ACTION);
+  const reloaded = createSession({ assembly, saveStorage });
+  assert.equal(reloaded.handle({ t: "load", slot: "slot-1" }).status, 200);
+  const [nextAfterReload] = storyTexts(act(reloaded, `${TALK_ACTION}.amiya`), (action) => action === TALK_ACTION);
+  assert.equal(nextAfterReload, nextBeforeReload);
+  session.verifyIndexes();
+  reloaded.verifyIndexes();
 });

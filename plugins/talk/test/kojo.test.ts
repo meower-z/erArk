@@ -231,7 +231,7 @@ test("kojo engine enforces premise fail-closed rules, weights, room tags, interp
   assert.ok(s1?.kind === "story");
   const text1 = s1.story?.map((p) => p.text).join("\n") ?? "";
   assert.doesNotMatch(text1, /未实现系统|成人条目|爱恋前提|\{/);
-  assert.match(text1, /阿米娅/);
+  assert.match(text1, /博士/);
 
   const talk2 = act(session, `${TALK_ACTION}.amiya`);
   const s2 = talk2.frame.packets.find((p) => p.kind === "story");
