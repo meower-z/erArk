@@ -198,7 +198,7 @@ test("chooseKojo blocks adultOnly H kojo when player is not explicitly adult or 
   let pickedForMinor: string | undefined;
 
   const nonAdultPlayerFixture = definePlugin({
-    id: "hk_block_player",
+    id: "hkb",
     requires: [worldPlugin, talkPlugin],
     contributions: [
       contribute(ROOMS, "hkb.room", { id: "room", name: "房间", exits: [] }),
@@ -224,7 +224,7 @@ test("chooseKojo blocks adultOnly H kojo when player is not explicitly adult or 
   assert.equal(pickedWithNonAdultPlayer, undefined);
 
   const minorTargetFixture = definePlugin({
-    id: "hk_block_minor",
+    id: "hkm",
     requires: [worldPlugin, talkPlugin],
     contributions: [
       contribute(ROOMS, "hkm.room", { id: "room", name: "房间", exits: [] }),
