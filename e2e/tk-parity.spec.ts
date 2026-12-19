@@ -55,7 +55,11 @@ async function startMockWebServer(
   assert(addr !== null && typeof addr !== "string");
   return {
     url: `http://127.0.0.1:${addr.port}/`,
-    close: () => new Promise<void>((ok, fail) => server.close((err) => (err ? fail(err) : ok()))),
+    close: () =>
+      new Promise<void>((ok, fail) => {
+        server.close((err) => (err ? fail(err) : ok()));
+        server.closeAllConnections();
+      }),
   };
 }
 
@@ -153,10 +157,14 @@ test("The scene stays playable while scrolling the current result on desktop and
       body: { enabledPlugins: [], snapshot: { rev, now, views: {}, choices: baseChoices }, packets: turn, offset },
     };
   });
-  t.after(() => server.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await server.close();
+    }
+  });
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
 
@@ -272,10 +280,14 @@ test("Tk-parity shell reconciles 409 resync from empty history and overlapping f
       },
     };
   });
-  t.after(() => server.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await server.close();
+    }
+  });
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 600 } })).newPage();
   const pageErrors: string[] = [];
   page.on("pageerror", (e) => pageErrors.push(String(e)));
@@ -344,10 +356,14 @@ test("clicking reading text pages by viewport height, dismisses at the end, and 
       body: { enabledPlugins: [], snapshot: { rev, now, views: {}, choices }, packets, offset },
     };
   });
-  t.after(() => server.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await server.close();
+    }
+  });
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 600 } })).newPage();
   const pageErrors: string[] = [];
   page.on("pageerror", (e) => pageErrors.push(String(e)));

@@ -4,16 +4,24 @@ import { chromium, type Page } from "playwright-core";
 import { type ServerOptions, startServer } from "../apps/server/src/server.ts";
 
 export async function openGame(t: TestContext, options: ServerOptions = {}) {
-  const running = await startServer(options);
-  t.after(() => running.close());
   const executablePath = process.env.CHROMIUM_PATH;
   const browser = await chromium.launch(executablePath ? { executablePath } : {});
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const running = await startServer(options).catch(async (error) => {
+    await browser.close();
+    throw error;
+  });
   const errors: string[] = [];
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await running.close();
+    }
+    assert.deepEqual(errors, []);
+  });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
-  t.after(() => assert.deepEqual(errors, []));
   await page.goto(running.url);
   if (options.saveDir) await page.getByRole("button", { name: "开始新游戏" }).click();
   await page.locator(".er-tail").waitFor();

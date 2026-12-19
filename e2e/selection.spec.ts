@@ -236,7 +236,12 @@ test("result modal omits chrome and dismisses on backdrop click or Escape, never
   assert.ok(box && box.y > 16);
   const backdrop = { x: box.x + box.width / 2, y: box.y / 2 };
   const line = dialog.locator(".er-story-body p").first();
-  const lineBox = await line.boundingBox();
+  const lineBox = await line.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rect = range.getClientRects()[0];
+    return rect ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height } : null;
+  });
   assert.ok(lineBox);
   const lineY = lineBox.y + lineBox.height / 2;
   const lineEndX = Math.min(lineBox.x + 120, lineBox.x + lineBox.width - 12);

@@ -57,10 +57,14 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
       assembly: assemble([worldPlugin, rhodesIslandPlugin, favorabilityPlugin, talkPlugin, canteenStart]),
     }),
   });
-  t.after(() => running.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await running.close();
+    }
+  });
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const watch = (p: Page) => {
