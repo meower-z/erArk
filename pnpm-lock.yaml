@@ -84,6 +84,12 @@ importers:
       '@erark/base':
         specifier: workspace:*
         version: link:../../packages/base
+      '@erark/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
+      '@erark/plugin-world':
+        specifier: workspace:*
+        version: link:../world
       '@erark/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
