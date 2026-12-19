@@ -695,15 +695,22 @@ dialog header {
     gap: 0;
   }
 }
-@media (max-height: 700px) {
+@media (max-height: 700px), (max-width: 380px) {
   .er-result {
     --pad: 0.2rem;
-    --line: round(1.35rem, 1px);
+    --line: round(1.25rem, 1px);
+  }
+  .er-result:has(.er-log[data-expanded]) {
+    bottom: 0;
+    --result-limit: calc(49% + var(--result-offset, 0px) / 2);
   }
   .er-result .er-round {
     gap: 0;
+    padding-inline: 0.5rem;
     line-height: var(--line);
   }
+}
+@media (max-height: 700px) {
   .er-history header,
   .er-feedback .er-round {
     padding-block: 0.25rem;
