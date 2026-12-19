@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="420" viewBox="0 0 1050 420">
+  <title>教育区</title>
+  <defs>
+    <pattern id="tile" width="26" height="26" patternUnits="userSpaceOnUse"><path d="M0 0h26v26H0Z" fill="#233b4d" stroke="#324e5d"/></pattern>
+    <g id="room" fill="none" stroke="#6e8a99" stroke-width="5"><path d="M0 0v140h44m42 0h44"/></g>
+    <g id="wing"><use href="#room"/><use href="#room" x="130"/><use href="#room" x="260"/><use href="#room" x="390"/><use href="#room" x="520"/><use href="#room" x="650"/><use href="#room" x="780"/><use href="#room" x="910"/></g>
+    <g id="desk">
+      <rect width="28" height="17" rx="3" fill="#99795e"/>
+      <path d="M4 4h12" stroke="#e5cda0" stroke-width="3"/>
+      <rect x="6" y="19" width="16" height="10" rx="3" fill="#496a7e"/>
+    </g>
+    <g id="row"><use href="#desk"/><use href="#desk" x="36"/><use href="#desk" x="72"/></g>
+    <g id="classroom">
+      <path d="M22 0h86v13H22Z" fill="#2b6964" stroke="#77aa9b" stroke-width="3"/>
+      <use href="#row" x="15" y="29"/><use href="#row" x="15" y="91"/>
+    </g>
+    <g id="lab">
+      <path d="M0 0h103M0 37h103" stroke="#457184" stroke-width="27" stroke-dasharray="29 8"/>
+      <path d="M6 0h94M6 37h94" stroke="#89bec5" stroke-width="13" stroke-dasharray="17 20"/>
+      <path d="M27 99h49" stroke="#a98869" stroke-width="18"/>
+    </g>
+    <g id="seats"><path d="M0 0h105" stroke="#b37c5f" stroke-linecap="round" stroke-dasharray="1 24" stroke-width="15"/></g>
+    <g id="lockers"><path d="M0 0h103m-103 105h103" stroke="#7095a8" stroke-width="17" stroke-dasharray="19 8"/></g>
+    <g id="console"><rect width="42" height="44" rx="6" fill="#493c2b" stroke="#d6a44f" stroke-width="4"/><path d="M6 8h30v15H6Z" fill="#74d2ce"/><circle cx="13" cy="33" r="4" fill="#dc7350"/><circle cx="28" cy="33" r="4" fill="#f8c569"/></g>
+  </defs>
+  <path d="M5 14H1045V406H5Z" fill="#162938" stroke="#859ba6" stroke-width="6"/>
+  <path d="M7 154H1042V266H7Z" fill="url(#tile)"/>
+  <use href="#wing" x="5" y="14"/><use href="#wing" transform="translate(5 406) scale(1 -1)"/>
+  <path d="M5 184v52M699 266h42M959 266h42" stroke="#72e3d3" stroke-width="6"/>
+  <path d="M5 210h975v56M720 210v56" fill="none" stroke="#6dbecc" stroke-width="3" stroke-dasharray="15 9"/>
+  <use href="#classroom" x="5" y="21"/><use href="#classroom" x="135" y="21"/><use href="#classroom" x="265" y="21"/>
+  <use href="#classroom" x="395" y="21"/><use href="#classroom" x="525" y="21"/><use href="#classroom" x="655" y="21"/>
+  <path d="M802 36h94v17h-94ZM802 61h27v65h-27ZM871 61h27v65h-27Z" fill="#84694d"/>
+  <use href="#lockers" x="928" y="31"/><use href="#lockers" x="928" y="283"/>
+  <use href="#lab" x="18" y="294"/><use href="#lab" x="148" y="294"/><use href="#lab" x="278" y="294"/>
+  <use href="#seats" x="412" y="286"/><use href="#seats" x="412" y="309"/><use href="#seats" x="412" y="332"/>
+  <path d="M411 398v-18q49-28 98 0v18Z" fill="#85613f" stroke="#b08d69" stroke-width="3"/>
+  <path d="M539 288h31v38h-31Zm70 0h31v38h-31Z" fill="#56968c"/>
+  <path d="M543 390h93M799 390h102" stroke="#51748a" stroke-width="13" stroke-dasharray="24 8"/>
+  <use href="#console" x="668" y="283"/><use href="#console" x="730" y="283"/>
+  <path d="M669 382h104" stroke="#cc9850" stroke-width="15" stroke-dasharray="10 7"/>
+  <circle cx="850" cy="322" r="30" fill="#365265" stroke="#608297" stroke-width="4"/>
+  <path d="M801 294v62m98-62v62" stroke="#8c6657" stroke-width="16"/>
+</svg>

@@ -73,7 +73,7 @@
   display: flex;
   flex: 1;
   overflow: clip;
-  padding: 8px 18px;
+  padding: 8px clamp(13px, 2vw, 18px);
   --gap: 6px;
   gap: var(--gap);
   user-select: none;
@@ -134,12 +134,22 @@
 .ri-plan button:enabled,
 .ri-plan button[aria-current] {
   color: #81f7ec;
-  font-size: clamp(8px, 4800cqw / var(--w), max(13px, 1em));
+  font-size: clamp(8px, 2800cqw / var(--w), max(13px, 1em));
   font-weight: 600;
   background: #06343d;
   box-shadow:
     0 0 0 1px #6ad2c37a,
     0 1px 4px #0009;
+}
+.ri-regions .ri-plan button:is(:enabled, [aria-current]) {
+  font-size: clamp(8px, 4800cqw / var(--w), max(13px, 1em));
+}
+.ri-places .ri-plan button:is(:enabled, [aria-current]):not(:has(span)) {
+  width: max-content;
+  padding: 0;
+  max-width: max(4em, 14200cqw / var(--w));
+  text-wrap: balance;
+  line-height: clamp(1.05em, 4800cqw / var(--w), 1.2em);
 }
 @container (width < 600px) {
   .ri-charts:not([data-zoom]) .ri-plan button:has(> span) {
@@ -170,6 +180,7 @@
 }
 @media (hover: hover) {
   .ri-map button:enabled:not([aria-current]):hover {
+    filter: none;
     background-color: #19525d;
     color: #fff;
   }

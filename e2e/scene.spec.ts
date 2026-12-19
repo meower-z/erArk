@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { waitMinutes } from "./daily-actions.ts";
-import { choose, openGame } from "./daily-game.ts";
+import { choose, openGame, travel } from "./daily-game.ts";
 
 function room(page: Page, name: string) {
   return page.getByRole("navigation", { name: "地图" }).getByRole("button", { name });
@@ -169,9 +169,9 @@ test("the ship map previews regions without walking, then takes one click to tra
     assert.doesNotMatch(await page.getByRole("navigation", { name: "地图" }).ariaSnapshot(), /分钟/);
     await open.click();
     assert.equal(await regions.getByRole("button").count(), 22);
-    assert.equal(await regions.getByRole("button", { disabled: true }).count(), 13);
+    assert.equal(await regions.getByRole("button", { disabled: true }).count(), 10);
     assert.ok(await regions.getByRole("button", { name: "控制中枢，当前所在区域", pressed: true }).isVisible());
-    assert.ok(await regions.getByRole("button", { name: "教育区，暂不开放" }).isDisabled());
+    assert.ok(await regions.getByRole("button", { name: "访客区，暂不开放" }).isDisabled());
     await regions.getByRole("button", { name: "查看医疗部" }).click();
     assert.ok(await atlas.getByRole("button", { name: "体检科，暂不开放" }).isDisabled());
     await regions.getByRole("button", { name: "查看生活娱乐区" }).click();
@@ -208,20 +208,34 @@ test("the ship map previews regions without walking, then takes one click to tra
   assert.match(await page.locator(".er-clock").innerText(), /07:38/);
 });
 
-test("all nine districts show the original plans with every reachable room and entrance", async (t) => {
+test("the map takes the player to the selected district even when room names repeat", async (t) => {
+  const page = await openGame(t);
+  await travel(page, "瓦莱丽蛋糕店", "贸易区");
+  assert.match(await page.locator(".er-clock").innerText(), /07:25/);
+  await travel(page, "男士洗手间", "文职区");
+  await page.locator('.er-scene[data-room="admin_restroom"]').waitFor();
+  await travel(page, "男士洗手间", "教育区");
+  await page.locator('.er-scene[data-room="education_restroom"]').waitFor();
+  assert.match(await page.locator(".er-clock").innerText(), /07:55/);
+});
+
+test("all twelve districts show the original plans with every reachable room and entrance", async (t) => {
   const page = await openGame(t);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.getByRole("button", { name: "打开全舰地图" }).click();
   const atlas = page.getByRole("dialog");
   for (const [name, count] of [
-    ["控制中枢", 6],
+    ["控制中枢", 7],
     ["甲板", 2],
-    ["图书馆", 2],
-    ["疗养庭院", 3],
-    ["生活娱乐区", 7],
-    ["医疗部", 3],
-    ["训练场", 4],
-    ["大浴场", 5],
+    ["图书馆", 3],
+    ["疗养庭院", 5],
+    ["生活娱乐区", 15],
+    ["医疗部", 4],
+    ["训练场", 10],
+    ["大浴场", 10],
+    ["贸易区", 20],
+    ["文职区", 3],
+    ["教育区", 4],
     ["宿舍区", 3],
   ] as const) {
     if (name !== "控制中枢") await atlas.getByRole("button", { name: `查看${name}`, exact: true }).click();

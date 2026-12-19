@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="616" viewBox="0 0 1050 616">
+  <title>贸易区</title>
+  <defs>
+    <pattern id="paving" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M0 0h28v28H0Z" fill="#234253" stroke="#2f5161"/></pattern>
+    <g id="unit">
+      <path d="M0 0h170v112h-62m-46 0H0Z" fill="#172b3a" stroke="#688797" stroke-width="4"/>
+      <path d="M62 112h46" stroke="#7ec9c1" stroke-width="3"/>
+      <path d="M20 94h130" stroke="currentColor" stroke-width="18"/>
+      <path d="M20 94h130" stroke="#e7dec5" stroke-opacity=".7" stroke-dasharray="10 12" stroke-width="18"/>
+      <path d="M20 105h130" stroke="#101d29" stroke-width="5"/>
+    </g>
+    <g id="food"><use href="#unit"/><use href="#unit" x="170" color="#ae6944"/><use href="#unit" x="340" color="#ac6373"/><use href="#unit" x="510" color="#498473"/><use href="#unit" x="680" color="#956f4c"/></g>
+    <g id="shops"><use href="#unit" color="#4b7790"/><use href="#unit" x="170" color="#82729b"/><use href="#unit" x="340" color="#8b745b"/><use href="#unit" x="510" color="#577b8a"/><use href="#unit" x="680" color="#4e836a"/></g>
+    <g id="table">
+      <path d="M-22 0h44" stroke="#966445" stroke-dasharray="9 26" stroke-width="19"/>
+      <circle r="12" fill="#ad946a" stroke="#d1b889" stroke-width="2"/>
+    </g>
+    <g id="tables"><use href="#table"/><use href="#table" x="54"/><use href="#table" x="108"/></g>
+    <g id="counter">
+      <path d="M0 0h141" stroke="#6a8794" stroke-width="23"/>
+      <path d="M7 0h127" stroke="currentColor" stroke-width="14" stroke-dasharray="12 7 18 5"/>
+    </g>
+    <g id="inn">
+      <path d="M0 0h60v28H0ZM80 0h60v28H80Z" fill="currentColor" stroke="#8493a2" stroke-width="2"/>
+      <path d="M4 5h15v18H4ZM121 5h15v18h-15Z" fill="#c2c8c0"/>
+    </g>
+    <g id="plant"><circle r="14" fill="#173e3d" stroke="#967b54" stroke-width="3"/><path d="M0 0q-17-1-10-10Q1-12 0 0q2-14 10-8T0 0Q9 11 0 11T0 0" fill="#71ad8d"/></g>
+    <g id="planters"><use href="#plant"/><use href="#plant" x="170"/><use href="#plant" x="340"/><use href="#plant" x="510"/><use href="#plant" x="680"/></g>
+    <g id="cabinet"><rect width="25" height="30" rx="4" fill="#30425c" stroke="#6b789b" stroke-width="2"/><path d="M4 6h17v10H4Z" fill="currentColor"/><path d="M6 23h15" stroke="#e8ae56" stroke-width="4" stroke-dasharray="4 5"/></g>
+  </defs>
+  <path d="M5 14H1045V574H5Z" fill="url(#paving)" stroke="#8ca4ad" stroke-width="6"/>
+  <path d="M47 154H898V434H47M898 294H1045" fill="none" stroke="#6dc2c2" stroke-width="3" stroke-dasharray="13 9"/>
+  <use href="#food" x="5" y="14" color="#344c60"/><use href="#food" transform="translate(5 294) scale(1 -1)" color="#344c60"/>
+  <use href="#shops" x="5" y="294"/><use href="#shops" transform="translate(5 574) scale(1 -1)"/>
+  <use href="#tables" x="206" y="39"/><use href="#counter" x="360" y="39" color="#d49d99"/>
+  <use href="#tables" x="546" y="39"/><use href="#counter" x="700" y="39" color="#70422e"/>
+  <use href="#counter" x="190" y="270" color="#98bb7d"/><use href="#tables" x="376" y="270"/>
+  <use href="#counter" x="530" y="270" color="#cf8941"/><use href="#tables" x="716" y="270"/>
+  <path d="M25 31h129v52H25Zm0 196h129v51H25Z" fill="#243a4d" stroke="#3f586c" stroke-width="3"/>
+  <use href="#inn" x="20" y="304" color="#557e96"/><use href="#inn" x="190" y="304" color="#856898"/>
+  <use href="#inn" x="20" y="536" color="#458583"/><use href="#inn" x="190" y="536" color="#8b6953"/>
+  <use href="#counter" x="360" y="318" color="#c1a06d"/><use href="#counter" x="700" y="318" color="#82b0bc"/>
+  <g color="#6ed9d8"><use href="#cabinet" x="527" y="303"/><use href="#cabinet" x="557" y="303" color="#be7aaa"/><use href="#cabinet" x="587" y="303"/><use href="#cabinet" x="617" y="303" color="#be7aaa"/><use href="#cabinet" x="647" y="303"/></g>
+  <use href="#counter" x="360" y="551" color="#b998af"/>
+  <path d="M534 562h134" stroke="#98b9bc" stroke-width="6" stroke-dasharray="29 6"/>
+  <path d="M548 544h110" stroke="#9a694f" stroke-width="17" stroke-dasharray="1 34" stroke-linecap="round"/>
+  <use href="#plant" x="720" y="550"/><use href="#plant" x="770" y="550"/><use href="#plant" x="820" y="550"/>
+  <use href="#planters" x="176" y="154"/><use href="#planters" x="176" y="434"/>
+  <path d="M907 102h86v39h-86Z" fill="#926747" stroke="#ba946a" stroke-width="3"/>
+  <path d="M903 102h94" stroke="#c66451" stroke-width="26"/>
+  <path d="M903 102h94" stroke="#eccda1" stroke-width="26" stroke-dasharray="13 14"/>
+  <path d="M873 258v72" stroke="#b48a56" stroke-width="12" stroke-dasharray="32 6"/>
+  <rect x="913" y="257" width="74" height="74" rx="24" fill="#1c5d77" stroke="#85b6b7" stroke-width="5"/>
+  <circle cx="950" cy="294" r="24" fill="#22748c" stroke="#50afc1" stroke-width="3"/>
+  <circle cx="950" cy="294" r="10" fill="#9ce6e7"/>
+  <use href="#plant" x="880" y="204"/><use href="#plant" x="1019" y="204"/><use href="#plant" x="1019" y="351"/>
+  <path d="M1045 265v58" stroke="#73e0d1" stroke-width="7"/>
+  <path d="M934 378h110v196H934V378Zm1 56h110m-110 56h110" fill="#162939" stroke="#6c8995" stroke-width="4"/>
+  <path d="M934 393v26m0 30v26" stroke="#68c3b5" stroke-width="5"/>
+  <path d="M948 552h80" stroke="#795769" stroke-width="16" stroke-dasharray="14 7"/>
+</svg>
