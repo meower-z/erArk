@@ -47,8 +47,14 @@ export {
 
 export const DIARY_ROOMS: Point<string> = definePoint<string>("day_cycle.diary_rooms");
 
+type StoredMove = {
+  readonly from: string;
+  readonly path: readonly string[];
+  readonly end: number;
+};
+
 type StoredDiaryEntry = DiaryEntry & {
-  readonly move?: { readonly from: string; readonly to: string; readonly end: number };
+  readonly move?: StoredMove;
 };
 
 type DiaryLogState = {
@@ -89,31 +95,6 @@ function formatMoveText(from: string, to: string): string {
   return `${from} → ${to}`;
 }
 
-function buildDiaryEntry(
-  w: WriteHandle,
-  assembly: Assembly,
-  instruction: ActionInstruction,
-  activity: Activity,
-  fromRoomId: string | undefined,
-): StoredDiaryEntry | null {
-  const { minuteOfDay } = getDayClock(activity.start);
-  const hasWorld = assembly.plugins.includes(worldPlugin);
-  if (activity.action === "world.move" && hasWorld) {
-    const toId = jsonField(activity.args, "to");
-    const world = resolveWorld(assembly);
-    const from = fromRoomId ? world.rooms.get(fromRoomId)?.name : undefined;
-    const to = toId ? world.rooms.get(toId)?.name : undefined;
-    return from && to ? { minuteOfDay, text: formatMoveText(from, to), move: { from, to, end: activity.end } } : null;
-  }
-  const label = instruction.label.trim();
-  if (label.length === 0) return null;
-  const partnerId = hasWorld
-    ? (jsonField(activity.args, "companion") ?? jsonField(activity.args, "target"))
-    : undefined;
-  const partner = partnerId && partnerId !== w.playerId ? displayActorName(w, assembly, partnerId) : undefined;
-  return { minuteOfDay, text: partner ? `${label} · ${partner}` : label };
-}
-
 function recordPlayerActivity(
   w: WriteHandle,
   assembly: Assembly,
@@ -121,28 +102,49 @@ function recordPlayerActivity(
   activity: Activity,
   fromRoomId: string | undefined,
 ): void {
-  const nextEntry = buildDiaryEntry(w, assembly, instruction, activity, fromRoomId);
-  if (nextEntry === null) return;
-  const { day } = getDayClock(activity.start);
+  const { day, minuteOfDay } = getDayClock(activity.start);
+  const hasWorld = assembly.plugins.includes(worldPlugin);
   const stored = w.getGlobal(DIARY_LOG);
   const existing = stored.day === day ? stored.entries : [];
-  const last = existing.at(-1);
-  if (
-    last?.move &&
-    nextEntry.move &&
-    last.move.end === activity.start &&
-    last.move.to === nextEntry.move.from &&
-    nextEntry.move.to !== last.move.from
-  ) {
-    const merged: StoredDiaryEntry = {
-      minuteOfDay: last.minuteOfDay,
-      text: formatMoveText(last.move.from, nextEntry.move.to),
-      move: { from: last.move.from, to: nextEntry.move.to, end: nextEntry.move.end },
+
+  if (activity.action === "world.move" && hasWorld) {
+    const toId = jsonField(activity.args, "to");
+    const world = resolveWorld(assembly);
+    const from = fromRoomId ? world.rooms.get(fromRoomId)?.name : undefined;
+    const to = toId ? world.rooms.get(toId)?.name : undefined;
+    if (!fromRoomId || !toId || !from || !to) return;
+    const last = existing.at(-1);
+    if (
+      last?.move &&
+      last.move.end === activity.start &&
+      last.move.path.at(-1) === fromRoomId &&
+      !last.move.path.includes(toId)
+    ) {
+      const merged: StoredDiaryEntry = {
+        minuteOfDay: last.minuteOfDay,
+        text: formatMoveText(last.move.from, to),
+        move: { from: last.move.from, path: [...last.move.path, toId], end: activity.end },
+      };
+      w.setGlobal(DIARY_LOG, { day, entries: [...existing.slice(0, -1), merged] });
+      return;
+    }
+    const entry: StoredDiaryEntry = {
+      minuteOfDay,
+      text: formatMoveText(from, to),
+      move: { from, path: [fromRoomId, toId], end: activity.end },
     };
-    w.setGlobal(DIARY_LOG, { day, entries: [...existing.slice(0, -1), merged] });
+    w.setGlobal(DIARY_LOG, { day, entries: [...existing, entry] });
     return;
   }
-  w.setGlobal(DIARY_LOG, { day, entries: [...existing, nextEntry] });
+
+  const label = instruction.label.trim();
+  if (label.length === 0) return;
+  const partnerId = hasWorld
+    ? (jsonField(activity.args, "companion") ?? jsonField(activity.args, "target"))
+    : undefined;
+  const partner = partnerId && partnerId !== w.playerId ? displayActorName(w, assembly, partnerId) : undefined;
+  const entry: StoredDiaryEntry = { minuteOfDay, text: partner ? `${label} · ${partner}` : label };
+  w.setGlobal(DIARY_LOG, { day, entries: [...existing, entry] });
 }
 
 function legacyJournalId(ctx: LoadContext): string {

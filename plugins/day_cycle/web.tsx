@@ -1,6 +1,6 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { CHOICE_DIALOGS, type ChoiceDialogProps, CLOCK_HEADER, PINNED_COMMANDS, useView } from "@erark/web-kit";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "./diary.css";
 import {
   DAY_CLOCK_VIEW,
@@ -17,30 +17,47 @@ import {
 } from "./shared.ts";
 
 const STORAGE_PREFIX = "erark.diary.note.v1:";
-const fallbackNotes = new Map<string, string>();
+const UNSAVED_DRAFT_WARNING = "未能写入浏览器存储，当前仅为未保存草稿。";
+const unsavedDrafts = new Map<string, string>();
+
+type NoteSnapshot = {
+  readonly text: string;
+  readonly unsaved: boolean;
+};
 
 function diaryStorageKey(journalId: string, day: number): string | null {
   return journalId.length > 0 ? `${STORAGE_PREFIX}${journalId}:${day}` : null;
 }
 
-function readDiaryNote(key: string | null): string {
-  if (key === null) return "";
+function browserStorage(): Storage | null {
   try {
-    return window.localStorage.getItem(key) ?? fallbackNotes.get(key) ?? "";
+    return window.localStorage;
   } catch {
-    return fallbackNotes.get(key) ?? "";
+    return null;
   }
 }
 
-function writeDiaryNote(key: string | null, value: string): void {
-  if (key === null) return;
-  if (value.length === 0) fallbackNotes.delete(key);
-  else fallbackNotes.set(key, value);
+function readDiaryNote(key: string | null): NoteSnapshot {
+  if (key === null) return { text: "", unsaved: false };
+  const draft = unsavedDrafts.get(key);
+  if (draft !== undefined) return { text: draft, unsaved: true };
+  try {
+    return { text: window.localStorage.getItem(key) ?? "", unsaved: false };
+  } catch {
+    return { text: "", unsaved: true };
+  }
+}
+
+function writeDiaryNote(key: string | null, value: string): boolean {
+  if (key === null) return value.length === 0;
   try {
     if (value.length === 0) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, value);
+    unsavedDrafts.delete(key);
+    return true;
   } catch {
-    return;
+    unsavedDrafts.set(key, value);
+    return false;
   }
 }
 
@@ -62,19 +79,38 @@ function DiaryContent({
   readonly storageKey: string | null;
   readonly onClose: () => void;
 }) {
-  const [note, setNote] = useState(() => readDiaryNote(storageKey));
-  const [status, setStatus] = useState("");
+  const [{ note, status }, setState] = useState(() => {
+    const initial = readDiaryNote(storageKey);
+    return {
+      note: initial.text,
+      unsaved: initial.unsaved,
+      status: initial.unsaved ? UNSAVED_DRAFT_WARNING : "",
+    };
+  });
+
+  useEffect(() => {
+    if (storageKey === null) return;
+    const storage = browserStorage();
+    if (storage === null) return;
+    const key = storageKey;
+    function onStorage(event: StorageEvent) {
+      if (event.storageArea !== storage) return;
+      if (event.key !== null && event.key !== key) return;
+      if (unsavedDrafts.has(key)) return;
+      setState({ note: event.key === null ? "" : (event.newValue ?? ""), unsaved: false, status: "" });
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [storageKey]);
 
   function updateNote(next: string) {
-    setNote(next);
-    writeDiaryNote(storageKey, next);
-    setStatus("");
+    const saved = writeDiaryNote(storageKey, next);
+    setState({ note: next, unsaved: !saved, status: saved ? "" : UNSAVED_DRAFT_WARNING });
   }
 
   function clearNote() {
-    setNote("");
-    writeDiaryNote(storageKey, "");
-    setStatus("已清空个人附言。");
+    const saved = writeDiaryNote(storageKey, "");
+    setState({ note: "", unsaved: !saved, status: saved ? "已清空个人附言。" : UNSAVED_DRAFT_WARNING });
   }
 
   function exportDiary() {
@@ -90,7 +126,10 @@ function DiaryContent({
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatus(`已导出 ${filename}。`);
+    setState((cur) => ({
+      ...cur,
+      status: cur.unsaved ? `已导出 ${filename}。${UNSAVED_DRAFT_WARNING}` : `已导出 ${filename}。`,
+    }));
   }
 
   return (
