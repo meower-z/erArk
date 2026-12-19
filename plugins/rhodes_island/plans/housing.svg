@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="812" viewBox="0 0 240 812">
+  <title>宿舍区</title>
+  <defs>
+    <g id="row">
+      <path fill="#1e3343" stroke="#637c88" stroke-width="3" d="M6 4h86l16 16h26l16-16h84v68h-84l-16-15h-26L92 72H6Z"/>
+      <path d="M18 17h64m74 0h64M18 58h64m74 0h64" stroke="#405d6e" stroke-width="12" stroke-dasharray="12 5"/>
+      <path d="M18 38h46m106 0h46" stroke="#86a2a9" stroke-width="4"/>
+    </g>
+  </defs>
+  <path d="M123 15v754" stroke="#487079" stroke-width="28"/>
+  <use href="#row" y="4"/><use href="#row" y="88"/><use href="#row" y="172"/><use href="#row" y="256"/>
+  <use href="#row" y="340"/><use href="#row" y="424"/><use href="#row" y="508"/><use href="#row" y="592"/>
+  <use href="#row" y="676"/><path d="M10 686v58h69m149-58v58h-69M16 772h208" fill="none" stroke="#69d9c6" stroke-width="6"/>
+</svg>

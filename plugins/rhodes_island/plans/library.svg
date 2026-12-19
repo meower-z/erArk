@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="336" viewBox="0 0 320 336">
+  <title>图书馆</title>
+  <defs>
+    <pattern id="books" patternUnits="userSpaceOnUse" width="21" height="27">
+      <path fill="#735642" d="M2 0h14v27H2Z"/><path d="M3 4h12m-12 6h12m-12 8h12m-12 5h12" stroke="#c89c70" stroke-width="3"/>
+      <path d="M3 7h12m-12 9h12" stroke="#66a196" stroke-width="2"/>
+    </pattern>
+    <g id="desk"><path fill="#587782" d="M-8 0h16v22H-8Z"/><path d="M-19 5h8v12h-8Zm30 0h8v12h-8Z" fill="#a87555"/></g>
+  </defs>
+  <path fill="#203443" d="M5 14H315V322H5z" stroke="#8096a0" stroke-width="4"/>
+  <path fill="#2c363d" d="M9 132h204v184H9Z"/>
+  <path d="M6 70h110m0-56v110H6m139-110v110h70M215 14v110m0 42v156m0-140h100" fill="none" stroke="#617f8b" stroke-width="3"/>
+  <path fill="url(#books)" d="M23 170h64v116H23Zm111 0h69v116h-69ZM234 27h73v143h-73Z"/>
+  <path d="M104 174v107M198 19v42m-40-24h31v17h-31zM15 306H85" fill="#795e46" stroke="#a5805e" stroke-width="6"/>
+  <use href="#desk" x="107" y="173"/><use href="#desk" x="107" y="203"/><use href="#desk" x="107" y="233"/><use href="#desk" x="107" y="263"/>
+  <path fill="#101e2d" d="M220 185H311V316H220Z"/><path fill="#204657" d="M226 194h80l-18 53h-44Z"/>
+  <path d="M229 195h72M85 322h59" stroke="#75d6cc" stroke-width="4"/>
+  <path d="M232 241h64m-64 39h64m-64 14h64" stroke="#67828e" stroke-width="9" stroke-dasharray="12 5"/>
+</svg>

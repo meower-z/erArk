@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="890" height="392" viewBox="0 0 890 392">
+  <title>训练场</title>
+  <defs>
+    <pattern id="tile" patternUnits="userSpaceOnUse" width="28" height="28"><path d="M0 0h28v28H0Z" fill="#21384a" stroke="#294359"/></pattern>
+    <pattern id="lanes" patternUnits="userSpaceOnUse" width="108" height="31"><path d="M0 0h108v31H0Z" fill="#196580"/><path d="M0 0h108" stroke="#a1cfd4" stroke-width="4" stroke-dasharray="5 3"/><path d="M0 16h108" stroke="#24608a" stroke-width="4"/></pattern>
+    <g id="bar"><path d="M0 0h54" stroke="#92a6b1" stroke-width="5"/><path d="M6-14v28m42-28v28" stroke="#0c1927" stroke-width="13"/><path d="M6-14v28m42-28v28" stroke="#d89e62" stroke-width="6"/></g>
+    <g id="weights"><use href="#bar"/><use href="#bar" x="80"/><use href="#bar" x="160"/></g>
+    <g id="runner"><rect width="30" height="47" rx="6" fill="#0c1b29" stroke="#577a82" stroke-width="3"/><path d="M2 11h26" stroke="#62cfbf" stroke-width="5"/><path d="M5 27h20m-20 8h20" stroke="#425568" stroke-width="5"/></g>
+    <g id="treadmills"><use href="#runner"/><use href="#runner" x="38"/><use href="#runner" x="76"/><use href="#runner" x="114"/></g>
+    <g id="dummies" fill="none"><path d="M0 0h152" stroke="#735740" stroke-width="24" stroke-linecap="round" stroke-dasharray="1 35"/><path d="M0 0h152" stroke="#d7a775" stroke-width="15" stroke-linecap="round" stroke-dasharray="1 35"/></g>
+    <g id="range"><path d="M0 0h312" stroke="#607786" stroke-width="2" stroke-dasharray="20 7"/><path d="M31-10v20M10-10v20" stroke="#778d91" stroke-width="10"/><circle cx="348" r="11" fill="#192937" stroke="#e2bb85" stroke-width="3"/><circle cx="348" r="5" fill="#dd765a"/></g>
+  </defs>
+  <path fill="url(#tile)" stroke="#798e99" stroke-width="6" d="M6 15H884V377H6Z"/>
+  <path fill="#152839" d="M276 18h605v105H276Zm0 166h605v190H276Z"/>
+  <path d="M274 16v109h65m61 0h97m48 0h342M464 16v109m91-109v109M274 377V182h64m62 0h104m44 0h77m37 0h46m31 0h146M465 182v195m130-195v195m90-195v195m70-195v195M6 322h109v55m50 0v-55h109" stroke="#688592" stroke-width="5" fill="none"/>
+  <path d="M278 154h605" stroke="#69b6be" stroke-width="3" stroke-dasharray="12 7"/>
+  <use href="#weights" x="32" y="44"/><use href="#weights" x="32" y="99"/>
+  <use href="#treadmills" x="24" y="189"/><use href="#treadmills" x="24" y="252"/>
+  <use href="#runner" x="203" y="190"/><use href="#runner" x="203" y="253"/>
+  <use href="#dummies" x="299" y="41"/><use href="#dummies" x="299" y="98"/>
+  <use href="#range" x="515" y="37"/><use href="#range" x="515" y="70"/><use href="#range" x="515" y="103"/>
+  <path fill="#2d4154" stroke="#b28665" stroke-width="4" d="M296 209H442V350H296Z"/>
+  <path fill="none" stroke="#a67c55" stroke-dasharray="7 5" stroke-width="3" d="M305 217h129v124H305Z"/>
+  <circle cx="370" cy="280" r="38" fill="#203449" stroke="#986552" stroke-width="5"/>
+  <path d="M483 202h24v38h-24zm69 0h24v38h-24zm-69 114h24v38h-24zm69 0h24v38h-24z" fill="#a08161"/>
+  <path d="M612 256h55m-55 34h55m-55 34h55" stroke="#72969d" stroke-width="22" stroke-dasharray="13 8"/>
+  <path d="M718 255v99" stroke="#63c4c6" stroke-width="22" stroke-dasharray="20 13"/>
+  <path fill="url(#lanes)" d="M767 197h104v160H767Z"/>
+  <path d="M504 182h44m335-58v59M7 128v52" stroke="#77dfce" stroke-width="7"/>
+</svg>

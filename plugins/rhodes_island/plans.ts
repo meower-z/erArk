@@ -12,7 +12,7 @@ export interface Plan {
 }
 
 export const ship: Plan = {
-  src: new URL("./plans/ship.png", import.meta.url).href,
+  src: new URL("./plans/ship.svg", import.meta.url).href,
   width: 1420,
   height: 728,
   marks: [
@@ -41,7 +41,7 @@ export const ship: Plan = {
   ],
 };
 const deck: Plan = {
-  src: new URL("./plans/deck.png", import.meta.url).href,
+  src: new URL("./plans/deck.svg", import.meta.url).href,
   width: 890,
   height: 532,
   marks: [
@@ -53,7 +53,7 @@ const deck: Plan = {
   ],
 };
 const core: Plan = {
-  src: new URL("./plans/core.png", import.meta.url).href,
+  src: new URL("./plans/core.svg", import.meta.url).href,
   width: 640,
   height: 616,
   marks: [
@@ -70,7 +70,7 @@ const core: Plan = {
   ],
 };
 const library: Plan = {
-  src: new URL("./plans/library.png", import.meta.url).href,
+  src: new URL("./plans/library.svg", import.meta.url).href,
   width: 320,
   height: 336,
   marks: [
@@ -84,7 +84,7 @@ const library: Plan = {
   ],
 };
 const garden: Plan = {
-  src: new URL("./plans/garden.png", import.meta.url).href,
+  src: new URL("./plans/garden.svg", import.meta.url).href,
   width: 790,
   height: 672,
   marks: [
@@ -102,7 +102,7 @@ const garden: Plan = {
   ],
 };
 const leisure: Plan = {
-  src: new URL("./plans/leisure.png", import.meta.url).href,
+  src: new URL("./plans/leisure.svg", import.meta.url).href,
   width: 1500,
   height: 784,
   marks: [
@@ -145,7 +145,7 @@ const leisure: Plan = {
   ],
 };
 const medical: Plan = {
-  src: new URL("./plans/medical.png", import.meta.url).href,
+  src: new URL("./plans/medical.svg", import.meta.url).href,
   width: 820,
   height: 588,
   marks: [
@@ -167,7 +167,7 @@ const medical: Plan = {
   ],
 };
 const training: Plan = {
-  src: new URL("./plans/training.png", import.meta.url).href,
+  src: new URL("./plans/training.svg", import.meta.url).href,
   width: 890,
   height: 392,
   marks: [
@@ -186,7 +186,7 @@ const training: Plan = {
   ],
 };
 const baths: Plan = {
-  src: new URL("./plans/baths.png", import.meta.url).href,
+  src: new URL("./plans/baths.svg", import.meta.url).href,
   width: 570,
   height: 532,
   marks: [
@@ -205,7 +205,7 @@ const baths: Plan = {
   ],
 };
 const housing: Plan = {
-  src: new URL("./plans/housing.png", import.meta.url).href,
+  src: new URL("./plans/housing.svg", import.meta.url).href,
   width: 240,
   height: 812,
   marks: [
@@ -222,7 +222,7 @@ const housing: Plan = {
   ],
 };
 const housingOne: Plan = {
-  src: new URL("./plans/housingOne.png", import.meta.url).href,
+  src: new URL("./plans/housingOne.svg", import.meta.url).href,
   width: 1090,
   height: 644,
   marks: [

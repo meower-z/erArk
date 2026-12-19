@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="570" height="532" viewBox="0 0 570 532">
+  <title>大浴场</title>
+  <defs>
+    <pattern id="tile" width="18" height="18" patternUnits="userSpaceOnUse"><path d="M0 0h18v18H0Z" fill="#223947" stroke="#324e5d"/></pattern>
+    <pattern id="wood" width="13" height="24" patternUnits="userSpaceOnUse"><path d="M0 0h13v24H0Z" fill="#785642" stroke="#a77953"/></pattern>
+    <linearGradient id="pool" x2=".3" y2="1"><stop stop-color="#52bdbf"/><stop offset="1" stop-color="#1e536d"/></linearGradient>
+    <g id="jets" fill="none" stroke="#9cd6db" stroke-width="2"><circle r="22" opacity=".5"/><circle r="13"/><circle r="5" fill="#66b4b7"/></g>
+    <g id="steam" fill="none" stroke="#f7dbc6" stroke-width="4" stroke-linecap="round"><path d="M0 0c-12-13 10-18 0-33m13 33c-12-13 10-18 0-33m13 33c-12-13 10-18 0-33"/></g>
+    <g id="locker" fill="#4e717e" stroke="#112530" stroke-width="2"><rect width="25" height="38" rx="4"/><path d="M5 6h15M5 11h15M5 30h6" stroke="#a0baba"/></g>
+    <g id="bank"><use href="#locker"/><use href="#locker" x="29"/><use href="#locker" x="58"/><use href="#locker" x="87"/></g>
+    <g id="bench"><rect width="27" height="72" rx="6" fill="#9b7757"/><path d="M3 17h21M3 56h21" stroke="#c7a77a" stroke-width="6"/></g>
+    <g id="shower"><path d="M0-15h17v30H0" fill="#183f4e" stroke="#5e8c9b" stroke-width="3"/><circle cx="12" r="6" fill="#88c3c5"/><path d="M2 0h-18M3-4l-16-5M3 4l-16 5" stroke="#5fb9c7" stroke-width="2"/></g>
+  </defs>
+  <path fill="url(#tile)" stroke="#78909a" stroke-width="5" d="M6 14H505V518H6Z"/>
+  <path fill="#142630" d="M9 17h494v53H45v442H9Z"/>
+  <path fill="#1b3040" stroke="#607c86" stroke-width="4" d="M45 70h420v335H45Z"/>
+  <path fill="url(#wood)" d="M49 73h83v134H49zm87 0h107v134H136Z"/>
+  <path d="M334 237h132m-130-111h130M335 70v47m0 18v77m0 32v80m0 34v47M45 210h201V69m0 141v112m0 33v50M5 462h111v55m38 0v-55h110v55" fill="none" stroke="#71929c" stroke-width="4"/>
+  <path d="M6 440h476m-193-34V104" stroke="#549eac" stroke-width="3" stroke-dasharray="10 7"/>
+  <rect x="64" y="237" width="161" height="142" rx="21" fill="url(#pool)" stroke="#a79b83" stroke-width="9"/>
+  <rect x="74" y="247" width="141" height="122" rx="14" fill="none" stroke="#90c6be" stroke-width="3"/>
+  <use href="#jets" x="104" y="283"/><use href="#jets" x="185" y="329"/><use href="#steam" x="149" y="295"/><use href="#steam" x="78" y="153"/>
+  <path d="M145 88h88v66h-88ZM344 84h111v29H344Z" fill="url(#pool)"/><use href="#jets" x="189" y="120"/>
+  <use href="#bench" x="351" y="143"/><use href="#bench" x="389" y="143"/><use href="#bench" x="427" y="143"/>
+  <use href="#bank" x="344" y="248"/><use href="#bank" x="344" y="352"/>
+  <use href="#shower" x="311" y="164"/><use href="#shower" x="311" y="202"/><use href="#shower" x="311" y="280"/><use href="#shower" x="311" y="318"/><use href="#shower" x="311" y="356"/>
+  <path d="M335 211v31m0 83v32m-90 46h85m175 60v47" stroke="#83ded1" stroke-width="6"/>
+</svg>

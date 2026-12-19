@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="616" viewBox="0 0 640 616">
+  <title>控制中枢</title>
+  <defs>
+    <pattern id="tiles" patternUnits="userSpaceOnUse" width="30" height="30">
+      <path fill="#223746" stroke="#2d4756" d="M0 0h30v30H0z"/>
+    </pattern>
+    <linearGradient id="floor" x2="0" y2="1"><stop stop-color="#183f50"/><stop offset="1" stop-color="#112434"/></linearGradient>
+    <g id="chair"><rect width="15" height="15" rx="4" fill="#587486" stroke="#102431" stroke-width="3"/><path d="M2 14h11" stroke="#90a5af" stroke-width="3"/></g>
+    <g id="console">
+      <path fill="#0a1828" d="M0 0h107v27H0z"/><path fill="#4b7786" d="M0-3h107v21H0z"/>
+      <path stroke="#102b40" stroke-width="8" d="M2 4h103"/><path stroke="#73e4dc" stroke-width="3" d="M4 3h20m6 0h18m10 0h18m7 0h20"/>
+      <use href="#chair" x="7" y="22"/><use href="#chair" x="33" y="22"/><use href="#chair" x="59" y="22"/><use href="#chair" x="85" y="22"/>
+    </g>
+    <g id="rows"><use href="#console"/><use href="#console" y="56"/><use href="#console" y="112"/><use href="#console" y="168"/><use href="#console" y="224"/></g>
+    <g id="bed"><rect width="36" height="46" rx="3" fill="#608494" stroke="#0d1c25" stroke-width="3"/><path d="M0 31h36v9H0z" fill="#3f5e73"/><rect x="6" y="4" width="24" height="12" rx="4" fill="#b8cfd2"/></g>
+    <g id="bunks"><use href="#bed"/><use href="#bed" x="40"/><use href="#bed" x="80"/><use href="#bed" x="120"/></g>
+    <g id="table">
+      <use href="#chair" x="10" y="43"/><use href="#chair" x="42" y="43"/><use href="#chair" x="74" y="43"/>
+      <rect width="100" height="37" rx="12" fill="#92694d" stroke="#ce9f6c" stroke-width="3"/><path d="M33 18h34" stroke="#60483c" stroke-width="4"/>
+    </g>
+  </defs>
+  <path fill="url(#tiles)" stroke="#728a96" stroke-width="6" d="M6 15H634V573H6Z"/>
+  <path fill="url(#floor)" d="M244 17h386v439H244ZM10 129h162v301H10Zm238 337h91v103h-91zm139 0h243v103H387Z"/>
+  <path fill="#284a55" d="M175 18h69v554h-69z"/>
+  <path stroke="#5da4a9" stroke-width="2" stroke-dasharray="10 7" fill="none" d="M209 564V56m0 99h-48m48 144h125M209 378h-49m48 127h210"/>
+  <g stroke="#758da0" stroke-width="5" fill="none">
+    <path d="M115 16v40m0 28v41M6 70h109M6 125h169v27m0 28v160m0 39v194M6 294h169M6 433h169M245 15v256m0 44v177m0 36v45M245 460h91v114m49 0V460h249m-160 0v40m0 35v38"/>
+  </g>
+  <path d="M176 150v32m0 156v40m69-109v48m0 173v40m229-30v36m-297 37h64" stroke="#80dfce" stroke-width="6"/>
+  <path d="M260 27H620V98H260Z" fill="#0a1b2c"/><path d="M269 32H611V86H269Z" fill="#194456"/>
+  <path d="m283 77 43-29 42 12 39-19 21 12-31 22-49-5Zm157-7 18-19 48-8 24 11 50-8 24 23-75 8-46-10Z" fill="#3e8790"/>
+  <path d="M268 89h343" stroke="#53d5cf" stroke-width="4" stroke-dasharray="62 9"/>
+  <use href="#rows" x="259" y="150"/><use href="#rows" x="512" y="150"/>
+  <g transform="translate(440 236)" fill="none" stroke="#6abac0">
+    <circle r="58" stroke-width="5" stroke-dasharray="79 12"/><circle r="45" stroke="#396679" stroke-width="2"/>
+    <path d="M-67 0H67M0-67V67M-42-36 39 35M0 0l14-42A44 44 0 0 1 44 0Z" fill="#2a666d" stroke="#456c7a"/>
+  </g>
+  <use href="#console" x="387" y="330"/><use href="#bunks" x="478" y="465"/><use href="#bunks" x="478" y="522"/>
+  <use href="#bed" transform="translate(17 177) scale(1.65 1.85)"/>
+  <path d="M101 188h58v23h-37v59h-21Z" fill="#a27b5f"/><use href="#chair" x="127" y="223"/>
+  <use href="#table" x="37" y="316"/><use href="#table" x="38" y="486"/>
+  <path d="M13 304h149m-149 119h149m97 97h63m-63 22h63m75 6h60" stroke="#597684" stroke-width="12"/>
+  <g fill="#69af94" stroke="#254e4e" stroke-width="4"><circle cx="25" cy="403" r="12"/><circle cx="153" cy="404" r="12"/><circle cx="440" cy="527" r="13"/><circle cx="147" cy="65" r="17"/></g>
+</svg>

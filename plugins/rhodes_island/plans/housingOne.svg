@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1090" height="644" viewBox="0 0 1090 644">
+  <title>宿舍1区</title>
+  <defs>
+    <pattern id="floor" patternUnits="userSpaceOnUse" width="32" height="32"><path fill="#263e4e" stroke="#304e5f" d="M0 0h32v32H0Z"/></pattern>
+    <g id="bed"><rect width="26" height="50" rx="4" fill="#59798c" stroke="#0d1f2b" stroke-width="3"/><rect width="18" height="12" rx="4" x="4" y="5" fill="#abc5c8"/><path d="M2 36h22" stroke="#456478" stroke-width="8"/></g>
+    <g id="suite"><path d="M0 0h182v110H0ZM70 0v52h42V0" stroke="#798f9e" stroke-width="4" fill="#192f40"/>
+      <use href="#bed" x="14" y="11"/><use href="#bed" x="142" y="11"/><path d="M61 110h61" stroke="#406676" stroke-width="7"/>
+    </g>
+    <g id="pair">
+      <path fill="#1b3040" stroke="#68818e" stroke-width="4" d="M-80 0H80V166H-80ZM0 0v166M-80 56h28V0h-28ZM80 56H52V0h28Z"/>
+      <path d="M-49 0h31m36 0h31" stroke="#3d5f70" stroke-width="8"/>
+      <use href="#bed" x="-76" y="107"/><use href="#bed" x="-35" y="107"/><use href="#bed" x="9" y="107"/><use href="#bed" x="50" y="107"/>
+      <path d="M-68 89h55m26 0h55" stroke="#916f52" stroke-width="10"/>
+    </g>
+    <g id="wing">
+      <use href="#pair" x="85"/><use href="#pair" x="275"/><use href="#pair" x="465"/><use href="#pair" x="625"/><use href="#pair" x="815"/><use href="#pair" x="1005"/>
+    </g>
+  </defs>
+  <path fill="url(#floor)" stroke="#6c8794" stroke-width="5" d="M5 15h1080v587H5Z"/>
+  <use href="#suite" x="114" y="15"/><use href="#suite" x="357" y="15"/><use href="#suite" x="650" y="15"/><use href="#suite" x="903" y="15"/>
+  <path d="M5 126h109V15" stroke="#617c8b" stroke-width="4" fill="none"/>
+  <path d="M26 65h65v46H76V82H26Z" stroke="#617c8b" stroke-width="4" fill="#947452"/>
+  <path d="M4 154h1078" stroke="#70ccc1" stroke-width="4" stroke-dasharray="18 9"/>
+  <path d="M5 127v54m44-55h61m907 0h67m-967 56h50m758 0h50" stroke="#85dece" stroke-width="8"/>
+  <use href="#wing" y="182"/><use href="#wing" transform="translate(0 406) scale(1 1.18)"/>
+</svg>
