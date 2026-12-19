@@ -291,6 +291,29 @@ test("quoted dialogue pages with its narration and retains the original paragrap
   assert.deepEqual(await history.locator(".er-round").last().locator(".er-story-body p").allTextContents(), lines);
 });
 
+test("dialogue stays emphasized across paragraphs until the closing quote", async (t) => {
+  const page = await openGame(t);
+  await travel(page, "食堂", "生活娱乐区");
+  const first = "“博士，是有任何疑惑吗？";
+  const last = "还是说失去记忆的你，对每个人都有强烈且平等的好奇？”";
+  const lines = [
+    first,
+    `${last}她问。`,
+    "你当然好奇。",
+    "她说：「第一句。",
+    "第二句。",
+    "第三句。」她停下来。",
+    "“这句缺少后引号。",
+    "旁白。",
+  ];
+  await showDialogue(page, lines);
+  await choose(page, "聊天");
+  const paragraphs = page.getByRole("log").locator(".er-story-body p");
+  assert.deepEqual(await paragraphs.allTextContents(), lines);
+  const quotes = await paragraphs.locator(".er-quote").allTextContents();
+  assert.deepEqual(quotes, [first, last, "「第一句。", "第二句。", "第三句。」"]);
+});
+
 test("small screens keep the face visible and page through each line and the summary once", async (t) => {
   const page = await openGame(t);
   await travel(page, "食堂", "生活娱乐区");
