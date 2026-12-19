@@ -66,6 +66,7 @@ export {
   relationOf,
   relationshipStageOf,
   roomPrivacyOf,
+  takingSpace,
 } from "./relation-state.ts";
 export {
   APOLOGIZE_ACTION,

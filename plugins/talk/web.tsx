@@ -9,7 +9,7 @@ export default definePlugin({
     contribute(CHARACTER_CHOICES, "talk", { id: talkChoiceId, label: TALK_LABEL }),
     ...RELATION_ACTIONS.map(({ action, label }) =>
       contribute(CHARACTER_CHOICES, action, {
-        solo: action,
+        optional: true,
         label,
         id: (actor) => relationChoiceId(action, actor),
       }),

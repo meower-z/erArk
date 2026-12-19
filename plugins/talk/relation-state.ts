@@ -55,8 +55,10 @@ export const LOVER = entityField<boolean>("talk.lover", false);
 export const LAST_GIFT_DAY = entityField<number>("talk.last_gift_day", 0);
 export const COMFORTED_DAY = entityField<number>("talk.comforted_day", 0);
 const UPSET_DAY = entityField<number>("talk.upset_day", 0);
-export const LAST_OUTCOME = entityField<string>("talk.last_outcome", "");
-export const LEAVE_TARGET = entityField<string>("talk.leave_target", "");
+type Outcome = { readonly action: string; readonly outcome: InteractionOutcome | "interrupted"; readonly tag?: string };
+type Departure = { readonly from: string; readonly to: string; readonly until: number };
+export const LAST_OUTCOME = entityField<Outcome | null>("talk.last_outcome", null);
+export const LEAVE_TARGET = entityField<Departure | null>("talk.leave_target", null);
 
 export const RELATION_FIELDS = [
   MOOD,
@@ -186,39 +188,25 @@ export function relationOf(v: TriggerView, assembly: Assembly, who: EntityId): R
   };
 }
 
-export type StoredOutcome = InteractionOutcome | "interrupted";
-
-export function parseOutcome(raw: string): { action: string; outcome: StoredOutcome; tag: string } | null {
-  const [action, outcome, tag = ""] = raw.split(":");
-  if (!action || (outcome !== "accept" && outcome !== "refuse" && outcome !== "leave" && outcome !== "interrupted")) {
-    return null;
-  }
-  return { action, outcome, tag };
-}
-
 export function setTalkInterrupted(w: WriteHandle, target: EntityId, interrupted: boolean): void {
-  w.setEntity(LAST_OUTCOME, target, interrupted ? "talk.talk:interrupted:" : "");
+  w.setEntity(LAST_OUTCOME, target, interrupted ? { action: "talk.talk", outcome: "interrupted" } : null);
 }
 
 export function isTalkInterrupted(r: TriggerView, target: EntityId): boolean {
-  const parsed = parseOutcome(r.getEntity(LAST_OUTCOME, target));
+  const parsed = r.getEntity(LAST_OUTCOME, target);
   return parsed !== null && parsed.action === "talk.talk" && parsed.outcome === "interrupted";
 }
 
 export function clearLeave(w: WriteHandle, actor: EntityId): void {
-  w.setEntity(LEAVE_TARGET, actor, "");
+  w.setEntity(LEAVE_TARGET, actor, null);
 }
 
-function parseLeave(raw: string): { from: string; to: string; until: number } | null {
-  if (!raw) return null;
-  const [from, to, untilText] = raw.split("|");
-  const until = Number(untilText);
-  if (!from || !to || !Number.isSafeInteger(until)) return null;
-  return { from, to, until };
+export function takingSpace(v: TriggerView, actor: EntityId): boolean {
+  return (v.getEntity(LEAVE_TARGET, actor)?.until ?? 0) > v.clock;
 }
 
 export function decideLeave(r: ReadView, actor: EntityId, assembly: Assembly): ActionCall | null {
-  const leave = parseLeave(r.getEntity(LEAVE_TARGET, actor));
+  const leave = r.getEntity(LEAVE_TARGET, actor);
   if (!leave || r.clock >= leave.until) return null;
   const room = locationOf(r, actor);
   if (room === leave.from) {
@@ -243,8 +231,8 @@ export function coolOffDuration(r: ReadView, args: Json): number {
 
 export function onRelationTimeElapse(w: WriteHandle, from: number, to: number, assembly: Assembly): void {
   for (const npc of npcs(w)) {
-    const leave = parseLeave(w.getEntity(LEAVE_TARGET, npc));
-    if (leave && to >= leave.until) w.setEntity(LEAVE_TARGET, npc, "");
+    const leave = w.getEntity(LEAVE_TARGET, npc);
+    if (leave && to >= leave.until) w.setEntity(LEAVE_TARGET, npc, null);
   }
   if (!assembly.plugins.includes(dayCyclePlugin)) return;
   const before = getDayClock(from);
@@ -253,7 +241,7 @@ export function onRelationTimeElapse(w: WriteHandle, from: number, to: number, a
     const days = after.day - before.day;
     for (const npc of npcs(w)) {
       w.setEntity(STRESS, npc, 0);
-      w.setEntity(LEAVE_TARGET, npc, "");
+      w.setEntity(LEAVE_TARGET, npc, null);
       const cooled = Math.max(0, w.getEntity(ANGER, npc) - 25 * days);
       if (cooled <= 20) {
         w.setEntity(ANGER, npc, 0);

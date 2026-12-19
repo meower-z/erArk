@@ -1,4 +1,5 @@
 import { contribute } from "@erark/base";
+import { SCHEDULE_PAUSES } from "@erark/plugin-schedule";
 import {
   APOLOGIZE_ACTION,
   CONFESSION_ACTION,
@@ -15,6 +16,8 @@ import {
   type RoomPrivacy,
   STROKE_ACTION,
   TALK_ACTION,
+  takingSpace,
+  talkPlugin,
 } from "@erark/plugin-talk";
 
 type CharacterId = "amiya" | "kaltsit";
@@ -77,6 +80,9 @@ const ROOM_PRIVACY: readonly (readonly [string, RoomPrivacy])[] = [
 ];
 
 export const relationContent = [
+  contribute(SCHEDULE_PAUSES, "rhodes_island.space", (v, actor, assembly) =>
+    assembly.plugins.includes(talkPlugin) && takingSpace(v, actor) ? "独处中" : undefined,
+  ),
   contribute(RELATION_PROFILES, "rhodes_island.amiya", {
     characterId: "amiya",
     adult: false,

@@ -19,7 +19,6 @@ import {
   LEAVE_TARGET,
   LOVER,
   MOOD,
-  parseOutcome,
   profilesOf,
   RELATIONSHIP_NOTICE_ACTION,
   type RelationshipSnapshot,
@@ -318,14 +317,14 @@ export function startRelationAction(
   if (typeof target !== "string") return;
   const spec = ACTION_SPECS[action];
   const outcome = spec.evaluate(evalContext(w, assembly, target));
-  w.setEntity(LAST_OUTCOME, target, `${action}:${outcome}:`);
+  w.setEntity(LAST_OUTCOME, target, { action, outcome });
   if (outcome !== "leave") return;
   const from = locationOf(w, target);
   const exits = resolveWorld(assembly).rooms.get(from)?.exits ?? [];
   const duration = activity.end - activity.start;
   const exit = exits.find(([, minutes]) => minutes <= duration) ?? exits[0];
   if (!exit) return;
-  w.setEntity(LEAVE_TARGET, target, `${from}|${exit[0]}|${w.clock + duration + exit[1] + 55}`);
+  w.setEntity(LEAVE_TARGET, target, { from, to: exit[0], until: activity.end + exit[1] + 55 });
   w.interrupt(target);
 }
 
@@ -339,18 +338,18 @@ export function endRelationAction(
   const target = targetFromArgs(activity.args);
   if (typeof target !== "string") return;
   const spec = ACTION_SPECS[action];
-  const stored = parseOutcome(w.getEntity(LAST_OUTCOME, target));
+  const stored = w.getEntity(LAST_OUTCOME, target);
   const outcome: InteractionOutcome =
     stored && stored.action === action && stored.outcome !== "interrupted"
       ? stored.outcome
       : spec.evaluate(evalContext(w, assembly, target));
   if (outcome !== "leave" && !stayedWithPlayer(w, target, activity.start)) {
-    w.setEntity(LAST_OUTCOME, target, `${action}:interrupted:`);
+    w.setEntity(LAST_OUTCOME, target, { action, outcome: "interrupted" });
     setLineId(target, null);
     return;
   }
   const tag = spec.apply(w, evalContext(w, assembly, target), outcome);
-  w.setEntity(LAST_OUTCOME, target, `${action}:${outcome}:${tag}`);
+  w.setEntity(LAST_OUTCOME, target, { action, outcome, tag });
   setLineId(target, outcome);
 }
 
@@ -387,7 +386,7 @@ export function narrateRelationAction(
   room: string,
   customPieces: readonly NarrativePiece[] | undefined,
 ): StoryPacket[] {
-  const parsed = parseOutcome(r.getEntity(LAST_OUTCOME, target));
+  const parsed = r.getEntity(LAST_OUTCOME, target);
   const speaker = nameOf(r, target);
   if (parsed && parsed.action === action && parsed.outcome === "interrupted") {
     return [

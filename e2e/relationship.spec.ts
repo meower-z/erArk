@@ -110,7 +110,9 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
   assert.equal((await favorability(page)).kaltsit, 10);
 
   // Wait for Amiya to enter the office so Kal'tsit is no longer alone (effective privacy -> public)
-  await waitMinutes(page, 35);
+  await waitMinutes(page, 30);
+  await choose(page, "邀请同行");
+  await page.locator(".er-target").getByText("同行中").waitFor();
   await selectPerson(page, "凯尔希");
   await choose(page, "告白");
   assert.match(await page.getByRole("log").innerText(), /无论场合还是心境都不够妥当/);
@@ -127,6 +129,9 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
   await selectPerson(page, "凯尔希");
   const angryLabels = await commandLabels(page);
   assert.ok(angryLabels.includes("道歉"));
+  assert.equal(angryLabels.includes("结束同行"), false);
+  assert.equal(angryLabels.includes("邀请同行"), false);
+  assert.doesNotMatch(await page.locator(".er-target").innerText(), /同行中/);
   for (const label of ADULT_LABELS) assert.equal(angryLabels.includes(label), false);
   await choose(page, "聊天");
   assert.match(await page.getByRole("log").innerText(), /如果只是闲谈，现在不是时候/);
@@ -136,6 +141,7 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
   assert.ok(await page.getByRole("button", { name: "道歉", exact: true }).isDisabled());
   await dismissResult(page);
   assert.equal((await commandLabels(page)).includes("道歉"), false);
+  assert.ok((await commandLabels(page)).includes("邀请同行"));
 
   // Meet Kal'tsit alone in medical office (private), warm mood with massage, then confess
   await travel(page, "办公室", "医疗部");
