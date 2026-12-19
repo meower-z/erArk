@@ -5,14 +5,6 @@ import { addFavorability, favorabilityPlugin } from "@erark/plugin-favorability"
 import { companionOf } from "@erark/plugin-world";
 import { FIELDS, MAPS } from "@erark/session";
 
-type Chapter = readonly [title: string, text: string];
-export interface Book {
-  readonly kind: "read";
-  readonly id: string;
-  readonly title: string;
-  readonly chapters: readonly [Chapter, ...Chapter[]];
-}
-
 type Conditioning = {
   readonly day: number;
   readonly bonus: number;
@@ -26,7 +18,6 @@ interface Progression {
 }
 
 export const INITIAL_ENERGY = 100;
-const READ = globalMap<number>("stamina.chapters_read");
 const TRAINING = globalField<{ day: number; bonus: number }>("stamina.training", { day: 0, bonus: 0 });
 const CONDITIONING = globalMap<Conditioning>("stamina.conditioning");
 const PROGRESS = globalMap<number>("stamina.activity_progress");
@@ -118,7 +109,6 @@ const PROGRESSIONS: Partial<Record<LeisureKind, Progression>> = {
 };
 
 export const leisureFields = [
-  contribute(MAPS, READ.id, READ),
   contribute(FIELDS, TRAINING.id, TRAINING),
   contribute(MAPS, CONDITIONING.id, CONDITIONING),
   contribute(MAPS, PROGRESS.id, PROGRESS),
@@ -307,33 +297,4 @@ export function leisureNotice(
     extras.push(`体力上限提升至 ${maxEnergy(r)}。`);
   }
   return extras.length ? `${base}${extras.join("")}` : base;
-}
-
-export function readChapter(w: WriteHandle, book: Book) {
-  w.putGlobalMap(READ, book.id, (w.getGlobalMap(READ, book.id) ?? 0) + 1);
-}
-
-export function readingProgress(r: TriggerView, book: Book) {
-  const count = r.getGlobalMap(READ, book.id) ?? 0;
-  if (!count) return undefined;
-  const index = (count - 1) % book.chapters.length;
-  const chapter = book.chapters[index];
-  if (!chapter) throw new RangeError(`Missing chapter for ${book.id}`);
-  return { index, chapter, rereading: count > book.chapters.length };
-}
-
-export function readingResult(r: TriggerView, book: Book, companion: ReturnType<typeof companionOf>) {
-  const read = readingProgress(r, book);
-  if (!read) throw new RangeError(`No chapter read for ${book.id}`);
-  const [title, body] = read.chapter;
-  const current = read.index + 1;
-  const total = book.chapters.length;
-  const heading = `${read.rereading ? "重读" : ""}${book.title}· 第${current}章 ${title}`;
-  const progress = current === total ? `已读完（${current}/${total}）` : `阅读进度 ${current}/${total}`;
-  const note =
-    companion && !companion.present ? `${companion.name}中途按日程先离开了，你独自把这一章读完。` : undefined;
-  return {
-    notice: [{ kind: "text", text: heading }],
-    story: [body, ...(note ? [note] : []), progress].map((text) => ({ kind: "text" as const, text })),
-  } as const;
 }

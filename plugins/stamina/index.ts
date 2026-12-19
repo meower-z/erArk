@@ -1,5 +1,5 @@
 import { type Assembly, contribute, definePlugin, definePoint, type PluginDef, type Point } from "@erark/base";
-import { entityField, globalField, type TriggerView } from "@erark/kernel";
+import { entityField, globalField, type Json, type TriggerView } from "@erark/kernel";
 import { dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
 import { minutesUntilNextMorning } from "@erark/plugin-day-cycle/shared";
 import { companionChoices, companionOf, locationOf, nameOf, resolveWorld, worldPlugin } from "@erark/plugin-world";
@@ -15,25 +15,23 @@ import {
   STATS,
 } from "@erark/session";
 import { canEatPackedMeal, type FoodFacility, finishMeal, foodCommands } from "./food.ts";
+import { finishLeisure, INITIAL_ENERGY, leisure, leisureFields, leisureNotice, maxEnergy } from "./leisure.ts";
 import {
   type Book,
-  finishLeisure,
-  INITIAL_ENERGY,
-  leisure,
-  leisureFields,
-  leisureNotice,
-  maxEnergy,
+  createLibraryRuntime,
+  type Library,
+  type LibraryFacility,
   readChapter,
-  readingProgress,
   readingResult,
-} from "./leisure.ts";
+} from "./library.ts";
 import { HUNGRY, SHARED_ACTIVITIES, STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
+export type { Book, Library } from "./library.ts";
 export { STAMINA_VIEW, type StaminaView } from "./shared.ts";
 
 type Routine = (typeof ROUTINES)[number];
-type Facility = Exclude<Routine["kind"], "eat"> | FoodFacility | "hotel";
-export type StaminaActivity = Exclude<Facility, "read"> | Book;
+type Facility = Exclude<Routine["kind"], "eat"> | FoodFacility | LibraryFacility | "hotel" | "library";
+export type StaminaActivity = Exclude<Facility, "read" | "library"> | Book | Library;
 
 export interface StaminaRoomDef {
   readonly roomId: string;
@@ -191,15 +189,11 @@ function hasBooking(r: TriggerView, now: number) {
   return day < checkout || (day === checkout && minuteOfDay < 12 * 60);
 }
 
-function bookHere(r: TriggerView, assembly: Assembly) {
-  const book = facilitiesHere(r, assembly)?.get("read");
-  return typeof book === "object" ? book : undefined;
-}
+const libraryRuntime = createLibraryRuntime(staminaRooms, facilitiesHere);
 
 export function lastReadChapter(r: TriggerView, assembly: Assembly, bookId: string) {
   if (!assembly.plugins.includes(staminaPlugin)) return undefined;
-  const book = bookHere(r, assembly);
-  return book?.id === bookId ? readingProgress(r, book)?.index : undefined;
+  return libraryRuntime.lastReadChapterFor(r, assembly, bookId);
 }
 
 export function currentBookTitle(r: TriggerView, assembly: Assembly): string | undefined {
@@ -226,7 +220,7 @@ function activity(routine: Routine) {
   const id = `stamina.${kind}`;
   const leisureEntry = leisure.find((item) => item.kind === kind);
   const isLeisure = leisureEntry !== undefined;
-  function details(r: TriggerView, assembly: Assembly, start: number) {
+  function details(r: TriggerView, assembly: Assembly, start: number, args?: Json) {
     if (routine.kind === "meal") return mealAt(start);
     if (routine.kind === "eat")
       return {
@@ -234,10 +228,13 @@ function activity(routine: Routine) {
         notice: "你打开饭盒，吃完了随身带的便当。",
         sharedNotice: (name: string) => `你和${name}分着吃完了一份便当。`,
       };
-    return routine.kind === "read" ? bookHere(r, assembly) : routine;
+    return routine.kind === "read"
+      ? (libraryRuntime.resolveReadingBook(r, assembly, args) ?? libraryRuntime.narratedBook(r, assembly, args))
+      : routine;
   }
-  function available(r: TriggerView, assembly: Assembly) {
+  function available(r: TriggerView, assembly: Assembly, args?: Json) {
     if (kind === "eat") return canEat(r) && canEatPackedMeal(r);
+    if (kind === "read") return libraryRuntime.resolveReadingBook(r, assembly, args) !== undefined;
     const here = facilitiesHere(r, assembly);
     if (!here) return false;
     if (kind === "sleep") {
@@ -252,20 +249,24 @@ function activity(routine: Routine) {
     return isLeisure || energyOf(r) < maxEnergy(r);
   }
   return [
-    contribute(INSTRUCTIONS, id, (r, assembly) => {
-      if (!available(r, assembly)) return [];
-      if ("label" in routine) return [{ id, label: routine.label, action: id }];
-      const label = SHARED_ACTIVITIES[routine.kind];
-      return [{ id, label, action: id }, ...companionChoices(r, id, label)];
-    }),
+    ...(kind === "read"
+      ? []
+      : [
+          contribute(INSTRUCTIONS, id, (r, assembly) => {
+            if (!available(r, assembly)) return [];
+            if ("label" in routine) return [{ id, label: routine.label, action: id }];
+            const label = SHARED_ACTIVITIES[routine.kind];
+            return [{ id, label, action: id }, ...companionChoices(r, id, label)];
+          }),
+        ]),
     contribute(ACTIONS, id, {
-      duration(r, actor, _args, assembly) {
-        if (actor !== r.playerId || !available(r, assembly)) throw new RangeError(`Cannot perform "${id}"`);
+      duration(r, actor, args, assembly) {
+        if (actor !== r.playerId || !available(r, assembly, args)) throw new RangeError(`Cannot perform "${id}"`);
         return routine.kind === "sleep" ? minutesUntilNextMorning(r.clock) : routine.minutes;
       },
       end(w, actor, performed, assembly) {
         const { start } = performed;
-        const effect = details(w, assembly, start);
+        const effect = details(w, assembly, start, performed.args);
         if (!effect) return;
         let gain: number = recovery === "full" ? maxEnergy(w) : recovery;
         if ("satiety" in effect) w.setGlobal(EMPTY_AT, w.clock + effect.satiety * MINUTES_PER_POINT);
@@ -286,7 +287,10 @@ function activity(routine: Routine) {
       if (!turn) return null;
       const companion = companionOf(r, turn.activity);
       const facts = { now: ctx.afterNow, actor: r.playerId, action: id, ...(companion && { target: companion.id }) };
-      const effect = details(r, assembly, turn.activity.start);
+      const effect =
+        routine.kind === "read"
+          ? libraryRuntime.narratedBook(r, assembly, turn.activity.args)
+          : details(r, assembly, turn.activity.start, turn.activity.args);
       if (!effect) return null;
       if ("chapters" in effect) return { kind: "story", facts, ...readingResult(r, effect, companion) };
       if (leisureEntry && leisureEntry.kind !== "read") {
@@ -367,6 +371,7 @@ export const staminaPlugin: PluginDef = definePlugin({
       };
     }),
     ...ROUTINES.flatMap(activity),
+    ...libraryRuntime.contributions,
     ...foodCommands(facilitiesHere, canEat),
     contribute(NARRATE, HUNGER_NOTICE, (r, { instruction, beforeNow, afterNow }) => {
       const hungryAt = r.getGlobal(EMPTY_AT) - HUNGRY * MINUTES_PER_POINT;
