@@ -44,29 +44,32 @@ test("interpolateKojo substitutes placeholders, normalizes newlines, and avoids 
   assert.equal(text, "\n博士在图书馆与阿米娅读《罗德岛慢行札记》，吃着早餐，旁边是凯尔希。");
 });
 
-test("parseKojoPieces separates narration, multi-line quotes, player cues, and preserves scare-quotes", () => {
+test("parseKojoPieces preserves verbatim lines and quotation marks without fabricating speakers", () => {
   const sample = [
-    "凯尔希总是忙碌的，你的声音把她从沉思里唤醒。",
-    "“博士，是有任何疑惑吗？",
-    "还是说失去记忆的你，对每个人都有强烈且平等的好奇？”她问。",
-    "你说：“好奇并不平等。”",
-    "“为什么？”",
-    "“不知道，只是我的本能。”",
-    "无论巴别塔还是罗德岛，“博士”这个词汇都意味着万中无一。",
+    "",
+    "“W向你提起了‘特蕾西娅’这个名字？”",
+    "凯尔希放下医疗报告，她的表情最初是惊讶，三秒之后是悲伤，一秒之后又变成镇定。",
+    "“博士，现在你还不需要知道她，知道也没用……我不是在骗你。”",
+    "“她是谁？”你问。",
+    "“对罗德岛，对你我都很重要的人。”",
+    "“对W也是吗？”",
+    "“她？”凯尔希露出一丝轻蔑，“她对特蕾西娅一无所知，只是为王者着迷。”",
+    "   ",
   ].join("\n");
-  const pieces = parseKojoPieces(sample, "凯尔希", "博士");
+  const pieces = parseKojoPieces(sample);
   assert.deepEqual(pieces, [
-    { kind: "text", text: "凯尔希总是忙碌的，你的声音把她从沉思里唤醒。" },
-    {
-      kind: "speech",
-      speaker: "凯尔希",
-      text: "博士，是有任何疑惑吗？\n还是说失去记忆的你，对每个人都有强烈且平等的好奇？",
-    },
-    { kind: "speech", speaker: "博士", text: "好奇并不平等。" },
-    { kind: "speech", speaker: "凯尔希", text: "为什么？" },
-    { kind: "speech", speaker: "博士", text: "不知道，只是我的本能。" },
-    { kind: "text", text: "无论巴别塔还是罗德岛，“博士”这个词汇都意味着万中无一。" },
+    { kind: "text", text: "“W向你提起了‘特蕾西娅’这个名字？”" },
+    { kind: "text", text: "凯尔希放下医疗报告，她的表情最初是惊讶，三秒之后是悲伤，一秒之后又变成镇定。" },
+    { kind: "text", text: "“博士，现在你还不需要知道她，知道也没用……我不是在骗你。”" },
+    { kind: "text", text: "“她是谁？”你问。" },
+    { kind: "text", text: "“对罗德岛，对你我都很重要的人。”" },
+    { kind: "text", text: "“对W也是吗？”" },
+    { kind: "text", text: "“她？”凯尔希露出一丝轻蔑，“她对特蕾西娅一无所知，只是为王者着迷。”" },
   ]);
+  assert.equal(
+    pieces.some((piece) => piece.kind === "speech"),
+    false,
+  );
 });
 
 test("parseKojoJsonl parses valid entries and rejects malformed input", () => {
@@ -240,10 +243,10 @@ test("kojo engine enforces premise fail-closed rules, weights, room tags, interp
 
   const read = act(session, "stamina.read.amiya");
   const readStory = read.frame.packets.find(
-    (p) => p.kind === "story" && p.facts.target === "amiya" && p.story?.some((x) => x.kind === "speech"),
+    (p) => p.kind === "story" && p.facts.target === "amiya" && p.story?.some((x) => x.text.includes("测试典籍")),
   );
   assert.ok(readStory?.kind === "story");
-  assert.deepEqual(readStory.story, [{ kind: "speech", speaker: "阿米娅", text: "博士在读《测试典籍》吗？" }]);
+  assert.deepEqual(readStory.story, [{ kind: "text", text: "“博士在读《测试典籍》吗？”" }]);
 
   assert.equal(session.handle({ t: "save", slot: "slot-1" }).status, 200);
   const beforeReload = act(session, `${TALK_ACTION}.amiya`).frame.packets.find((p) => p.kind === "story")?.story;
@@ -254,10 +257,10 @@ test("kojo engine enforces premise fail-closed rules, weights, room tags, interp
 
   const meal = act(session, "stamina.meal.amiya");
   const mealStory = meal.frame.packets.find(
-    (p) => p.kind === "story" && p.facts.target === "amiya" && p.story?.some((x) => x.kind === "speech"),
+    (p) => p.kind === "story" && p.facts.target === "amiya" && p.story?.some((x) => x.text.includes("早餐")),
   );
   assert.ok(mealStory?.kind === "story");
-  assert.deepEqual(mealStory.story, [{ kind: "speech", speaker: "阿米娅", text: "今天的早餐很香呢。" }]);
+  assert.deepEqual(mealStory.story, [{ kind: "text", text: "“今天的早餐很香呢。”" }]);
 
   const soloRoom = definePlugin({
     id: "solo_room",

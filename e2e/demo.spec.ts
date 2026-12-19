@@ -91,7 +91,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await page.keyboard.press("1");
   await choose(page, "聊天");
   await page.locator(".er-summary").waitFor();
-  assert.match(await page.getByRole("log").innerText(), /阿米娅：.*好感度.*\+1/s);
+  assert.match(await page.getByRole("log").innerText(), /“.*好感度.*\+1/s);
   assert.equal(await badge.textContent(), "好感度:1(G)");
   const other = watch(await desktop.newPage());
   await other.goto(running.url, { waitUntil: "networkidle" });
@@ -117,7 +117,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await choose(page, "聊天");
   assert.match(
     (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
-    /阿米娅：「(凯尔希医生教导过我|作为罗德岛的领导者)/,
+    /“(凯尔希医生教导过我|作为罗德岛的领导者)/,
   );
   assert.match((await page.locator('.er-packet[data-packet="summary"]').textContent()) ?? "", /1 → 2/);
 

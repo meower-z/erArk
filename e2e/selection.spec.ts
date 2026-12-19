@@ -75,7 +75,7 @@ test("short dialogue stays on stage, one-time stories open first and close by cl
   assert.equal(await preview.count(), 0);
   await choose(page, "聊天");
   assert.equal(await page.locator(".er-result button").count(), 0);
-  assert.match(await preview.innerText(), /阿米娅：.*好感度.*\+1/s);
+  assert.match(await preview.innerText(), /“.*好感度.*\+1/s);
   assert.doesNotMatch(await preview.innerText(), /交谈了一会儿|→/);
   assert.ok(
     await preview.evaluate((el) => {
@@ -95,7 +95,7 @@ test("short dialogue stays on stage, one-time stories open first and close by cl
     }
     assert.equal(await preview.count(), 0);
   }
-  await readPreview(".er-speaker");
+  await readPreview(".er-story-body p");
   await page.getByRole("button", { name: "行动记录" }).click();
   const history = page.getByRole("dialog", { name: "行动记录" });
   assert.equal(await history.locator("header h2").innerText(), "行动记录");
@@ -132,8 +132,8 @@ test("shared activities show the whole reply first and keep the original turn in
   await choose(page, "品尝美食");
   const preview = page.getByRole("log");
   assert.equal(await page.locator(".er-result button").count(), 0);
-  assert.match(await preview.innerText(), /^阿米娅：「.*早餐.*体力.*\+2/s);
-  assert.doesNotMatch(await preview.innerText(), /拿起叉子|仔细地品尝|吃完了早餐/);
+  assert.match(await preview.innerText(), /早餐.*体力.*\+2/s);
+  assert.doesNotMatch(await preview.innerText(), /吃完了早餐/);
   await page.getByRole("button", { name: "行动记录" }).click();
   const dialog = page.getByRole("dialog");
   const full = await dialog.locator(".er-round").last().innerText();
@@ -142,7 +142,7 @@ test("shared activities show the whole reply first and keep the original turn in
   await page.keyboard.press("Escape");
   await choose(page, "前往博士办公室");
   await choose(page, "处理公务");
-  assert.match(await preview.innerText(), /^凯尔希：「你每天都会接触很多干员/);
+  assert.match(await preview.innerText(), /你每天都会接触很多干员/);
   assert.match(await preview.innerText(), /体力.*-12.*阿米娅来到了博士办公室/s);
   assert.equal(await preview.locator(".er-deltas").isVisible(), true);
   await page.getByRole("button", { name: "阿米娅", exact: true }).click();

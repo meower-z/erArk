@@ -210,9 +210,14 @@ test("talk starts and talks cleanly from config with favorability disabled", asy
       ["story"],
     );
     const packet = res.frame.packets[0];
-    const piece = packet?.kind === "story" ? packet.story?.find((item) => item.kind === "speech") : undefined;
-    assert.ok(piece && piece.speaker === "阿米娅");
-    lines.add(piece.text);
+    assert.ok(packet?.kind === "story" && packet.story && packet.story.length > 0);
+    assert.equal(
+      packet.story.every((item) => item.kind === "text"),
+      true,
+    );
+    const rendered = packet.story.map((item) => item.text).join("\n");
+    assert.doesNotMatch(rendered, /\{[^}]+\}/);
+    lines.add(rendered);
   }
   assert.equal(lines.size, 2);
   assert.equal(session.crashed, false);

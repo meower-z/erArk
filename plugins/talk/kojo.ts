@@ -227,5 +227,5 @@ export function renderKojo(
     ...(foodName !== undefined ? { foodName } : {}),
     ...(ctx.duration !== undefined ? { makeFoodTime: ctx.duration } : {}),
   });
-  return parseKojoPieces(text, targetDisplay, playerName);
+  return parseKojoPieces(text);
 }

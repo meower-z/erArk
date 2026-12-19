@@ -96,10 +96,13 @@ test("the default daily map starts the player in the dorm and lets them talk to 
   const amiyaTalk = act(session, `${TALK_ACTION}.amiya`);
   const amiyaStory = amiyaTalk.frame.packets[0]?.kind === "story" ? amiyaTalk.frame.packets[0].story : undefined;
   assert.ok(amiyaStory && amiyaStory.length > 0);
-  const amiyaSpeech = amiyaStory.find((piece) => piece.kind === "speech");
-  assert.equal(amiyaSpeech?.speaker, "阿米娅");
-  assert.match(amiyaSpeech?.text ?? "", /全神贯注|罗德岛的领导者/);
-  assert.doesNotMatch(amiyaStory.map((piece) => piece.text).join("\n"), /\{[^}]+\}/);
+  assert.equal(
+    amiyaStory.every((piece) => piece.kind === "text"),
+    true,
+  );
+  const amiyaText = amiyaStory.map((piece) => piece.text).join("\n");
+  assert.match(amiyaText, /“.*(全神贯注|罗德岛的领导者)/);
+  assert.doesNotMatch(amiyaText, /\{[^}]+\}/);
 
   walk(session, "hall_a", "leisure_gate", "medical_gate", "core_gate", "corridor", "office");
   assert.deepEqual(scene(session), {

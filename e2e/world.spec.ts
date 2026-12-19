@@ -89,7 +89,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   await choose(page, "聊天");
   assert.match(
     (await page.locator(".er-story-body").last().textContent()) ?? "",
-    /阿米娅：「(凯尔希医生教导过我|作为罗德岛的领导者)/,
+    /“(凯尔希医生教导过我|作为罗德岛的领导者)/,
   );
 
   await choose(page, "前往走廊");
@@ -100,7 +100,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   await choose(page, "聊天");
   assert.match(
     (await page.locator(".er-story-body").last().textContent()) ?? "",
-    /凯尔希：「(博士，是有任何疑惑吗|言辞，有时是倾诉者的钥匙)/,
+    /“(博士，是有任何疑惑吗|言辞，有时是倾诉者的钥匙)/,
   );
   assert.match(await page.getByRole("log").innerText(), /肚子有些饿了/);
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:44 · 清晨");
