@@ -3,12 +3,15 @@ import {
   type Activity,
   type EntityId,
   entityField,
+  entityMap,
+  globalField,
   globalMap,
   type Json,
   type ReadView,
   type TriggerView,
   WATCH_ACTIONS,
   WATCH_CLOCK,
+  type WriteHandle,
 } from "@erark/kernel";
 import { type DayClockView, dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
 import { addFavorability, favorabilityOf, favorabilityPlugin } from "@erark/plugin-favorability";
@@ -23,7 +26,17 @@ import {
   worldPlugin,
 } from "@erark/plugin-world";
 import type { NarrativePiece, StoryPacket } from "@erark/protocol";
-import { ACTIONS, DECIDE_NPC, EVENTS, FIELDS, INSTRUCTIONS, MAPS, NARRATE, ON_TIME_ELAPSE } from "@erark/session";
+import {
+  ACTIONS,
+  DECIDE_NPC,
+  EVENTS,
+  FIELDS,
+  INSTRUCTIONS,
+  MAPS,
+  NARRATE,
+  ON_TIME_ELAPSE,
+  ON_TURN,
+} from "@erark/session";
 import { chooseKojo, renderKojo, resolveKojoCatalog } from "./kojo.ts";
 import {
   COOL_OFF_ACTION,
@@ -129,9 +142,13 @@ export interface StoryEventDef extends Conditions {
   readonly story: readonly NarrativePiece[];
 }
 
+type ReactionLine = { readonly id: string; readonly target: EntityId | null };
+
 export const DIALOGUES: Point<DialogueEntry> = definePoint<DialogueEntry>("talk.dialogues");
 export const STORY_EVENTS: Point<StoryEventDef> = definePoint<StoryEventDef>("talk.story_events");
 const LAST_TALK = entityField<string>("talk.last_line", "");
+const LAST_ACTION_LINE = entityMap<string>("talk.last_action_line");
+const TURN_REACTIONS = globalField<readonly ReactionLine[]>("talk.turn_reactions", []);
 const SEEN_EVENTS = globalMap<number>("talk.seen_events");
 
 const FALLBACK_LINE = "谢谢您抽空陪我聊一会儿，博士。";
@@ -146,11 +163,11 @@ function parseTalkTarget(v: TriggerView, actor: EntityId, args: Json): EntityId 
   return target;
 }
 
-function matches(v: TriggerView, assembly: Assembly, rule: DialogueEntry | StoryEventDef): boolean {
+function matches(v: TriggerView, assembly: Assembly, rule: DialogueEntry | StoryEventDef, clock = v.clock): boolean {
   if (rule.rooms && !rule.rooms.includes(locationOf(v, v.playerId))) return false;
   if (rule.periods || rule.minDay !== undefined) {
     if (!assembly.plugins.includes(dayCyclePlugin)) return false;
-    const { day, period } = getDayClock(v.clock);
+    const { day, period } = getDayClock(clock);
     if (day < (rule.minDay ?? 1) || (rule.periods && !rule.periods.includes(period))) return false;
   }
   if (rule.tired !== undefined) {
@@ -184,17 +201,27 @@ function specificity(line: DialogueEntry) {
 interface LineFilter {
   readonly together?: boolean;
   readonly outcome?: InteractionOutcome;
+  readonly clock?: number;
+}
+
+function previousLineId(r: ReadView, entity: EntityId, action: string): string {
+  return r.getEntityMap(LAST_ACTION_LINE, entity, action) ?? r.getEntity(LAST_TALK, entity);
+}
+
+function recordLineId(w: WriteHandle, entity: EntityId, action: string, id: string | undefined): void {
+  if (id) w.putEntityMap(LAST_ACTION_LINE, entity, action, id);
 }
 
 function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action: string, filter: LineFilter = {}) {
-  const { together = false, outcome } = filter;
+  const { together = false, outcome, clock = r.clock } = filter;
   const angry = action === TALK_ACTION && moodOf(r, target) === "angry";
-  const previous = r.getEntity(LAST_TALK, target);
+  const previous = previousLineId(r, target, action);
   const entry = chooseKojo(r, assembly, {
     action,
     target,
     previousId: previous,
-    ...(angry ? { outcome: "refuse" as const } : filter),
+    clock,
+    ...(angry ? { outcome: "refuse" as const } : { together, ...(outcome !== undefined ? { outcome } : {}) }),
   });
   if (entry) return entry.id;
   const matchesAction = assembly
@@ -207,7 +234,7 @@ function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action:
         (outcome ? line.outcome === outcome : line.outcome === undefined) &&
         (!angry || Boolean(line.moods?.length)) &&
         (!line.chapter || lastReadChapter(r, assembly, line.chapter.bookId) === line.chapter.index) &&
-        matches(r, assembly, line),
+        matches(r, assembly, line, clock),
     );
   if (matchesAction.length < 2) return matchesAction[0]?.[0];
   const alternatives = matchesAction.filter(([id]) => id !== previous);
@@ -215,6 +242,39 @@ function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action:
   const best = alternatives.filter(([, line]) => specificity(line) === context);
   const stage = Math.max(...best.map(([, line]) => line.minFavorability ?? 0));
   return r.rng("talk.line", target).choice(best.filter(([, line]) => (line.minFavorability ?? 0) === stage))?.[0];
+}
+
+function selectReactions(w: WriteHandle, activity: Activity, assembly: Assembly): readonly ReactionLine[] {
+  const { action, args, start } = activity;
+  const room = locationOf(w, w.playerId);
+  const explicitTarget = targetFromArgs(args);
+  const companion =
+    typeof explicitTarget === "string"
+      ? { id: explicitTarget, present: stayedWithPlayer(w, explicitTarget, start) }
+      : companionOf(w, activity);
+  if (companion && !companion.present) return [];
+  const targets = companion ? [companion.id] : npcsInRoom(w, room).filter((id) => stayedWithPlayer(w, id, start));
+  const reactions: ReactionLine[] = [];
+  let hasTargetKojo = false;
+  for (const target of targets) {
+    const id = chooseLineId(w, assembly, target, action, { together: !!companion, clock: start });
+    if (!id) continue;
+    recordLineId(w, target, action, id);
+    if (resolveKojoCatalog(assembly).byId.has(id)) hasTargetKojo = true;
+    reactions.push({ target, id });
+  }
+  if (!hasTargetKojo && !companion) {
+    const id = chooseKojo(w, assembly, {
+      action,
+      clock: start,
+      previousId: previousLineId(w, w.playerId, action),
+    })?.id;
+    if (id) {
+      recordLineId(w, w.playerId, action, id);
+      reactions.unshift({ target: null, id });
+    }
+  }
+  return reactions;
 }
 
 function resolveLinePieces(
@@ -254,11 +314,23 @@ export const talkPlugin: PluginDef = definePlugin({
   requires: [worldPlugin],
   contributions: [
     contribute(FIELDS, LAST_TALK.id, LAST_TALK),
+    contribute(FIELDS, TURN_REACTIONS.id, TURN_REACTIONS),
     ...RELATION_FIELDS.map((field) => contribute(FIELDS, field.id, field)),
+    contribute(MAPS, LAST_ACTION_LINE.id, LAST_ACTION_LINE),
     contribute(MAPS, SEEN_EVENTS.id, SEEN_EVENTS),
     contribute(ON_TIME_ELAPSE, "talk.mood_cycle", (w, from, to, assembly) =>
       onRelationTimeElapse(w, from, to, assembly),
     ),
+    contribute(ON_TURN, "talk.reactions", {
+      after(w, ctx, _prepared, assembly) {
+        const settled = ctx.report.settled.find((s) => s.who === w.playerId);
+        if (!settled || settled.activity.action === TALK_ACTION || isRelationAction(settled.activity.action)) {
+          w.setGlobal(TURN_REACTIONS, []);
+          return;
+        }
+        w.setGlobal(TURN_REACTIONS, selectReactions(w, settled.activity, assembly));
+      },
+    }),
     contribute(DECIDE_NPC, "talk.leave", (r, actor, assembly) => decideLeave(r, actor, assembly)),
     contribute(EVENTS, "talk.events", {
       scope: "global",
@@ -291,7 +363,9 @@ export const talkPlugin: PluginDef = definePlugin({
         setTalkInterrupted(w, target, false);
         const angry = moodOf(w, target) === "angry";
         if (!angry && assembly.plugins.includes(favorabilityPlugin)) addFavorability(w, target, 1);
-        w.setEntity(LAST_TALK, target, chooseLineId(w, assembly, target, TALK_ACTION) ?? "");
+        const id = chooseLineId(w, assembly, target, TALK_ACTION, { clock: activity.start });
+        w.setEntity(LAST_TALK, target, id ?? "");
+        recordLineId(w, target, TALK_ACTION, id);
       },
     }),
     ...RELATION_ACTIONS.map(({ action }) =>
@@ -300,8 +374,11 @@ export const talkPlugin: PluginDef = definePlugin({
         start: (w, _actor, activity, assembly) => startRelationAction(w, activity, assembly, action),
         end: (w, _actor, activity, assembly) =>
           endRelationAction(w, activity, assembly, action, (target, outcome) => {
-            const id = outcome && chooseLineId(w, assembly, target, action, { outcome });
+            const id = outcome
+              ? chooseLineId(w, assembly, target, action, { outcome, clock: activity.start })
+              : undefined;
             w.setEntity(LAST_TALK, target, id ?? "");
+            recordLineId(w, target, action, id);
           }),
       }),
     ),
@@ -346,28 +423,10 @@ export const talkPlugin: PluginDef = definePlugin({
         const pieces = resolveLinePieces(r, assembly, r.getEntity(LAST_TALK, target), settled.activity, room, target);
         return narrateRelationAction(r, assembly, action, target, ctx.afterNow, room, pieces);
       }
-      const explicitTarget = targetFromArgs(args);
-      const companion =
-        typeof explicitTarget === "string"
-          ? { id: explicitTarget, present: stayedWithPlayer(r, explicitTarget, settled.activity.start) }
-          : companionOf(r, settled.activity);
-      if (companion && !companion.present) return null;
-      const targets = companion
-        ? [companion.id]
-        : npcsInRoom(r, room).filter((id) => stayedWithPlayer(r, id, settled.activity.start));
       const reactions: StoryPacket[] = [];
-      let hasTargetKojo = false;
-      for (const target of targets) {
-        const id = chooseLineId(r, assembly, target, action, { together: !!companion });
-        if (!id) continue;
-        if (resolveKojoCatalog(assembly).byId.has(id)) hasTargetKojo = true;
-        const pieces = resolveLinePieces(r, assembly, id, settled.activity, room, target);
-        if (pieces) reactions.push({ kind: "story", facts: { ...facts, target }, story: pieces });
-      }
-      if (!hasTargetKojo && !companion) {
-        const id = chooseKojo(r, assembly, { action })?.id;
-        const solo = resolveLinePieces(r, assembly, id, settled.activity, room);
-        if (solo) reactions.unshift({ kind: "story", facts, story: solo });
+      for (const { target, id } of r.getGlobal(TURN_REACTIONS)) {
+        const pieces = resolveLinePieces(r, assembly, id, settled.activity, room, target ?? undefined);
+        if (pieces) reactions.push({ kind: "story", facts: target ? { ...facts, target } : facts, story: pieces });
       }
       return reactions;
     }),

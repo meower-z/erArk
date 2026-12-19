@@ -37,6 +37,7 @@ export interface PremiseContext {
   readonly room: string;
   readonly target?: EntityId;
   readonly perspective: "player" | "npc";
+  readonly clock?: number;
 }
 
 function compareOp(actual: number, op: string, threshold: number): boolean {
@@ -102,7 +103,7 @@ function evaluateTimePremise(token: string, ctx: PremiseContext): boolean | unde
     }
     return undefined;
   }
-  const { day, minuteOfDay } = getDayClock(ctx.view.clock);
+  const { day, minuteOfDay } = getDayClock(ctx.clock ?? ctx.view.clock);
   const hour = Math.floor(minuteOfDay / 60);
   switch (token) {
     case "time_day":

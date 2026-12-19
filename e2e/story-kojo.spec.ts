@@ -129,3 +129,36 @@ for (const companion of [
     assert.match(coffeeText, /咖啡/);
   });
 }
+
+test("nighttime sleep at 22:00 never selects daytime sleep kojo across repeated nights", async (t) => {
+  const page = await openGame(t);
+  for (let night = 0; night < 6; night++) {
+    await choose(page, "等待一个小时", 15);
+    await choose(page, "睡觉");
+    const sleepText = await page.locator(".er-round").last().innerText();
+    assert.doesNotMatch(sleepText, /阳光|白天|明亮的房间/);
+    if (await page.getByRole("dialog", { name: "行动结果" }).isVisible()) {
+      await dismissResultDialog(page);
+    } else if (await page.getByRole("log").isVisible()) {
+      await page.getByRole("log").click();
+    }
+  }
+});
+
+test("consecutive reading turns with Amiya vary across turns without repeating back-to-back", async (t) => {
+  const page = await openGame(t);
+  await travel(page, "食堂", "生活娱乐区");
+  await choose(page, "邀请同行");
+  await travel(page, "图书馆", "图书馆");
+  const replies: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    await choose(page, "读书");
+    const stories = await page.locator('.er-round:last-child .er-packet[data-packet="story"]').allInnerTexts();
+    const reply = stories[stories.length - 1] ?? "";
+    assert.ok(reply.length > 0);
+    if (replies.length > 0) assert.notEqual(reply, replies[replies.length - 1]);
+    replies.push(reply);
+    await dismissResultDialog(page);
+  }
+  assert.ok(new Set(replies).size >= 2);
+});

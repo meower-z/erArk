@@ -112,6 +112,7 @@ export interface KojoQuery {
   readonly together?: boolean;
   readonly previousId?: string;
   readonly perspective?: "player" | "npc";
+  readonly clock?: number;
 }
 
 function weightedPickTier(r: ReadView, salt: string, tiers: readonly (readonly [number, readonly KojoEntry[]])[]) {
@@ -158,6 +159,7 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
       room,
       ...(target !== undefined ? { target } : {}),
       perspective,
+      ...(query.clock !== undefined ? { clock: query.clock } : {}),
     });
     if (baseWeight <= 0) continue;
 
