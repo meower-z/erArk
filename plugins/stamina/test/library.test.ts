@@ -268,7 +268,7 @@ test("currentBookTitle tracks the actual borrowed book read in seated rooms and 
   act(session, readPickChoiceId(BOOK_B.id));
   assert.equal(title(), BOOK_B.title);
 
-  const TITLE_ONLY = defineView<string>("fixture.title_only");
+  const TITLE_ONLY = defineView<string>("no_stamina_probe.title_only");
   const withoutStamina = createSession({
     assembly: assemble([
       worldPlugin,
