@@ -13,6 +13,8 @@ export {
 export { FEATURED_STORIES, Scrollback, StoryPacketView, SummaryPacketView } from "./results.tsx";
 export { applyFrame, createRpcTransport, formatGameTime, type RpcTransport, selectEnabledPlugins } from "./rpc.ts";
 export {
+  CHOICE_DIALOGS,
+  type ChoiceDialogProps,
   Choices,
   type Command,
   DividerRule,

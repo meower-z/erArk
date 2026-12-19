@@ -18,8 +18,13 @@ export function DividerRule() {
   return <hr class="er-divider" />;
 }
 
+export interface ChoiceDialogProps {
+  readonly onClose: () => void;
+}
+
 export const PLAY_LAYOUT = definePoint<ComponentType>("web.play_layout");
 export const PINNED_COMMANDS = definePoint<true>("web.pinned_commands");
+export const CHOICE_DIALOGS = definePoint<ComponentType<ChoiceDialogProps>>("web.choice_dialogs");
 
 export interface Command {
   readonly id: string | null;
@@ -30,18 +35,28 @@ export interface Command {
 export function Choices({ commands }: { commands?: readonly Command[] | undefined }) {
   const { assembly, snapshot, waiting, crashed, act } = useGame();
   const choices: readonly Command[] = commands ?? snapshot.choices;
+  const [openDialog, setOpenDialog] = useState<string | null>(null);
+  const Dialog =
+    !crashed && openDialog !== null && choices.some((choice) => choice.id === openDialog)
+      ? assembly.get(CHOICE_DIALOGS, openDialog)
+      : undefined;
+  useLayoutEffect(() => {
+    if (openDialog !== null && Dialog === undefined) setOpenDialog(null);
+  }, [openDialog, Dialog]);
   const pinned: ComponentChildren[] = [];
   const local: ComponentChildren[] = [];
   for (const { id, label, primary } of choices) {
     const group = id && assembly.get(PINNED_COMMANDS, id) ? pinned : local;
+    const hasDialog = id !== null && assembly.get(CHOICE_DIALOGS, id) !== undefined;
     group.push(
       <button
         key={id ?? label}
         type="button"
         class="er-choice"
         data-primary={primary}
+        aria-haspopup={hasDialog ? "dialog" : undefined}
         disabled={id === null || waiting || crashed}
-        onClick={id === null ? undefined : () => act(id)}
+        onClick={id === null ? undefined : hasDialog ? () => setOpenDialog(id) : () => act(id)}
       >
         {label}
       </button>,
@@ -63,18 +78,21 @@ export function Choices({ commands }: { commands?: readonly Command[] | undefine
     return () => observer.disconnect();
   }, [choices, syncOverflow]);
   return (
-    <section class="er-choices" aria-label="可执行指令" data-pinned={pinned.length > 0 || undefined}>
-      {choices.length ? (
-        <>
-          <div ref={localRef} class="er-local" onScroll={syncOverflow}>
-            {local}
-          </div>
-          {pinned.length > 0 && <div class="er-pinned">{pinned}</div>}
-        </>
-      ) : (
-        "暂无可用指令"
-      )}
-    </section>
+    <>
+      <section class="er-choices" aria-label="可执行指令" data-pinned={pinned.length > 0 || undefined}>
+        {choices.length ? (
+          <>
+            <div ref={localRef} class="er-local" onScroll={syncOverflow}>
+              {local}
+            </div>
+            {pinned.length > 0 && <div class="er-pinned">{pinned}</div>}
+          </>
+        ) : (
+          "暂无可用指令"
+        )}
+      </section>
+      {Dialog && <Dialog onClose={() => setOpenDialog(null)} />}
+    </>
   );
 }
 
