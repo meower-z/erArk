@@ -172,6 +172,14 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
   assert.match(byChar.get("amiya") ?? "", /日程本/);
   assert.match(byChar.get("kaltsit") ?? "", /烘焙度/);
   assert.notEqual(byChar.get("amiya"), byChar.get("kaltsit"));
+  for (const excluded of ["amiya:68", "amiya:69", "amiya:70", "kaltsit:19"]) {
+    assert.equal(catalog.byId.has(excluded), false, `ask_make_coffee entry ${excluded} must not map to stamina.coffee`);
+  }
+  const kaltsitLoverHand = catalog.byId.get("kaltsit:50");
+  assert.ok(kaltsitLoverHand);
+  assert.equal(kaltsitLoverHand.action, "talk.hand_in_hand");
+  assert.equal(kaltsitLoverHand.adultOnly, true);
+  assert.ok(kaltsitLoverHand.premises.includes("love_ge_3"));
 });
 
 test("rhodes_island, favorability, and talk each toggle off cleanly", () => {

@@ -16,9 +16,6 @@
 {"id":"amiya:54","action":"talk.apologize","premises":["sys_0"],"template":"\\n“博士......下次请不要再做那种事情了......”\\n{TargetName}低着头。\\n道歉没有效果。","outcome":"refuse","characterId":"amiya","requiresTarget":true}
 {"id":"amiya:65","action":"talk.talk","premises":["sys_0","in_deck","time_night"],"template":"\\n与{TargetName}一同登上了甲板眺望着。\\n“漫漫长夜之后，我们会目睹黎明。”\\n{TargetName}抬着头，呆呆地望着暗淡的夜空。","characterId":"amiya","requiresTarget":true}
 {"id":"amiya:67","action":"talk.listen_complaint","premises":["sys_0"],"template":"\\n{TargetName}向你抱怨着工作中的不顺心，很快，她重新露出了笑脸。","outcome":"accept","characterId":"amiya","requiresTarget":true}
-{"id":"amiya:68","action":"stamina.coffee","premises":["sys_0"],"template":"\\n“咖啡吗博士？好的！马上来！”\\n{TargetName}立刻起身去准备咖啡了。","characterId":"amiya","requiresTarget":true}
-{"id":"amiya:69","action":"stamina.coffee","premises":["sys_0"],"template":"\\n“咖啡？好的！要加糖吗博士？”\\n{TargetName}立刻起身去准备咖啡了。","characterId":"amiya","requiresTarget":true}
-{"id":"amiya:70","action":"stamina.coffee","premises":["sys_0"],"template":"\\n“累了吗博士？稍等几分钟，咖啡马上就好！”\\n{TargetName}立刻起身去准备咖啡了。","characterId":"amiya","requiresTarget":true}
 {"id":"amiya:71","action":"stamina.read","premises":["sys_0"],"template":"\\n“博士在看什么书呢？{BookName}？”\\n{TargetName}悄悄贴到你耳边。","characterId":"amiya","requiresTarget":true,"togetherOnly":true}
 {"id":"amiya:72","action":"stamina.read","premises":["sys_0"],"template":"\\n{TargetName}站在你身后，踮着脚越过你的肩膀看向书页。\\n“{BookName}？看起来好难......不过我会好好努力的，博士！努力让大家......”\\n{TargetName}露出了坚定的神色。","characterId":"amiya","requiresTarget":true,"togetherOnly":true}
 {"id":"amiya:73","action":"stamina.read","premises":["sys_0"],"template":"\\n{TargetName}站在你身后，踮着脚看向书页。\\n“咦？{BookName}？这本我读过！啊......”\\n{TargetName}意识到自己的声音有些大，突然压低了声音。","characterId":"amiya","requiresTarget":true,"togetherOnly":true}
