@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { assemble, contribute, definePlugin, definePoint } from "@erark/base";
 import type { Frame, StoryPacket, SummaryPacket } from "@erark/protocol";
+import { filterTopLevelChoices, hasResultPanel, panelActionsFor, RESULT_PANELS } from "../src/panels.ts";
 import { applyFrame, applyPacketTurns, createRpcTransport, formatGameTime, selectEnabledPlugins } from "../src/rpc.ts";
 
 const story1: StoryPacket = {
@@ -199,4 +200,64 @@ test("RPC rejects malformed menu metadata and invalid save slots", async () => {
     const send = createRpcTransport(`data:application/json,${body}`);
     await assert.rejects(() => send({ t: "hello" }), /Invalid frame payload/);
   }
+});
+
+test("RESULT_PANELS filters owned choices out of the main bar and resolves panel actions for the active packet", () => {
+  const plugin = definePlugin({
+    id: "demo",
+    contributions: [
+      contribute(RESULT_PANELS, "demo.bag", {
+        owns: (id) => id === "demo.use" || id.startsWith("demo.use."),
+        matches: (packet, id) => {
+          const wanted = packet.facts.target ? `demo.use.${packet.facts.target}` : "demo.use";
+          return id === wanted;
+        },
+      }),
+      contribute(RESULT_PANELS, "demo.box", {
+        owns: (id) => id === "demo.put" || id === "demo.take",
+      }),
+    ],
+  });
+  const assembly = assemble([plugin]);
+  const choices = [
+    { id: "demo.bag", label: "背包" },
+    { id: "demo.use", label: "使用" },
+    { id: "demo.use.a", label: "使用" },
+    { id: "demo.use.b", label: "使用" },
+    { id: "demo.box", label: "箱子" },
+    { id: "demo.put", label: "放入" },
+    { id: "demo.take", label: "取出" },
+  ];
+  assert.deepEqual(
+    filterTopLevelChoices(assembly, choices).map((c) => c.id),
+    ["demo.bag", "demo.box"],
+  );
+  const plain = assemble([]);
+  assert.equal(filterTopLevelChoices(plain, choices), choices);
+
+  const bagSolo: StoryPacket = {
+    kind: "story",
+    facts: { now: 0, actor: "p", action: "demo.bag" },
+    notice: [{ kind: "text", text: "背包" }],
+  };
+  const bagA: StoryPacket = { ...bagSolo, facts: { ...bagSolo.facts, target: "a" } };
+  const boxPacket: StoryPacket = { ...bagSolo, facts: { ...bagSolo.facts, action: "demo.box" } };
+
+  assert.deepEqual(
+    panelActionsFor(assembly, [bagSolo], choices).map((c) => c.id),
+    ["demo.use"],
+  );
+  assert.deepEqual(
+    panelActionsFor(assembly, [bagA, bagA], choices).map((c) => c.id),
+    ["demo.use.a"],
+  );
+  assert.deepEqual(
+    panelActionsFor(assembly, [boxPacket], choices).map((c) => c.id),
+    ["demo.put", "demo.take"],
+  );
+  assert.deepEqual(panelActionsFor(assembly, [story1], choices), []);
+
+  assert.equal(hasResultPanel(assembly, [[bagA]]), true);
+  assert.equal(hasResultPanel(assembly, [[story1]]), false);
+  assert.equal(hasResultPanel(assembly, []), false);
 });

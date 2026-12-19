@@ -1,8 +1,10 @@
 import { definePoint } from "@erark/base";
-import type { DeltaEntry, NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
+import type { Choice, DeltaEntry, NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
+import { panelActionsFor } from "./panels.ts";
 import { type Game, useGame } from "./provider.tsx";
+import "./results.css";
 
 function renderPieces(pieces: readonly NarrativePiece[]) {
   return pieces.map((p, i) =>
@@ -131,6 +133,7 @@ function ReadingBox({
       press = undefined;
     };
     const preventWordSelection = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest("button, a, input, select, textarea")) return;
       if (event.button === 0 && event.detail >= 2) event.preventDefault();
     };
     const read = (event: MouseEvent) => {
@@ -138,6 +141,7 @@ function ReadingBox({
       cancel();
       if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
         return;
+      if (event.target instanceof Element && event.target.closest("button, a, input, select, textarea")) return;
       if (
         event.detail &&
         (!start || start.top !== el.scrollTop || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8)
@@ -237,8 +241,22 @@ function summaryOf(steps: Game["result"]): SummaryPacket[] {
   return changes.size ? [{ kind: "summary", now, deltas: [...changes.values()] }] : [];
 }
 
+function ResultActions({ actions }: { readonly actions: readonly Choice[] }) {
+  const { act, waiting, crashed } = useGame();
+  if (!actions.length) return null;
+  return (
+    <div class="er-result-actions">
+      {actions.map((choice) => (
+        <button key={choice.id} type="button" disabled={waiting || crashed} onClick={() => act(choice.id)}>
+          {choice.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Result() {
-  const { result, assembly, dismissResult } = useGame();
+  const { result, assembly, dismissResult, allChoices } = useGame();
   if (!result.length) return null;
   const featured = result
     .flat()
@@ -246,6 +264,7 @@ export function Result() {
   const summary = summaryOf(result);
   if (featured.length) return <LogDialog featured round={[...featured, ...summary]} onClose={dismissResult} />;
   const stories = result.at(-1)?.filter((p): p is StoryPacket => p.kind === "story" && !!visible(p)) ?? [];
+  const actions = panelActionsFor(assembly, stories, allChoices);
   const lines = stories.filter((packet) => packet.story?.length);
   if (lines.length) {
     const replies = lines.flatMap((packet) => {
@@ -267,6 +286,7 @@ export function Result() {
       <aside class="er-result" aria-label="行动结果">
         <ReadingBox class="er-log" role="log" onDismiss={dismissResult}>
           {renderRound([...(replies.length ? replies : lines), ...summary, ...notices])}
+          <ResultActions actions={actions} />
         </ReadingBox>
       </aside>
     );
@@ -275,6 +295,7 @@ export function Result() {
   return (
     <ReadingBox role="log" class="er-log er-feedback" onDismiss={dismissResult}>
       {renderRound([...stories, ...summary])}
+      <ResultActions actions={actions} />
     </ReadingBox>
   );
 }
