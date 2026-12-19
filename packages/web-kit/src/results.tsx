@@ -1,7 +1,7 @@
 import { definePoint } from "@erark/base";
 import type { Choice, DeltaEntry, NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
 import type { ComponentChildren } from "preact";
-import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { panelActionsFor } from "./panels.ts";
 import { type Game, useGame } from "./provider.tsx";
 import "./results.css";
@@ -103,6 +103,15 @@ export function Scrollback() {
   );
 }
 
+function isPlainClick(event: MouseEvent) {
+  return !(event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey);
+}
+
+function isOutside(el: Element, event: MouseEvent) {
+  const { left, right, top, bottom } = el.getBoundingClientRect();
+  return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+}
+
 function advanceReading(el: HTMLElement, dismiss: () => void) {
   const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
   if (remaining <= 1) return dismiss();
@@ -139,8 +148,7 @@ function ReadingBox({
     const read = (event: MouseEvent) => {
       const start = press;
       cancel();
-      if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
-        return;
+      if (!isPlainClick(event)) return;
       if (event.target instanceof Element && event.target.closest("button, a, input, select, textarea")) return;
       if (
         event.detail &&
@@ -196,30 +204,58 @@ export function LogDialog({
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const close = useCallback(() => dialog.current?.close(), []);
+  const isRound = round !== undefined;
   useLayoutEffect(() => {
-    dialog.current?.showModal();
-    const log = dialog.current?.querySelector(".er-scrollback");
-    if (log && !round) log.scrollTop = log.scrollHeight;
-  }, [round]);
-  return (
-    <dialog onClose={onClose} ref={dialog} class="er-history" data-featured={featured} aria-labelledby="er-log-title">
+    const el = dialog.current;
+    if (!el) return;
+    if (!el.open) el.showModal();
+    if (!isRound) {
+      const log = el.querySelector(".er-scrollback");
+      if (log) log.scrollTop = log.scrollHeight;
+      return;
+    }
+    let press: { x: number; y: number; selected: string | undefined } | undefined;
+    const remember = (event: PointerEvent) => {
+      press =
+        event.target === el && isOutside(el, event)
+          ? { x: event.clientX, y: event.clientY, selected: window.getSelection()?.toString() }
+          : undefined;
+    };
+    const cancel = () => {
+      press = undefined;
+    };
+    const dismissBackdrop = (event: MouseEvent) => {
+      const start = press;
+      cancel();
+      if (event.target !== el || !isOutside(el, event) || !isPlainClick(event)) return;
+      if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) return;
+      const selected = window.getSelection()?.toString();
+      if (selected && selected !== start.selected) return;
+      el.close();
+    };
+    const controller = new AbortController();
+    const { signal } = controller;
+    el.addEventListener("pointerdown", remember, { signal });
+    el.addEventListener("pointercancel", cancel, { signal });
+    el.addEventListener("click", dismissBackdrop, { signal });
+    return () => controller.abort();
+  }, [isRound]);
+  return round ? (
+    <dialog onClose={onClose} ref={dialog} class="er-history" data-featured={featured} aria-label="行动结果">
+      <ReadingBox class="er-scrollback" onDismiss={close}>
+        {renderRound(round)}
+      </ReadingBox>
+    </dialog>
+  ) : (
+    <dialog onClose={onClose} ref={dialog} class="er-history" aria-labelledby="er-log-title">
       <header>
-        <h2 id="er-log-title">{round ? "行动结果" : "行动记录"}</h2>
-        <button
-          type="button"
-          aria-label={round ? "关闭结果并继续" : "关闭行动记录"}
-          onClick={() => dialog.current?.close()}
-        >
+        <h2 id="er-log-title">行动记录</h2>
+        <button type="button" aria-label="关闭行动记录" onClick={close}>
           关闭
         </button>
       </header>
-      {round ? (
-        <ReadingBox class="er-scrollback" onDismiss={() => dialog.current?.close()}>
-          {renderRound(round)}
-        </ReadingBox>
-      ) : (
-        <Scrollback />
-      )}
+      <Scrollback />
     </dialog>
   );
 }

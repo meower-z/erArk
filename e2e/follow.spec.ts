@@ -6,7 +6,7 @@ import test from "node:test";
 import type { Page } from "playwright-core";
 import { loadEnabledPluginIds } from "../apps/server/src/server.ts";
 import { dailyStatus, waitMinutes } from "./daily-actions.ts";
-import { choose, openGame, travel } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
 
 async function checkLayout(page: Page) {
   const metrics = await page.evaluate(() => ({
@@ -141,7 +141,7 @@ test("saving preserves follow state, sleeping separates the follower, and mobile
   assert.equal(await portraits.getByRole("button", { name: "凯尔希", pressed: true }).count(), 1);
   await waitMinutes(page, 12 * 60);
   await choose(page, "睡觉");
-  await page.getByRole("button", { name: "关闭结果并继续" }).click();
+  await dismissResultDialog(page);
   assert.equal(await page.locator(".er-clock").textContent(), "第2天 07:00 · 清晨");
   assert.equal(await portraits.getByRole("button").count(), 0);
 

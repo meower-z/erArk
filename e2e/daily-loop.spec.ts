@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { loadEnabledPluginIds } from "../apps/server/src/server.ts";
 import { dailyStatus, waitMinutes } from "./daily-actions.ts";
-import { choose, openGame, travel } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
 
 test("the Doctor follows both operators from breakfast through work, lunch and sleep to the next morning", async (t) => {
   const page = await openGame(t);
@@ -91,7 +91,7 @@ test("the Doctor follows both operators from breakfast through work, lunch and s
   assert.equal(await stamina.getAttribute("aria-valuetext"), "100/100");
   assert.equal(await work(), 4);
   assert.deepEqual(await notices.allTextContents(), ["【日常事件】新的一天"]);
-  await page.getByRole("button", { name: "关闭结果并继续" }).click();
+  await dismissResultDialog(page);
   await page.getByRole("button", { name: "行动记录" }).click();
   assert.deepEqual(await notices.allTextContents(), [
     "你躺回床上沉沉睡去。次日清晨醒来时，体力已经完全恢复。",
@@ -157,7 +157,7 @@ test("facilities and rotating leisure destinations stay reachable even when the 
   assert.equal(await page.getByRole("button", { name: "处理公务" }).count(), 0);
   await choose(page, "前往博士房间");
   await choose(page, "睡觉");
-  await page.getByRole("button", { name: "关闭结果并继续" }).click();
+  await dismissResultDialog(page);
   await waitMinutes(page, 540);
   await travel(page, "图书馆", "图书馆");
   assert.equal((await dailyStatus(page)).activity?.kaltsit, "查阅古籍文献");

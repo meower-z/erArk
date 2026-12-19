@@ -65,7 +65,11 @@ async function startServer(
   assert(addr !== null && typeof addr !== "string");
   return {
     url: `http://127.0.0.1:${addr.port}${prefix}/`,
-    close: () => new Promise<void>((ok, fail) => server.close((err) => (err ? fail(err) : ok()))),
+    close: () =>
+      new Promise<void>((ok, fail) => {
+        server.close((err) => (err ? fail(err) : ok()));
+        server.closeAllConnections();
+      }),
   };
 }
 
@@ -192,10 +196,14 @@ test("apps/web dist renders behind path prefix, handles choices, 409 resync, rel
       body: { enabledPlugins: [], snapshot: { rev, now, views: {}, choices }, packets: history, offset: 0 },
     };
   });
-  t.after(() => server.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await server.close();
+    }
+  });
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
@@ -317,10 +325,14 @@ test("web-kit PANELS atomic overwrite, desktop/mobile layout checks, and enabled
     };
   });
 
-  t.after(() => server.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await server.close();
+    }
+  });
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const checkLayout = async (target: import("playwright-core").Page) => {

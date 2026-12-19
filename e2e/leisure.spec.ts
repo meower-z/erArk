@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { waitMinutes } from "./daily-actions.ts";
-import { choose, openGame, travel } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
 
 test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved chapter next morning", async (t) => {
   const saveDir = await mkdtemp(join(tmpdir(), "erark-library-"));
@@ -43,7 +43,7 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   assert.doesNotMatch(await dialog.innerText(), /并肩翻看手头的书页/);
   assert.match(await dialog.innerText(), /《罗德岛慢行札记》· 第1章 晨雾与热汤/);
   assert.match(await dialog.innerText(), /阅读进度 1\/6/);
-  await button("关闭结果并继续").click();
+  await dismissResultDialog(page);
   assert.equal(await favor.innerText(), "好感度:1(G)");
   await button("存档").click();
   await slot.getByRole("button", { name: "保存" }).click();
@@ -52,34 +52,34 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await choose(page, "读书");
   assert.match(await dialog.innerText(), /第2章 棋声与旧胶片/);
   assert.match(await dialog.innerText(), /多媒体室一个人也会放完旧片呢/);
-  await button("关闭结果并继续").click();
+  await dismissResultDialog(page);
   assert.equal(await favor.innerText(), "好感度:1(G)");
   await button("读档").click();
   await slot.getByRole("button", { name: "读取" }).click();
   await dialog.waitFor({ state: "hidden" });
   await choose(page, "前往博士房间");
   await choose(page, "睡觉");
-  await button("关闭结果并继续").click();
+  await dismissResultDialog(page);
   await travel(page, "图书馆", "图书馆");
   assert.match(await page.locator(".er-clock").innerText(), /第2天/);
   await choose(page, "读书");
   assert.match(await dialog.innerText(), /第2章 棋声与旧胶片/);
   assert.doesNotMatch(await dialog.innerText(), /阿米娅/);
   for (const title of ["风沙与玻璃穹顶", "傍晚不熄的灯", "水汽与归途", "留给明天的页角"]) {
-    await button("关闭结果并继续").click();
+    await dismissResultDialog(page);
     await choose(page, "读书");
     assert.ok((await dialog.innerText()).includes(title));
   }
   assert.match(await dialog.innerText(), /已读完（6\/6）/);
-  await button("关闭结果并继续").click();
+  await dismissResultDialog(page);
   await choose(page, "读书");
   assert.match(await dialog.innerText(), /重读《罗德岛慢行札记》· 第1章/);
-  await button("关闭结果并继续").click();
+  await dismissResultDialog(page);
   await waitMinutes(page, 330);
   await choose(page, "读书");
   assert.match(await dialog.innerText(), /重读《罗德岛慢行札记》· 第2章/);
   assert.match(await dialog.innerText(), /久坐后去健身区活动筋骨/);
-  await button("关闭结果并继续").click();
+  await dismissResultDialog(page);
   await waitMinutes(page, 60);
   await choose(page, "读书");
   assert.match(await dialog.innerText(), /凯尔希中途按日程先离开了/);

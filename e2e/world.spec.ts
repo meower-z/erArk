@@ -13,7 +13,7 @@ import { createSession } from "../packages/session/src/index.ts";
 import { rhodesIslandPlugin } from "../plugins/rhodes_island/index.ts";
 import { PLAYER_START, worldPlugin } from "../plugins/world/index.ts";
 import { waitMinutes } from "./daily-actions.ts";
-import { choose } from "./daily-game.ts";
+import { choose, dismissResultDialog } from "./daily-game.ts";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
@@ -48,10 +48,14 @@ async function sceneText(page: Page) {
 
 test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit across viewports", async (t) => {
   const running = await startServer();
-  t.after(() => running.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await running.close();
+    }
+  });
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
 
@@ -121,9 +125,14 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
 
 test("stamina follows the player from work to rest, meals and sleep", async (t) => {
   const running = await startServer();
-  t.after(() => running.close());
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await running.close();
+    }
+  });
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.goto(running.url);
   const stamina = page.getByRole("meter", { name: "博士体力" });
@@ -148,7 +157,7 @@ test("stamina follows the player from work to rest, meals and sleep", async (t) 
   await checkLayout(page);
   await choose(page, "睡觉");
   assert.equal(await page.locator(".er-clock").textContent(), "第2天 07:00 · 清晨");
-  await page.getByRole("button", { name: "关闭结果并继续" }).click();
+  await dismissResultDialog(page);
   await page.getByRole("button", { name: "行动记录" }).click();
   assert.equal(
     await page.locator(".er-round").last().locator(".er-notice").first().textContent(),
@@ -165,10 +174,14 @@ test("world runs cleanly in the browser with zero rooms when rhodes_island is to
   await writeFile(configPath, JSON.stringify({ enabled: ["world", "favorability", "talk"] }));
 
   const running = await startServer({ configPath });
-  t.after(() => running.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await running.close();
+    }
+  });
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
@@ -253,10 +266,14 @@ render(<GameProvider send={createRpcTransport("./rpc")} assembly={assembly}><Gam
     distDir,
     session: createSession({ assembly: assemble([worldPlugin, rhodesIslandPlugin, canteenStart]) }),
   });
-  t.after(() => running.close());
-
   const browser = await launchBrowser();
-  t.after(() => browser.close());
+  t.after(async () => {
+    try {
+      await browser.close();
+    } finally {
+      await running.close();
+    }
+  });
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
   await page.goto(running.url, { waitUntil: "networkidle" });
   await page.getByTestId("badge").waitFor();

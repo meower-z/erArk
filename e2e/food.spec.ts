@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { dailyStatus, waitMinutes } from "./daily-actions.ts";
-import { choose, openGame, travel } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
 
 test("a packed meal survives a night in the kitchen fridge and panels keep sub-actions scoped", async (t) => {
   const saveDir = await mkdtemp(join(tmpdir(), "erark-food-"));
@@ -54,7 +54,7 @@ test("a packed meal survives a night in the kitchen fridge and panels keep sub-a
   await travel(page, "博士房间", "控制中枢");
   await waitMinutes(page, 720);
   await choose(page, "睡觉");
-  await button("关闭结果并继续").click();
+  await dismissResultDialog(page);
 
   await travel(page, "厨房", "生活娱乐区");
   await choose(page, "查看冰箱");
