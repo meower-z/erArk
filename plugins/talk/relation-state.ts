@@ -18,6 +18,7 @@ export interface RelationProfile {
   readonly adult: boolean;
   readonly romanceEligible?: boolean;
   readonly giftItem?: string;
+  readonly advId?: number;
 }
 
 export interface RelationRoomDef {
@@ -87,6 +88,21 @@ export function profilesOf(assembly: Assembly): ReadonlyMap<EntityId, RelationPr
   }
   PROFILE_CACHE.set(assembly, map);
   return map;
+}
+
+const ADV_ID_CACHE = new WeakMap<Assembly, ReadonlyMap<number, EntityId>>();
+
+export function characterIdByAdv(assembly: Assembly, advId: number): EntityId | undefined {
+  let cached = ADV_ID_CACHE.get(assembly);
+  if (cached === undefined) {
+    const map = new Map<number, EntityId>();
+    for (const profile of profilesOf(assembly).values()) {
+      if (profile.advId !== undefined) map.set(profile.advId, profile.characterId);
+    }
+    ADV_ID_CACHE.set(assembly, map);
+    cached = map;
+  }
+  return cached.get(advId);
 }
 
 function roomsOf(assembly: Assembly): ReadonlyMap<string, RoomPrivacy> {

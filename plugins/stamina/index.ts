@@ -200,6 +200,25 @@ export function lastReadChapter(r: TriggerView, assembly: Assembly, bookId: stri
   return book?.id === bookId ? readingProgress(r, book)?.index : undefined;
 }
 
+export function currentBookTitle(r: TriggerView, assembly: Assembly): string | undefined {
+  if (!assembly.plugins.includes(staminaPlugin)) return undefined;
+  return bookHere(r, assembly)?.title;
+}
+
+export function foodNameFor(action: string, startClock: number, assembly: Assembly): string | undefined {
+  if (!assembly.plugins.includes(staminaPlugin)) return undefined;
+  if (action === "stamina.eat") return "便当";
+  if (action === "stamina.cook") return "家常菜";
+  if (action === "stamina.meal") {
+    const { minuteOfDay } = getDayClock(startClock);
+    if (minuteOfDay >= 6 * 60 && minuteOfDay < 10 * 60) return "早餐";
+    if (minuteOfDay >= 11 * 60 && minuteOfDay < 14 * 60 + 30) return "午餐";
+    if (minuteOfDay >= 17 * 60 + 30 && minuteOfDay < 21 * 60) return "晚餐";
+    return "简餐";
+  }
+  return undefined;
+}
+
 function activity(routine: Routine) {
   const { kind, recovery } = routine;
   const id = `stamina.${kind}`;
