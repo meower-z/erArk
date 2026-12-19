@@ -198,7 +198,7 @@ export function lastReadChapter(r: TriggerView, assembly: Assembly, bookId: stri
 
 export function currentBookTitle(r: TriggerView, assembly: Assembly): string | undefined {
   if (!assembly.plugins.includes(staminaPlugin)) return undefined;
-  return bookHere(r, assembly)?.title;
+  return libraryRuntime.narratedBook(r, assembly, undefined)?.title;
 }
 
 export function foodNameFor(action: string, startClock: number, assembly: Assembly): string | undefined {

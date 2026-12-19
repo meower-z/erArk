@@ -5,7 +5,6 @@ export const catastropheGuide: Book = {
   kind: "read",
   id: "rhodes_island.catastrophe_guide",
   title: "《天灾详解》",
-  summary: "常见天灾前兆、避险路线与灾后源石观测记录",
   chapters: [
     [
       "天灾云与气压骤降",
@@ -26,7 +25,6 @@ export const firstAidManual: Book = {
   kind: "read",
   id: "rhodes_island.first_aid_manual",
   title: "《急救说明》",
-  summary: "外勤常见外伤处置与急性源石病应急照护指南",
   chapters: [
     [
       "现场检伤与止血顺序",
@@ -47,7 +45,6 @@ export const durinTravels: Book = {
   kind: "read",
   id: "rhodes_island.durin_travels",
   title: "《杜林地上环游记》",
-  summary: "地底旅人对地表天光、移动城市与酒馆风俗的随笔",
   chapters: [
     [
       "没有穹顶的天空",

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble } from "@erark/base";
-import { STAMINA_ROOMS } from "@erark/plugin-stamina";
+import { favorabilityPlugin } from "@erark/plugin-favorability";
+import { followChoiceId, schedulePlugin } from "@erark/plugin-schedule";
+import { STAMINA_ROOMS, staminaPlugin } from "@erark/plugin-stamina";
+import { borrowChoiceId, readPickChoiceId } from "@erark/plugin-stamina/shared";
 import { DIALOGUES, talkPlugin } from "@erark/plugin-talk";
-import { resolveWorld, worldPlugin } from "@erark/plugin-world";
-import { libraryBooks } from "../books.ts";
+import { resolveWorld, SCENE_VIEW, type SceneView, worldPlugin } from "@erark/plugin-world";
+import { createSession } from "@erark/session";
+import { catastropheGuide, libraryBooks } from "../books.ts";
 import { rhodesIslandPlugin } from "../index.ts";
 import { journal } from "../journal.ts";
 
@@ -84,5 +88,70 @@ test("existing shared reading kojo stays bound to the Rhodes Island journal", ()
   for (const entry of readDialogues) {
     assert.equal(entry.chapter?.bookId, journal.id);
     assert.equal(entry.together, true);
+  }
+});
+
+test("shared reading of borrowed books in a seated room renders Amiya original kojo with the chosen book title", () => {
+  const assembly = assemble([
+    ...(staminaPlugin.requires ?? []),
+    favorabilityPlugin,
+    staminaPlugin,
+    schedulePlugin,
+    talkPlugin,
+    rhodesIslandPlugin,
+  ]);
+  const world = resolveWorld(assembly);
+  const session = createSession({ assembly });
+
+  function act(choice: string) {
+    const res = session.handle({ t: "act", rev: session.snapshot.rev, choice });
+    assert.equal(res.status, 200, choice);
+    return res;
+  }
+
+  function walkTo(roomId: string) {
+    while (true) {
+      const here = (session.snapshot.views[SCENE_VIEW.id] as SceneView).roomId;
+      if (here === roomId) break;
+      const step = world.moveToward(here, roomId);
+      const args = step?.args;
+      assert.ok(args && typeof args === "object" && "to" in args && typeof args.to === "string");
+      act(`world.move.${args.to}`);
+    }
+  }
+
+  function readAndCollectAmiyaKojo(bookId: string, turns: number) {
+    const lines: string[] = [];
+    for (let i = 0; i < turns; i++) {
+      const res = act(readPickChoiceId(bookId, "amiya"));
+      const reaction = res.frame.packets.find(
+        (p) => p.kind === "story" && p.facts.action === "stamina.read" && p.facts.target === "amiya" && !p.notice,
+      );
+      assert.ok(reaction?.kind === "story" && reaction.story && reaction.story.length > 0, `turn ${i}`);
+      lines.push(reaction.story.map((piece) => piece.text).join("\n"));
+    }
+    assert.equal(session.crashed, false);
+    return lines;
+  }
+
+  walkTo("library");
+  act(borrowChoiceId(journal.id));
+  act(borrowChoiceId(catastropheGuide.id));
+  walkTo("canteen");
+  act(followChoiceId("amiya"));
+  walkTo("dorm");
+
+  const guideLines = readAndCollectAmiyaKojo(catastropheGuide.id, 3);
+  assert.ok(guideLines.some((text) => text.includes(catastropheGuide.title)));
+  for (const text of guideLines) {
+    assert.doesNotMatch(text, /\{BookName\}|undefined/);
+    assert.equal(text.includes(journal.title), false);
+  }
+
+  const journalLines = readAndCollectAmiyaKojo(journal.id, 3);
+  assert.ok(journalLines.some((text) => text.includes(journal.title)));
+  for (const text of journalLines) {
+    assert.doesNotMatch(text, /\{BookName\}|undefined/);
+    assert.equal(text.includes(catastropheGuide.title), false);
   }
 });

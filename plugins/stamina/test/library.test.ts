@@ -6,7 +6,15 @@ import { FAVORABILITY_VIEW, favorabilityPlugin } from "@erark/plugin-favorabilit
 import { CHARACTERS, ROOMS, worldPlugin } from "@erark/plugin-world";
 import { defineView } from "@erark/protocol";
 import { ACTIONS, contributeView, createSession, DECIDE_NPC, type Session } from "@erark/session";
-import { type Book, lastReadChapter, STAMINA_ROOMS, STAMINA_VIEW, type StaminaView, staminaPlugin } from "../index.ts";
+import {
+  type Book,
+  currentBookTitle,
+  lastReadChapter,
+  STAMINA_ROOMS,
+  STAMINA_VIEW,
+  type StaminaView,
+  staminaPlugin,
+} from "../index.ts";
 import {
   BORROW_PANEL_COMMAND,
   borrowChoiceId,
@@ -19,7 +27,6 @@ const book = (id: string, title: string, chapters: Book["chapters"]): Book => ({
   kind: "read",
   id,
   title,
-  summary: `${title}简介`,
   chapters,
 });
 
@@ -34,7 +41,8 @@ const BOOK_B = book("fixture.book_b", "《乙卷》", [
 const BOOK_C = book("fixture.book_c", "《丙卷》", [["单篇", "丙卷正文"]]);
 const BOOK_D = book("fixture.book_d", "《丁卷》", [["补记", "丁卷正文"]]);
 
-const LAST_CHAPTER_VIEW = defineView<{ readonly a: number; readonly b: number }>("fixture.last_chapter");
+type LastChapterView = { readonly a: number; readonly b: number; readonly title: string };
+const LAST_CHAPTER_VIEW = defineView<LastChapterView>("fixture.last_chapter");
 
 function play({ leave = false } = {}) {
   const fixture = definePlugin({
@@ -43,6 +51,7 @@ function play({ leave = false } = {}) {
       contributeView(LAST_CHAPTER_VIEW, (r, a) => ({
         a: lastReadChapter(r, a, BOOK_A.id) ?? -1,
         b: lastReadChapter(r, a, BOOK_B.id) ?? -1,
+        title: currentBookTitle(r, a) ?? "",
       })),
       contribute(ROOMS, "fixture.library", {
         id: "library",
@@ -214,7 +223,8 @@ test("companion departure mid-read from the book picker withholds favor and repo
 
 test("old saves missing borrowed_books and last_read_book load cleanly and preserve direct library reading", () => {
   const { session, slots } = play();
-  const chapters = () => session.snapshot.views[LAST_CHAPTER_VIEW.id] as { a: number; b: number };
+  const chapters = () => session.snapshot.views[LAST_CHAPTER_VIEW.id] as LastChapterView;
+  assert.equal(chapters().title, BOOK_A.title);
   // Read chapter 1 of BOOK_A, save, then strip the new fields to simulate a pre-library save.
   act(session, "stamina.read");
   assert.equal(session.handle({ t: "save", slot: "slot-1" }).status, 200);
@@ -227,12 +237,46 @@ test("old saves missing borrowed_books and last_read_book load cleanly and prese
   slots.set("slot-1", JSON.stringify(raw));
 
   assert.equal(session.handle({ t: "load", slot: "slot-1" }).status, 200);
-  assert.deepEqual(chapters(), { a: 0, b: -1 });
+  assert.deepEqual(chapters(), { a: 0, b: -1, title: BOOK_A.title });
   assert.match(act(session, "stamina.read"), /甲卷第二章正文/);
-  assert.deepEqual(chapters(), { a: 1, b: -1 });
+  assert.deepEqual(chapters(), { a: 1, b: -1, title: BOOK_A.title });
 
-  // Borrowing and reading another book switches lastReadChapter cleanly.
+  // Borrowing and reading another book switches lastReadChapter and currentBookTitle cleanly.
   act(session, borrowChoiceId(BOOK_B.id));
   act(session, readPickChoiceId(BOOK_B.id));
-  assert.deepEqual(chapters(), { a: -1, b: 0 });
+  assert.deepEqual(chapters(), { a: -1, b: 0, title: BOOK_B.title });
+});
+
+test("currentBookTitle tracks the actual borrowed book read in seated rooms and omits titles when stamina is off", () => {
+  const { session } = play();
+  const title = () => (session.snapshot.views[LAST_CHAPTER_VIEW.id] as LastChapterView).title;
+  assert.equal(title(), BOOK_A.title);
+
+  act(session, "world.move.study");
+  assert.equal(title(), "");
+
+  act(session, "world.move.library");
+  act(session, borrowChoiceId(BOOK_B.id));
+  act(session, borrowChoiceId(BOOK_C.id));
+  act(session, "world.move.study");
+  act(session, readPickChoiceId(BOOK_B.id));
+  assert.equal(title(), BOOK_B.title);
+  act(session, readPickChoiceId(BOOK_C.id));
+  assert.equal(title(), BOOK_C.title);
+
+  act(session, "world.move.library");
+  act(session, readPickChoiceId(BOOK_B.id));
+  assert.equal(title(), BOOK_B.title);
+
+  const TITLE_ONLY = defineView<string>("fixture.title_only");
+  const withoutStamina = createSession({
+    assembly: assemble([
+      worldPlugin,
+      definePlugin({
+        id: "no_stamina_probe",
+        contributions: [contributeView(TITLE_ONLY, (r, a) => currentBookTitle(r, a) ?? "")],
+      }),
+    ]),
+  });
+  assert.equal(withoutStamina.snapshot.views[TITLE_ONLY.id], "");
 });

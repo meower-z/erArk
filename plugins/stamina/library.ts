@@ -16,7 +16,6 @@ export interface Book {
   readonly kind: "read";
   readonly id: string;
   readonly title: string;
-  readonly summary?: string;
   readonly chapters: readonly [Chapter, ...Chapter[]];
 }
 
@@ -168,9 +167,10 @@ export function createLibraryRuntime(
 
   function narratedBook(r: TriggerView, assembly: Assembly, args: Json | undefined): Book | undefined {
     const books = catalog(assembly);
-    const bookId = stringParam(args, "bookId") ?? (r.getGlobal(LAST_READ_BOOK) || undefined);
-    if (bookId !== undefined) return books.get(bookId);
-    return defaultBookHere(r, assembly);
+    const explicitId = stringParam(args, "bookId");
+    if (explicitId !== undefined) return books.get(explicitId);
+    const lastId = r.getGlobal(LAST_READ_BOOK);
+    return (lastId ? books.get(lastId) : undefined) ?? defaultBookHere(r, assembly);
   }
 
   function lastReadChapterFor(r: TriggerView, assembly: Assembly, bookId: string): number | undefined {
@@ -193,8 +193,7 @@ export function createLibraryRuntime(
     const header = headline ?? `图书馆藏书（已借 ${count}/${MAX_BORROWED_BOOKS} 本${capNote}）：`;
     const lines = library.books.map((book) => {
       const tag = borrowedIds.has(book.id) ? "［已借］" : "";
-      const summary = book.summary ? `：${book.summary}` : "";
-      return `${book.title}${tag} — ${progressSummary(r, book)}${summary}`;
+      return `${book.title}${tag} — ${progressSummary(r, book)}`;
     });
     return [header, ...lines].map((text) => ({ kind: "text" as const, text }));
   }
