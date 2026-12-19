@@ -152,16 +152,30 @@ function ReadingBox({
       if (selected && selected !== start?.selected) return;
       advanceReading(el, onDismiss);
     };
+    const pageLog = (event: KeyboardEvent) => {
+      if (event.key !== "PageUp" && event.key !== "PageDown" && event.key !== "Escape") return;
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.target instanceof Element && event.target.closest("dialog, textarea, [contenteditable], input")) return;
+      event.preventDefault();
+      if (event.key === "Escape") onDismiss();
+      else el.scrollTop += el.clientHeight * (event.key === "PageUp" ? -0.85 : 0.85);
+    };
     const controller = new AbortController();
     const { signal } = controller;
     el.addEventListener("pointerdown", remember, { signal });
     el.addEventListener("pointercancel", cancel, { signal });
     el.addEventListener("mousedown", preventWordSelection, { signal });
     el.addEventListener("click", read, { signal });
+    if (role === "log") window.addEventListener("keydown", pageLog, { signal });
     return () => controller.abort();
   }, [onDismiss]);
   return (
-    <div ref={box} role={role} class={`${className} er-reading`}>
+    <div
+      ref={box}
+      role={role}
+      aria-keyshortcuts={role === "log" ? "PageUp PageDown Escape" : undefined}
+      class={`${className} er-reading`}
+    >
       {children}
     </div>
   );

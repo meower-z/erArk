@@ -209,6 +209,12 @@ test("The scene stays playable while scrolling the current result on desktop and
     await choose(page, "短剧情测试");
     assert.equal(await log.evaluate((el) => el.scrollTop), 0);
     assert.match(await log.locator(".er-round").last().innerText(), /回合的对话.*记录/s);
+    await page.getByRole("button", { name: "行动记录" }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.ok(await log.isVisible());
+    await page.keyboard.press("Escape");
+    assert.equal(await log.count(), 0);
   }
   assert.deepEqual(consoleErrors, []);
   assert.deepEqual(pageErrors, []);
