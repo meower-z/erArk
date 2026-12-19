@@ -1,7 +1,7 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { companionChoiceId } from "@erark/plugin-world/shared";
 import { CHARACTER_CHOICES } from "@erark/plugin-world/web";
-import { FEATURED_STORIES, PANELS, useView } from "@erark/web-kit";
+import { FEATURED_STORIES, PANELS, RESULT_PANELS, useView } from "@erark/web-kit";
 import "./status.css";
 import { HUNGRY, SHARED_ACTIVITIES, STAMINA_VIEW } from "./shared.ts";
 
@@ -29,10 +29,27 @@ export const staminaWebPlugin: PluginDef = definePlugin({
   contributions: [
     contribute(PANELS, STAMINA_VIEW.id, StaminaPanel),
     contribute(FEATURED_STORIES, "stamina.read", true),
-    ...Object.entries(SHARED_ACTIVITIES).map(([kind, label]) => {
-      const solo = `stamina.${kind}`;
-      return contribute(CHARACTER_CHOICES, solo, { solo, label, id: (actor) => companionChoiceId(solo, actor) });
+    contribute(CHARACTER_CHOICES, "stamina.food_bag", {
+      solo: "stamina.food_bag",
+      label: "食物背包",
+      id: (actor) => companionChoiceId("stamina.food_bag", actor),
     }),
+    contribute(RESULT_PANELS, "stamina.food_bag", {
+      owns: (id) => id === "stamina.eat" || id.startsWith("stamina.eat."),
+      matches: (packet, id) => {
+        const wanted = packet.facts.target ? companionChoiceId("stamina.eat", packet.facts.target) : "stamina.eat";
+        return id === wanted;
+      },
+    }),
+    contribute(RESULT_PANELS, "stamina.fridge", {
+      owns: (id) => id === "stamina.store_food" || id === "stamina.take_food",
+    }),
+    ...Object.entries(SHARED_ACTIVITIES)
+      .filter(([kind]) => kind !== "eat")
+      .map(([kind, label]) => {
+        const solo = `stamina.${kind}`;
+        return contribute(CHARACTER_CHOICES, solo, { solo, label, id: (actor) => companionChoiceId(solo, actor) });
+      }),
   ],
 });
 
