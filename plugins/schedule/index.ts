@@ -2,7 +2,9 @@ import { type Assembly, contribute, definePlugin, definePoint, type PluginDef, t
 import { type EntityId, globalField, type Json, type TriggerView, WATCH_ACTIONS } from "@erark/kernel";
 import { dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
 import {
+  canEnterRoom,
   locationOf,
+  moveTowardFor,
   nameOf,
   npcs,
   npcsInRoom,
@@ -104,6 +106,12 @@ function activeSlot(
   return slots?.find(({ from, to }) => from <= minute && minute < to);
 }
 
+function moveTargetOf(args: Json): string | undefined {
+  return args && typeof args === "object" && !Array.isArray(args) && "to" in args && typeof args.to === "string"
+    ? args.to
+    : undefined;
+}
+
 function targetOf(args: Json): EntityId | undefined {
   return args && typeof args === "object" && "target" in args && typeof args.target === "string"
     ? args.target
@@ -167,14 +175,20 @@ export const schedulePlugin: PluginDef = definePlugin({
       if (playerAction?.action === FOLLOW_ACTION && targetOf(playerAction.args) === actor) return null;
       if (isFollowing(r, actor)) {
         if (!sameRoom(r, r.playerId, actor)) {
-          return resolveWorld(assembly).moveToward(locationOf(r, actor), locationOf(r, r.playerId));
+          return moveTowardFor(r, assembly, actor, locationOf(r, r.playerId));
         }
-        return playerAction?.action === "world.move" ? { action: playerAction.action, args: playerAction.args } : null;
+        if (playerAction?.action === "world.move") {
+          const to = moveTargetOf(playerAction.args);
+          return to !== undefined && canEnterRoom(r, assembly, actor, to)
+            ? { action: playerAction.action, args: playerAction.args }
+            : null;
+        }
+        return null;
       }
       const slot = activeSlot(schedules(assembly).get(actor), getDayClock(r.clock));
       if (!slot) return null;
       const from = locationOf(r, actor);
-      return from === slot.room ? { action: ROUTINE } : resolveWorld(assembly).moveToward(from, slot.room);
+      return from === slot.room ? { action: ROUTINE } : moveTowardFor(r, assembly, actor, slot.room);
     }),
     contribute(ACTIONS, ROUTINE, {
       duration(r, actor, _args, assembly) {

@@ -1,8 +1,10 @@
 import { type Assembly, definePoint, type Point } from "@erark/base";
 import type { ActionCall, EntityId } from "@erark/kernel";
-import { type RoomDef, routesFrom } from "./shared.ts";
+import { type DoorType, type RoomDef, routesFrom } from "./shared.ts";
 
-export type { RoomDef } from "./shared.ts";
+export type { DoorType, RoomDef } from "./shared.ts";
+
+const DOOR_TYPES: ReadonlySet<string> = new Set<DoorType>(["none", "room", "cubicle"]);
 
 export interface CharacterDef {
   readonly id: EntityId;
@@ -20,7 +22,7 @@ export interface WorldCatalog {
   readonly characters: ReadonlyMap<EntityId, CharacterDef>;
   readonly playerName: string;
   readonly playerStartRoom: string;
-  moveToward(from: string, target: string): ActionCall | null;
+  moveToward(from: string, target: string, blocked?: ReadonlySet<string>): ActionCall | null;
   movementAt(
     roomId: string,
     move: ActionCall,
@@ -44,6 +46,12 @@ function collectRooms(assembly: Assembly): Map<string, RoomDef> {
   for (const [key, room] of assembly.entries(ROOMS)) {
     assertToken(room.id, `room id in "${key}"`);
     assertToken(room.name, `room name in "${key}"`);
+    if (room.door !== undefined && !DOOR_TYPES.has(room.door)) {
+      throw new Error(`Invalid door type "${String(room.door)}" in "${key}"`);
+    }
+    if (room.owner !== undefined) {
+      assertToken(room.owner, `room owner in "${key}"`);
+    }
     if (rooms.has(room.id)) throw new Error(`Duplicate room id "${room.id}" in "${key}"`);
     rooms.set(room.id, room);
   }
@@ -95,8 +103,8 @@ export function resolveWorld(assembly: Assembly): WorldCatalog {
     characters,
     playerName,
     playerStartRoom: startRoom ?? rooms.keys().next().value ?? "",
-    moveToward(from, target) {
-      const to = routesFrom(rooms, from).firstExit(target);
+    moveToward(from, target, blocked) {
+      const to = routesFrom(rooms, from, blocked).firstExit(target);
       return to === undefined ? null : { action: "world.move", args: { from, to } };
     },
     movementAt(roomId, { action, args }) {

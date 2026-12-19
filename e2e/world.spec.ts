@@ -70,7 +70,7 @@ test("Rhodes Island world runs end-to-end from the dorm to Amiya and Kal'tsit ac
   assert.equal(await page.locator(".er-clock").textContent(), "第1天 07:00 · 清晨");
   assert.match(await sceneText(page), /博士房间/);
   assert.equal(await page.getByRole("region", { name: "同房角色" }).innerText(), "");
-  assert.deepEqual(await page.locator(".er-choice").allTextContents(), ["等待五分钟", "等待一个小时"]);
+  assert.deepEqual(await page.locator(".er-choice").allTextContents(), ["锁上门内侧锁", "等待五分钟", "等待一个小时"]);
   assert.equal(await page.getByRole("navigation").getByRole("button", { disabled: false }).count(), 4);
   await checkLayout(page);
 

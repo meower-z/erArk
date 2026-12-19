@@ -33,7 +33,7 @@ test("only the selected operator can be addressed by the talk command", async (t
   assert.equal(await talk.count(), 1);
   assert.deepEqual(
     (await commands.getByRole("button").allTextContents()).sort(),
-    ["聊天", "邀请同行", "休息", "处理公务", "等待五分钟", "等待一个小时"].sort(),
+    ["聊天", "邀请同行", "休息", "处理公务", "锁上门内侧锁", "等待五分钟", "等待一个小时"].sort(),
   );
   assert.equal(await page.locator(".er-clock").textContent(), clock);
   await talk.click();

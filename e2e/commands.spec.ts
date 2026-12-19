@@ -140,10 +140,13 @@ test("additional command rows keep existing actions and wait buttons fixed acros
     extraCount = 0;
     await choose(page, "等待五分钟");
     await page.keyboard.press("Escape");
+    await work.scrollIntoViewIfNeeded();
+    assert.deepEqual(await work.boundingBox(), workBefore);
+    assert.deepEqual(await waitHour.boundingBox(), waitBefore);
+    await choose(page, "前往走廊");
     assert.ok((await local.locator(".er-choice").count()) <= 3);
     assert.equal(await local.evaluate((el) => el.hasAttribute("data-more-up")), false);
     assert.equal(await local.evaluate((el) => el.hasAttribute("data-more-down")), false);
-    assert.deepEqual(await work.boundingBox(), workBefore);
     assert.deepEqual(await waitHour.boundingBox(), waitBefore);
   }
 });

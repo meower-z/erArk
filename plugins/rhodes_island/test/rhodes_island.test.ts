@@ -80,7 +80,10 @@ test("rhodes_island registers Amiya and Kal'tsit in distinct rooms", () => {
 test("the default daily map starts the player in the dorm and lets them talk to Amiya and Kal'tsit", () => {
   const session = sessionOf(rhodesIslandPlugin, favorabilityPlugin, talkPlugin);
   assert.deepEqual(scene(session), { roomId: "dorm", roomName: "博士房间", characters: [] });
-  assert.deepEqual(session.snapshot.choices, [{ id: "world.move.corridor", label: "前往走廊" }]);
+  assert.deepEqual(session.snapshot.choices, [
+    { id: "world.move.corridor", label: "前往走廊" },
+    { id: "world.lock_door", label: "锁上门内侧锁" },
+  ]);
   assert.deepEqual(session.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 0, kaltsit: 0 });
 
   act(session, "world.move.corridor");
@@ -129,7 +132,7 @@ test("rhodes_island, favorability, and talk each toggle off cleanly", () => {
   act(mapOnly, "world.move.office");
   assert.deepEqual(
     mapOnly.snapshot.choices.map((c) => c.id),
-    ["world.move.corridor"],
+    ["world.move.corridor", "world.lock_door"],
   );
 
   const noTalk = sessionOf(rhodesIslandPlugin, favorabilityPlugin);
