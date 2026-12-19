@@ -78,7 +78,7 @@ test("roster travel, follow movement, shared activities, double-click safety, an
   assert.equal((await dailyStatus(page)).stamina.pendingWork, 4);
   await choose(page, "处理公务");
   assert.equal((await dailyStatus(page)).stamina.pendingWork, 2);
-  assert.match(await page.getByRole("log").innerText(), /我先核过数据/);
+  assert.match(await page.getByRole("log").innerText(), /“?(博士，今天信使们|博士，辛苦了|稍微休息一下)/);
 
   await travel(page, "棋牌室", "生活娱乐区");
   assert.equal(await portraits.getByRole("button", { name: "阿米娅", pressed: true }).count(), 1);

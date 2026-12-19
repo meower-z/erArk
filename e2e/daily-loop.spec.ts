@@ -55,7 +55,7 @@ test("the Doctor follows both operators from breakfast through work, lunch and s
   await page.getByRole("button", { name: "阿米娅", exact: true }).click();
   await choose(page, "处理公务");
   assert.equal(await work(), 1);
-  assert.match(await page.getByRole("log").innerText(), /我先核过数据/);
+  assert.match(await page.getByRole("log").innerText(), /“?(博士，今天信使们|博士，辛苦了|稍微休息一下)/);
   await page.getByRole("button", { name: "阿米娅", pressed: true }).click();
   await choose(page, "处理公务");
   assert.equal(await work(), 0);
@@ -74,7 +74,7 @@ test("the Doctor follows both operators from breakfast through work, lunch and s
   assert.equal(await page.getByRole("button", { name: "品尝美食", exact: true }).count(), 1);
   await page.getByRole("button", { name: "阿米娅", exact: true }).click();
   await choose(page, "品尝美食");
-  assert.match(await page.getByRole("log").innerText(), /和博士一起吃饭/);
+  assert.match(await page.getByRole("log").innerText(), /午餐/);
   assert.equal(await stamina.getAttribute("aria-valuetext"), "85/100");
   await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");

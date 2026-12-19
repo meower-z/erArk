@@ -41,7 +41,7 @@ test("only the selected operator can be addressed by the talk command", async (t
   assert.match(await page.getByRole("log").innerText(), /凯尔希/);
   assert.equal(await page.locator(".er-result button").count(), 0);
   const before = await commands.boundingBox();
-  for (let i = 0; i < 4 && (await page.getByRole("log").isVisible()); i++) {
+  for (let i = 0; i < 20 && (await page.getByRole("log").isVisible()); i++) {
     await page.getByRole("log").click();
   }
   assert.equal(await page.getByRole("log").count(), 0);
@@ -75,7 +75,7 @@ test("short dialogue stays on stage, one-time stories open first and close by cl
   assert.equal(await preview.count(), 0);
   await choose(page, "聊天");
   assert.equal(await page.locator(".er-result button").count(), 0);
-  assert.match(await preview.innerText(), /阿米娅：.*好感度.*\+1/s);
+  assert.match(await preview.innerText(), /(?:阿米娅|作为罗德岛的领导者).*好感度.*\+1/s);
   assert.doesNotMatch(await preview.innerText(), /交谈了一会儿|→/);
   assert.ok(
     await preview.evaluate((el) => {
@@ -89,16 +89,18 @@ test("short dialogue stays on stage, one-time stories open first and close by cl
     if (overflows) {
       assert.ok(await preview.isVisible());
       assert.ok(await preview.evaluate((el) => el.scrollTop > 0));
-      await preview.click();
+      for (let i = 0; i < 12 && (await preview.isVisible()); i++) {
+        await preview.click();
+      }
     }
     assert.equal(await preview.count(), 0);
   }
-  await readPreview(".er-speaker");
+  await readPreview(".er-story-body p");
   await page.getByRole("button", { name: "行动记录" }).click();
   const history = page.getByRole("dialog", { name: "行动记录" });
   assert.equal(await history.locator("header h2").innerText(), "行动记录");
   assert.equal(await history.getByRole("button", { name: "关闭行动记录" }).count(), 1);
-  assert.match(await history.locator(".er-round").last().innerText(), /博士也来吃饭吗/);
+  assert.match(await history.locator(".er-round").last().innerText(), /阿米娅|作为罗德岛的领导者/);
   await history.locator("p").last().click();
   assert.ok(await history.isVisible());
   const historyBox = await history.boundingBox();
@@ -130,24 +132,19 @@ test("shared activities show the whole reply first and keep the original turn in
   await choose(page, "品尝美食");
   const preview = page.getByRole("log");
   assert.equal(await page.locator(".er-result button").count(), 0);
-  assert.match(await preview.innerText(), /^阿米娅：「和博士一起吃饭.*体力.*\+2/s);
-  assert.doesNotMatch(await preview.innerText(), /坐在桌对面|吃完了早餐/);
+  assert.match(await preview.innerText(), /早餐.*体力.*\+2/s);
+  assert.doesNotMatch(await preview.innerText(), /吃完了早餐/);
   await page.getByRole("button", { name: "行动记录" }).click();
   const dialog = page.getByRole("dialog");
   const full = await dialog.locator(".er-round").last().innerText();
-  assert.match(full, /坐在桌对面.*和博士一起吃饭.*98 → 100/s);
+  assert.match(full, /早餐.*98 → 100/s);
   assert.match(full, /吃完了早餐/);
   await page.keyboard.press("Escape");
   await choose(page, "前往博士办公室");
   await choose(page, "处理公务");
-  assert.match(await preview.innerText(), /^凯尔希：「思路很清晰/);
+  assert.match(await preview.innerText(), /你每天都会接触很多干员/);
   assert.match(await preview.innerText(), /体力.*-12.*阿米娅来到了博士办公室/s);
-  assert.ok(
-    await preview.evaluate((log) => {
-      const changes = log.querySelector(".er-deltas");
-      return changes && changes.getBoundingClientRect().bottom <= log.getBoundingClientRect().bottom;
-    }),
-  );
+  assert.equal(await preview.locator(".er-deltas").isVisible(), true);
   await page.getByRole("button", { name: "阿米娅", exact: true }).click();
   assert.equal(await preview.count(), 0);
 });

@@ -85,12 +85,14 @@ export const relationContent = [
   ),
   contribute(RELATION_PROFILES, "rhodes_island.amiya", {
     characterId: "amiya",
+    advId: 1,
     adult: false,
     romanceEligible: false,
     giftItem: "热茶与手账贴纸",
   }),
   contribute(RELATION_PROFILES, "rhodes_island.kaltsit", {
     characterId: "kaltsit",
+    advId: 3,
     adult: true,
     romanceEligible: true,
     giftItem: "单品手冲咖啡豆",

@@ -56,6 +56,19 @@ export const RELATION_ACTIONS: readonly { readonly action: RelationActionId; rea
   { action: CONFESSION_ACTION, label: CONFESSION_LABEL },
 ];
 
+const ADULT_RELATION_ACTIONS: ReadonlySet<string> = new Set([
+  STROKE_ACTION,
+  MASSAGE_ACTION,
+  HAND_IN_HAND_ACTION,
+  EMBRACE_ACTION,
+  KISS_ACTION,
+  CONFESSION_ACTION,
+]);
+
+export function isAdultRelationAction(action: string): boolean {
+  return ADULT_RELATION_ACTIONS.has(action);
+}
+
 export function talkChoiceId(id: string) {
   return `${TALK_ACTION}.${id}`;
 }

@@ -14,6 +14,7 @@ import {
   clearLeave,
   currentDay,
   isAdultRomanceEligible,
+  isIntimateWilling,
   LAST_GIFT_DAY,
   LAST_OUTCOME,
   LEAVE_TARGET,
@@ -162,9 +163,7 @@ const ACTION_SPECS: Record<RelationActionId, ActionSpec> = {
     visible: ({ rel }) => rel.romanceEligible && rel.mood !== "angry" && rel.favorability >= 5,
     evaluate: ({ rel, room }) => {
       if (rel.mood === "upset" && room.effective === "public") return "leave";
-      if (rel.stage === "lover" && rel.mood !== "upset") return "accept";
-      if (rel.stage === "affection" && room.effective !== "public" && rel.mood !== "upset") return "accept";
-      return "refuse";
+      return isIntimateWilling(rel, room) ? "accept" : "refuse";
     },
     apply: (w, { assembly, target, rel, room }, outcome) => {
       if (outcome === "accept") {

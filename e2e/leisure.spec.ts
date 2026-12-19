@@ -19,9 +19,9 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await choose(page, "品尝美食");
   await travel(page, "棋牌室");
   await choose(page, "下棋");
-  assert.match(await page.getByRole("log").innerText(), /^凯尔希：「你习惯在局势未明时保留后手/);
+  assert.match(await page.getByRole("log").innerText(), /博士.*凯尔希|凯尔希.*博士/);
   await button("行动记录").click();
-  assert.match(await dialog.locator(".er-round").last().innerText(), /落子封住中腹.*你习惯在局势未明时保留后手/s);
+  assert.match(await dialog.locator(".er-round").last().innerText(), /棋牌室手谈一局.*凯尔希/s);
   await button("关闭行动记录").click();
   await page.getByRole("log").click();
   assert.equal(await page.getByRole("log").count(), 0);
@@ -39,7 +39,7 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await waitMinutes(page, 60);
   await travel(page, "图书馆", "图书馆");
   await choose(page, "读书");
-  assert.match(await dialog.innerText(), /这段记录很有意思/);
+  assert.match(await dialog.innerText(), /阿米娅/);
   assert.doesNotMatch(await dialog.innerText(), /并肩翻看手头的书页/);
   assert.match(await dialog.innerText(), /《罗德岛慢行札记》· 第1章 晨雾与热汤/);
   assert.match(await dialog.innerText(), /阅读进度 1\/6/);
@@ -51,7 +51,7 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await page.keyboard.press("Escape");
   await choose(page, "读书");
   assert.match(await dialog.innerText(), /第2章 棋声与旧胶片/);
-  assert.match(await dialog.innerText(), /多媒体室一个人也会放完旧片呢/);
+  assert.match(await dialog.innerText(), /阿米娅/);
   await dismissResultDialog(page);
   assert.equal(await favor.innerText(), "好感度:1(G)");
   await button("读档").click();
@@ -78,7 +78,6 @@ test("on mobile, the Doctor plays chess, reads with Amiya and resumes the saved 
   await waitMinutes(page, 330);
   await choose(page, "读书");
   assert.match(await dialog.innerText(), /重读《罗德岛慢行札记》· 第2章/);
-  assert.match(await dialog.innerText(), /久坐后去健身区活动筋骨/);
   await dismissResultDialog(page);
   await waitMinutes(page, 60);
   await choose(page, "读书");

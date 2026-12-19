@@ -91,7 +91,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await page.keyboard.press("1");
   await choose(page, "聊天");
   await page.locator(".er-summary").waitFor();
-  assert.match(await page.getByRole("log").innerText(), /阿米娅：.*好感度.*\+1/s);
+  assert.match(await page.getByRole("log").innerText(), /(?:阿米娅|作为罗德岛的领导者).*好感度.*\+1/s);
   assert.equal(await badge.textContent(), "好感度:1(G)");
   const other = watch(await desktop.newPage());
   await other.goto(running.url, { waitUntil: "networkidle" });
@@ -117,7 +117,7 @@ test("Amiya canteen demo keeps the scene separate from the turn log on desktop a
   await choose(page, "聊天");
   assert.match(
     (await page.locator('.er-packet[data-packet="story"]').last().textContent()) ?? "",
-    /阿米娅：「(博士，今天的日程|外勤干员们|虽然偶尔)/,
+    /阿米娅|作为罗德岛的领导者/,
   );
   assert.match((await page.locator('.er-packet[data-packet="summary"]').textContent()) ?? "", /1 → 2/);
 
@@ -181,13 +181,10 @@ test("rest shows the whole turn and accepts the next choice without paging", asy
   await choose(page, "休息");
   assert.match(await page.locator(".er-clock").innerText(), /12:14/);
   const log = page.getByRole("log");
-  assert.match(await log.locator(".er-round").last().innerText(), /稍作歇息.*阿米娅离开.*\+10/s);
+  assert.match(await log.locator(".er-round").last().innerText(), /博士.*\+10.*阿米娅离开/s);
   assert.equal(await log.locator("button").count(), 0);
   assert.equal(await page.locator(".er-spacer, .er-cue").count(), 0);
-  await log
-    .getByText(/稍作歇息/)
-    .last()
-    .dblclick();
+  await log.locator("p").first().dblclick();
   await choose(page, "处理公务");
   assert.match(await page.locator(".er-clock").innerText(), /13:14/);
 });

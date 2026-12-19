@@ -379,3 +379,28 @@ test("opening food bag or fridge records no persistent open state and carries th
   assert.deepEqual(s2.state.globals, s1.state.globals);
   assert.deepEqual(Object.keys(s2.state.globals), ["stamina.food"]);
 });
+
+test("hunger and exhaustion warnings carry their own alert action ids instead of the triggering action", () => {
+  const session = start({ roomId: "room", activities: ["exercise", "work"] });
+  act(session, "day_cycle.wait", 4);
+  const exercise = session.handle({ t: "act", rev: session.snapshot.rev, choice: "stamina.exercise" });
+  assert.equal(exercise.status, 200);
+  const hungerPacket = exercise.frame.packets.find(
+    (p) => p.kind === "story" && p.notice?.some((n) => n.text === "肚子有些饿了，该去吃点东西。"),
+  );
+  assert.ok(hungerPacket?.kind === "story");
+  assert.equal(hungerPacket.facts.action, "stamina.hunger");
+  assert.equal(hungerPacket.facts.target, undefined);
+
+  act(session, "day_cycle.wait_1_hour", 6);
+  act(session, "day_cycle.wait", 2);
+  const work = session.handle({ t: "act", rev: session.snapshot.rev, choice: "stamina.work" });
+  assert.equal(work.status, 200);
+  assert.equal(status(session).energy, 0);
+  const exhaustionPacket = work.frame.packets.find(
+    (p) => p.kind === "story" && p.notice?.some((n) => n.text === "你已经精疲力竭，最好尽早回宿舍休息。"),
+  );
+  assert.ok(exhaustionPacket?.kind === "story");
+  assert.equal(exhaustionPacket.facts.action, "stamina.exhaustion");
+  assert.equal(exhaustionPacket.facts.target, undefined);
+});

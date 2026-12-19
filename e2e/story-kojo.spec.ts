@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { waitMinutes } from "./daily-actions.ts";
-import { choose, dismissResultDialog, openGame } from "./daily-game.ts";
+import { choose, dismissResultDialog, openGame, travel } from "./daily-game.ts";
 
 test("Amiya responds to daily life and remembers conversations and story events after loading", async (t) => {
   const saveDir = await mkdtemp(join(tmpdir(), "erark-story-"));
@@ -17,8 +17,11 @@ test("Amiya responds to daily life and remembers conversations and story events 
   };
   await choose(page, "前往走廊");
   await choose(page, "前往食堂");
-  assert.match(await talk(), /博士也来吃饭吗/);
-  assert.doesNotMatch(await talk(), /博士也来吃饭吗/);
+  const first = await talk();
+  assert.match(first, /阿米娅|作为罗德岛的领导者/);
+  const second = await talk();
+  assert.match(second, /阿米娅|作为罗德岛的领导者/);
+  assert.notEqual(second, first);
   assert.equal(await page.getByText("【干员事件】阿米娅的咖啡").count(), 0);
   await choose(page, "聊天");
   assert.match(await round.innerText(), /【干员事件】阿米娅的咖啡/);
@@ -27,7 +30,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   const dialog = page.getByRole("dialog");
   await dismissResultDialog(page);
   await page.getByRole("button", { name: "行动记录" }).click();
-  assert.match(await round.innerText(), /食堂里飘着热腾腾的饭菜香气.*阿米娅的咖啡/s);
+  assert.match(await round.innerText(), /阿米娅.*阿米娅的咖啡/s);
   await page.keyboard.press("Escape");
   const slot = dialog.getByRole("listitem").filter({ hasText: "存档 1" });
   await page.getByRole("button", { name: "存档", exact: true }).click();
@@ -35,7 +38,9 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await dialog.getByText("已保存至存档 1。").waitFor();
   await page.keyboard.press("Escape");
   const next = await talk();
-  assert.match(next, /请分给我一点吧|第二个故乡/);
+  assert.match(next, /阿米娅|作为罗德岛的领导者/);
+  assert.notEqual(next, first);
+  assert.notEqual(next, second);
   await page.getByRole("button", { name: "读档", exact: true }).click();
   await slot.getByRole("button", { name: "读取" }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -43,20 +48,20 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.doesNotMatch(await round.innerText(), /【干员事件】/);
 
   await choose(page, "品尝美食");
-  assert.match(await round.innerText(), /和博士一起吃饭/);
+  assert.match(await round.innerText(), /“.*早餐/);
   await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
   await page.getByRole("button", { name: "凯尔希", pressed: true }).click();
   await choose(page, "处理公务");
   assert.match(await round.innerText(), /阿米娅来到了博士办公室/);
-  assert.doesNotMatch(await round.innerText(), /博士辛苦啦/);
+  assert.doesNotMatch(await round.innerText(), /博士，今天信使们|博士，辛苦了|稍微休息一下/);
   await choose(page, "处理公务");
-  assert.match(await round.innerText(), /博士辛苦啦/);
+  assert.match(await round.innerText(), /博士，今天信使们|博士，辛苦了|稍微休息一下/);
   await page.getByRole("button", { name: "行动记录" }).click();
-  assert.match(await round.innerText(), /悄悄把一杯温热的咖啡放到你手边/);
+  assert.match(await round.innerText(), /阿米娅/);
   await page.keyboard.press("Escape");
   await choose(page, "休息");
-  assert.match(await round.innerText(), /阿米娅放轻了翻动文件的声音/);
+  assert.match(await round.innerText(), /博士.*阿米娅放轻了翻动文件的声音/s);
   await choose(page, "处理公务", 2);
   await waitMinutes(page, 240);
   await choose(page, "前往走廊");
@@ -67,4 +72,158 @@ test("Amiya responds to daily life and remembers conversations and story events 
   await dismissResultDialog(page);
   await choose(page, "前往走廊");
   assert.doesNotMatch(await round.innerText(), /【日常事件】/);
+});
+
+test("Kal'tsit comments on each chapter when reading together", async (t) => {
+  const page = await openGame(t);
+  await choose(page, "前往走廊");
+  await choose(page, "前往博士办公室");
+  await choose(page, "邀请同行");
+  await travel(page, "图书馆", "图书馆");
+  for (const reply of [/保留纸质文献/, /久坐后/, /铁壁与荒原/, /医疗部和控制中枢/, /忙完一天/, /把书放回原位/]) {
+    await choose(page, "读书");
+    assert.match(await page.getByRole("dialog").innerText(), reply);
+    await dismissResultDialog(page);
+  }
+});
+
+for (const stage of ["colleague", "close"]) {
+  test(`Kal'tsit uses original lunch dialogue only when its relationship condition matches (${stage})`, async (t) => {
+    const page = await openGame(t);
+    if (stage === "close") {
+      await choose(page, "前往博士办公室");
+      await choose(page, "聊天", 3);
+      await dismissResultDialog(page);
+      await waitMinutes(page, 270);
+    } else {
+      await waitMinutes(page, 300);
+    }
+    await choose(page, "前往食堂");
+    const kaltsit = page.getByRole("button", { name: "凯尔希", exact: true });
+    if ((await kaltsit.getAttribute("aria-pressed")) !== "true") await kaltsit.click();
+    await choose(page, "品尝美食");
+    const lunch = await page.locator(".er-round").last().innerText();
+    const original = /漫长的岁月成就凯尔希/;
+    const fallback = /午休时间就只用来进食与放松/;
+    assert.match(lunch, stage === "close" ? original : fallback);
+    assert.doesNotMatch(lunch, stage === "close" ? fallback : original);
+  });
+}
+
+for (const companion of [
+  { name: "阿米娅", room: "食堂", region: "生活娱乐区", returnRegion: "控制中枢" },
+  { name: "凯尔希", room: "博士办公室", region: undefined, returnRegion: undefined },
+]) {
+  test(`making coffee in the lounge with ${companion.name} keeps Doctor as initiator without inverted titles`, async (t) => {
+    const page = await openGame(t);
+    await travel(page, companion.room, companion.region);
+    await choose(page, "邀请同行");
+    const inviteText = await page.locator(".er-round").last().innerText();
+    assert.doesNotMatch(
+      inviteText,
+      new RegExp(`${companion.name}(对这附近的区域很好奇|称自己迷路了|说需要博士的帮助)`),
+    );
+    await travel(page, "茶水间", companion.returnRegion);
+    await waitMinutes(page, 5);
+    await choose(page, "泡咖啡");
+    const coffeeText = await page.locator(".er-round").last().innerText();
+    assert.doesNotMatch(coffeeText, new RegExp(`${companion.name}博士|博士博士|她能感受到清晨的凉意`));
+    assert.match(coffeeText, /咖啡/);
+  });
+}
+
+test("nighttime sleep at 22:00 never selects daytime sleep kojo across repeated nights", async (t) => {
+  const page = await openGame(t);
+  for (let night = 0; night < 6; night++) {
+    await choose(page, "等待一个小时", 15);
+    await choose(page, "睡觉");
+    const sleepText = await page.locator(".er-round").last().innerText();
+    assert.doesNotMatch(sleepText, /阳光|白天|明亮的房间/);
+    if (await page.getByRole("dialog", { name: "行动结果" }).isVisible()) {
+      await dismissResultDialog(page);
+    } else if (await page.getByRole("log").isVisible()) {
+      await page.getByRole("log").click();
+    }
+  }
+});
+
+test("consecutive reading turns with Amiya vary across turns without repeating back-to-back", async (t) => {
+  const page = await openGame(t);
+  await travel(page, "食堂", "生活娱乐区");
+  await choose(page, "邀请同行");
+  await travel(page, "图书馆", "图书馆");
+  const replies: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    await choose(page, "读书");
+    const stories = await page.locator('.er-round:last-child .er-packet[data-packet="story"]').allInnerTexts();
+    const reply = stories[stories.length - 1] ?? "";
+    assert.ok(reply.length > 0);
+    if (replies.length > 0) assert.notEqual(reply, replies[replies.length - 1]);
+    replies.push(reply);
+    await dismissResultDialog(page);
+  }
+  assert.ok(new Set(replies).size >= 2);
+});
+
+test("solo exercise hunger warning stays visible alongside solo kojo", async (t) => {
+  const page = await openGame(t);
+  await travel(page, "健身区", "训练场");
+  await choose(page, "锻炼身体");
+  const log = page.getByRole("log");
+  const exerciseStory = await log.locator(".er-story-body").innerText();
+  const exerciseNotices = await log.locator(".er-notice").allTextContents();
+  assert.ok(exerciseStory.trim().length > 0);
+  assert.ok(exerciseNotices.includes("肚子有些饿了，该去吃点东西。"));
+  assert.equal(
+    exerciseNotices.some((text) => text.includes("你在健身区做完一组训练")),
+    false,
+  );
+});
+
+test("solo work exhaustion warning stays visible alongside solo kojo", async (t) => {
+  const page = await openGame(t);
+  await choose(page, "前往走廊");
+  await choose(page, "前往博士办公室");
+  await waitMinutes(page, 480);
+  const selected = page.locator('.er-person[aria-pressed="true"]');
+  if (await selected.count()) await selected.click();
+  await choose(page, "处理公务");
+  assert.equal(await page.getByRole("meter", { name: "博士体力" }).getAttribute("value"), "0");
+  const log = page.getByRole("log");
+  const workStory = await log.locator(".er-story-body").innerText();
+  const workNotices = await log.locator(".er-notice").allTextContents();
+  assert.ok(workStory.trim().length > 0);
+  assert.ok(workNotices.includes("你已经精疲力竭，最好尽早回宿舍休息。"));
+  assert.equal(
+    workNotices.some((text) => text.includes("你在桌前理清了一批文件")),
+    false,
+  );
+});
+
+test("everyday chats with Amiya across canteen and office mix character and general kojo", async (t) => {
+  const page = await openGame(t);
+  const chat = async () => {
+    await choose(page, "聊天");
+    if (await page.getByRole("dialog", { name: "行动结果" }).isVisible()) await dismissResultDialog(page);
+  };
+
+  await travel(page, "食堂", "生活娱乐区");
+  for (let i = 0; i < 4; i++) await chat();
+  await choose(page, "邀请同行");
+  await travel(page, "博士办公室", "控制中枢");
+  for (let i = 0; i < 3; i++) await chat();
+
+  await page.getByRole("button", { name: "行动记录" }).click();
+  const history = page.getByRole("dialog", { name: "行动记录" });
+  const lines = await history
+    .locator('.er-packet[data-packet="story"]')
+    .filter({ hasText: "你与阿米娅交谈了一会儿。" })
+    .locator(".er-story-body")
+    .allInnerTexts();
+
+  assert.equal(lines.length, 7);
+  assert.ok(new Set(lines).size >= 5, `expected >= 5 distinct replies, got ${new Set(lines).size}`);
+  for (let i = 1; i < lines.length; i++) assert.notEqual(lines[i], lines[i - 1]);
+  assert.ok(lines.some((line) => /凯尔希医生教导过我|作为罗德岛的领导者/.test(line)));
+  assert.ok(lines.some((line) => !/凯尔希医生教导过我|作为罗德岛的领导者/.test(line)));
 });

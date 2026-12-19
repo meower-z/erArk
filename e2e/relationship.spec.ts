@@ -33,9 +33,10 @@ async function selectPerson(page: Page, name: string) {
 
 async function dismissResult(page: Page) {
   const log = page.getByRole("log");
-  for (let i = 0; i < 6 && (await log.isVisible()); i++) {
+  for (let i = 0; i < 24 && (await log.isVisible()); i++) {
     await log.click();
   }
+  assert.equal(await log.count(), 0);
 }
 
 async function commandLabels(page: Page): Promise<string[]> {
@@ -133,7 +134,10 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
   await page.locator(".er-target").getByText("同行中").waitFor();
   await selectPerson(page, "凯尔希");
   await choose(page, "告白");
-  assert.match(await page.getByRole("log").innerText(), /无论场合还是心境都不够妥当/);
+  const refuseConfession = await page.getByRole("log").innerText();
+  assert.match(refuseConfession, /告白失败了|无论场合还是心境都不够妥当/);
+  assert.doesNotMatch(refuseConfession, /从凯尔希的视野里消失|转身离开|凯尔希离开了/);
+  assert.equal(await page.getByRole("region", { name: "同房角色" }).getByRole("button", { name: "凯尔希" }).count(), 1);
   assert.ok((await commandLabels(page)).includes("告白"));
 
   // Embracing in non-alone room at affection triggers leave + anger
@@ -152,7 +156,10 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
   assert.doesNotMatch(await page.locator(".er-target").innerText(), /同行中/);
   for (const label of ADULT_LABELS) assert.equal(angryLabels.includes(label), false);
   await choose(page, "聊天");
-  assert.match(await page.getByRole("log").innerText(), /如果只是闲谈，现在不是时候/);
+  const angryReply = await page.getByRole("log").innerText();
+  assert.match(angryReply, /凯尔希/);
+  assert.doesNotMatch(angryReply, /转身离开|凯尔希离开了/);
+  assert.equal(await page.getByRole("region", { name: "同房角色" }).getByRole("button", { name: "凯尔希" }).count(), 1);
   assert.equal((await favorability(page)).kaltsit, 9);
   await choose(page, "道歉");
   assert.match(await page.getByRole("log").innerText(), /气消了下来/);
@@ -193,4 +200,65 @@ test("Kal'tsit progresses through adult consensual interactions, public leave, a
   await choose(page, "前往博士办公室");
   assert.ok((await commandLabels(page)).includes("赠送礼物"));
   assert.equal((await commandLabels(page)).includes("告白"), false);
+});
+
+test("Kal'tsit accepted office interactions stay consensual and never narrate an unperformed departure", async (t) => {
+  const page = await openGame(t, { seed: 12n });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await choose(page, "前往博士办公室");
+  const actions = ["聊天", "聊天", "聊天", "赠送礼物", "身体接触", "身体接触", "身体接触", "亲吻", "拥抱", "拥抱"];
+  for (const action of actions) {
+    await choose(page, action);
+    const text = await page.locator(".er-round").last().innerText();
+    assert.doesNotMatch(text, /凯尔希离开了|摸摸鼻子，转身离开|转身就跑|被医疗干员叫走/);
+    assert.doesNotMatch(text, /强硬的把凯尔希抱在怀里|发现落单的凯尔希，袭击|飞快的啄了一下|无法躲避|略微的不适/);
+    if (await page.getByRole("dialog", { name: "行动结果" }).isVisible()) {
+      await dismissDialogs(page);
+    } else if (await page.getByRole("log").isVisible()) {
+      await dismissResult(page);
+    }
+    const kaltsit = page.getByRole("region", { name: "同房角色" }).getByRole("button", { name: "凯尔希", exact: true });
+    assert.equal(await kaltsit.getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByRole("button", { name: "聊天", exact: true }).isEnabled(), true);
+  }
+  assert.equal((await favorability(page)).kaltsit, 12);
+});
+
+test("watching a movie with Kal'tsit after a hand-holding refusal never narrates hand-holding", async (t) => {
+  const page = await openGame(t);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const actAndClear = async (name: string) => {
+    await choose(page, name);
+    const text = await page.locator(".er-round").last().innerText();
+    if (await page.getByRole("dialog", { name: "行动结果" }).isVisible()) {
+      await dismissDialogs(page);
+    } else if (await page.getByRole("log").isVisible()) {
+      await dismissResult(page);
+    }
+    return text;
+  };
+
+  await choose(page, "前往博士办公室");
+  await actAndClear("邀请同行");
+  await travel(page, "图书馆", "图书馆");
+  await selectPerson(page, "凯尔希");
+  for (const name of ["读书", "聊天", "聊天", "赠送礼物"]) await actAndClear(name);
+  await travel(page, "多媒体室", "生活娱乐区");
+  await waitMinutes(page, 15);
+  assert.equal((await favorability(page)).kaltsit, 5);
+
+  const refusal = await actAndClear("牵手");
+  assert.match(refusal, /手就不必牵了/);
+
+  for (let i = 0; i < 3; i++) {
+    const movie = await actAndClear("看电影");
+    assert.doesNotMatch(movie, /抓住了凯尔希的手|握住了博士的手|将头埋在博士的肩上/);
+  }
+  assert.equal((await favorability(page)).kaltsit, 5);
+
+  await actAndClear("聊天");
+  assert.equal((await favorability(page)).kaltsit, 6);
+  const acceptedHand = await actAndClear("牵手");
+  assert.doesNotMatch(acceptedHand, /手就不必牵了/);
+  assert.equal((await favorability(page)).kaltsit, 7);
 });
