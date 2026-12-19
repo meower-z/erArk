@@ -22,8 +22,68 @@ import {
   worldPlugin,
 } from "@erark/plugin-world";
 import type { NarrativePiece, StoryPacket } from "@erark/protocol";
-import { ACTIONS, EVENTS, FIELDS, INSTRUCTIONS, MAPS, NARRATE } from "@erark/session";
-import { TALK_ACTION, TALK_LABEL, talkChoiceId } from "./shared.ts";
+import { ACTIONS, DECIDE_NPC, EVENTS, FIELDS, INSTRUCTIONS, MAPS, NARRATE, ON_TIME_ELAPSE } from "@erark/session";
+import {
+  COOL_OFF_ACTION,
+  clearLeave,
+  coolOffDuration,
+  decideLeave,
+  isTalkInterrupted,
+  moodOf,
+  onRelationTimeElapse,
+  RELATION_FIELDS,
+  relationshipStageOf,
+  setTalkInterrupted,
+} from "./relation-state.ts";
+import {
+  endRelationAction,
+  isRelationAction,
+  narrateRelationAction,
+  relationDuration,
+  relationInstructions,
+  startRelationAction,
+  targetFromArgs,
+} from "./relations.ts";
+import {
+  type InteractionOutcome,
+  type MoodState,
+  RELATION_ACTIONS,
+  type RelationshipStage,
+  TALK_ACTION,
+  TALK_LABEL,
+  talkChoiceId,
+} from "./shared.ts";
+
+export {
+  isAdultRomanceEligible,
+  moodOf,
+  RELATION_PROFILES,
+  RELATION_ROOMS,
+  type RelationProfile,
+  type RelationRoomDef,
+  type RelationshipSnapshot,
+  type RoomContext,
+  relationOf,
+  relationshipStageOf,
+  roomPrivacyOf,
+} from "./relation-state.ts";
+export {
+  APOLOGIZE_ACTION,
+  CONFESSION_ACTION,
+  EMBRACE_ACTION,
+  GIVE_GIFT_ACTION,
+  HAND_IN_HAND_ACTION,
+  type InteractionOutcome,
+  KISS_ACTION,
+  LISTEN_COMPLAINT_ACTION,
+  MASSAGE_ACTION,
+  type MoodState,
+  type RelationActionId,
+  type RelationshipStage,
+  type RoomPrivacy,
+  STROKE_ACTION,
+  TALK_ACTION,
+} from "./shared.ts";
 
 interface Conditions {
   readonly rooms?: readonly string[];
@@ -32,11 +92,14 @@ interface Conditions {
   readonly tired?: boolean;
   readonly minFavorability?: number;
   readonly maxFavorability?: number;
+  readonly stages?: readonly RelationshipStage[];
+  readonly moods?: readonly MoodState[];
 }
 
 export interface DialogueEntry extends Conditions {
   readonly together?: boolean;
   readonly chapter?: { readonly bookId: string; readonly index: number };
+  readonly outcome?: InteractionOutcome;
   readonly characterId: EntityId;
   readonly action: string;
   readonly pieces: readonly NarrativePiece[];
@@ -53,18 +116,11 @@ export const STORY_EVENTS: Point<StoryEventDef> = definePoint<StoryEventDef>("ta
 const LAST_TALK = entityField<string>("talk.last_line", "");
 const SEEN_EVENTS = globalMap<number>("talk.seen_events");
 
-export { TALK_ACTION };
-
 const FALLBACK_LINE = "谢谢您抽空陪我聊一会儿，博士。";
-
-function talkTarget(args: Json): Json | undefined {
-  return typeof args === "object" && args !== null && !Array.isArray(args)
-    ? (args as { readonly [key: string]: Json }).target
-    : undefined;
-}
+const ANGRY_FALLBACK_LINE = "现在我没什么心情闲聊，博士。";
 
 function parseTalkTarget(v: TriggerView, actor: EntityId, args: Json): EntityId {
-  const target = talkTarget(args);
+  const target = targetFromArgs(args);
   if (typeof target !== "string") throw new TypeError(`${TALK_ACTION} requires { target: EntityId }`);
   if (target === actor || target === v.playerId || !v.hasActor(target) || !sameRoom(v, actor, target)) {
     throw new RangeError(`"${actor}" cannot talk to "${target}"`);
@@ -82,6 +138,14 @@ function matches(v: TriggerView, assembly: Assembly, rule: DialogueEntry | Story
   if (rule.tired !== undefined) {
     if (!assembly.plugins.includes(staminaPlugin) || (staminaView(v).level !== "fresh") !== rule.tired) return false;
   }
+  if (rule.stages) {
+    if (rule.characterId === undefined || !rule.stages.includes(relationshipStageOf(v, assembly, rule.characterId))) {
+      return false;
+    }
+  }
+  if (rule.moods) {
+    if (rule.characterId === undefined || !rule.moods.includes(moodOf(v, rule.characterId))) return false;
+  }
   if (rule.minFavorability === undefined && rule.maxFavorability === undefined) return true;
   if (rule.characterId === undefined) return false;
   const value = assembly.plugins.includes(favorabilityPlugin) ? favorabilityOf(v, rule.characterId) : 0;
@@ -90,11 +154,23 @@ function matches(v: TriggerView, assembly: Assembly, rule: DialogueEntry | Story
 
 function specificity(line: DialogueEntry) {
   return (
-    Number(!!line.rooms) + Number(!!line.periods) + Number(line.tired !== undefined) + Number(line.minDay !== undefined)
+    Number(!!line.rooms) +
+    Number(!!line.periods) +
+    Number(line.tired !== undefined) +
+    Number(line.minDay !== undefined) +
+    Number(!!line.stages) +
+    Number(!!line.moods) * 2
   );
 }
 
-function chooseLine(r: ReadView, assembly: Assembly, target: EntityId, action: string, together = false) {
+interface LineFilter {
+  readonly together?: boolean;
+  readonly outcome?: InteractionOutcome;
+  readonly requireMoodMatch?: boolean;
+}
+
+function chooseLine(r: ReadView, assembly: Assembly, target: EntityId, action: string, filter: LineFilter = {}) {
+  const { together = false, outcome, requireMoodMatch = false } = filter;
   const matchesAction = assembly
     .entries(DIALOGUES)
     .filter(
@@ -102,6 +178,8 @@ function chooseLine(r: ReadView, assembly: Assembly, target: EntityId, action: s
         line.action === action &&
         line.characterId === target &&
         !!line.together === together &&
+        (outcome ? line.outcome === outcome : line.outcome === undefined) &&
+        (!requireMoodMatch || Boolean(line.moods?.length)) &&
         (!line.chapter || lastReadChapter(r, assembly, line.chapter.bookId) === line.chapter.index) &&
         matches(r, assembly, line),
     );
@@ -131,7 +209,12 @@ export const talkPlugin: PluginDef = definePlugin({
   requires: [worldPlugin],
   contributions: [
     contribute(FIELDS, LAST_TALK.id, LAST_TALK),
+    ...RELATION_FIELDS.map((field) => contribute(FIELDS, field.id, field)),
     contribute(MAPS, SEEN_EVENTS.id, SEEN_EVENTS),
+    contribute(ON_TIME_ELAPSE, "talk.mood_cycle", (w, from, to, assembly) =>
+      onRelationTimeElapse(w, from, to, assembly),
+    ),
+    contribute(DECIDE_NPC, "talk.leave", (r, actor, assembly) => decideLeave(r, actor, assembly)),
     contribute(EVENTS, "talk.events", {
       scope: "global",
       priority: 0,
@@ -143,18 +226,44 @@ export const talkPlugin: PluginDef = definePlugin({
         if (event) w.putGlobalMap(SEEN_EVENTS, event[0], w.clock);
       },
     }),
+    contribute(ACTIONS, COOL_OFF_ACTION, {
+      duration: (r, _actor, args) => coolOffDuration(r, args),
+      end: (w, actor) => clearLeave(w, actor),
+    }),
     contribute(ACTIONS, TALK_ACTION, {
       duration: (r, actor, args) => {
         parseTalkTarget(r, actor, args);
         return 10;
       },
       end: (w, _actor, activity, assembly) => {
-        const target = talkTarget(activity.args);
+        const target = targetFromArgs(activity.args);
         if (typeof target !== "string") return;
-        if (assembly.plugins.includes(favorabilityPlugin)) addFavorability(w, target, 1);
-        w.setEntity(LAST_TALK, target, chooseLine(w, assembly, target, TALK_ACTION)?.[0] ?? "");
+        if (!stayedWithPlayer(w, target, activity.start)) {
+          setTalkInterrupted(w, target, true);
+          w.setEntity(LAST_TALK, target, "");
+          return;
+        }
+        setTalkInterrupted(w, target, false);
+        const angry = moodOf(w, target) === "angry";
+        if (!angry && assembly.plugins.includes(favorabilityPlugin)) addFavorability(w, target, 1);
+        w.setEntity(
+          LAST_TALK,
+          target,
+          chooseLine(w, assembly, target, TALK_ACTION, { requireMoodMatch: angry })?.[0] ?? "",
+        );
       },
     }),
+    ...RELATION_ACTIONS.map(({ action }) =>
+      contribute(ACTIONS, action, {
+        duration: (r, actor, args, assembly) => relationDuration(r, actor, args, assembly, action),
+        start: (w, _actor, activity, assembly) => startRelationAction(w, activity, assembly, action),
+        end: (w, _actor, activity, assembly) =>
+          endRelationAction(w, activity, assembly, action, (target, outcome) => {
+            const id = outcome ? (chooseLine(w, assembly, target, action, { outcome })?.[0] ?? "") : "";
+            w.setEntity(LAST_TALK, target, id);
+          }),
+      }),
+    ),
     contribute(INSTRUCTIONS, TALK_ACTION, (r) =>
       npcsInRoom(r, locationOf(r, r.playerId)).map((target) => ({
         id: talkChoiceId(target),
@@ -163,6 +272,7 @@ export const talkPlugin: PluginDef = definePlugin({
         args: { target },
       })),
     ),
+    contribute(INSTRUCTIONS, "talk.relations", (r, assembly) => relationInstructions(r, assembly)),
     contribute(NARRATE, TALK_ACTION, (r, ctx, assembly) => {
       const settled = ctx.report.settled.find((s) => s.who === r.playerId);
       if (!settled) return null;
@@ -170,16 +280,30 @@ export const talkPlugin: PluginDef = definePlugin({
       const room = locationOf(r, r.playerId);
       const facts = { now: ctx.afterNow, actor: r.playerId, action, room };
       if (action === TALK_ACTION) {
-        const target = talkTarget(args);
+        const target = targetFromArgs(args);
         if (typeof target !== "string") return null;
         const speaker = nameOf(r, target);
+        if (isTalkInterrupted(r, target)) {
+          return {
+            kind: "story",
+            facts: { ...facts, target },
+            notice: [{ kind: "text", text: `${speaker}中途离开了，交谈只好暂告一段落。` }],
+          };
+        }
         const line = assembly.get(DIALOGUES, r.getEntity(LAST_TALK, target));
+        const angry = moodOf(r, target) === "angry";
         return {
           kind: "story",
           facts: { ...facts, target },
           notice: [{ kind: "text", text: `你与${speaker}交谈了一会儿。` }],
-          story: line?.pieces ?? [{ kind: "speech", speaker, text: FALLBACK_LINE }],
+          story: line?.pieces ?? [{ kind: "speech", speaker, text: angry ? ANGRY_FALLBACK_LINE : FALLBACK_LINE }],
         };
+      }
+      if (isRelationAction(action)) {
+        const target = targetFromArgs(args);
+        if (typeof target !== "string") return null;
+        const line = assembly.get(DIALOGUES, r.getEntity(LAST_TALK, target));
+        return narrateRelationAction(r, assembly, action, target, ctx.afterNow, room, line?.pieces);
       }
       const companion = companionOf(r, settled.activity);
       if (companion && !companion.present) return null;
@@ -188,7 +312,7 @@ export const talkPlugin: PluginDef = definePlugin({
         : npcsInRoom(r, room).filter((id) => stayedWithPlayer(r, id, settled.activity.start));
       const reactions: StoryPacket[] = [];
       for (const target of targets) {
-        const line = chooseLine(r, assembly, target, action, !!companion)?.[1];
+        const line = chooseLine(r, assembly, target, action, { together: !!companion })?.[1];
         if (line) reactions.push({ kind: "story", facts: { ...facts, target }, story: line.pieces });
       }
       return reactions;
