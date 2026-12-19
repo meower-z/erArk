@@ -1,17 +1,21 @@
 import { contribute } from "@erark/base";
 import { SCHEDULE_PAUSES } from "@erark/plugin-schedule";
 import {
+  APOLOGIZE_ACTION,
+  CONFESSION_ACTION,
   DIALOGUES,
   type DialogueEntry,
   EMBRACE_ACTION,
   GIVE_GIFT_ACTION,
   HAND_IN_HAND_ACTION,
   KISS_ACTION,
+  LISTEN_COMPLAINT_ACTION,
   MASSAGE_ACTION,
   RELATION_PROFILES,
   RELATION_ROOMS,
   type RoomPrivacy,
   STROKE_ACTION,
+  TALK_ACTION,
   takingSpace,
   talkPlugin,
 } from "@erark/plugin-talk";
@@ -96,6 +100,8 @@ export const relationContent = [
   ...ROOM_PRIVACY.map(([roomId, privacy]) =>
     contribute(RELATION_ROOMS, `rhodes_island.room.${roomId}`, { roomId, privacy }),
   ),
+
+  // Amiya: daily colleague interactions only (non-adult)
   speechLine(
     "amiya",
     "gift.accept",
@@ -103,6 +109,36 @@ export const relationContent = [
     "阿米娅接过温热的茶包和精致的贴纸，眼睛顿时亮了起来。",
     "哇，正好是我一直在找的款式！谢谢博士，我会好好收进日程本里的！",
   ),
+  speechLine(
+    "amiya",
+    "complaint.accept",
+    { action: LISTEN_COMPLAINT_ACTION, outcome: "accept" },
+    "阿米娅轻叹了一口气，把今天协调各部门时遇上的琐碎难题一一说给你听，神色很快轻松下来。",
+    "其实也没什么大不了的，只是说出来之后心里舒坦多了。谢谢博士一直耐心听我唠叨。",
+  ),
+  speechLine(
+    "amiya",
+    "apologize.accept",
+    { action: APOLOGIZE_ACTION, outcome: "accept" },
+    "阿米娅认真地看着你，原本微皱的眉头很快舒展开来。",
+    "没关系的，博士。您愿意坦诚沟通，我就已经安心了。",
+  ),
+  speechLine(
+    "amiya",
+    "apologize.refuse",
+    { action: APOLOGIZE_ACTION, outcome: "refuse" },
+    "阿米娅抿了抿嘴唇，轻声叹了口气。",
+    "博士，这件事确实让我有点难过……能让我稍微静一静吗？",
+  ),
+  speechLine(
+    "amiya",
+    "talk.angry",
+    { action: TALK_ACTION, moods: ["angry"] },
+    "阿米娅低头翻着记事本，语调比平时克制了许多。",
+    "现在还是先处理各自手头的工作吧，博士。",
+  ),
+
+  // Kal'tsit: colleague & explicit adult consensual progression (non-explicit)
   speechLine(
     "kaltsit",
     "gift.accept",
@@ -116,6 +152,48 @@ export const relationContent = [
     { action: GIVE_GIFT_ACTION, outcome: "accept", stages: ["lover"] },
     "凯尔希接过咖啡豆，指尖不经意擦过你的掌心，眼底浮起一抹难得的暖意。",
     "每次你总能挑到我正好缺的那一样。晚上有空的话，一起煮一壶吧。",
+  ),
+  speechLine(
+    "kaltsit",
+    "complaint.accept",
+    { action: LISTEN_COMPLAINT_ACTION, outcome: "accept" },
+    "凯尔希合上厚重的诊疗记录，难得没有急着转回工作，而是简短道出了近来积压的烦闷。",
+    "外勤损耗、药剂补给、各部门的协调……偶尔把这些话说给一个能听懂的人，确实能让人喘口气。",
+  ),
+  speechLine(
+    "kaltsit",
+    "apologize.accept",
+    { action: APOLOGIZE_ACTION, outcome: "accept" },
+    "凯尔希沉默地凝视了你几秒，原本冷峻的眼神终于缓和下来。",
+    "既然你明白问题出在哪里，这件事就到此为止。下次记住分寸。",
+  ),
+  speechLine(
+    "kaltsit",
+    "apologize.refuse",
+    { action: APOLOGIZE_ACTION, outcome: "refuse" },
+    "凯尔希抱着手臂微微偏头，语气依然冷淡。",
+    "一句轻描淡写的道歉还不够。你先冷静想清楚，稍后再谈。",
+  ),
+  speechLine(
+    "kaltsit",
+    "talk.angry",
+    { action: TALK_ACTION, moods: ["angry"] },
+    "凯尔希没有抬头，只是冷淡地翻过一页报告。",
+    "如果只是闲谈，现在不是时候。",
+  ),
+  speechLine(
+    "kaltsit",
+    "talk.lover",
+    { action: TALK_ACTION, stages: ["lover"] },
+    "凯尔希收起手边的报告，抬眸望向你，语气里带着只对你展露的从容与温和。",
+    "今天的事务告一段落了。不用急着离开，陪我多坐一会儿也无妨。",
+  ),
+  speechLine(
+    "kaltsit",
+    "stroke.accept",
+    { action: STROKE_ACTION, outcome: "accept" },
+    "你轻轻拂过她略显微凉的手背，凯尔希垂眼看了一眼，没有抽开。",
+    "……这种小动作倒是越来越自然了。罢了，安静待着就好。",
   ),
   speechLine(
     "kaltsit",
@@ -133,10 +211,24 @@ export const relationContent = [
   ),
   speechLine(
     "kaltsit",
+    "massage.accept",
+    { action: MASSAGE_ACTION, outcome: "accept" },
+    "你放轻力道替她按揉僵硬的肩颈，凯尔希最初略微紧绷，很快便随着呼吸慢慢放松下来。",
+    "手法意外地稳……长时间伏案留下的酸胀确实缓解了不少。多谢。",
+  ),
+  speechLine(
+    "kaltsit",
     "massage.refuse",
     { action: MASSAGE_ACTION, outcome: "refuse" },
     "凯尔希微微侧身，神色克制地摇了摇头。",
     "不必费心了，博士。我想自己歇一会儿。",
+  ),
+  speechLine(
+    "kaltsit",
+    "hand_in_hand.accept",
+    { action: HAND_IN_HAND_ACTION, outcome: "accept" },
+    "你的指尖轻轻贴上她的掌心，凯尔希停顿片刻，十指自然地与你相扣。",
+    "你的温度比平时稳得多。就这样走一会儿，或者静静坐着，都很好。",
   ),
   speechLine(
     "kaltsit",
@@ -154,6 +246,13 @@ export const relationContent = [
   ),
   speechLine(
     "kaltsit",
+    "embrace.accept",
+    { action: EMBRACE_ACTION, outcome: "accept" },
+    "你张开双臂将她轻轻拥入怀中，凯尔希靠在你肩侧停顿了片刻，抬手回抱住了你的后背。",
+    "……偶尔像这样把重量借给你一点，似乎也没有我想象中那么难。",
+  ),
+  speechLine(
+    "kaltsit",
     "embrace.refuse",
     { action: EMBRACE_ACTION, outcome: "refuse" },
     "凯尔希抬手轻抵住你的肩膀，神情平静却不容置疑。",
@@ -168,9 +267,37 @@ export const relationContent = [
   ),
   speechLine(
     "kaltsit",
+    "kiss.accept",
+    { action: KISS_ACTION, outcome: "accept" },
+    "安静的室内只剩彼此平稳的呼吸声。凯尔希微微合上眼，轻柔而坦然地回应了你落下的吻。",
+    "……只有在这个房间、只有面对你的时候，我才会纵容这种任性。",
+  ),
+  speechLine(
+    "kaltsit",
+    "kiss.refuse",
+    { action: KISS_ACTION, outcome: "refuse" },
+    "凯尔希轻轻按住你的肩，目光清澈而认真地望着你。",
+    "别急着越过这一步，博士。等到时机与心意都真正水到渠成再说。",
+  ),
+  speechLine(
+    "kaltsit",
     "kiss.leave",
     { action: KISS_ACTION, outcome: "leave" },
     "凯尔希骤然偏头避开，眼神冷了下来，转身快步离开房间并带上了门。",
     "越界了，博士。在你想清楚尊重两个字怎么写之前，我不想再谈。",
+  ),
+  speechLine(
+    "kaltsit",
+    "confession.accept",
+    { action: CONFESSION_ACTION, outcome: "accept" },
+    "静谧的房间里，凯尔希静静听完你毫无保留的表白。良久，她轻轻握住你的手，眼底的克制化作温柔的笃定。",
+    "漫长岁月里我习惯了独自承担一切，但如果是你的话……好吧，博士，从今天起，我们以恋人的身份继续走下去。",
+  ),
+  speechLine(
+    "kaltsit",
+    "confession.refuse",
+    { action: CONFESSION_ACTION, outcome: "refuse" },
+    "凯尔希认真听完你的话，神情虽比往常柔和，却依然保持着理性的审慎。",
+    "我明白你的心意，也没有拒绝你的意思。只是现在无论场合还是心境都不够妥当——找一个只属于我们两人的安静时刻，再对我说一次吧。",
   ),
 ];

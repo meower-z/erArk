@@ -59,7 +59,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.match(await round.innerText(), /阿米娅/);
   await page.keyboard.press("Escape");
   await choose(page, "休息");
-  assert.match(await round.innerText(), /阿米娅放轻了翻动文件的声音/);
+  assert.match(await round.innerText(), /博士.*阿米娅放轻了翻动文件的声音/s);
   await choose(page, "处理公务", 2);
   await waitMinutes(page, 240);
   await choose(page, "前往走廊");
@@ -85,13 +85,25 @@ test("Kal'tsit comments on each chapter when reading together", async (t) => {
   }
 });
 
-test("Kal'tsit responds to lunch before becoming close", async (t) => {
-  const page = await openGame(t);
-  await waitMinutes(page, 300);
-  await choose(page, "前往走廊");
-  await choose(page, "前往食堂");
-  const kaltsit = page.getByRole("button", { name: "凯尔希", exact: true });
-  if ((await kaltsit.getAttribute("aria-pressed")) !== "true") await kaltsit.click();
-  await choose(page, "品尝美食");
-  assert.match(await page.getByRole("log").innerText(), /午休时间就只用来进食与放松/);
-});
+for (const stage of ["colleague", "close"]) {
+  test(`Kal'tsit uses original lunch dialogue only when its relationship condition matches (${stage})`, async (t) => {
+    const page = await openGame(t);
+    if (stage === "close") {
+      await choose(page, "前往博士办公室");
+      await choose(page, "聊天", 3);
+      await dismissResultDialog(page);
+      await waitMinutes(page, 270);
+    } else {
+      await waitMinutes(page, 300);
+    }
+    await choose(page, "前往食堂");
+    const kaltsit = page.getByRole("button", { name: "凯尔希", exact: true });
+    if ((await kaltsit.getAttribute("aria-pressed")) !== "true") await kaltsit.click();
+    await choose(page, "品尝美食");
+    const lunch = await page.locator(".er-round").last().innerText();
+    const original = /漫长的岁月成就凯尔希/;
+    const fallback = /午休时间就只用来进食与放松/;
+    assert.match(lunch, stage === "close" ? original : fallback);
+    assert.doesNotMatch(lunch, stage === "close" ? fallback : original);
+  });
+}

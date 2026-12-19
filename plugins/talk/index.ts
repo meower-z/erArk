@@ -184,11 +184,19 @@ function specificity(line: DialogueEntry) {
 interface LineFilter {
   readonly together?: boolean;
   readonly outcome?: InteractionOutcome;
-  readonly requireMoodMatch?: boolean;
 }
 
-function chooseLine(r: ReadView, assembly: Assembly, target: EntityId, action: string, filter: LineFilter = {}) {
-  const { together = false, outcome, requireMoodMatch = false } = filter;
+function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action: string, filter: LineFilter = {}) {
+  const { together = false, outcome } = filter;
+  const angry = action === TALK_ACTION && moodOf(r, target) === "angry";
+  const previous = r.getEntity(LAST_TALK, target);
+  const entry = chooseKojo(r, assembly, {
+    action,
+    target,
+    previousId: previous,
+    ...(angry ? { outcome: "refuse" as const } : filter),
+  });
+  if (entry) return entry.id;
   const matchesAction = assembly
     .entries(DIALOGUES)
     .filter(
@@ -197,71 +205,32 @@ function chooseLine(r: ReadView, assembly: Assembly, target: EntityId, action: s
         line.characterId === target &&
         !!line.together === together &&
         (outcome ? line.outcome === outcome : line.outcome === undefined) &&
-        (!requireMoodMatch || Boolean(line.moods?.length)) &&
+        (!angry || Boolean(line.moods?.length)) &&
         (!line.chapter || lastReadChapter(r, assembly, line.chapter.bookId) === line.chapter.index) &&
         matches(r, assembly, line),
     );
-  if (matchesAction.length < 2) return matchesAction[0];
-  const previous = r.getEntity(LAST_TALK, target);
+  if (matchesAction.length < 2) return matchesAction[0]?.[0];
   const alternatives = matchesAction.filter(([id]) => id !== previous);
   const context = Math.max(...alternatives.map(([, line]) => specificity(line)));
   const best = alternatives.filter(([, line]) => specificity(line) === context);
   const stage = Math.max(...best.map(([, line]) => line.minFavorability ?? 0));
-  return r.rng("talk.line", target).choice(best.filter(([, line]) => (line.minFavorability ?? 0) === stage));
+  return r.rng("talk.line", target).choice(best.filter(([, line]) => (line.minFavorability ?? 0) === stage))?.[0];
 }
 
 function resolveLinePieces(
   r: ReadView,
   assembly: Assembly,
-  lineId: string,
+  lineId: string | undefined,
   activity: Activity,
   room: string,
-  target: EntityId,
+  target?: EntityId,
 ): readonly NarrativePiece[] | undefined {
-  const dialogue = assembly.get(DIALOGUES, lineId);
-  if (dialogue) return dialogue.pieces;
+  if (!lineId) return undefined;
   const entry = resolveKojoCatalog(assembly).byId.get(lineId);
-  if (!entry) return undefined;
+  if (!entry) return assembly.get(DIALOGUES, lineId)?.pieces;
   return renderKojo(r, assembly, entry, {
     room,
-    target,
-    action: activity.action,
-    startClock: activity.start,
-    duration: activity.end - activity.start,
-  });
-}
-
-function chooseTargetActionPieces(
-  r: ReadView,
-  assembly: Assembly,
-  activity: Activity,
-  room: string,
-  target: EntityId,
-  together: boolean,
-): readonly NarrativePiece[] | undefined {
-  const dialogue = chooseLine(r, assembly, target, activity.action, { together })?.[1];
-  if (dialogue) return dialogue.pieces;
-  const entry = chooseKojo(r, assembly, { action: activity.action, target, together });
-  if (!entry) return undefined;
-  return renderKojo(r, assembly, entry, {
-    room,
-    target,
-    action: activity.action,
-    startClock: activity.start,
-    duration: activity.end - activity.start,
-  });
-}
-
-function chooseSoloActionPieces(
-  r: ReadView,
-  assembly: Assembly,
-  activity: Activity,
-  room: string,
-): readonly NarrativePiece[] | undefined {
-  const entry = chooseKojo(r, assembly, { action: activity.action });
-  if (!entry) return undefined;
-  return renderKojo(r, assembly, entry, {
-    room,
+    ...(target !== undefined ? { target } : {}),
     action: activity.action,
     startClock: activity.start,
     duration: activity.end - activity.start,
@@ -322,16 +291,7 @@ export const talkPlugin: PluginDef = definePlugin({
         setTalkInterrupted(w, target, false);
         const angry = moodOf(w, target) === "angry";
         if (!angry && assembly.plugins.includes(favorabilityPlugin)) addFavorability(w, target, 1);
-        const dialogueId = chooseLine(w, assembly, target, TALK_ACTION, { requireMoodMatch: angry })?.[0];
-        const kojoId =
-          dialogueId ??
-          chooseKojo(w, assembly, {
-            action: TALK_ACTION,
-            ...(angry ? { outcome: "refuse" as const } : {}),
-            target,
-            previousId: w.getEntity(LAST_TALK, target),
-          })?.id;
-        w.setEntity(LAST_TALK, target, kojoId ?? "");
+        w.setEntity(LAST_TALK, target, chooseLineId(w, assembly, target, TALK_ACTION) ?? "");
       },
     }),
     ...RELATION_ACTIONS.map(({ action }) =>
@@ -340,20 +300,8 @@ export const talkPlugin: PluginDef = definePlugin({
         start: (w, _actor, activity, assembly) => startRelationAction(w, activity, assembly, action),
         end: (w, _actor, activity, assembly) =>
           endRelationAction(w, activity, assembly, action, (target, outcome) => {
-            if (!outcome) {
-              w.setEntity(LAST_TALK, target, "");
-              return;
-            }
-            const dialogueId = chooseLine(w, assembly, target, action, { outcome })?.[0];
-            const kojoId =
-              dialogueId ??
-              chooseKojo(w, assembly, {
-                action,
-                outcome,
-                target,
-                previousId: w.getEntity(LAST_TALK, target),
-              })?.id;
-            w.setEntity(LAST_TALK, target, kojoId ?? "");
+            const id = outcome && chooseLineId(w, assembly, target, action, { outcome });
+            w.setEntity(LAST_TALK, target, id ?? "");
           }),
       }),
     ),
@@ -399,24 +347,27 @@ export const talkPlugin: PluginDef = definePlugin({
         return narrateRelationAction(r, assembly, action, target, ctx.afterNow, room, pieces);
       }
       const explicitTarget = targetFromArgs(args);
-      if (typeof explicitTarget === "string") {
-        if (!stayedWithPlayer(r, explicitTarget, settled.activity.start)) return null;
-        const pieces = chooseTargetActionPieces(r, assembly, settled.activity, room, explicitTarget, true);
-        return pieces ? [{ kind: "story", facts: { ...facts, target: explicitTarget }, story: pieces }] : [];
-      }
-      const companion = companionOf(r, settled.activity);
+      const companion =
+        typeof explicitTarget === "string"
+          ? { id: explicitTarget, present: stayedWithPlayer(r, explicitTarget, settled.activity.start) }
+          : companionOf(r, settled.activity);
       if (companion && !companion.present) return null;
       const targets = companion
         ? [companion.id]
         : npcsInRoom(r, room).filter((id) => stayedWithPlayer(r, id, settled.activity.start));
       const reactions: StoryPacket[] = [];
+      let hasTargetKojo = false;
       for (const target of targets) {
-        const pieces = chooseTargetActionPieces(r, assembly, settled.activity, room, target, !!companion);
+        const id = chooseLineId(r, assembly, target, action, { together: !!companion });
+        if (!id) continue;
+        if (resolveKojoCatalog(assembly).byId.has(id)) hasTargetKojo = true;
+        const pieces = resolveLinePieces(r, assembly, id, settled.activity, room, target);
         if (pieces) reactions.push({ kind: "story", facts: { ...facts, target }, story: pieces });
       }
-      if (reactions.length === 0 && !companion) {
-        const solo = chooseSoloActionPieces(r, assembly, settled.activity, room);
-        if (solo) reactions.push({ kind: "story", facts, story: solo });
+      if (!hasTargetKojo && !companion) {
+        const id = chooseKojo(r, assembly, { action })?.id;
+        const solo = resolveLinePieces(r, assembly, id, settled.activity, room);
+        if (solo) reactions.unshift({ kind: "story", facts, story: solo });
       }
       return reactions;
     }),

@@ -157,14 +157,6 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
       assert.equal(entry.adultOnly, true, `Adult action entry ${entry.id} must declare adultOnly: true`);
     }
   }
-  const coveredPairs = new Set([...catalog.byId.values()].map((entry) => `${entry.action}:${entry.outcome ?? "*"}`));
-  for (const [id, line] of assembly.entries(DIALOGUES)) {
-    assert.equal(
-      coveredPairs.has(`${line.action}:${line.outcome ?? "*"}`),
-      false,
-      `Hand-written dialogue ${id} must not shadow KOJO_BANKS`,
-    );
-  }
   const giftLines = assembly
     .entries(DIALOGUES)
     .filter(([, line]) => line.action === "talk.give_gift" && line.outcome === "accept" && !line.stages);
