@@ -115,7 +115,7 @@
   position: absolute;
   transform: translate(-50%, -50%);
   white-space: nowrap;
-  font-size: clamp(6px, 2200cqw / var(--w), 20px);
+  font-size: clamp(5px, 2200cqw / var(--w), 20px);
   line-height: 1.3;
 }
 .ri-plan > span:has(:enabled, [aria-current]) {
@@ -132,24 +132,22 @@
 .ri-plan button:enabled,
 .ri-plan button[aria-current] {
   color: #81f7ec;
-  font-size: max(clamp(13px, 2.5cqw, 14px), 1em);
+  font-size: clamp(8px, 4800cqw / var(--w), max(13px, 1em));
   font-weight: 600;
-  min-width: 24px;
   background: #0a3237;
 }
 @container (width < 600px) {
   .ri-charts:not([data-zoom]) .ri-plan button:has(> span) {
-    min-width: 0;
     width: 8px;
     height: 8px;
   }
   .ri-charts:not([data-zoom]) .ri-plan button > span {
-    --spread: max(0px, 2px - 500cqw / var(--w));
+    line-height: 1.08;
+    --spread: clamp(0px, 2px - 500cqw / var(--w), 360cqw / var(--w));
     position: absolute;
     left: calc(50% + var(--dx) * var(--spread));
     top: calc(50% + var(--dy) * var(--spread));
     transform: translate(-50%, -50%);
-    min-width: 24px;
     padding: 0 1px;
     background: inherit;
     outline: inherit;
@@ -181,6 +179,8 @@
   .ri-atlas[open] {
     height: 94dvh;
   }
+}
+@media (max-aspect-ratio: 6 / 5), (max-width: 780px) and (min-height: 520px), (max-width: 519px) {
   .ri-charts {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 42fr) minmax(0, 58fr);
