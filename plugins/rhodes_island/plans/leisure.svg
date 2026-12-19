@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="784" viewBox="0 0 1500 784">
+  <title>生活娱乐区</title>
+  <defs>
+    <pattern id="tile" patternUnits="userSpaceOnUse" width="26" height="26"><path fill="#203849" stroke="#304959" d="M0 0h26v26H0Z"/></pattern>
+    <g id="lounge">
+      <path d="M0 0h170v112H0Z" fill="#1c3040" stroke="#677f8d" stroke-width="4"/>
+      <path d="M12 12h68v25H12Zm105 62h40v26h-40Z" fill="currentColor"/>
+      <path d="M13 32h66m39 60h38" stroke="#a9a290" stroke-width="4"/>
+      <path d="M99 14h54v12H99ZM15 86h58v12H15Z" fill="#395364"/>
+      <circle cx="87" cy="88" r="9" fill="#4e8c72"/>
+    </g>
+    <g id="block"><use href="#lounge" color="#765444"/><use href="#lounge" color="#456477" y="112"/><use href="#lounge" color="#476f6a" y="224"/></g>
+    <g id="dining">
+      <rect width="126" height="44" rx="7" stroke="#b09271" stroke-width="4" fill="#7b604d"/>
+      <path d="M3-14h120M3 58h120" stroke="#74999a" stroke-width="17" stroke-dasharray="19 14"/>
+      <path d="M50 20h27" stroke="#c5a27c" stroke-width="5"/>
+    </g>
+    <g id="cafe"><use href="#dining"/><use href="#dining" x="178"/></g>
+    <g id="tables"><rect width="30" height="60" rx="5" fill="#876647"/><path d="M7-10h16M7 71h16" stroke="#75969b" stroke-width="14"/></g>
+    <g id="pairs"><use href="#tables"/><use href="#tables" x="50"/><use href="#tables" x="100"/><use href="#tables" x="150"/></g>
+    <g id="game"><rect width="40" height="40" rx="6" fill="#538777" stroke="#162d37" stroke-width="4"/><path d="M12-6h16M12 46h16M-6 12v16m52-16v16" stroke="#84999a" stroke-width="9"/></g>
+    <g id="kitchen"><path d="M0 0h69v60H0Z" fill="#6c8490"/><path d="M8 15h55M8 44h55" stroke="#1b3546" stroke-width="21" stroke-dasharray="21 11"/></g>
+    <g id="stage"><path d="M0 0h133v66H0Z" fill="#31465a"/><path d="M5 5h35v25H5Zm90 0h35v25H95Z" fill="#172836"/><path d="M6 57h121" stroke="#83a3b5" stroke-width="7" stroke-dasharray="9 3"/></g>
+  </defs>
+  <path d="M6 15H1494V742H6Z" stroke="#839aa4" stroke-width="6" fill="url(#tile)"/>
+  <path d="M1106 19h385v720h-385Z" fill="#263c48"/>
+  <use href="#block" x="6" y="15"/><use href="#block" x="225" y="15"/><use href="#lounge" x="444" y="15" color="#765444"/><use href="#lounge" x="444" y="239" color="#476f6a"/>
+  <use href="#block" x="6" y="406"/><use href="#block" x="225" y="406"/><use href="#block" x="444" y="406"/>
+  <use href="#lounge" x="664" y="15" color="#387682"/><use href="#lounge" x="664" y="127" color="#76608a"/>
+  <use href="#lounge" x="884" y="127" color="#93665a"/>
+  <path d="M884 16v109h170V16m-170 54h170M664 238v113h170V238m50 0v113h170V238M1104 15v232m0 58v28m0 90v290m0-83h391" fill="none" stroke="#698290" stroke-width="4"/>
+  <path d="M665 406h170v336H665Zm219 0h170v336H884ZM665 517h170m49 0h170m-389 113h170m49 0h170" fill="#1a3040" stroke="#758991" stroke-width="4"/>
+  <path d="M678 418h13v82h-13Z" fill="#83d3c7"/><path d="M691 423l76 26v26l-76 20Z" fill="#234d56"/>
+  <path d="M720 422v84m28-84v84m28-84v84" stroke="#487688" stroke-width="16" stroke-dasharray="14 8"/>
+  <use href="#game" x="901" y="462"/><use href="#game" x="982" y="435"/>
+  <use href="#stage" x="684" y="540"/><use href="#stage" x="902" y="540"/>
+  <use href="#stage" x="684" y="652"/><use href="#stage" x="902" y="652"/>
+  <use href="#kitchen" x="1118" y="29"/><use href="#kitchen" x="1411" y="29"/>
+  <path d="M1204 44h186M1145 181h310M1114 696h331" stroke="#9c795d" stroke-width="34"/>
+  <path d="M1210 44h182M1154 180h296m-325 479h285" stroke="#587e8a" stroke-width="20" stroke-dasharray="16 15"/>
+  <use href="#cafe" x="1148" y="283"/><use href="#cafe" x="1148" y="427"/>
+  <use href="#pairs" x="1108" y="532"/><use href="#pairs" x="1308" y="532"/>
+  <path d="M32 378h1440m-397-4v352m-216-348v85" fill="none" stroke="#74adaa" stroke-dasharray="18 9" stroke-width="4"/>
+  <path d="M1049 742h51m-334-336h65m55 0h68m151-70v82m0-168v55" stroke="#81e1cc" stroke-width="8"/>
+</svg>

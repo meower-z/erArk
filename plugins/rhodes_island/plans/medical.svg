@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="588" viewBox="0 0 820 588">
+  <title>医疗部</title>
+  <defs>
+    <pattern id="tile" patternUnits="userSpaceOnUse" width="24" height="24"><path d="M0 0h24v24H0Z" fill="#274455" stroke="#355666"/></pattern>
+    <g id="bed">
+      <rect width="46" height="84" rx="6" fill="#587987" stroke="#a9c5c4" stroke-width="3"/>
+      <rect width="30" height="16" rx="5" x="8" y="6" fill="#c1dad8"/><path d="M1 30h44v44H1Z" fill="#3d6778"/><path d="M2 34h43" stroke="#72a3a5" stroke-width="4"/>
+    </g>
+    <g id="ward">
+      <path d="M0 0h192v140H0ZM70 0v140m52 0V0" stroke="#78929b" stroke-width="4" fill="#1b3444"/>
+      <path d="M71 16v32m51-32v32" stroke="#284958" stroke-width="7"/>
+      <use href="#bed" x="12" y="41"/><use href="#bed" x="133" y="41"/>
+      <path d="M13 21h23m120 0h23" stroke="#59969c" stroke-width="13"/>
+    </g>
+    <g id="desk"><rect x="-20" y="-9" width="40" height="20" rx="3" fill="#668995"/><path d="M-13-6h26" stroke="#89d1cf" stroke-width="4"/><path d="M-8 22H8" stroke="#567589" stroke-width="13"/></g>
+    <g id="cross"><path d="M-22-7h15v-15H7v15h15V7H7v15H-7V7h-15Z" fill="#8ce0cf"/></g>
+    <g id="rack" fill="#4e7184"><path d="M0 0h20v58H0Zm26 0h20v58H26Zm26 0h20v58H52Z"/><path d="M0 12h72m-72 18h72m-72 18h72" stroke="#89a1ae" stroke-width="6" stroke-dasharray="15 11"/></g>
+  </defs>
+  <path fill="url(#tile)" d="M5 15H465V182H815V573H5Z" stroke="#839aa5" stroke-width="5"/>
+  <path d="M256 153h110v196H256zm139 0h69v196h-69ZM466 238h88v111h-88Zm128 0h221v111H594ZM255 405h331v168H255Zm450-56h110v224H705Z" fill="#193245" stroke="#708d97" stroke-width="4"/>
+  <path d="M5 98h191m57 0h212M256 267h84M363 405v168m113-168v168M594 294h111m0-56v111m0 141h110" stroke="#708d97" stroke-width="4"/>
+  <path d="M9 70h213v310h457m-149 0v55" stroke="#79c7c2" fill="none" stroke-dasharray="10 8" stroke-width="3"/>
+  <use href="#ward" x="6" y="153"/><use href="#ward" x="6" y="293"/><use href="#ward" x="6" y="433"/>
+  <use href="#cross" x="61" y="55"/><use href="#cross" x="313" y="304"/>
+  <use href="#desk" x="311" y="180"/><use href="#bed" x="407" y="248"/><use href="#desk" x="511" y="302"/><use href="#rack" x="723" y="282"/>
+  <use href="#desk" x="303" y="431"/><use href="#bed" transform="translate(337 505) rotate(90) scale(.68)"/>
+  <path d="M391 428h65m-65 71h65m-65 34h65" stroke="#67909a" stroke-width="21" stroke-dasharray="14 10"/>
+  <use href="#desk" x="511" y="423"/><use href="#desk" x="510" y="498"/><use href="#desk" x="555" y="532"/>
+  <use href="#rack" x="728" y="418"/><path d="M724 547h75" stroke="#bb6f74" stroke-width="19" stroke-dasharray="16 11"/>
+  <path d="M279 34h162v36H279Z" fill="#192e3f"/><path d="M285 55h43l10-10 9 19 9-26 12 17h65" fill="none" stroke="#7bcabd" stroke-width="3"/>
+  <path d="M5 41v51m502 313h46m-357-26h57" stroke="#83dece" stroke-width="7"/>
+</svg>

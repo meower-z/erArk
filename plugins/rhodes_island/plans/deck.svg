@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="890" height="532" viewBox="0 0 890 532">
+  <title>甲板</title>
+  <defs>
+    <pattern id="panels" width="75" height="50" patternUnits="userSpaceOnUse">
+      <path d="M0 0h75v50H0Z" fill="#2c4151" stroke="#435b6b" stroke-width="2"/><path d="M5 5h6m53 40h6" stroke="#6c8091" stroke-width="2"/>
+    </pattern>
+    <pattern id="paint" width="18" height="20" patternUnits="userSpaceOnUse" patternTransform="skewX(-32)">
+      <path d="M0 0h9v20H0Z" fill="#dbac68"/>
+    </pattern>
+    <g id="aircraft">
+      <path fill="#101f2e" d="M3 6 18-3 33-5 15-29H30L54-6 67-5 81-19H90L84 5 90 29H81L67 15 54 16 30 39H15L33 15 18 13Z"/>
+      <path fill="#7797a8" d="M0 0 15-9 30-11 12-35H27L51-12 64-11 78-25H87L81 0 87 25H78L64 11 51 12 27 35H12L30 11 15 9Z"/>
+      <path fill="#c1d2d4" d="M0 0 23-6 65-5 80 0 65 5 23 6Z"/><path fill="#11364c" d="M9 0 23-4 31 0 23 4Z"/>
+      <path stroke="#263847" stroke-width="6" d="M14-20h25m-25 40h25"/><path stroke="#e7b672" stroke-width="5" d="M18-29h14M18 29h14"/>
+    </g>
+    <g id="catapult">
+      <path d="M0 0H122" stroke="#0d2230" stroke-width="31"/><path d="M4-10H115M4 10H115" stroke="#7896a1" stroke-width="3"/>
+      <path fill="none" stroke="#ecbf7c" stroke-width="4" d="m22-6-8 6 8 6m16-12-8 6 8 6m16-12-8 6 8 6"/>
+      <path d="M107-27h58v54h-58Z" fill="#546a78" stroke="#10253a" stroke-width="4"/><path d="M112-17h48m-48 34h48" stroke="#b4c3be" stroke-width="6"/>
+    </g>
+  </defs>
+  <path stroke="#778e9d" stroke-width="7" fill="url(#panels)" d="M6 194 77 15H883V462H77L6 284Z"/>
+  <path d="M91 28h777v10H91zm0 409h777v11H91Z" fill="url(#paint)"/>
+  <path d="M233 40H718L685 137H201Z" fill="#172c3c"/>
+  <path fill="none" stroke="#8098a1" stroke-width="2" stroke-dasharray="12 6" d="M236 47h466M221 116h466"/>
+  <use href="#aircraft" x="239" y="76"/><use href="#aircraft" x="377" y="76"/><use href="#aircraft" x="514" y="76"/>
+  <path stroke="#e3bc83" stroke-width="5" fill="none" d="M664 49v65m-13-65v65m-13-65v65"/>
+  <use href="#catapult" transform="translate(67 165) rotate(-45) scale(.85)"/>
+  <use href="#catapult" transform="translate(25 238) scale(1.25)"/>
+  <use href="#catapult" transform="translate(67 316) rotate(45) scale(.85)"/>
+  <path fill="none" stroke="#addfd3" stroke-width="4" d="M261 203h607m-607 70h607"/>
+  <path stroke="#84b1b5" stroke-width="3" stroke-dasharray="13 7" d="M263 238h610"/>
+  <path fill="#203341" stroke="#8b9ca7" stroke-width="5" d="M758 64h97v107h-97Z"/>
+  <circle cx="806" cy="107" r="31" fill="#132c3d" stroke="#527a8b" stroke-width="9"/><circle cx="806" cy="107" r="13" fill="#9caab2"/>
+  <g fill="none" stroke="#7e969f" stroke-width="4">
+    <path d="M221 297h594v121H221Z"/><path d="M349 298v118m162-118v118m162-118v118" stroke-dasharray="12 6"/>
+    <circle cx="430" cy="358" r="42"/><circle cx="592" cy="358" r="42"/><circle cx="754" cy="358" r="42"/>
+  </g>
+  <path fill="#527081" d="M416 345h28v26h-28zm162 0h28v26h-28zm162 0h28v26h-28Z"/>
+  <path d="M881 194v86" stroke="#76dfcc" stroke-width="9"/>
+</svg>
