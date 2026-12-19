@@ -100,7 +100,7 @@ export function fallbackStoryFor(
             `${speaker}婉拒了你的好意。`,
             `${speaker}略微侧身，示意现在不便。`,
             speaker,
-            "现在旁边还有旁人，或者气氛不对，改天再说吧。",
+            "谢谢你的好意，今天就算了吧。",
           );
     case HAND_IN_HAND_ACTION:
       if (outcome === "accept") {
@@ -123,7 +123,7 @@ export function fallbackStoryFor(
         `${speaker}轻轻抽回了手。`,
         `${speaker}略作停顿，还是温和地把手收了回去。`,
         speaker,
-        "眼下不太方便，等独处时再说吧。",
+        "我现在不想牵手，博士。",
       );
     case EMBRACE_ACTION:
       if (outcome === "accept") {

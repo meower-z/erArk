@@ -219,7 +219,7 @@ export const relationContent = [
     "massage.refuse",
     { action: MASSAGE_ACTION, outcome: "refuse" },
     "凯尔希微微侧身，神色克制地摇了摇头。",
-    "周围人来人往，不必费心。留到安静些的时候吧。",
+    "不必费心了，博士。我想自己歇一会儿。",
   ),
   speechLine(
     "kaltsit",
@@ -233,14 +233,14 @@ export const relationContent = [
     "hand_in_hand.refuse",
     { action: HAND_IN_HAND_ACTION, outcome: "refuse" },
     "凯尔希低头看了眼你的手，克制地向后收回了自己的指尖。",
-    "这里不太适合牵手，博士。等独处时再说。",
+    "博士，手就不必牵了。陪我说说话吧。",
   ),
   speechLine(
     "kaltsit",
     "hand_in_hand.leave",
     { action: HAND_IN_HAND_ACTION, outcome: "leave" },
     "凯尔希干脆利落地抽回手，冷冷看了你一眼后径直推门离去。",
-    "别在旁人面前做多余的试探。我先去处理其他事务。",
+    "到此为止，博士。我还有事要处理。",
   ),
   speechLine(
     "kaltsit",
@@ -254,7 +254,7 @@ export const relationContent = [
     "embrace.refuse",
     { action: EMBRACE_ACTION, outcome: "refuse" },
     "凯尔希抬手轻抵住你的肩膀，神情平静却不容置疑。",
-    "这里不够私密，或者现在时机不对。收敛一点。",
+    "先别抱我，博士。给我一点空间。",
   ),
   speechLine(
     "kaltsit",
