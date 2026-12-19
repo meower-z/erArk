@@ -164,6 +164,7 @@ test("the ship map previews regions without walking, then takes one click to tra
     [390, 844],
   ] as const) {
     await page.setViewportSize({ width, height });
+    assert.doesNotMatch(await page.getByRole("navigation", { name: "地图" }).ariaSnapshot(), /分钟/);
     await open.click();
     assert.equal(await regions.getByRole("button").count(), 22);
     assert.equal(await regions.getByRole("button", { disabled: true }).count(), 13);
@@ -172,16 +173,11 @@ test("the ship map previews regions without walking, then takes one click to tra
     await regions.getByRole("button", { name: "查看医疗部" }).click();
     assert.ok(await atlas.getByRole("button", { name: "体检科，暂不开放" }).isDisabled());
     await regions.getByRole("button", { name: "查看生活娱乐区" }).click();
-    assert.ok(await atlas.getByRole("button", { name: "前往食堂，约 12 分钟" }).isEnabled());
-    if (height >= width) {
-      assert.ok(
-        await atlas.locator(".ri-places").evaluate((el) => {
-          const bottom = el.getBoundingClientRect().bottom;
-          return Array.from(el.querySelectorAll("button:enabled")).every(
-            (b) => b.getBoundingClientRect().bottom <= bottom,
-          );
-        }),
-      );
+    assert.ok(await atlas.getByRole("button", { name: "前往食堂" }).isEnabled());
+    assert.doesNotMatch(await atlas.ariaSnapshot(), /分钟/);
+    assert.doesNotMatch(await atlas.innerText(), /分钟/);
+    for (const marker of await atlas.getByRole("button", { name: /^前往/ }).all()) {
+      await marker.click({ trial: true });
     }
     assert.ok(
       await atlas.evaluate(
@@ -198,7 +194,7 @@ test("the ship map previews regions without walking, then takes one click to tra
   }
   await open.click();
   await regions.getByRole("button", { name: "查看图书馆" }).click();
-  await atlas.getByRole("button", { name: "前往图书馆，约 19 分钟" }).click();
+  await atlas.getByRole("button", { name: "前往图书馆", exact: true }).click();
   await page.locator('.er-scene[data-room="library"]').waitFor();
   assert.match(await page.locator(".er-clock").innerText(), /07:19/);
   assert.equal(await atlas.isVisible(), false);
@@ -208,4 +204,84 @@ test("the ship map previews regions without walking, then takes one click to tra
   await page.keyboard.press("Escape");
   await go(page, "博士房间");
   assert.match(await page.locator(".er-clock").innerText(), /07:38/);
+});
+
+test("all nine districts show the original plans with every reachable room and entrance", async (t) => {
+  const page = await openGame(t);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByRole("button", { name: "打开全舰地图" }).click();
+  const atlas = page.getByRole("dialog");
+  for (const [name, count] of [
+    ["控制中枢", 6],
+    ["甲板", 2],
+    ["图书馆", 2],
+    ["疗养庭院", 3],
+    ["生活娱乐区", 7],
+    ["医疗部", 3],
+    ["训练场", 4],
+    ["大浴场", 5],
+    ["宿舍区", 3],
+  ] as const) {
+    if (name !== "控制中枢") await atlas.getByRole("button", { name: `查看${name}`, exact: true }).click();
+    const area = atlas.getByRole("region", { name, exact: true });
+    const destinations = await area
+      .getByRole("button", { name: /^前往/ })
+      .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+    assert.equal(new Set(destinations).size, count);
+    assert.doesNotMatch(await area.ariaSnapshot(), /分钟/);
+    const drawings = atlas.locator("img");
+    assert.equal(await drawings.count(), name === "宿舍区" ? 3 : 2);
+    await drawings.evaluateAll((images: HTMLImageElement[]) => Promise.all(images.map((image) => image.decode())));
+    for (const [width, height] of [
+      [320, 320],
+      [480, 320],
+      [568, 320],
+      [320, 568],
+      [390, 844],
+      [1440, 900],
+      [844, 390],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const issues = await atlas.locator(".ri-viewport").evaluateAll((views) =>
+        views.flatMap((view) => {
+          const box = view.getBoundingClientRect();
+          const errors: string[] = [];
+          const labels: DOMRect[] = [];
+          for (const item of view.querySelectorAll("img,button:enabled,button[aria-current]")) {
+            const image = item instanceof HTMLImageElement;
+            const rect = (item.firstElementChild ?? item).getBoundingClientRect();
+            if (rect.left < box.left || rect.right > box.right || rect.top < box.top || rect.bottom > box.bottom) {
+              errors.push(`clipped ${image ? item.src : item.textContent}`);
+            }
+            if (image) continue;
+            if (
+              labels.some(
+                (r) => r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top,
+              )
+            ) {
+              errors.push(`overlap at ${item.textContent}`);
+            }
+            labels.push(rect);
+            for (const r of [rect, item.getBoundingClientRect()]) {
+              const hit = document.elementFromPoint(Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2));
+              if (!item.contains(hit)) errors.push(`obscured ${item.textContent}`);
+            }
+          }
+          return errors;
+        }),
+      );
+      assert.deepEqual(issues, [], `${name} ${width}×${height}`);
+    }
+  }
+  const hull = atlas.getByRole("region", { name: "全舰地图", exact: true }).locator("img");
+  const compact = await hull.boundingBox();
+  await atlas.getByRole("button", { name: "放大" }).click();
+  const full = await hull.boundingBox();
+  assert.ok(compact && full && full.width > compact.width && full.height > compact.height);
+  await atlas.getByRole("button", { name: "前往宿舍1区外走廊" }).click();
+  await page.getByRole("heading", { name: "宿舍1区外走廊" }).waitFor();
+  await page.getByRole("button", { name: "打开全舰地图" }).click();
+  assert.ok(await atlas.getByRole("button", { name: "宿舍1区外走廊，当前位置" }).isDisabled());
+  await atlas.getByRole("button", { name: "前往宿舍1区入口" }).first().click();
+  await page.getByRole("heading", { name: "宿舍1区入口" }).waitFor();
 });

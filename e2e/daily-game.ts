@@ -37,7 +37,7 @@ export async function travel(page: Page, room: string, region?: string) {
   if (region) await page.getByRole("button", { name: `查看${region}`, exact: true }).click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: `前往${room}，` })
+    .getByRole("button", { name: `前往${room}`, exact: true })
     .click();
   await page.getByRole("heading", { name: room, exact: true }).waitFor();
 }
