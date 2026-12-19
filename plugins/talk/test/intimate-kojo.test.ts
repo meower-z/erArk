@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
 import { dayCyclePlugin } from "@erark/plugin-day-cycle";
-import { FAVORABILITY_VIEW, favorabilityPlugin } from "@erark/plugin-favorability";
+import { addFavorability, FAVORABILITY_VIEW, favorabilityPlugin } from "@erark/plugin-favorability";
 import { STAMINA_ROOMS, staminaPlugin } from "@erark/plugin-stamina";
 import { CHARACTERS, locationOf, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
-import { createSession, DECIDE_NPC, INSTRUCTIONS, type Session } from "@erark/session";
+import { ACTIONS, createSession, DECIDE_NPC, INSTRUCTIONS, type Session } from "@erark/session";
 import {
   CONFESSION_ACTION,
   chooseKojo,
@@ -257,7 +257,7 @@ test("chooseKojo blocks adultOnly H kojo when player is not explicitly adult or 
   assert.equal(pickedForMinor, undefined);
 });
 
-test("coincident arrival on invite_h refuses without favorability gain and renders HInterruptCharaName on privacy end", () => {
+test("coincident arrival, step limit, and refusal reasons never get masked by mismatched kojo", () => {
   let guestGoal: "hall" | "private_room" = "hall";
   const entries: readonly KojoEntry[] = [
     {
@@ -277,6 +277,15 @@ test("coincident arrival on invite_h refuses without favorability gain and rende
       adultOnly: true,
       premises: ["high_1"],
       template: "{TargetName}婉拒了{Name}的邀请。",
+    },
+    {
+      id: "co.end.tired",
+      action: `${END_H_ACTION}.tired`,
+      outcome: "accept",
+      requiresTarget: true,
+      adultOnly: true,
+      premises: ["high_1"],
+      template: "{Name}体力耗尽，不得不停下。",
     },
     {
       id: "co.end.privacy",
@@ -314,6 +323,13 @@ test("coincident arrival on invite_h refuses without favorability gain and rende
         romanceEligible: true,
       }),
       contribute(KOJO_BANKS, "co.bank", { id: "co.bank", entries }),
+      contribute(ACTIONS, "co.drop_fav", {
+        duration: () => 5,
+        end: (w) => {
+          addFavorability(w, "adult", -10);
+        },
+      }),
+      contribute(INSTRUCTIONS, "co.drop_fav", () => [{ id: "co.drop_fav", label: "drop", action: "co.drop_fav" }]),
       contribute(DECIDE_NPC, "co.guest_move", (r, actor) =>
         actor === "guest" && locationOf(r, actor) !== guestGoal
           ? { action: "world.move", args: { to: guestGoal } }
@@ -328,13 +344,14 @@ test("coincident arrival on invite_h refuses without favorability gain and rende
   becomeLover(session);
   const favBefore = (session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult ?? 0;
 
-  // Guest moves into private_room (5 min) finishing at the exact same tick as invite_h (5 min)
+  // Guest moves into private_room (5 min) finishing at the exact same tick as invite_h (5 min):
+  // generic do_h_fail must NOT mask the not_alone refusal reason
   guestGoal = "private_room";
   const coincident = act(session, inviteHChoiceId("adult"));
   assert.deepEqual(session.snapshot.views[INTIMATE_VIEW.id], { partner: null, roomId: null, steps: 0 });
   assert.equal((session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult, favBefore);
-  assert.match(JSON.stringify(coincident.frame.packets), /旁人/);
-  assert.equal(storyTexts(coincident).join("\n"), "成年恋人婉拒了博士的邀请。");
+  assert.match(JSON.stringify(coincident.frame.packets), /并非独处/);
+  assert.deepEqual(storyTexts(coincident), []);
 
   // Once guest leaves, invite_h accepts with place_10 + place_covert + place_furniture_3 and grants +1 fav
   guestGoal = "hall";
@@ -345,11 +362,35 @@ test("coincident arrival on invite_h refuses without favorability gain and rende
   assert.equal((session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult, favAfterTalk + 1);
   assert.equal(storyTexts(accepted).join("\n"), "博士邀请成年恋人在私密室共处。");
 
-  // Guest arrives on the same tick as standalone talk.h_wait -> privacy end renders {HInterruptCharaName} without fav
+  // Wait steps with no talk.h_wait kojo emit truthful settlement notices only, and step 6 hits limit (not tired kojo)
+  for (let step = 1; step <= 5; step++) {
+    const waited = act(session, hWaitChoiceId("adult"));
+    assert.deepEqual(storyTexts(waited), []);
+    assert.match(JSON.stringify(waited.frame.packets), /等待了五分钟.*成年恋人/);
+  }
+  const capped = act(session, hWaitChoiceId("adult"));
+  assert.deepEqual(session.snapshot.views[INTIMATE_VIEW.id], { partner: null, roomId: null, steps: 0 });
+  assert.deepEqual(storyTexts(capped), []);
+  assert.match(JSON.stringify(capped.frame.packets), /回合上限/);
+  assert.doesNotMatch(JSON.stringify(capped.frame.packets), /体力耗尽/);
+
+  // Re-enter H, then guest arrives on same tick as standalone talk.h_wait -> privacy end renders {HInterruptCharaName}
+  act(session, inviteHChoiceId("adult"));
+  const favInH = (session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult ?? 0;
   guestGoal = "private_room";
   const interrupted = act(session, hWaitChoiceId("adult"));
   assert.deepEqual(session.snapshot.views[INTIMATE_VIEW.id], { partner: null, roomId: null, steps: 0 });
-  assert.equal((session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult, favAfterTalk + 1);
+  assert.equal((session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult, favInH);
   assert.equal(storyTexts(interrupted).join("\n"), "博士和成年恋人被阿米娅的闯入打断了。");
+
+  // Trust refusal uses generic refuse kojo AND emits a separate refusal-reason notice packet so it stays visible
+  guestGoal = "hall";
+  act(session, "co.drop_fav");
+  const trustRefuse = act(session, inviteHChoiceId("adult"));
+  assert.equal(storyTexts(trustRefuse).join("\n"), "成年恋人婉拒了博士的邀请。");
+  const reasonNotice = storyPackets(trustRefuse).find((p) => p.facts.action === `${INVITE_H_ACTION}.trust`);
+  assert.ok(reasonNotice);
+  assert.equal(reasonNotice.story, undefined);
+  assert.match(JSON.stringify(reasonNotice.notice), /状态更安稳些/);
   session.verifyIndexes();
 });

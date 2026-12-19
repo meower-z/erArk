@@ -266,12 +266,12 @@ test("full consensual H cycle (5201 -> 6001 -> 6002) holds schedule, caps daily 
   assert.equal(session.snapshot.choices.filter((c) => c.label === "等待五分钟").length, 1);
 
   const w1 = act(session, "day_cycle.wait");
-  assert.match(JSON.stringify(w1.frame.packets), /温柔的五分钟/);
+  assert.match(JSON.stringify(w1.frame.packets), /等待了五分钟.*仍在亲密独处中/);
   assert.deepEqual(intimateOf(session), { partner: "adult", roomId: "private_room", steps: 1 });
   assert.equal(favOf(session, "adult"), favBefore + 2);
 
   const w2 = act(session, "day_cycle.wait");
-  assert.match(JSON.stringify(w2.frame.packets), /安宁的五分钟/);
+  assert.match(JSON.stringify(w2.frame.packets), /等待了五分钟.*仍在亲密独处中/);
   assert.deepEqual(intimateOf(session), { partner: "adult", roomId: "private_room", steps: 2 });
   assert.equal(favOf(session, "adult"), favBefore + 2);
 
@@ -285,7 +285,7 @@ test("full consensual H cycle (5201 -> 6001 -> 6002) holds schedule, caps daily 
   session.verifyIndexes();
 });
 
-test("standalone talk.h_wait (without day_cycle) runs 5-min steps and exits automatically on session fatigue", () => {
+test("standalone talk.h_wait (without day_cycle) runs 5-min steps and exits automatically at the step limit", () => {
   const assembly = assemble([worldPlugin, makeSoloFixture(true), favorabilityPlugin, talkPlugin]);
   const session = createSession({ assembly });
   becomeLover(session);
@@ -297,8 +297,10 @@ test("standalone talk.h_wait (without day_cycle) runs 5-min steps and exits auto
     assert.deepEqual(intimateOf(session), { partner: "adult", roomId: "private_room", steps: step });
     assert.match(JSON.stringify(res.frame.packets), /五分钟/);
   }
-  const fatigued = act(session, hWaitChoiceId("adult"));
-  assert.match(JSON.stringify(fatigued.frame.packets), /倦意|到此为止/);
+  const capped = act(session, hWaitChoiceId("adult"));
+  const cappedJson = JSON.stringify(capped.frame.packets);
+  assert.match(cappedJson, /回合上限/);
+  assert.doesNotMatch(cappedJson, /体力耗尽|太累/);
   assert.deepEqual(intimateOf(session), { partner: null, roomId: null, steps: 0 });
   assert.equal(ids(session).includes(hWaitChoiceId("adult")), false);
   assert.equal(ids(session).includes(endHChoiceId("adult")), false);
@@ -343,7 +345,7 @@ test("refuses cleanly when not alone or exhausted; exits on stamina exhaustion, 
   guestEnter = true;
   act(session, "day_cycle.wait");
   const notAlone = act(session, inviteHChoiceId("adult"));
-  assert.match(JSON.stringify(notAlone.frame.packets), /旁人/);
+  assert.match(JSON.stringify(notAlone.frame.packets), /旁人.*并非独处/);
   assert.equal(intimateOf(session).partner, null);
 
   guestEnter = false;
@@ -388,7 +390,8 @@ test("refuses cleanly when not alone or exhausted; exits on stamina exhaustion, 
   assert.equal(intimateOf(session2).partner, "adult");
   const exhaustedEnd = act(session2, "day_cycle.wait");
   assert.equal((session2.snapshot.views[STAMINA_VIEW.id] as StaminaView).energy, 24);
-  assert.match(JSON.stringify(exhaustedEnd.frame.packets), /倦意|到此为止/);
+  assert.match(JSON.stringify(exhaustedEnd.frame.packets), /体力耗尽/);
+  assert.doesNotMatch(JSON.stringify(exhaustedEnd.frame.packets), /回合上限/);
   assert.equal(intimateOf(session2).partner, null);
   session2.verifyIndexes();
 });

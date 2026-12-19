@@ -18,11 +18,11 @@ import type { NarrativePiece, StoryPacket } from "@erark/protocol";
 import type { Instruction, NarrateContext } from "@erark/session";
 import type { LineActivityWindow } from "./dialogue.ts";
 import {
-  endFallback,
+  endNotice,
   type IntimateEndReason,
   type IntimateRefuseReason,
-  inviteFallback,
-  waitStepFallback,
+  inviteNotice,
+  waitStepNotice,
 } from "./intimate-fallbacks.ts";
 import {
   adjustFavorability,
@@ -113,7 +113,8 @@ function invalidReason(
   const room = roomPrivacyOf(v, assembly, roomId);
   if (!room.alone || room.effective !== "private") return "privacy";
   if (!isPartnerStillConsensual(v, assembly, partner)) return "mood";
-  if (isPlayerExhausted(v, assembly) || v.getGlobal(H_STEPS) >= MAX_H_STEPS) return "tired";
+  if (isPlayerExhausted(v, assembly)) return "tired";
+  if (v.getGlobal(H_STEPS) >= MAX_H_STEPS) return "limit";
   return null;
 }
 
@@ -193,7 +194,7 @@ function clearHSession(
     w.interrupt(target);
   }
   const lineId =
-    reason === "daily" || reason === "left" || !w.hasActor(target)
+    reason === "daily" || reason === "left" || reason === "limit" || !w.hasActor(target)
       ? ""
       : reason === "voluntary"
         ? pickLine(w, target, END_H_ACTION, "accept", startClock)
@@ -255,7 +256,7 @@ function settleInviteH(
   if (refused !== null) {
     const lineId =
       pickLine(w, target, `${INVITE_H_ACTION}.${refused}`, "refuse", start) ||
-      pickLine(w, target, INVITE_H_ACTION, "refuse", start);
+      (refused === "trust" ? pickLine(w, target, INVITE_H_ACTION, "refuse", start) : "");
     w.setGlobal(H_LAST_EVENT, {
       clock: w.clock,
       source: INVITE_H_ACTION,
@@ -325,7 +326,7 @@ function advanceHStep(
   }
   const nextSteps = w.getGlobal(H_STEPS) + 1;
   if (nextSteps >= MAX_H_STEPS) {
-    clearHSession(w, partner, sourceAction, "tired", pickLine, startClock);
+    clearHSession(w, partner, sourceAction, "limit", pickLine, startClock);
     return;
   }
   w.setGlobal(H_STEPS, nextSteps);
@@ -463,7 +464,7 @@ export function narrateIntimate(
   r: ReadView,
   ctx: NarrateContext,
   resolveDialogue: DialogueResolver,
-): StoryPacket | null {
+): StoryPacket | readonly StoryPacket[] | null {
   const event = r.getGlobal(H_LAST_EVENT);
   if (!event) return null;
   const isDailyExit =
@@ -486,22 +487,35 @@ export function narrateIntimate(
 
   switch (event.kind) {
     case "accept":
-    case "refuse":
     case "interrupted": {
       if (event.source !== INVITE_H_ACTION) return null;
-      const fb = inviteFallback(speaker, event.kind, event.kind === "refuse" ? event.reason : undefined);
-      const story = event.kind === "interrupted" ? undefined : (custom ?? fb.story);
-      return { kind: "story", facts, notice: [{ kind: "text", text: fb.notice }], ...(story ? { story } : {}) };
+      const notice = inviteNotice(speaker, event.kind);
+      const story = event.kind === "accept" ? custom : undefined;
+      return { kind: "story", facts, notice: [{ kind: "text", text: notice }], ...(story ? { story } : {}) };
+    }
+    case "refuse": {
+      if (event.source !== INVITE_H_ACTION) return null;
+      const notice = inviteNotice(speaker, "refuse", event.reason);
+      if (!custom) return { kind: "story", facts, notice: [{ kind: "text", text: notice }] };
+      return [
+        { kind: "story", facts, story: custom },
+        {
+          kind: "story",
+          facts: { ...facts, action: `${INVITE_H_ACTION}.${event.reason}` },
+          notice: [{ kind: "text", text: notice }],
+        },
+      ];
     }
     case "continue": {
-      const fb = waitStepFallback(speaker, event.step);
-      const story = custom ?? fb.story;
-      return { kind: "story", facts, notice: [{ kind: "text", text: fb.notice }], ...(story ? { story } : {}) };
+      const notice = waitStepNotice(speaker);
+      const story = custom;
+      return { kind: "story", facts, notice: [{ kind: "text", text: notice }], ...(story ? { story } : {}) };
     }
     case "end": {
-      const fb = endFallback(speaker, event.reason);
-      const story = event.reason === "daily" || event.reason === "left" ? undefined : (custom ?? fb.story);
-      return { kind: "story", facts, notice: [{ kind: "text", text: fb.notice }], ...(story ? { story } : {}) };
+      const notice = endNotice(speaker, event.reason);
+      const plain = event.reason === "daily" || event.reason === "left" || event.reason === "limit";
+      const story = plain ? undefined : custom;
+      return { kind: "story", facts, notice: [{ kind: "text", text: notice }], ...(story ? { story } : {}) };
     }
     default:
       return null;

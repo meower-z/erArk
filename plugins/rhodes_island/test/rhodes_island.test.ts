@@ -290,11 +290,13 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
   assert.equal(kaltsitRefuse.action, "talk.invite_h");
   assert.equal(kaltsitRefuse.outcome, "refuse");
   assert.deepEqual(kaltsitRefuse.premises, ["high_1", "sys_0", "love_0_or_le_2"]);
-  const kaltsitWait = catalog.byId.get("kaltsit:73");
-  assert.ok(kaltsitWait);
-  assert.equal(kaltsitWait.action, "talk.h_wait");
-  assert.equal(kaltsitWait.adultOnly, true);
-  for (const action of ["talk.invite_h", "talk.h_wait", "talk.end_h", "talk.end_h.tired", "talk.end_h.privacy"]) {
+  assert.equal(catalog.byId.has("kaltsit:73"), false);
+  assert.equal(catalog.byAction.get("talk.h_wait")?.length ?? 0, 0);
+  assert.equal(catalog.byAction.get("talk.end_h.limit")?.length ?? 0, 0);
+  for (const id of catalog.byId.keys()) {
+    assert.equal(id.startsWith("making_out:"), false, `making_out entry ${id} must not be mapped to talk.h_wait`);
+  }
+  for (const action of ["talk.invite_h", "talk.end_h", "talk.end_h.tired", "talk.end_h.privacy"]) {
     assert.ok((catalog.byAction.get(action)?.length ?? 0) > 0, `expected original kojo for ${action}`);
   }
 });

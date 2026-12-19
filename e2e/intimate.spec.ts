@@ -98,8 +98,8 @@ test("adult consensual H cycle (5201/6001/6002) works end-to-end with refusal, s
   await selectPerson(page, "凯尔希");
   await choose(page, "邀请H");
   const refuseText = await page.getByRole("log").innerText();
-  assert.match(refuseText, /并不领情|否决了这一提议/);
-  assert.doesNotMatch(refuseText, /\{[^}]+\}/);
+  assert.match(refuseText, /并非独处/);
+  assert.doesNotMatch(refuseText, /并不领情|否决了这一提议|\{[^}]+\}/);
   assert.equal(((await snapshotOf(page)).views["talk.intimate"] as { partner: string | null }).partner, null);
 
   // Meet Kal'tsit alone in private medical office (09:00-12:00)
@@ -153,8 +153,8 @@ test("adult consensual H cycle (5201/6001/6002) works end-to-end with refusal, s
   const favBeforeWait = (await favorabilityOf(page)).kaltsit ?? 0;
   await choose(page, "等待五分钟");
   const waitText = await page.getByRole("log").innerText();
-  assert.match(waitText, /凯尔希/);
-  assert.doesNotMatch(waitText, /\{[^}]+\}|放下防备|听你的节奏/);
+  assert.match(waitText, /等待了五分钟.*凯尔希/);
+  assert.doesNotMatch(waitText, /\{[^}]+\}|游走|锁骨|爱抚|性幻想|放下防备|听你的节奏|不用急着说话/);
   const afterWait1 = await dailyStatus(page);
   const favAfterWait1 = (await favorabilityOf(page)).kaltsit ?? 0;
   assert.equal(afterWait1.stamina.energy, beforeWait.stamina.energy - 1);
