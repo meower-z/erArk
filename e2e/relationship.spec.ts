@@ -83,6 +83,23 @@ test("Amiya stays limited to colleague interactions and afternoon complaints eve
   for (const label of ADULT_LABELS) assert.equal((await commandLabels(page)).includes(label), false);
 });
 
+test("declining to hold hands in private does not imply there are other people present", async (t) => {
+  const page = await openGame(t);
+  await choose(page, "前往博士办公室");
+  await choose(page, "聊天", 3);
+  await dismissDialogs(page);
+  await choose(page, "赠送礼物");
+  await choose(page, "邀请同行");
+  await choose(page, "前往博士房间");
+  assert.equal(await page.getByRole("region", { name: "同房角色" }).getByRole("button").count(), 1);
+  assert.equal((await favorability(page)).kaltsit, 5);
+  await choose(page, "牵手");
+  const reply = await page.getByRole("log").innerText();
+  assert.match(reply, /凯尔希/);
+  assert.doesNotMatch(reply, /等独处|旁人|人来人往/);
+  assert.equal((await favorability(page)).kaltsit, 5);
+});
+
 test("Kal'tsit progresses through adult consensual interactions, public leave, apology, confession, and save/load", async (t) => {
   const saveDir = await mkdtemp(join(tmpdir(), "erark-relation-"));
   t.after(() => rm(saveDir, { recursive: true, force: true }));
