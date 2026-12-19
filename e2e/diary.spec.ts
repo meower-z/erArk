@@ -44,12 +44,14 @@ test("diary reviews today's automatic log, saves personal notes separately, expo
   const dialog = await openDiary(page);
   assert.match(await dialog.locator(".dc-diary-date").innerText(), /^第1天$/);
   const autoText = await dialog.getByRole("region", { name: "今日经历" }).innerText();
-  assert.match(autoText, /07:00[\s\S]*从博士房间移动至食堂/);
-  assert.match(autoText, /与阿米娅进行了聊天/);
+  assert.match(autoText, /07:00[\s\S]*博士房间 → 食堂/);
+  assert.match(autoText, /聊天 · 阿米娅/);
   assert.match(autoText, /品尝美食/);
-  assert.match(autoText, /从食堂移动至博士办公室/);
-  assert.match(autoText, /进行了处理公务/);
-  assert.match(autoText, /从博士办公室移动至博士房间/);
+  assert.match(autoText, /食堂 → 博士办公室/);
+  assert.match(autoText, /处理公务/);
+  assert.doesNotMatch(autoText, /处理公务 · /);
+  assert.match(autoText, /博士办公室 → 博士房间/);
+  assert.doesNotMatch(autoText, /进行了|移动至/);
 
   const noteBox = dialog.getByLabel("个人附言");
   assert.equal(await noteBox.inputValue(), "");
@@ -68,8 +70,10 @@ test("diary reviews today's automatic log, saves personal notes separately, expo
   assert.ok(exportedPath);
   const exported = await readFile(exportedPath, "utf8");
   assert.match(exported, /^第1天（博士）\n\n【今日经历】\n/);
-  assert.match(exported, /07:00 从博士房间移动至食堂/);
-  assert.match(exported, /与阿米娅进行了聊天/);
+  assert.match(exported, /07:00 博士房间 → 食堂/);
+  assert.match(exported, /聊天 · 阿米娅/);
+  assert.match(exported, /\n\d{2}:\d{2} 处理公务\n/);
+  assert.doesNotMatch(exported, /进行了|移动至/);
   assert.match(exported, /\n\n【个人附言】\n今天和阿米娅在食堂吃早饭。\n回房间整理完了一批批文。\n$/);
   assert.match(await dialog.getByRole("status").innerText(), /已导出 博士_第1天_日记\.txt。/);
 
@@ -152,7 +156,7 @@ test("diary stays isolated across saves, new games, day rollover, and legacy sav
   await page.getByRole("dialog").waitFor({ state: "hidden" });
 
   diary = await openDiary(page);
-  assert.match(await diary.getByRole("region", { name: "今日经历" }).innerText(), /进行了处理公务/);
+  assert.match(await diary.getByRole("region", { name: "今日经历" }).innerText(), /处理公务/);
   assert.equal(await diary.getByLabel("个人附言").inputValue(), "存档A-第1天附言");
   await diary.getByRole("button", { name: "关闭" }).click();
   await diary.waitFor({ state: "hidden" });
@@ -164,7 +168,7 @@ test("diary stays isolated across saves, new games, day rollover, and legacy sav
 
   diary = await openDiary(page);
   const gameBAuto = await diary.getByRole("region", { name: "今日经历" }).innerText();
-  assert.match(gameBAuto, /进行了等待五分钟/);
+  assert.match(gameBAuto, /等待五分钟/);
   assert.doesNotMatch(gameBAuto, /处理公务/);
   assert.equal(await diary.getByLabel("个人附言").inputValue(), "存档B-第1天附言");
   await diary.getByRole("button", { name: "关闭" }).click();
@@ -203,7 +207,7 @@ test("diary stays isolated across saves, new games, day rollover, and legacy sav
 
   diary = await openDiary(page);
   assert.match(await diary.locator(".dc-diary-date").innerText(), /^第1天$/);
-  assert.match(await diary.getByRole("region", { name: "今日经历" }).innerText(), /进行了处理公务/);
+  assert.match(await diary.getByRole("region", { name: "今日经历" }).innerText(), /处理公务/);
   assert.equal(await diary.getByLabel("个人附言").inputValue(), "存档A-第1天附言");
   await diary.getByRole("button", { name: "关闭" }).click();
   await diary.waitFor({ state: "hidden" });

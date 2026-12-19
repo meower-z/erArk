@@ -162,15 +162,15 @@ test("diary records moves with multi-hop coalescing, solo actions, partner actio
   assert.equal(day1.day, 1);
   assert.equal(day1.playerName, "博士");
   assert.deepEqual(day1.entries, [
-    { minuteOfDay: 420, text: "从博士房间移动至食堂" },
-    { minuteOfDay: 423, text: "与阿米娅进行了聊天" },
-    { minuteOfDay: 433, text: "与阿米娅进行了品尝美食" },
-    { minuteOfDay: 453, text: "进行了品尝美食" },
-    { minuteOfDay: 473, text: "从食堂移动至走廊" },
-    { minuteOfDay: 475, text: "进行了等待五分钟" },
-    { minuteOfDay: 480, text: "从走廊移动至博士房间" },
-    { minuteOfDay: 481, text: "从博士房间移动至走廊" },
-    { minuteOfDay: 482, text: "从走廊移动至博士房间" },
+    { minuteOfDay: 420, text: "博士房间 → 食堂" },
+    { minuteOfDay: 423, text: "聊天 · 阿米娅" },
+    { minuteOfDay: 433, text: "品尝美食 · 阿米娅" },
+    { minuteOfDay: 453, text: "品尝美食" },
+    { minuteOfDay: 473, text: "食堂 → 走廊" },
+    { minuteOfDay: 475, text: "等待五分钟" },
+    { minuteOfDay: 480, text: "走廊 → 博士房间" },
+    { minuteOfDay: 481, text: "博士房间 → 走廊" },
+    { minuteOfDay: 482, text: "走廊 → 博士房间" },
   ]);
 
   // Advance past midnight into day 2 (483 + 16*60 = 1443 => day 2, 00:03)
@@ -179,7 +179,7 @@ test("diary records moves with multi-hop coalescing, solo actions, partner actio
   assert.deepEqual(diaryOf(session).entries, []);
 
   act(session, "day_cycle.wait");
-  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 3, text: "进行了等待五分钟" }]);
+  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 3, text: "等待五分钟" }]);
 });
 
 test("save/load isolates playthrough journals and restores legacy saves without diary fields", () => {
@@ -205,11 +205,11 @@ test("save/load isolates playthrough journals and restores legacy saves without 
 
   assert.equal(session.handle({ t: "load", slot: "slot-1" }).status, 200);
   assert.equal(diaryOf(session).journalId, idA);
-  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 420, text: "进行了等待五分钟" }]);
+  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 420, text: "等待五分钟" }]);
 
   assert.equal(session.handle({ t: "load", slot: "slot-2" }).status, 200);
   assert.equal(diaryOf(session).journalId, idB);
-  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 420, text: "进行了等待一个小时" }]);
+  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 420, text: "等待一个小时" }]);
 
   const rawA = JSON.parse(storage.read("slot-1") ?? "{}") as {
     state: { globals: Record<string, unknown> };
@@ -259,11 +259,11 @@ test("save/load isolates playthrough journals and restores legacy saves without 
 
   // Saving after playing preserves the legacy journal ID across updated metadata
   act(session, "day_cycle.wait");
-  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 425, text: "进行了等待五分钟" }]);
+  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 425, text: "等待五分钟" }]);
   assert.equal(session.handle({ t: "save", slot: "slot-3" }).status, 200);
   assert.equal(session.handle({ t: "load", slot: "slot-3" }).status, 200);
   assert.equal(diaryOf(session).journalId, idLegacyA);
-  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 425, text: "进行了等待五分钟" }]);
+  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 425, text: "等待五分钟" }]);
 
   // Replacing slot-4 with a different legacy save yields a new journal ID
   const rawC = { ...rawA, savedAt: "2026-12-19T05:00:00.000Z" };
@@ -305,7 +305,7 @@ test("diary records actions without re-running other plugins' instructions or le
 
   act(session, "probe.once");
   assert.equal(instructionCalls, 2);
-  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 420, text: "进行了整理资料" }]);
+  assert.deepEqual(diaryOf(session).entries, [{ minuteOfDay: 420, text: "整理资料" }]);
 
   const standalone = createSession({ assembly: assemble([dayCyclePlugin]) });
   assert.equal(diaryOf(standalone).playerName, "");
@@ -319,8 +319,8 @@ test("formatDiaryExport separates automatic entries from personal notes and form
     day: 2,
     playerName: "博士",
     entries: [
-      { minuteOfDay: 420, text: "从博士房间移动至食堂" },
-      { minuteOfDay: 435, text: "与阿米娅进行了聊天" },
+      { minuteOfDay: 420, text: "博士房间 → 食堂" },
+      { minuteOfDay: 435, text: "聊天 · 阿米娅" },
     ],
   };
   assert.equal(diaryExportFilename(diary), "博士_第2天_日记.txt");
@@ -330,8 +330,8 @@ test("formatDiaryExport separates automatic entries from personal notes and form
       "第2天（博士）",
       "",
       "【今日经历】",
-      "07:00 从博士房间移动至食堂",
-      "07:15 与阿米娅进行了聊天",
+      "07:00 博士房间 → 食堂",
+      "07:15 聊天 · 阿米娅",
       "",
       "【个人附言】",
       "今天天气不错。",

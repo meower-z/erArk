@@ -85,6 +85,10 @@ function displayActorName(r: TriggerView, assembly: Assembly, id: string): strin
   return id === r.playerId ? world.playerName || undefined : world.characters.get(id)?.name;
 }
 
+function formatMoveText(from: string, to: string): string {
+  return `${from} → ${to}`;
+}
+
 function buildDiaryEntry(
   w: WriteHandle,
   assembly: Assembly,
@@ -99,7 +103,7 @@ function buildDiaryEntry(
     const world = resolveWorld(assembly);
     const from = fromRoomId ? world.rooms.get(fromRoomId)?.name : undefined;
     const to = toId ? world.rooms.get(toId)?.name : undefined;
-    return from && to ? { minuteOfDay, text: `从${from}移动至${to}`, move: { from, to, end: activity.end } } : null;
+    return from && to ? { minuteOfDay, text: formatMoveText(from, to), move: { from, to, end: activity.end } } : null;
   }
   const label = instruction.label.trim();
   if (label.length === 0) return null;
@@ -107,7 +111,7 @@ function buildDiaryEntry(
     ? (jsonField(activity.args, "companion") ?? jsonField(activity.args, "target"))
     : undefined;
   const partner = partnerId && partnerId !== w.playerId ? displayActorName(w, assembly, partnerId) : undefined;
-  return { minuteOfDay, text: partner ? `与${partner}进行了${label}` : `进行了${label}` };
+  return { minuteOfDay, text: partner ? `${label} · ${partner}` : label };
 }
 
 function recordPlayerActivity(
@@ -132,7 +136,7 @@ function recordPlayerActivity(
   ) {
     const merged: StoredDiaryEntry = {
       minuteOfDay: last.minuteOfDay,
-      text: `从${last.move.from}移动至${nextEntry.move.to}`,
+      text: formatMoveText(last.move.from, nextEntry.move.to),
       move: { from: last.move.from, to: nextEntry.move.to, end: nextEntry.move.end },
     };
     w.setGlobal(DIARY_LOG, { day, entries: [...existing.slice(0, -1), merged] });
