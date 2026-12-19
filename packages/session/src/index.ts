@@ -87,9 +87,6 @@ interface Game {
 }
 
 const TITLE = Object.freeze({ rev: 0, now: 0, views: Object.freeze({}), choices: Object.freeze([]) });
-const LOAD_HOOK_COMMAND = "session.on_load";
-const TURN_HOOK_COMMAND = "session.on_turn";
-const INTERNAL_COMMANDS: ReadonlySet<string> = new Set([LOAD_HOOK_COMMAND, TURN_HOOK_COMMAND]);
 
 export class Session {
   readonly enabledPlugins: readonly string[];
@@ -98,6 +95,9 @@ export class Session {
   readonly #setup: readonly InitHook[];
   readonly #loadHooks: readonly OwnedContribution<LoadHook>[];
   readonly #turnHooks: readonly OwnedContribution<TurnHook>[];
+  readonly #loadHookCommand: string | undefined;
+  readonly #turnHookCommand: string | undefined;
+  readonly #internalCommands: ReadonlySet<string>;
   readonly #storage: SlotStorage | undefined;
   readonly #slotCache = new Map<SaveSlot, { readonly raw: string; readonly info: SaveSlotInfo | null }>();
   readonly #autosaveBefore: ReadonlySet<string>;
@@ -147,20 +147,28 @@ export class Session {
         run: (w: WriteHandle, params: Json) => value.run(w, params, assembly),
       }),
     );
-    if (this.#loadHooks.length > 0) {
+    const enabledSet = new Set(this.enabledPlugins);
+    let internalOwner = "session";
+    while (enabledSet.has(internalOwner)) internalOwner = `${internalOwner}_`;
+    this.#loadHookCommand = this.#loadHooks.length > 0 ? `${internalOwner}.on_load` : undefined;
+    this.#turnHookCommand = this.#turnHooks.length > 0 ? `${internalOwner}.on_turn` : undefined;
+    const internalCommands = new Set<string>();
+    if (this.#loadHookCommand !== undefined) {
+      internalCommands.add(this.#loadHookCommand);
       commands.push({
-        id: LOAD_HOOK_COMMAND,
-        owner: "session",
+        id: this.#loadHookCommand,
+        owner: internalOwner,
         run: (w, params) => {
           const ctx = parseLoadContext(params);
           for (const { owner, value } of this.#loadHooks) value(w.forPlugin(owner), ctx, assembly);
         },
       });
     }
-    if (this.#turnHooks.length > 0) {
+    if (this.#turnHookCommand !== undefined) {
+      internalCommands.add(this.#turnHookCommand);
       commands.push({
-        id: TURN_HOOK_COMMAND,
-        owner: "session",
+        id: this.#turnHookCommand,
+        owner: internalOwner,
         run: (w, params) => {
           const { instruction, report, beforeNow, prepared } = params as unknown as TurnPayload;
           const ctx: TurnContext = Object.freeze({ instruction, report, beforeNow, afterNow: w.clock });
@@ -170,6 +178,7 @@ export class Session {
         },
       });
     }
+    this.#internalCommands = internalCommands;
     this.#spec = {
       playerId: options.playerId ?? "player",
       ...(options.seed === undefined ? {} : { seed: options.seed }),
@@ -236,7 +245,7 @@ export class Session {
       for (const { owner, value } of this.#instructions) {
         for (const inst of value(r.forPlugin(owner), this.#assembly)) {
           if (available.has(inst.id)) throw new Error(`Duplicate instruction id "${inst.id}"`);
-          if (inst.kind === "command" && INTERNAL_COMMANDS.has(inst.command)) {
+          if (inst.kind === "command" && this.#internalCommands.has(inst.command)) {
             throw new Error(`Instruction "${inst.id}" cannot invoke internal command "${inst.command}"`);
           }
           available.set(inst.id, inst);
@@ -290,7 +299,7 @@ export class Session {
       const kernel = createKernel(this.#spec);
       kernel.restoreState(record.state);
       if (kernel.read("session", (r) => r.clock) !== record.now) return null;
-      if (load !== undefined && this.#loadHooks.length > 0) kernel.runCommand(LOAD_HOOK_COMMAND, load);
+      if (load !== undefined && this.#loadHookCommand !== undefined) kernel.runCommand(this.#loadHookCommand, load);
       const game = this.#buildSnapshot(kernel, rev);
       kernel.read("session", (r) => collectStats(r, this.#stats, this.#assembly));
       return game;
@@ -471,7 +480,9 @@ export class Session {
           ? kernel.runCommand(inst.command, inst.params ?? null)
           : kernel.play({ action: inst.action, ...(inst.args === undefined ? {} : { args: inst.args }) });
       if (this.#turnHooks.length > 0) {
-        kernel.runCommand(TURN_HOOK_COMMAND, encodeTurnPayload(inst, report, before.now, before.prepared));
+        if (this.#turnHookCommand !== undefined) {
+          kernel.runCommand(this.#turnHookCommand, encodeTurnPayload(inst, report, before.now, before.prepared));
+        }
       }
       const turnPackets = kernel.read("session", (r) => {
         const afterNow = r.clock;

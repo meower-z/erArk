@@ -492,6 +492,34 @@ test("ON_LOAD receives save metadata only on load, ON_TURN passes Json prepared 
         contribute(INSTRUCTIONS, "rogue.bad", () => [{ id: "rogue.bad", label: "Bad", kind: "command", command }]),
       ],
     });
-    assert.throws(() => createSession({ assembly: assemble([rogue]) }), /cannot invoke internal command/);
+    assert.throws(() => createSession({ assembly: assemble([plugin, rogue]) }), /cannot invoke internal command/);
+  }
+
+  const hits = globalField<string[]>("session.hits", []);
+  const sessionView = defineView<string[]>("session.hits_view");
+  const sessionNamedPlugin = definePlugin({
+    id: "session",
+    contributions: [
+      contribute(FIELDS, hits.id, hits),
+      contribute(COMMANDS, "session.on_load", {
+        run: (w) => w.setGlobal(hits, [...w.getGlobal(hits), "cmd:on_load"]),
+      }),
+      contribute(COMMANDS, "session.on_turn", {
+        run: (w) => w.setGlobal(hits, [...w.getGlobal(hits), "cmd:on_turn"]),
+      }),
+      contribute(INSTRUCTIONS, "session.choices", () => [
+        { id: "session.call_load", label: "CallLoad", kind: "command", command: "session.on_load" },
+        { id: "session.call_turn", label: "CallTurn", kind: "command", command: "session.on_turn" },
+      ]),
+      contributeView(sessionView, (r) => r.getGlobal(hits)),
+    ],
+  });
+  for (const withHooks of [false, true]) {
+    const plugins = withHooks ? [sessionNamedPlugin, plugin] : [sessionNamedPlugin];
+    const s = createSession({ assembly: assemble(plugins) });
+    assert.equal(s.handle({ t: "act", rev: s.snapshot.rev, choice: "session.call_load" }).status, 200);
+    assert.equal(s.handle({ t: "act", rev: s.snapshot.rev, choice: "session.call_turn" }).status, 200);
+    assert.deepEqual(s.snapshot.views[sessionView.id], ["cmd:on_load", "cmd:on_turn"]);
+    assert.equal(s.crashed, false);
   }
 });
