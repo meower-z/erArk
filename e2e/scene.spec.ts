@@ -237,6 +237,7 @@ test("all nine districts show the original plans with every reachable room and e
     for (const [width, height] of [
       [320, 320],
       [480, 320],
+      [520, 320],
       [568, 320],
       [320, 568],
       [390, 844],
@@ -249,6 +250,10 @@ test("all nine districts show the original plans with every reachable room and e
           const box = view.getBoundingClientRect();
           const errors: string[] = [];
           const labels: DOMRect[] = [];
+          const overlaps = (rect: DOMRect) =>
+            labels.some(
+              (r) => r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top,
+            );
           for (const item of view.querySelectorAll("img,button:enabled,button[aria-current]")) {
             const image = item instanceof HTMLImageElement;
             const rect = (item.firstElementChild ?? item).getBoundingClientRect();
@@ -256,18 +261,17 @@ test("all nine districts show the original plans with every reachable room and e
               errors.push(`clipped ${image ? item.src : item.textContent}`);
             }
             if (image) continue;
-            if (
-              labels.some(
-                (r) => r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top,
-              )
-            ) {
-              errors.push(`overlap at ${item.textContent}`);
-            }
+            if (overlaps(rect)) errors.push(`overlap at ${item.textContent}`);
             labels.push(rect);
             for (const r of [rect, item.getBoundingClientRect()]) {
               const hit = document.elementFromPoint(Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2));
               if (!item.contains(hit)) errors.push(`obscured ${item.textContent}`);
             }
+          }
+          for (const closed of view.querySelectorAll("button:disabled:not([aria-current])")) {
+            const text = document.createRange();
+            text.selectNodeContents(closed);
+            if (overlaps(text.getBoundingClientRect())) errors.push(`covered ${closed.textContent}`);
           }
           return errors;
         }),
