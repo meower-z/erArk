@@ -1,6 +1,6 @@
 import { definePoint } from "@erark/base";
 import type { ComponentChildren, ComponentType } from "preact";
-import { useState } from "preact/hooks";
+import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePoint } from "./provider.tsx";
 import { LogDialog, Result } from "./results.tsx";
 import { formatGameTime } from "./rpc.ts";
@@ -47,10 +47,33 @@ export function Choices({ commands }: { commands?: readonly Command[] | undefine
       </button>,
     );
   }
+  const localRef = useRef<HTMLDivElement>(null);
+  const syncOverflow = useCallback(() => {
+    const el = localRef.current;
+    if (!el) return;
+    el.toggleAttribute("data-more-up", el.scrollTop > 1);
+    el.toggleAttribute("data-more-down", el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+  }, []);
+  useLayoutEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    syncOverflow();
+    const observer = new ResizeObserver(syncOverflow);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [choices, syncOverflow]);
   return (
-    <section class="er-choices" aria-label="可执行指令">
-      {choices.length ? local : "暂无可用指令"}
-      {pinned.length > 0 && <div class="er-pinned">{pinned}</div>}
+    <section class="er-choices" aria-label="可执行指令" data-pinned={pinned.length > 0 || undefined}>
+      {choices.length ? (
+        <>
+          <div ref={localRef} class="er-local" onScroll={syncOverflow}>
+            {local}
+          </div>
+          {pinned.length > 0 && <div class="er-pinned">{pinned}</div>}
+        </>
+      ) : (
+        "暂无可用指令"
+      )}
     </section>
   );
 }
