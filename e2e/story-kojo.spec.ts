@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { waitMinutes } from "./daily-actions.ts";
 import { choose, openGame } from "./daily-game.ts";
 
 test("Amiya responds to daily life and remembers conversations and story events after loading", async (t) => {
@@ -11,7 +12,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   const page = await openGame(t, { saveDir });
   const round = page.locator(".er-round").last();
   const talk = async () => {
-    await choose(page, "与阿米娅交谈");
+    await choose(page, "聊天");
     return round.locator('.er-packet[data-packet="story"]').first().innerText();
   };
   await choose(page, "前往走廊");
@@ -19,7 +20,7 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.match(await talk(), /博士也来吃饭吗/);
   assert.doesNotMatch(await talk(), /博士也来吃饭吗/);
   assert.equal(await page.getByText("【干员事件】阿米娅的咖啡").count(), 0);
-  await choose(page, "与阿米娅交谈");
+  await choose(page, "聊天");
   assert.match(await round.innerText(), /【干员事件】阿米娅的咖啡/);
   assert.match(await round.innerText(), /我学会了您习惯的口味/);
 
@@ -41,25 +42,26 @@ test("Amiya responds to daily life and remembers conversations and story events 
   assert.equal(await talk(), next);
   assert.doesNotMatch(await round.innerText(), /【干员事件】/);
 
-  await choose(page, "与阿米娅共进早餐");
+  await choose(page, "品尝美食");
   assert.match(await round.innerText(), /和博士一起吃饭/);
   await choose(page, "前往走廊");
   await choose(page, "前往博士办公室");
-  await choose(page, "处理日常事务");
+  await page.getByRole("button", { name: "凯尔希", pressed: true }).click();
+  await choose(page, "处理公务");
   assert.match(await round.innerText(), /阿米娅来到了博士办公室/);
   assert.doesNotMatch(await round.innerText(), /博士辛苦啦/);
-  await choose(page, "处理日常事务");
+  await choose(page, "处理公务");
   assert.match(await round.innerText(), /博士辛苦啦/);
   await page.getByRole("button", { name: "行动结果" }).click();
   assert.match(await round.innerText(), /悄悄把一杯温热的咖啡放到你手边/);
   await page.keyboard.press("Escape");
-  await choose(page, "小憩片刻");
+  await choose(page, "休息");
   assert.match(await round.innerText(), /阿米娅放轻了翻动文件的声音/);
-  await choose(page, "处理日常事务", 2);
-  await choose(page, "消磨一会儿", 8);
+  await choose(page, "处理公务", 2);
+  await waitMinutes(page, 240);
   await choose(page, "前往走廊");
   await choose(page, "前往博士房间");
-  await choose(page, "回床睡觉");
+  await choose(page, "睡觉");
   assert.match(await round.innerText(), /【日常事件】新的一天/);
   assert.match(await round.innerText(), /早安，博士！昨晚睡得好吗？/);
   await dialog.getByRole("button", { name: "关闭结果并继续" }).click();

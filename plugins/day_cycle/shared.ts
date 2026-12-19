@@ -10,6 +10,9 @@ const PERIODS = [
   [21, "夜晚"],
 ] as const;
 
+export const WAIT_ACTION = "day_cycle.wait";
+export const WAIT_HOUR = "day_cycle.wait_1_hour";
+
 export function getDayClock(now: number) {
   const minutes = DAY_START_MINUTE + now;
   const minuteOfDay = minutes % MINUTES_PER_DAY;

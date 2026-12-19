@@ -23,7 +23,7 @@ import {
 } from "@erark/plugin-world";
 import type { NarrativePiece, StoryPacket } from "@erark/protocol";
 import { ACTIONS, EVENTS, FIELDS, INSTRUCTIONS, MAPS, NARRATE } from "@erark/session";
-import { TALK_ACTION, talkChoiceId } from "./shared.ts";
+import { TALK_ACTION, TALK_LABEL, talkChoiceId } from "./shared.ts";
 
 interface Conditions {
   readonly rooms?: readonly string[];
@@ -158,7 +158,7 @@ export const talkPlugin: PluginDef = definePlugin({
     contribute(INSTRUCTIONS, TALK_ACTION, (r) =>
       npcsInRoom(r, locationOf(r, r.playerId)).map((target) => ({
         id: talkChoiceId(target),
-        label: `与${nameOf(r, target)}交谈`,
+        label: TALK_LABEL,
         action: TALK_ACTION,
         args: { target },
       })),

@@ -16,6 +16,7 @@ export {
   type Command,
   DividerRule,
   GameShell,
+  PINNED_COMMANDS,
   PLAY_LAYOUT,
   SectionRule,
   TailPanel,

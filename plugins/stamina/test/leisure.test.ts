@@ -67,11 +67,11 @@ test("reading advances one chapter at a time and a reread starts at the beginnin
   const s = play({ favor: false });
   assert.match(act(s, "stamina.read.b"), /page one/);
   assert.equal(s.snapshot.now, 30);
-  assert.equal(s.snapshot.choices.find((c) => c.id === "stamina.read")?.label, "继续阅读");
+  assert.equal(s.snapshot.choices.find((c) => c.id === "stamina.read")?.label, "读书");
   const last = act(s, "stamina.read");
   assert.match(last, /page two/);
   assert.match(last, /已读完（2\/2）/);
-  assert.equal(s.snapshot.choices.find((c) => c.id === "stamina.read")?.label, "重读");
+  assert.equal(s.snapshot.choices.find((c) => c.id === "stamina.read")?.label, "读书");
   assert.match(act(s, "stamina.read"), /重读Book.*page one/);
 });
 
@@ -86,7 +86,7 @@ test("only the uninterrupted selected partner gains favor, once per day across a
   act(s, "stamina.read.b");
   assert.deepEqual({ ...scores() }, { a: 0, b: 1 });
   act(s, "stamina.chess.a");
-  for (let i = 0; i < 24; i++) act(s, "day_cycle.wait");
+  for (let i = 0; i < 12; i++) act(s, "day_cycle.wait_1_hour");
   act(s, "stamina.sleep");
   act(s, "stamina.read.b");
   assert.deepEqual({ ...scores() }, { a: 1, b: 2 });
@@ -102,7 +102,7 @@ test("training costs stamina and raises its limit once per day, even across repe
   assert.equal(status(s).maxEnergy, 101);
   for (let i = 0; i < 12; i++) {
     for (let j = 0; j < 4; j++) act(s, "stamina.movie");
-    for (let j = 0; j < 8; j++) act(s, "day_cycle.wait");
+    for (let j = 0; j < 4; j++) act(s, "day_cycle.wait_1_hour");
     act(s, "stamina.sleep");
     assert.equal(status(s).energy, status(s).maxEnergy);
     act(s, "stamina.exercise");
@@ -112,7 +112,8 @@ test("training costs stamina and raises its limit once per day, even across repe
 
 test("walking and movies allow tired players to recover, with less rest when hungry", () => {
   const s = play();
-  for (let i = 0; i < 17; i++) act(s, "day_cycle.wait");
+  for (let i = 0; i < 8; i++) act(s, "day_cycle.wait_1_hour");
+  for (let i = 0; i < 6; i++) act(s, "day_cycle.wait");
   assert.equal(status(s).energy, 0);
   assert.ok(!s.snapshot.choices.some((c) => c.id === "stamina.exercise"));
   act(s, "stamina.deck_walk");

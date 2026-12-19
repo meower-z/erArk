@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
+import { waitMinutes } from "./daily-actions.ts";
 import { choose, openGame } from "./daily-game.ts";
 
 function room(page: Page, name: string) {
@@ -54,7 +55,7 @@ test("the map walks each exit on the route and portraits follow the occupants", 
   assert.match(history, /来到了走廊.*来到了食堂.*来到了走廊.*来到了博士办公室/s);
   await page.keyboard.press("Escape");
   await checkPortrait(page, "凯尔希");
-  await choose(page, "消磨一会儿", 3);
+  await waitMinutes(page, 90);
   for (const [width, height] of [
     [1280, 760],
     [390, 844],
@@ -96,7 +97,8 @@ test("a route stops when the next choice disappears and blocks concurrent comman
   await room(page, "食堂").click();
   try {
     assert.ok(await room(page, "办公室").isDisabled());
-    assert.ok(await page.getByRole("button", { name: "消磨一会儿" }).isDisabled());
+    assert.ok(await page.getByRole("button", { name: "等待五分钟", exact: true }).isDisabled());
+    assert.ok(await page.getByRole("button", { name: "等待一个小时", exact: true }).isDisabled());
   } finally {
     hold.resolve();
   }
@@ -110,8 +112,8 @@ test("a route stops when the next choice disappears and blocks concurrent comman
 test("a story on the first leg opens at the destination and never on another tab's resync", async (t) => {
   const page = await openGame(t);
   await go(page, "博士办公室");
-  await choose(page, "消磨一会儿", 45);
-  await choose(page, "小憩片刻");
+  await waitMinutes(page, 22 * 60 + 30);
+  await choose(page, "休息");
   const browser = page.context().browser();
   assert.ok(browser);
   const other = await browser.newPage();

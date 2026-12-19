@@ -105,7 +105,8 @@ test("the standalone server restores manual and pre-sleep saves after a process 
     assert.equal(info.summary, "博士房间 · 第1天 07:00 · 清晨");
     assert.equal(new Date(info.savedAt).toISOString(), info.savedAt);
     let current = start;
-    for (let i = 0; i < 12; i++) current = await rpc({ t: "act", rev: current.snapshot.rev, choice: "day_cycle.wait" });
+    for (let i = 0; i < 6; i++)
+      current = await rpc({ t: "act", rev: current.snapshot.rev, choice: "day_cycle.wait_1_hour" });
     assert.equal(current.snapshot.now, 360);
     assert.deepEqual(current.saves, saved.saves);
     const slept = await rpc({ t: "act", rev: current.snapshot.rev, choice: "stamina.sleep" });
