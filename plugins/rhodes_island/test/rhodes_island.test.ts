@@ -29,7 +29,7 @@ const toCanteen = ["core_gate", "medical_gate", "leisure_gate", "hall_a", "cante
 
 test("only open rooms are connected and every destination has a route back to the Doctor's room", () => {
   const world = resolveWorld(assemble([worldPlugin, rhodesIslandPlugin]));
-  assert.equal(world.rooms.size, 36);
+  assert.equal(world.rooms.size, 87);
   assert.deepEqual(world.moveToward("training_gate", "canteen")?.args, { from: "training_gate", to: "bath_gate" });
   assert.deepEqual(world.moveToward("leisure_gate", "gym")?.args, { from: "leisure_gate", to: "bath_gate" });
   for (const id of world.rooms.keys()) {
@@ -57,6 +57,17 @@ test("travel follows ship entrances and connecting halls with the original minut
   assert.equal(library.snapshot.now, 19);
 });
 
+test("the administrative corridor takes longer to enter than to leave", () => {
+  const session = sessionOf(rhodesIslandPlugin);
+  walk(session, "corridor", "core_gate", "medical_gate", "leisure_gate", "garden_gate", "admin_gate");
+  assert.equal(session.snapshot.now, 18);
+  walk(session, "admin_hall", "admin_restroom");
+  assert.equal(session.snapshot.now, 21);
+  walk(session, "admin_hall", "admin_gate", "trade_gate", "plaza", "food_street", "teahouse");
+  assert.equal(session.snapshot.now, 30);
+  assert.equal(scene(session).roomName, "山城茶馆");
+});
+
 test("rhodes_island registers Amiya and Kal'tsit in distinct rooms", () => {
   const world = resolveWorld(assemble([worldPlugin, rhodesIslandPlugin]));
   assert.deepEqual([...world.characters.keys()], ["amiya", "kaltsit"]);
@@ -75,7 +86,7 @@ test("the default daily map starts the player in the dorm and lets them talk to 
   act(session, "world.move.corridor");
   assert.deepEqual(
     session.snapshot.choices.map((c) => c.label),
-    ["前往控制中枢入口", "前往博士房间", "前往博士办公室", "前往指挥室"],
+    ["前往控制中枢入口", "前往博士房间", "前往博士办公室", "前往指挥室", "前往男士洗手间"],
   );
   walk(session, ...toCanteen);
   assert.deepEqual(scene(session).characters, [{ id: "amiya", name: "阿米娅" }]);
