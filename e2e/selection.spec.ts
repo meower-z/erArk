@@ -121,3 +121,21 @@ test("shared activities show the whole reply first and expand to the original tu
   await page.getByRole("button", { name: "阿米娅", exact: true }).click();
   assert.equal(await preview.count(), 0);
 });
+
+test("a second click on a finished lunch cannot select the remaining operator", async (t) => {
+  const page = await openGame(t);
+  await waitMinutes(page, 240);
+  await choose(page, "休息", 3);
+  await choose(page, "前往食堂");
+  await page.getByRole("button", { name: "凯尔希", pressed: false }).click();
+  const meal = page.getByRole("button", { name: "品尝美食", exact: true });
+  const slot = await meal.boundingBox();
+  assert.ok(slot);
+  const repeat = () => page.mouse.click(slot.x + slot.width * 0.4, slot.y + slot.height / 2);
+  await repeat();
+  await page.locator(".er-clock").getByText(/13:12/).waitFor();
+  assert.ok(await meal.isDisabled());
+  await repeat();
+  assert.equal(await page.getByRole("button", { pressed: true }).count(), 0);
+  assert.deepEqual(await meal.boundingBox(), slot);
+});
