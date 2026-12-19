@@ -226,11 +226,7 @@ function evaluateCvpPremise(token: string, ctx: PremiseContext): boolean {
     const valueRaw = favMatch[4];
     if (!subject || !op || !valueRaw) return false;
     const who =
-      subject === "A2"
-        ? ctx.target
-        : advRaw !== undefined
-          ? characterIdByAdv(ctx.assembly, Number(advRaw))
-          : undefined;
+      subject === "A2" ? ctx.target : advRaw !== undefined ? characterIdByAdv(ctx.assembly, Number(advRaw)) : undefined;
     if (who === undefined || !ctx.view.hasActor(who)) return false;
     return compareOp(favorabilityOf(ctx.view, who), op, Number(valueRaw));
   }
