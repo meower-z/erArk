@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
 import { defineIndex, entityField, globalField, globalMap, type Json as KernelJson, WATCH_CLOCK } from "@erark/kernel";
-import { defineView, type Json as ProtocolJson } from "@erark/protocol";
+import { defineView, type Json as ProtocolJson, type SaveSlot } from "@erark/protocol";
 import {
   ACTIONS,
   CLAMP_TIME_ELAPSE,
@@ -17,7 +17,10 @@ import {
   MAPS,
   NARRATE,
   NEW_GAME,
+  ON_LOAD,
   ON_TIME_ELAPSE,
+  ON_TURN,
+  type SlotStorage,
   STATS,
   VIEWS,
 } from "../src/index.ts";
@@ -311,6 +314,17 @@ test("every session hook receives the single startup assembly as its trailing ar
         see("new_game")(assembly);
         w.addActor("npc");
       }),
+      contribute(ON_LOAD, "probe.load", (_w, _ctx, assembly) => see("on_load")(assembly)),
+      contribute(ON_TURN, "probe.turn", {
+        before: (_r, _inst, assembly) => {
+          see("turn_before")(assembly);
+          return "prep";
+        },
+        after: (_w, _ctx, prepared, assembly) => {
+          assert.equal(prepared, "prep");
+          see("turn_after")(assembly);
+        },
+      }),
       contribute(ACTIONS, "probe.act", {
         duration: (_r, _actor, _args, assembly) => {
           see("duration")(assembly);
@@ -373,10 +387,24 @@ test("every session hook receives the single startup assembly as its trailing ar
       }),
     ],
   });
+  const slots = new Map<SaveSlot, string>();
+  const saveStorage: SlotStorage = {
+    read: (slot) => slots.get(slot) ?? null,
+    write: (slot, content) => {
+      slots.set(slot, content);
+    },
+    delete: (slot) => slots.delete(slot),
+  };
   const startup = assemble([probe]);
-  const session = createSession({ assembly: startup });
-  session.handle({ t: "act", rev: 0, choice: "act" });
-  session.handle({ t: "act", rev: 1, choice: "cmd" });
+  const session = createSession({ assembly: startup, saveStorage });
+  session.handle({ t: "new_game" });
+  session.handle({ t: "act", rev: 1, choice: "act" });
+  session.handle({ t: "act", rev: 2, choice: "cmd" });
+  session.handle({ t: "save", slot: "slot-1" });
+  assert.equal(seen.has("on_load"), false);
+  session.handle({ t: "hello" });
+  assert.equal(seen.has("on_load"), false);
+  session.handle({ t: "load", slot: "slot-1" });
   assert.equal(session.crashed, false);
   assert.deepEqual([...seen.keys()].sort(), [
     "actor_handle",
@@ -390,11 +418,80 @@ test("every session hook receives the single startup assembly as its trailing ar
     "instructions",
     "narrate",
     "new_game",
+    "on_load",
     "on_time_elapse",
     "run",
     "start",
     "stats",
+    "turn_after",
+    "turn_before",
     "view",
   ]);
   for (const value of seen.values()) assert.equal(value, startup);
+});
+
+test("ON_LOAD receives save metadata only on load, ON_TURN passes Json prepared values, and internal commands are blocked", () => {
+  const loaded = globalField<readonly string[]>("hook.loaded", []);
+  const log = globalField<readonly string[]>("hook.log", []);
+  const hookView = defineView<{ readonly loaded: readonly string[]; readonly log: readonly string[] }>("hook.view");
+  const slots = new Map<SaveSlot, string>();
+  const saveStorage: SlotStorage = {
+    read: (slot) => slots.get(slot) ?? null,
+    write: (slot, content) => {
+      slots.set(slot, content);
+    },
+    delete: (slot) => slots.delete(slot),
+  };
+  const plugin = definePlugin({
+    id: "hook",
+    contributions: [
+      contribute(FIELDS, loaded.id, loaded),
+      contribute(FIELDS, log.id, log),
+      contribute(ACTIONS, "hook.step", { duration: () => 5, end: () => {} }),
+      contribute(INSTRUCTIONS, "hook.choices", () => [{ id: "hook.step", label: "Step", action: "hook.step" }]),
+      contribute(ON_LOAD, "hook.on_load", (w, ctx) => {
+        w.setGlobal(loaded, [...w.getGlobal(loaded), `${ctx.slot}@${ctx.now}:${ctx.savedAt}`]);
+      }),
+      contribute(ON_TURN, "hook.on_turn", {
+        before: (r, inst) => `${r.clock}:${inst.label}`,
+        after: (w, ctx, prepared) => {
+          w.setGlobal(log, [...w.getGlobal(log), `${String(prepared)}->${ctx.afterNow}`]);
+        },
+      }),
+      contribute(ON_TURN, "hook.on_turn_default", {
+        after: (w, ctx, prepared) => {
+          assert.equal(prepared, null);
+          w.setGlobal(log, [...w.getGlobal(log), `null:${ctx.beforeNow}->${ctx.afterNow}`]);
+        },
+      }),
+      contributeView(hookView, (r) => ({ loaded: r.getGlobal(loaded), log: r.getGlobal(log) })),
+    ],
+  });
+
+  const session = createSession({ assembly: assemble([plugin]), saveStorage });
+  assert.equal(session.handle({ t: "new_game" }).status, 200);
+  assert.deepEqual(session.snapshot.views[hookView.id], { loaded: [], log: [] });
+  assert.equal(session.handle({ t: "act", rev: session.snapshot.rev, choice: "hook.step" }).status, 200);
+  assert.deepEqual(session.snapshot.views[hookView.id], { loaded: [], log: ["0:Step->5", "null:0->5"] });
+  const saved = session.handle({ t: "save", slot: "slot-1" });
+  assert.equal(saved.status, 200);
+  const savedAt = saved.frame.saves?.find((entry) => entry.id === "slot-1")?.savedAt;
+  assert.ok(savedAt);
+  assert.equal(session.handle({ t: "hello" }).status, 200);
+  assert.deepEqual(session.snapshot.views[hookView.id], { loaded: [], log: ["0:Step->5", "null:0->5"] });
+  assert.equal(session.handle({ t: "load", slot: "slot-1" }).status, 200);
+  assert.deepEqual(session.snapshot.views[hookView.id], {
+    loaded: [`slot-1@5:${savedAt}`],
+    log: ["0:Step->5", "null:0->5"],
+  });
+
+  for (const command of ["session.on_load", "session.on_turn"]) {
+    const rogue = definePlugin({
+      id: "rogue",
+      contributions: [
+        contribute(INSTRUCTIONS, "rogue.bad", () => [{ id: "rogue.bad", label: "Bad", kind: "command", command }]),
+      ],
+    });
+    assert.throws(() => createSession({ assembly: assemble([rogue]) }), /cannot invoke internal command/);
+  }
 });
