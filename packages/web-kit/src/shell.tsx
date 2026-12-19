@@ -19,6 +19,8 @@ export function DividerRule() {
 }
 
 export const PLAY_LAYOUT = definePoint<ComponentType>("web.play_layout");
+export const PINNED_COMMANDS = definePoint<true>("web.pinned_commands");
+
 export interface Command {
   readonly id: string | null;
   readonly label: string;
@@ -26,24 +28,29 @@ export interface Command {
 }
 
 export function Choices({ commands }: { commands?: readonly Command[] | undefined }) {
-  const { snapshot, waiting, crashed, act } = useGame();
+  const { assembly, snapshot, waiting, crashed, act } = useGame();
   const choices: readonly Command[] = commands ?? snapshot.choices;
+  const pinned: ComponentChildren[] = [];
+  const local: ComponentChildren[] = [];
+  for (const { id, label, primary } of choices) {
+    const group = id && assembly.get(PINNED_COMMANDS, id) ? pinned : local;
+    group.push(
+      <button
+        key={id ?? label}
+        type="button"
+        class="er-choice"
+        data-primary={primary}
+        disabled={id === null || waiting || crashed}
+        onClick={id === null ? undefined : () => act(id)}
+      >
+        {label}
+      </button>,
+    );
+  }
   return (
     <section class="er-choices" aria-label="可执行指令">
-      {choices.length
-        ? choices.map(({ id, label, primary }) => (
-            <button
-              key={id ?? label}
-              type="button"
-              class="er-choice"
-              data-primary={primary}
-              disabled={id === null || waiting || crashed}
-              onClick={id === null ? undefined : () => act(id)}
-            >
-              {label}
-            </button>
-          ))
-        : "暂无可用指令"}
+      {choices.length ? local : "暂无可用指令"}
+      {pinned.length > 0 && <div class="er-pinned">{pinned}</div>}
     </section>
   );
 }

@@ -1,10 +1,8 @@
 import { contribute, definePlugin, type PluginDef } from "@erark/base";
 import { ACTIONS, contributeView, INSTRUCTIONS, NARRATE, SAVE_SUMMARY } from "@erark/session";
-import { DAY_CLOCK_VIEW, formatDayClock, getDayClock } from "./shared.ts";
+import { DAY_CLOCK_VIEW, formatDayClock, getDayClock, WAIT_ACTION, WAIT_HOUR } from "./shared.ts";
 
 export { DAY_CLOCK_VIEW, type DayClockView, formatDayClock, getDayClock } from "./shared.ts";
-
-const WAIT_ACTION = "day_cycle.wait";
 
 export const dayCyclePlugin: PluginDef = definePlugin({
   id: "day_cycle",
@@ -15,7 +13,7 @@ export const dayCyclePlugin: PluginDef = definePlugin({
     contribute(ACTIONS, WAIT_ACTION, { duration: (_r, _actor, unit) => (unit === "hour" ? 60 : 5), end: () => {} }),
     contribute(INSTRUCTIONS, WAIT_ACTION, () => [
       { id: WAIT_ACTION, label: "等待五分钟", action: WAIT_ACTION },
-      { id: "day_cycle.wait_1_hour", label: "等待一个小时", action: WAIT_ACTION, args: "hour" },
+      { id: WAIT_HOUR, label: "等待一个小时", action: WAIT_ACTION, args: "hour" },
     ]),
     contribute(NARRATE, WAIT_ACTION, (r, ctx) => {
       if (!ctx.report.settled.some((s) => s.who === r.playerId && s.activity.action === WAIT_ACTION)) return null;
