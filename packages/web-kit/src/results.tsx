@@ -1,6 +1,7 @@
 import { definePoint } from "@erark/base";
 import type { DeltaEntry, NarrativePiece, StoryPacket, SummaryPacket, TurnPacket } from "@erark/protocol";
-import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { type Game, useGame } from "./provider.tsx";
 
 function renderPieces(pieces: readonly NarrativePiece[]) {
@@ -100,6 +101,87 @@ export function Scrollback() {
   );
 }
 
+function advanceReading(el: HTMLElement, dismiss: () => void) {
+  const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
+  if (remaining <= 1) return dismiss();
+  const lineHeight = Number.parseFloat(getComputedStyle(el.querySelector("p") ?? el).lineHeight) || 0;
+  el.scrollTop += Math.max(el.clientHeight / 2, el.clientHeight - lineHeight);
+}
+
+function ReadingBox({
+  class: className,
+  role,
+  onDismiss,
+  children,
+}: {
+  readonly class: string;
+  readonly role?: "log";
+  readonly onDismiss: () => void;
+  readonly children: ComponentChildren;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let press: { x: number; y: number; top: number; selected: string | undefined } | undefined;
+    const remember = (event: PointerEvent) => {
+      press = { x: event.clientX, y: event.clientY, top: el.scrollTop, selected: window.getSelection()?.toString() };
+    };
+    const cancel = () => {
+      press = undefined;
+    };
+    const preventWordSelection = (event: MouseEvent) => {
+      if (event.button === 0 && event.detail >= 2) event.preventDefault();
+    };
+    const read = (event: MouseEvent) => {
+      const start = press;
+      cancel();
+      if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+        return;
+      if (
+        event.detail &&
+        (!start || start.top !== el.scrollTop || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8)
+      )
+        return;
+      if (
+        el.scrollHeight > el.clientHeight &&
+        event.clientX >= el.getBoundingClientRect().left + el.clientLeft + el.clientWidth
+      )
+        return;
+      const selected = window.getSelection()?.toString();
+      if (selected && selected !== start?.selected) return;
+      advanceReading(el, onDismiss);
+    };
+    const pageLog = (event: KeyboardEvent) => {
+      if (event.key !== "PageUp" && event.key !== "PageDown" && event.key !== "Escape") return;
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (document.querySelector(":modal")) return;
+      if (event.target instanceof Element && event.target.closest("textarea, [contenteditable], input")) return;
+      event.preventDefault();
+      if (event.key === "Escape") onDismiss();
+      else el.scrollTop += el.clientHeight * (event.key === "PageUp" ? -0.85 : 0.85);
+    };
+    const controller = new AbortController();
+    const { signal } = controller;
+    el.addEventListener("pointerdown", remember, { signal });
+    el.addEventListener("pointercancel", cancel, { signal });
+    el.addEventListener("mousedown", preventWordSelection, { signal });
+    el.addEventListener("click", read, { signal });
+    if (role === "log") window.addEventListener("keydown", pageLog, { signal });
+    return () => controller.abort();
+  }, [onDismiss]);
+  return (
+    <div
+      ref={box}
+      role={role}
+      aria-keyshortcuts={role === "log" ? "PageUp PageDown Escape" : undefined}
+      class={`${className} er-reading`}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function LogDialog({
   round,
   featured,
@@ -127,7 +209,13 @@ export function LogDialog({
           关闭
         </button>
       </header>
-      {round ? <div class="er-scrollback">{renderRound(round)}</div> : <Scrollback />}
+      {round ? (
+        <ReadingBox class="er-scrollback" onDismiss={() => dialog.current?.close()}>
+          {renderRound(round)}
+        </ReadingBox>
+      ) : (
+        <Scrollback />
+      )}
     </dialog>
   );
 }
@@ -176,51 +264,17 @@ export function Result() {
         ),
     );
     return (
-      <Dialogue
-        preview={[...(replies.length ? replies : lines), ...summary, ...notices]}
-        round={[...stories, ...summary]}
-        onClose={dismissResult}
-      />
+      <aside class="er-result" aria-label="行动结果">
+        <ReadingBox class="er-log" role="log" onDismiss={dismissResult}>
+          {renderRound([...(replies.length ? replies : lines), ...summary, ...notices])}
+        </ReadingBox>
+      </aside>
     );
   }
   if (!stories.length && !summary.length) return null;
   return (
-    <div role="log" class="er-log er-feedback">
+    <ReadingBox role="log" class="er-log er-feedback" onDismiss={dismissResult}>
       {renderRound([...stories, ...summary])}
-    </div>
-  );
-}
-
-function Dialogue({
-  preview,
-  round,
-  onClose,
-}: {
-  preview: readonly TurnPacket[];
-  round: readonly TurnPacket[];
-  onClose: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  if (expanded) return <LogDialog round={round} onClose={onClose} />;
-  return (
-    <aside class="er-result" aria-label="行动结果">
-      <div class="er-log" role="log">
-        {renderRound(preview)}
-      </div>
-      <button type="button" aria-label="关闭" onClick={onClose}>
-        ×
-      </button>
-      <button
-        type="button"
-        class="er-expand"
-        aria-label="行动结果"
-        aria-haspopup="dialog"
-        onClick={() => setExpanded(true)}
-      >
-        <svg width="20" height="20" aria-hidden="true">
-          <path d="M3 10v7h7M10 3h7v7M3 17 17 3" fill="none" stroke="currentColor" stroke-width="1.7" />
-        </svg>
-      </button>
-    </aside>
+    </ReadingBox>
   );
 }

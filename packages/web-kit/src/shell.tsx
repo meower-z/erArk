@@ -1,6 +1,6 @@
 import { definePoint } from "@erark/base";
 import type { ComponentChildren, ComponentType } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { CLOCK_HEADER, CrashBanner, PANELS, useGame, usePoint } from "./provider.tsx";
 import { LogDialog, Result } from "./results.tsx";
 import { formatGameTime } from "./rpc.ts";
@@ -69,19 +69,6 @@ export function TailPanel({ title, backdrop, side, status, children, commands }:
   const panels = usePoint(PANELS);
   const ClockHeader = usePoint(CLOCK_HEADER).at(-1)?.[1];
   const [history, setHistory] = useState(false);
-  useEffect(() => {
-    function pageLog(e: KeyboardEvent) {
-      if (e.key !== "PageUp" && e.key !== "PageDown") return;
-      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.target instanceof Element && e.target.closest("dialog, textarea, [contenteditable], input")) return;
-      const log = document.querySelector(".er-log");
-      if (!log) return;
-      e.preventDefault();
-      log.scrollTop += log.clientHeight * (e.key === "PageUp" ? -0.85 : 0.85);
-    }
-    window.addEventListener("keydown", pageLog);
-    return () => window.removeEventListener("keydown", pageLog);
-  }, []);
   return (
     <main class="er-app er-tail" aria-label="日常游玩主界面" data-rev={snapshot.rev}>
       {backdrop}
