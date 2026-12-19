@@ -312,7 +312,6 @@ test("diary keeps roundtrips, reflects cross-tab clears, and warns on storage qu
   const page = await openGame(t);
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // Immediate multi-hop round-trip preserves the turnaround destination instead of collapsing to corridor hops
   await choose(page, "前往食堂");
   await choose(page, "前往博士房间");
 
@@ -326,10 +325,12 @@ test("diary keeps roundtrips, reflects cross-tab clears, and warns on storage qu
   await dialog.getByRole("button", { name: "关闭" }).click();
   await dialog.waitFor({ state: "hidden" });
 
-  // Clearing the note in a second tab must not resurface from an in-memory mirror in the first tab
-  const tab = await page.context().newPage();
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(() => {
+    window.open(location.href);
+  });
+  const tab = await popup;
   await tab.setViewportSize({ width: 1280, height: 800 });
-  await tab.goto(page.url());
   await tab.locator(".er-tail").waitFor();
   const tabDialog = await openDiary(tab);
   assert.equal(await tabDialog.getByLabel("个人附言").inputValue(), "书架边的记录");
@@ -345,7 +346,6 @@ test("diary keeps roundtrips, reflects cross-tab clears, and warns on storage qu
   await dialog.getByRole("button", { name: "关闭" }).click();
   await dialog.waitFor({ state: "hidden" });
 
-  // Quota failure must warn and keep the unsaved draft across reopen instead of reverting to stale storage
   await page.evaluate(() => {
     let amount = 0;
     for (let step = 1024 * 1024; step > 0; step = Math.floor(step / 2)) {
@@ -378,7 +378,6 @@ test("diary keeps roundtrips, reflects cross-tab clears, and warns on storage qu
     });
   }
 
-  // Once storage space returns, editing persists again and clears the unsaved-draft warning
   dialog = await openDiary(page);
   await dialog.getByLabel("个人附言").fill("恢复保存后的附言");
   assert.equal(await dialog.getByRole("status").innerText(), "");
