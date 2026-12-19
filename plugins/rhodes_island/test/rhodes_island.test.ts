@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assemble, type PluginDef } from "@erark/base";
+import { assemble, contribute, definePlugin, type PluginDef } from "@erark/base";
 import { FAVORABILITY_VIEW, favorabilityPlugin } from "@erark/plugin-favorability";
-import { DIALOGUES, resolveKojoCatalog, TALK_ACTION, talkPlugin } from "@erark/plugin-talk";
+import {
+  chooseKojo,
+  DIALOGUES,
+  interpolateKojo,
+  renderKojo,
+  resolveKojoCatalog,
+  TALK_ACTION,
+  talkPlugin,
+} from "@erark/plugin-talk";
 import { resolveWorld, SCENE_VIEW, type SceneView, worldPlugin } from "@erark/plugin-world";
-import { createSession, type Session } from "@erark/session";
+import { createSession, INSTRUCTIONS, type Session } from "@erark/session";
 import { rhodesIslandPlugin } from "../index.ts";
 
 function sessionOf(...plugins: PluginDef[]): Session {
@@ -164,14 +172,89 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
   assert.match(byChar.get("amiya") ?? "", /日程本/);
   assert.match(byChar.get("kaltsit") ?? "", /烘焙度/);
   assert.notEqual(byChar.get("amiya"), byChar.get("kaltsit"));
-  for (const excluded of ["amiya:68", "amiya:69", "amiya:70", "kaltsit:19"]) {
-    assert.equal(catalog.byId.has(excluded), false, `ask_make_coffee entry ${excluded} must not map to stamina.coffee`);
+  for (const excluded of [
+    "amiya:3",
+    "amiya:5",
+    "amiya:68",
+    "amiya:69",
+    "amiya:70",
+    "chat:10006",
+    "kaltsit:19",
+    "make_coffee:10006",
+    "play_water:12",
+  ]) {
+    assert.equal(catalog.byId.has(excluded), false, `excluded entry ${excluded} must not be loaded`);
+  }
+  for (const entry of catalog.byId.values()) {
+    const npcInitiated = entry.premises.includes("sys_1") || entry.premises.includes("sys_4");
+    for (const npcName of ["阿米娅", "凯尔希"]) {
+      const rendered = interpolateKojo(entry.template, {
+        name: npcInitiated ? npcName : "博士",
+        targetName: npcInitiated ? "博士" : npcName,
+        playerName: "博士",
+        sceneName: "博士办公室",
+        sceneOtherName: npcName === "阿米娅" ? "凯尔希" : "阿米娅",
+        bookName: "《罗德岛慢行札记》",
+        foodName: "早餐",
+        makeFoodTime: 20,
+      });
+      assert.doesNotMatch(rendered, /阿米娅博士|凯尔希博士|博士博士/, `invalid title in ${entry.id}: ${rendered}`);
+      assert.doesNotMatch(rendered, /\{[^}]+\}/, `unresolved placeholder in ${entry.id}: ${rendered}`);
+    }
   }
   const kaltsitLoverHand = catalog.byId.get("kaltsit:50");
   assert.ok(kaltsitLoverHand);
   assert.equal(kaltsitLoverHand.action, "talk.hand_in_hand");
   assert.equal(kaltsitLoverHand.adultOnly, true);
   assert.ok(kaltsitLoverHand.premises.includes("love_ge_3"));
+});
+
+test("player-initiated follow, coffee, talk, and stroke never select sys_1 or invert titles", () => {
+  let checked = false;
+  const probe = definePlugin({
+    id: "coffee_perspective_probe",
+    requires: [worldPlugin, talkPlugin],
+    contributions: [
+      contribute(INSTRUCTIONS, "coffee_perspective_probe.check", (r, asm) => {
+        if (checked) return [];
+        for (const characterId of ["amiya", "kaltsit"] as const) {
+          for (const action of ["stamina.coffee", "schedule.follow", "talk.talk"] as const) {
+            const entry = chooseKojo(r, asm, { action, target: characterId });
+            assert.ok(entry, `expected player kojo for ${action} with ${characterId}`);
+            assert.equal(entry.premises.includes("sys_1"), false, `player ${action} matched sys_1 entry ${entry.id}`);
+            assert.equal(entry.premises.includes("sys_4"), false, `player ${action} matched sys_4 entry ${entry.id}`);
+            const text = renderKojo(r, asm, entry, {
+              room: "lounge",
+              target: characterId,
+              action,
+              startClock: 0,
+            })
+              .map((p) => p.text)
+              .join("\n");
+            assert.doesNotMatch(text, /阿米娅博士|凯尔希博士|博士博士|她能感受到清晨的凉意/);
+          }
+        }
+        const kalStroke = chooseKojo(r, asm, { action: "talk.stroke", outcome: "accept", target: "kaltsit" });
+        assert.ok(kalStroke);
+        assert.equal(kalStroke.premises.includes("sys_1"), false, `player stroke matched sys_1 ${kalStroke.id}`);
+        assert.equal(kalStroke.premises.includes("sys_4"), false, `player stroke matched sys_4 ${kalStroke.id}`);
+        const strokeText = renderKojo(r, asm, kalStroke, {
+          room: "office",
+          target: "kaltsit",
+          action: "talk.stroke",
+          startClock: 0,
+        })
+          .map((p) => p.text)
+          .join("\n");
+        assert.doesNotMatch(strokeText, /凯尔希博士|博士博士/);
+        checked = true;
+        return [];
+      }),
+    ],
+  });
+  const session = sessionOf(rhodesIslandPlugin, favorabilityPlugin, talkPlugin, probe);
+  assert.equal(checked, true);
+  session.verifyIndexes();
 });
 
 test("rhodes_island, favorability, and talk each toggle off cleanly", () => {

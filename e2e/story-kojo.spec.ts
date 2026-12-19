@@ -107,3 +107,25 @@ for (const stage of ["colleague", "close"]) {
     assert.doesNotMatch(lunch, stage === "close" ? fallback : original);
   });
 }
+
+for (const companion of [
+  { name: "阿米娅", room: "食堂", region: "生活娱乐区", returnRegion: "控制中枢" },
+  { name: "凯尔希", room: "博士办公室", region: undefined, returnRegion: undefined },
+]) {
+  test(`making coffee in the lounge with ${companion.name} keeps Doctor as initiator without inverted titles`, async (t) => {
+    const page = await openGame(t);
+    await travel(page, companion.room, companion.region);
+    await choose(page, "邀请同行");
+    const inviteText = await page.locator(".er-round").last().innerText();
+    assert.doesNotMatch(
+      inviteText,
+      new RegExp(`${companion.name}(对这附近的区域很好奇|称自己迷路了|说需要博士的帮助)`),
+    );
+    await travel(page, "茶水间", companion.returnRegion);
+    await waitMinutes(page, 5);
+    await choose(page, "泡咖啡");
+    const coffeeText = await page.locator(".er-round").last().innerText();
+    assert.doesNotMatch(coffeeText, new RegExp(`${companion.name}博士|博士博士|她能感受到清晨的凉意`));
+    assert.match(coffeeText, /咖啡/);
+  });
+}

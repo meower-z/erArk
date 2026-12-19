@@ -31,7 +31,7 @@ export function interpolateKojo(template: string, vars: KojoTemplateVars): strin
   return normalized.replace(PLACEHOLDER_RE, (match, key: string, doctorSuffix: string | undefined) => {
     if (!Object.hasOwn(values, key)) return match;
     const value = values[key] ?? "";
-    if (doctorSuffix && value === "博士") return value;
+    if (doctorSuffix && value.endsWith(doctorSuffix)) return value;
     return doctorSuffix ? `${value}${doctorSuffix}` : value;
   });
 }

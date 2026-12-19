@@ -200,13 +200,13 @@ test("Amiya and Kal'tsit react with room- and action-specific kojo across all se
   };
 
   const cases: readonly [string, string, "amiya" | "kaltsit", RegExp][] = [
-    ["dummy_room", "training", "amiya", /阿米娅.*(木桩|训练场)/],
-    ["shooting_range", "training", "kaltsit", /凯尔希.*(靶子|射击)/],
+    ["dummy_room", "training", "amiya", /博士的节奏比之前更稳了/],
+    ["shooting_range", "training", "kaltsit", /判断果断，呼吸控制也在合格线以上/],
     ["photo_studio", "photography", "amiya", /(相机|光线).*阿米娅|阿米娅.*照片/],
-    ["aquapit", "play_water", "kaltsit", /凯尔希.*水/],
-    ["banquet", "rehearse_dance", "amiya", /阿米娅.*(舞|台本|表演|台词|舞台|音乐|转体|角色)/],
+    ["aquapit", "play_water", "kaltsit", /适度降温对调节疲劳确有益处/],
+    ["banquet", "rehearse_dance", "amiya", /下次排练我们把下一幕也连起来吧/],
     ["arcade", "play_arcade_game", "kaltsit", /博士与凯尔希(并肩作战|对战|背靠背)/],
-    ["pool", "swimming", "amiya", /阿米娅.*(泳|水)/],
+    ["pool", "swimming", "amiya", /游完几个来回之后肩膀松快多了呢/],
     [
       "golden_games",
       "play_house",

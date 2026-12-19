@@ -17,6 +17,7 @@ import {
   parseKojoPieces,
   RELATION_PROFILES,
   RELATION_ROOMS,
+  renderKojo,
   STROKE_ACTION,
   TALK_ACTION,
   talkPlugin,
@@ -376,6 +377,126 @@ test("favorability_ge_3 requires favorability grade level >= 3 (>= 1000 points)"
   const session = createSession({ assembly });
   assert.equal(session.handle({ t: "hello" }).status, 200);
   act(session, "fav_ge_3_probe.run");
+  assert.equal(checked, true);
+  session.verifyIndexes();
+});
+
+test("sys_0 through sys_4 enforce initiator and target perspective without inverting placeholders", () => {
+  let checked = false;
+  const entries: readonly KojoEntry[] = [
+    {
+      id: "coffee.npc_only",
+      action: "stamina.coffee",
+      requiresTarget: true,
+      premises: ["sys_1", "high_999"],
+      template: "{Name}为{TargetName}博士端来咖啡。",
+    },
+    {
+      id: "coffee.target_player",
+      action: "stamina.coffee",
+      requiresTarget: true,
+      premises: ["sys_4", "high_999"],
+      template: "{Name}把咖啡递给{TargetName}博士。",
+    },
+    {
+      id: "coffee.player",
+      action: "stamina.coffee",
+      requiresTarget: true,
+      premises: ["sys_0"],
+      template: "{Name}博士为{TargetName}冲了杯咖啡。",
+    },
+    {
+      id: "dance.npc_solo",
+      action: "stamina.rehearse_dance",
+      premises: ["sys_1"],
+      template: "{Name}在舞台上练习舞步。",
+    },
+  ];
+  const probe = definePlugin({
+    id: "sys_probe",
+    requires: [worldPlugin, talkPlugin],
+    contributions: [
+      contribute(ROOMS, "sys_probe.office", { id: "office", name: "博士办公室", exits: [] }),
+      contribute(PLAYER_START, "sys_probe.start", { name: "博士", startRoom: "office" }),
+      contribute(CHARACTERS, "sys_probe.amiya", { id: "amiya", name: "阿米娅", startRoom: "office" }),
+      contribute(KOJO_BANKS, "sys_probe.bank", { id: "sys_probe.bank", entries }),
+      contribute(INSTRUCTIONS, "sys_probe.check", (r, a) => {
+        const check = (token: string, perspective: "player" | "npc", target?: string) =>
+          evaluatePremises([token], {
+            view: r,
+            assembly: a,
+            room: "office",
+            perspective,
+            ...(target !== undefined ? { target } : {}),
+          });
+
+        assert.equal(check("sys_0", "player"), 1);
+        assert.equal(check("sys_0", "player", "amiya"), 1);
+        assert.equal(check("sys_0", "npc", "amiya"), 0);
+
+        assert.equal(check("sys_1", "player"), 0);
+        assert.equal(check("sys_1", "player", "amiya"), 0);
+        assert.equal(check("sys_1", "npc"), 1);
+        assert.equal(check("sys_1", "npc", "amiya"), 1);
+
+        assert.equal(check("sys_2", "player"), 0);
+        assert.equal(check("sys_2", "player", "amiya"), 1);
+        assert.equal(check("sys_2", "npc", "amiya"), 1);
+
+        assert.equal(check("sys_3", "player"), 1);
+        assert.equal(check("sys_3", "player", "amiya"), 0);
+        assert.equal(check("sys_3", "npc"), 1);
+
+        assert.equal(check("sys_4", "player"), 0);
+        assert.equal(check("sys_4", "player", "amiya"), 0);
+        assert.equal(check("sys_4", "npc"), 0);
+        assert.equal(check("sys_4", "npc", "amiya"), 1);
+
+        const playerPick = chooseKojo(r, a, { action: "stamina.coffee", target: "amiya" });
+        assert.equal(playerPick?.id, "coffee.player");
+        assert.ok(playerPick);
+        assert.deepEqual(
+          renderKojo(r, a, playerPick, { room: "office", target: "amiya", action: "stamina.coffee", startClock: 0 }),
+          [{ kind: "text", text: "博士为阿米娅冲了杯咖啡。" }],
+        );
+
+        const npcPick = chooseKojo(r, a, { action: "stamina.coffee", target: "amiya", perspective: "npc" });
+        assert.ok(npcPick && (npcPick.id === "coffee.npc_only" || npcPick.id === "coffee.target_player"));
+        const npcRendered = renderKojo(r, a, npcPick, {
+          room: "office",
+          target: "amiya",
+          action: "stamina.coffee",
+          startClock: 0,
+          perspective: "npc",
+        });
+        assert.match(npcRendered[0]?.text ?? "", /^阿米娅.*博士/);
+        assert.doesNotMatch(npcRendered[0]?.text ?? "", /阿米娅博士|博士博士/);
+
+        assert.equal(
+          chooseKojo(r, a, { action: "stamina.rehearse_dance", target: "amiya", together: true }),
+          undefined,
+        );
+        const npcDance = chooseKojo(r, a, { action: "stamina.rehearse_dance", target: "amiya", perspective: "npc" });
+        assert.equal(npcDance?.id, "dance.npc_solo");
+        assert.ok(npcDance);
+        assert.deepEqual(
+          renderKojo(r, a, npcDance, {
+            room: "office",
+            target: "amiya",
+            action: "stamina.rehearse_dance",
+            startClock: 0,
+            perspective: "npc",
+          }),
+          [{ kind: "text", text: "阿米娅在舞台上练习舞步。" }],
+        );
+
+        checked = true;
+        return [];
+      }),
+    ],
+  });
+  const session = createSession({ assembly: assemble([worldPlugin, talkPlugin, probe]) });
+  assert.equal(session.handle({ t: "hello" }).status, 200);
   assert.equal(checked, true);
   session.verifyIndexes();
 });

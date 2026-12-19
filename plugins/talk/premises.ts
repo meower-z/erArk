@@ -154,17 +154,17 @@ function evaluateStaminaPremise(token: string, ctx: PremiseContext): boolean | u
   const ratio = status.maxEnergy > 0 ? status.energy / status.maxEnergy : 0;
   switch (token) {
     case "hp_or_mp_low":
-      return ratio < 0.3;
+      return ctx.perspective === "player" && ratio < 0.3;
     case "hp_or_mp_ge_80":
-      return ratio < 0.8;
+      return ctx.perspective === "player" && ratio < 0.8;
     case "tired_100":
-      return status.level === "exhausted";
+      return ctx.perspective === "player" && status.level === "exhausted";
     case "have_office_work_need_to_do":
       return status.pendingWork > 0;
     case "not_have_office_work_need_to_do":
       return status.pendingWork === 0;
     case "t_mp_low":
-      return ctx.perspective === "npc" && ratio < 0.3;
+      return ctx.perspective === "npc" && ctx.target !== undefined && ratio < 0.3;
     default:
       return false;
   }
@@ -244,15 +244,15 @@ function evaluateCvpPremise(token: string, ctx: PremiseContext): boolean {
 function evaluateSinglePremise(token: string, ctx: PremiseContext): boolean {
   switch (token) {
     case "sys_0":
-      return true;
+      return ctx.perspective === "player";
     case "sys_1":
-      return ctx.target !== undefined;
+      return ctx.perspective === "npc";
     case "sys_2":
       return ctx.target !== undefined;
     case "sys_3":
       return ctx.target === undefined;
     case "sys_4":
-      return ctx.target !== undefined;
+      return ctx.perspective === "npc" && ctx.target !== undefined;
     case "place_11":
       return npcsInRoom(ctx.view, ctx.room).length >= 2;
     case "place_12":

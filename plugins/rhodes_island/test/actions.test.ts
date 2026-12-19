@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
 import { STAMINA_ROOMS } from "@erark/plugin-stamina";
-import { chooseKojo, resolveKojoCatalog, talkPlugin } from "@erark/plugin-talk";
+import { chooseKojo, DIALOGUES, resolveKojoCatalog, talkPlugin } from "@erark/plugin-talk";
 import { locationOf, resolveWorld, worldPlugin } from "@erark/plugin-world";
 import { createSession, INSTRUCTIONS } from "@erark/session";
 import { rhodesIslandPlugin } from "../index.ts";
@@ -17,6 +17,8 @@ const EXPECTED_ROOMS: Record<string, string> = {
   arcade: "play_arcade_game",
   golden_games: "play_house",
 };
+
+const SHARED_KOJO_ACTIVITIES = new Set(["photography", "play_arcade_game", "play_house"]);
 
 test("rhodes_island maps all eight action venues to their exact legacy activities without leakage", () => {
   const assembly = assemble([worldPlugin, rhodesIslandPlugin]);
@@ -38,7 +40,7 @@ test("rhodes_island maps all eight action venues to their exact legacy activitie
   }
 });
 
-test("rhodes_island registers shared kojo reactions for Amiya and Kal'tsit across all seven activities", () => {
+test("rhodes_island aligns venue kojo perspectives and preserves Amiya and Kal'tsit reactions across all seven activities", () => {
   const checked = new Set<string>();
   const probe = definePlugin({
     id: "actions_kojo_probe",
@@ -50,14 +52,26 @@ test("rhodes_island registers shared kojo reactions for Amiya and Kal'tsit acros
         if (!activity || checked.has(room)) return [];
         const action = `stamina.${activity}`;
         assert.equal(chooseKojo(r, asm, { action }), undefined, `unexpected solo kojo for ${action}`);
-        for (const characterId of ["amiya", "kaltsit"] as const) {
-          const entry = chooseKojo(r, asm, { action, target: characterId, together: true });
-          assert.ok(entry, `missing shared kojo for ${characterId} on ${action} in ${room}`);
-          if (characterId === "amiya") {
-            assert.equal(entry.adultOnly ?? false, false, `Amiya matched adultOnly entry ${entry.id}`);
+        if (SHARED_KOJO_ACTIVITIES.has(activity)) {
+          for (const characterId of ["amiya", "kaltsit"] as const) {
+            const entry = chooseKojo(r, asm, { action, target: characterId, together: true });
+            assert.ok(entry, `missing shared kojo for ${characterId} on ${action} in ${room}`);
+            if (characterId === "amiya") {
+              assert.equal(entry.adultOnly ?? false, false, `Amiya matched adultOnly entry ${entry.id}`);
+            }
           }
-          if (room === "dummy_room") assert.ok(entry.premises.includes("in_fight_room"), entry.id);
-          if (room === "shooting_range") assert.ok(entry.premises.includes("in_shoot_room"), entry.id);
+        } else {
+          for (const characterId of ["amiya", "kaltsit"] as const) {
+            assert.equal(
+              chooseKojo(r, asm, { action, target: characterId, together: true }),
+              undefined,
+              `player ${action} must not match single-actor or sys_1 kojo`,
+            );
+            if (activity === "rehearse_dance") {
+              const npcEntry = chooseKojo(r, asm, { action, target: characterId, perspective: "npc" });
+              assert.ok(npcEntry, `missing npc kojo for ${action}`);
+            }
+          }
         }
         checked.add(room);
         return [];
@@ -66,8 +80,23 @@ test("rhodes_island registers shared kojo reactions for Amiya and Kal'tsit acros
   });
   const assembly = assemble([worldPlugin, rhodesIslandPlugin, talkPlugin, probe]);
   const catalog = resolveKojoCatalog(assembly);
-  for (const activity of new Set(Object.values(EXPECTED_ROOMS))) {
+  for (const activity of [...SHARED_KOJO_ACTIVITIES, "rehearse_dance"]) {
     assert.ok((catalog.byAction.get(`stamina.${activity}`)?.length ?? 0) > 0, `missing kojo for stamina.${activity}`);
+  }
+  const dialogues = assembly.entries(DIALOGUES).map(([, entry]) => entry);
+  for (const characterId of ["amiya", "kaltsit"] as const) {
+    for (const [room, activity] of Object.entries(EXPECTED_ROOMS)) {
+      assert.ok(
+        dialogues.some(
+          (d) =>
+            d.characterId === characterId &&
+            d.action === `stamina.${activity}` &&
+            d.together === true &&
+            (!d.rooms || d.rooms.includes(room)),
+        ),
+        `missing dialogue reaction for ${characterId} on stamina.${activity} in ${room}`,
+      );
+    }
   }
   const session = createSession({ assembly });
   const world = resolveWorld(assembly);

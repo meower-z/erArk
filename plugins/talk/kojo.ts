@@ -13,7 +13,6 @@ export interface KojoEntry {
   readonly action: string;
   readonly outcome?: InteractionOutcome;
   readonly characterId?: EntityId;
-  readonly perspective?: "player" | "npc";
   readonly requiresTarget?: boolean;
   readonly soloOnly?: boolean;
   readonly togetherOnly?: boolean;
@@ -90,7 +89,6 @@ export function parseKojoJsonl(jsonl: string): readonly KojoEntry[] {
       typeof obj.outcome === "string" && VALID_OUTCOMES.has(obj.outcome)
         ? (obj.outcome as InteractionOutcome)
         : undefined;
-    const perspective = obj.perspective === "npc" || obj.perspective === "player" ? obj.perspective : undefined;
     entries.push({
       id: obj.id,
       action: obj.action,
@@ -98,7 +96,6 @@ export function parseKojoJsonl(jsonl: string): readonly KojoEntry[] {
       template: obj.template,
       ...(outcome !== undefined ? { outcome } : {}),
       ...(typeof obj.characterId === "string" ? { characterId: obj.characterId } : {}),
-      ...(perspective !== undefined ? { perspective } : {}),
       ...(obj.requiresTarget === true ? { requiresTarget: true } : {}),
       ...(obj.soloOnly === true ? { soloOnly: true } : {}),
       ...(obj.togetherOnly === true ? { togetherOnly: true } : {}),
@@ -114,11 +111,7 @@ export interface KojoQuery {
   readonly target?: EntityId;
   readonly together?: boolean;
   readonly previousId?: string;
-}
-
-function entryPerspective(entry: KojoEntry): "player" | "npc" {
-  if (entry.perspective !== undefined) return entry.perspective;
-  return entry.premises.includes("sys_1") ? "npc" : "player";
+  readonly perspective?: "player" | "npc";
 }
 
 function weightedPickTier(r: ReadView, salt: string, tiers: readonly (readonly [number, readonly KojoEntry[]])[]) {
@@ -147,7 +140,7 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
   if (!candidates || candidates.length === 0) return undefined;
 
   const room = locationOf(r, r.playerId);
-  const { target, outcome, together = false, previousId } = query;
+  const { target, outcome, together = false, previousId, perspective = "player" } = query;
   const adultEligible = target !== undefined && isAdultRomanceEligible(assembly, target);
 
   const matched: { readonly entry: KojoEntry; readonly weight: number }[] = [];
@@ -164,7 +157,7 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
       assembly,
       room,
       ...(target !== undefined ? { target } : {}),
-      perspective: entryPerspective(entry),
+      perspective,
     });
     if (baseWeight <= 0) continue;
 
@@ -197,6 +190,7 @@ export interface KojoRenderContext {
   readonly action: string;
   readonly startClock: number;
   readonly duration?: number;
+  readonly perspective?: "player" | "npc";
 }
 
 export function renderKojo(
@@ -207,7 +201,7 @@ export function renderKojo(
 ): readonly NarrativePiece[] {
   const playerName = nameOf(r, r.playerId);
   const targetDisplay = ctx.target !== undefined ? nameOf(r, ctx.target) : "";
-  const perspective = entryPerspective(entry);
+  const perspective = ctx.perspective ?? "player";
   const actorName = perspective === "npc" && targetDisplay.length > 0 ? targetDisplay : playerName;
   const partnerName = perspective === "npc" ? playerName : targetDisplay;
 
