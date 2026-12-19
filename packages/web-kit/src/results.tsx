@@ -6,14 +6,35 @@ import { panelActionsFor } from "./panels.ts";
 import { type Game, useGame } from "./provider.tsx";
 import "./results.css";
 
+function clauses(text: string) {
+  const parts = text.split(/(?<=[。！？；，])(?=[^”」。！？；，])/u);
+  return parts.map((part, i) => (i ? [<span class="er-pause" key={i} />, part] : part));
+}
+
+function renderText(text: string) {
+  const parts = text.split(/(“[^“”]+”|「[^「」]+」)/u);
+  return parts.map((part, i) => {
+    if (i % 2 === 0) {
+      const afterQuote = /[。！？][”」]$/u.test(parts[i - 1] ?? "") && /^\p{L}/u.test(part);
+      return afterQuote ? [<span class="er-pause" key={i} />, clauses(part)] : clauses(part);
+    }
+    const separate = /[：:]\s*$/u.test(parts[i - 1] ?? "") && i === parts.length - 2 && !parts[i + 1];
+    return (
+      <span class="er-quote" data-separate={separate} key={i}>
+        {clauses(part)}
+      </span>
+    );
+  });
+}
+
 function renderPieces(pieces: readonly NarrativePiece[]) {
   return pieces.map((p, i) =>
     p.kind === "speech" ? (
-      <p key={i}>
-        <span class="er-speaker">{p.speaker}：</span>「{p.text}」
+      <p class="er-quote" key={i}>
+        <span class="er-speaker">{p.speaker}：</span>「{clauses(p.text)}」
       </p>
     ) : (
-      <p key={i}>{p.text}</p>
+      <p key={i}>{renderText(p.text)}</p>
     ),
   );
 }
@@ -112,9 +133,88 @@ function isOutside(el: Element, event: MouseEvent) {
   return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
 }
 
+function splitParagraph(block: HTMLElement, height: number, tail: number) {
+  const pauses = [...block.querySelectorAll<HTMLElement>(".er-pause")];
+  const line = Number.parseFloat(getComputedStyle(block).lineHeight);
+  for (let start = 0; pauses.length; start += height) {
+    const rect = block.getBoundingClientRect();
+    const remaining = rect.height + tail - start;
+    if (remaining <= height) return;
+    const target = remaining / Math.ceil(remaining / height);
+    let best: { pause: HTMLElement; end: number; cost: number } | undefined;
+    for (const pause of pauses) {
+      const bottom = pause.getBoundingClientRect().bottom - rect.top - start;
+      const end = Math.round(bottom / line) * line;
+      if (end > height) break;
+      if (end <= 0) continue;
+      const cost = Math.abs(end - target) + (pause.previousElementSibling?.matches(".er-quote") ? 0 : line);
+      if (!best || cost <= best.cost) best = { pause, end, cost };
+    }
+    if (best) {
+      best.pause.style.cssText = `display:block;height:${height - best.end}px`;
+      pauses.splice(0, pauses.indexOf(best.pause) + 1);
+    }
+  }
+}
+
+function groupParagraphs(el: HTMLElement) {
+  const round = el.querySelector<HTMLElement>(".er-round");
+  if (!round) return;
+  const blocks = [...round.querySelectorAll<HTMLElement>(".er-story-body p, .er-summary, .er-notice:only-child")];
+  let anchor = 0;
+  const remember = () => {
+    const top = el.getBoundingClientRect().top;
+    anchor = blocks.findIndex((p) => p.getBoundingClientRect().bottom > top + 1);
+  };
+  const layout = () => {
+    for (const pause of round.querySelectorAll(".er-pause[style]")) pause.removeAttribute("style");
+    for (const block of blocks) block.style.removeProperty("margin-block-start");
+    round.style.removeProperty("padding-block-end");
+    el.removeAttribute("data-expanded");
+    if (el.scrollHeight <= el.clientHeight + 1) return;
+    el.setAttribute("data-expanded", "");
+    const height = el.clientHeight;
+    if (!height || el.scrollHeight <= height + 1) return;
+    for (const [i, block] of blocks.entries()) {
+      if (!block.matches(".er-story-body p")) continue;
+      const rect = block.getBoundingClientRect();
+      const tail = blocks[i + 1]?.matches(".er-summary") ? round.getBoundingClientRect().bottom - rect.bottom : 0;
+      if (rect.height + tail > height) splitParagraph(block, height, tail);
+    }
+    const rects = blocks.map((block) => block.getBoundingClientRect());
+    const { top, bottom: end } = round.getBoundingClientRect();
+    let start = top;
+    let resume = 0;
+    for (const [i, rect] of rects.entries()) {
+      const bottom = end - rect.top <= height ? end : rect.bottom;
+      if (rect.top > start && bottom > start + height) {
+        blocks[i]?.style.setProperty("margin-block-start", `${start + height - rect.top}px`);
+        start = rect.top;
+        if (i <= anchor) resume = i;
+      }
+      while (rect.bottom > start + height) start += height;
+    }
+    round.style.paddingBlockEnd = `${Math.max(0, height - (end - start))}px`;
+    const first = blocks[resume];
+    if (first) el.scrollTop += first.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  };
+  const observer = new ResizeObserver(layout);
+  observer.observe(el);
+  for (const block of blocks) observer.observe(block);
+  el.addEventListener("scroll", remember);
+  return () => {
+    observer.disconnect();
+    el.removeEventListener("scroll", remember);
+  };
+}
+
 function advanceReading(el: HTMLElement, dismiss: () => void) {
   const remaining = el.scrollHeight - el.clientHeight - el.scrollTop;
   if (remaining <= 1) return dismiss();
+  if (el.closest(".er-result")) {
+    el.scrollTop = (Math.floor(el.scrollTop / el.clientHeight) + 1) * el.clientHeight;
+    return;
+  }
   const lineHeight = Number.parseFloat(getComputedStyle(el.querySelector("p") ?? el).lineHeight) || 0;
   el.scrollTop += Math.max(el.clientHeight / 2, el.clientHeight - lineHeight);
 }
@@ -134,6 +234,9 @@ function ReadingBox({
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    const frame = el.closest<HTMLElement>(".er-result");
+    const surface = frame ?? el;
+    const stopGrouping = frame && groupParagraphs(el);
     let press: { x: number; y: number; top: number; selected: string | undefined } | undefined;
     const remember = (event: PointerEvent) => {
       press = { x: event.clientX, y: event.clientY, top: el.scrollTop, selected: window.getSelection()?.toString() };
@@ -175,12 +278,15 @@ function ReadingBox({
     };
     const controller = new AbortController();
     const { signal } = controller;
-    el.addEventListener("pointerdown", remember, { signal });
-    el.addEventListener("pointercancel", cancel, { signal });
-    el.addEventListener("mousedown", preventWordSelection, { signal });
-    el.addEventListener("click", read, { signal });
+    surface.addEventListener("pointerdown", remember, { signal });
+    surface.addEventListener("pointercancel", cancel, { signal });
+    surface.addEventListener("mousedown", preventWordSelection, { signal });
+    surface.addEventListener("click", read, { signal });
     if (role === "log") window.addEventListener("keydown", pageLog, { signal });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      stopGrouping?.();
+    };
   }, [onDismiss]);
   return (
     <div
