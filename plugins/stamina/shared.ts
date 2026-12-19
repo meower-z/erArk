@@ -4,6 +4,7 @@ export const HUNGRY = 25;
 export const SHARED_ACTIVITIES = {
   work: "处理公务",
   meal: "品尝美食",
+  eat: "食用",
   read: "读书",
   chess: "下棋",
   exercise: "锻炼身体",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
 import { dayCyclePlugin, getDayClock } from "@erark/plugin-day-cycle";
-import { CHARACTERS, ROOMS, worldPlugin } from "@erark/plugin-world";
+import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
 import { ACTIONS, CLAMP_TIME_ELAPSE, createSession, DECIDE_NPC, INSTRUCTIONS, type Session } from "@erark/session";
 import { STAMINA_ROOMS, STAMINA_VIEW, type StaminaRoomDef, type StaminaView, staminaPlugin } from "../index.ts";
 
@@ -296,4 +296,86 @@ test("a companion who leaves and returns cannot stand in for an uninterrupted wo
   act(meal, "stamina.meal.a");
   assert.equal(status(meal).satiety, 100);
   assert.match(JSON.stringify(meal.history), /A中途先行离开/);
+});
+
+test("the counter takes the entire bag, runs out and restocks after midnight", () => {
+  const session = start({ roomId: "room", activities: ["counter", "meal"] });
+  assert.equal(label(session, "food_bag"), undefined);
+  assert.equal(label(session, "fridge"), undefined);
+  act(session, "stamina.buy_food", 3);
+  assert.equal(label(session, "buy_food"), undefined);
+  assert.equal(label(session, "meal"), "品尝美食");
+  act(session, "stamina.put_food");
+  assert.equal(label(session, "food_bag"), undefined);
+  assert.equal(label(session, "put_food"), undefined);
+  act(session, "stamina.buy_food", 3);
+  assert.equal(session.snapshot.now, 0);
+  act(session, "day_cycle.wait_1_hour", 17);
+  assert.equal(label(session, "buy_food"), "购买食物");
+  act(session, "stamina.buy_food");
+  act(session, "stamina.food_bag");
+  const story = session.history.at(-1);
+  assert.ok(story?.kind === "story" && story.notice?.[0]?.text.includes("4份"));
+});
+
+test("cooking packs a spare portion, which can feed the Doctor once when hungry again", () => {
+  const session = start({ roomId: "room", activities: ["cook", "fridge"] });
+  act(session, "stamina.cook");
+  assert.equal(label(session, "food_bag"), "食物背包");
+  assert.equal(label(session, "eat"), undefined);
+  assert.equal(label(session, "fridge"), "查看冰箱");
+  assert.equal(label(session, "store_food"), "放入正常食物");
+  assert.equal(label(session, "take_food"), undefined);
+  act(session, "stamina.store_food");
+  assert.equal(label(session, "food_bag"), undefined);
+  assert.equal(label(session, "store_food"), undefined);
+  assert.equal(label(session, "take_food"), "带走");
+  act(session, "stamina.take_food");
+  act(session, "day_cycle.wait_1_hour", 5);
+  assert.equal(label(session, "eat"), "食用");
+  act(session, "stamina.eat");
+  assert.equal(session.snapshot.now, 375);
+  assert.equal(status(session).energy, 75);
+  assert.equal(status(session).satiety, 100);
+  assert.equal(label(session, "food_bag"), undefined);
+  assert.equal(label(session, "fridge"), undefined);
+  assert.equal(label(session, "take_food"), undefined);
+  assert.equal(label(session, "store_food"), undefined);
+});
+
+test("opening food bag or fridge records no persistent open state and carries the selected companion", () => {
+  const fixture = definePlugin({
+    id: "fixture",
+    requires: [worldPlugin, staminaPlugin],
+    contributions: [
+      contribute(ROOMS, "fixture.room", { id: "room", name: "厨房", exits: [] }),
+      contribute(PLAYER_START, "fixture.start", { name: "博士", startRoom: "room" }),
+      contribute(CHARACTERS, "fixture.a", { id: "a", name: "A", startRoom: "room" }),
+      contribute(STAMINA_ROOMS, "fixture.stamina", { roomId: "room", activities: ["counter", "fridge"] }),
+    ],
+  });
+  const saved = new Map<string, string>();
+  const saveStorage = {
+    read: (slot: string) => saved.get(slot) ?? null,
+    write: (slot: string, content: string) => void saved.set(slot, content),
+    delete: (slot: string) => saved.delete(slot),
+  };
+  const session = createSession({
+    assembly: assemble([worldPlugin, dayCyclePlugin, staminaPlugin, fixture]),
+    saveStorage,
+  });
+  assert.equal(session.handle({ t: "new_game" }).status, 200);
+  act(session, "stamina.buy_food");
+  assert.equal(session.handle({ t: "save", slot: "slot-1" }).status, 200);
+  act(session, "stamina.food_bag.a");
+  const bagPacket = session.history.at(-1);
+  assert.ok(
+    bagPacket?.kind === "story" && bagPacket.facts.action === "stamina.food_bag" && bagPacket.facts.target === "a",
+  );
+  act(session, "stamina.fridge");
+  assert.equal(session.handle({ t: "save", slot: "slot-2" }).status, 200);
+  const s1 = JSON.parse(saved.get("slot-1") ?? "{}") as { state: { globals: Record<string, unknown> } };
+  const s2 = JSON.parse(saved.get("slot-2") ?? "{}") as { state: { globals: Record<string, unknown> } };
+  assert.deepEqual(s2.state.globals, s1.state.globals);
+  assert.deepEqual(Object.keys(s2.state.globals), ["stamina.food"]);
 });
