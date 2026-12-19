@@ -1,6 +1,7 @@
 import { contribute } from "@erark/base";
 import { DIALOGUES, type DialogueEntry, TALK_ACTION } from "@erark/plugin-talk";
 import { journal } from "./journal.ts";
+import { relationContent } from "./profiles.ts";
 
 type CharacterId = "amiya" | "kaltsit";
 
@@ -41,6 +42,7 @@ function readingLines(
 }
 
 export const kojo = [
+  ...relationContent,
   line(
     "amiya",
     "talk.general.1",

@@ -126,7 +126,7 @@ test("talk.talk rejects invalid targets", () => {
   }
 });
 
-test("talk.talk completes without crashing if the target leaves the room mid-talk", () => {
+test("talk.talk settles as interrupted without favorability gain if the target leaves mid-talk", () => {
   const mover = definePlugin({
     id: "mover",
     requires: [worldPlugin, talkPlugin],
@@ -149,32 +149,25 @@ test("talk.talk completes without crashing if the target leaves the room mid-tal
   assert.equal(res.status, 200);
   assert.equal(session.crashed, false);
   assert.equal(res.frame.snapshot.now, 10);
-  assert.deepEqual(res.frame.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 1 });
+  assert.deepEqual(res.frame.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 0 });
   assert.deepEqual(res.frame.snapshot.views[SCENE_VIEW.id], {
     roomId: "office",
     roomName: "博士办公室",
     characters: [],
   });
-  assert.equal(res.frame.packets.length, 2);
-  assert.equal(res.frame.packets[0]?.kind, "story");
-  assert.deepEqual(res.frame.packets[1], {
-    kind: "summary",
-    now: 10,
-    deltas: [
-      {
-        target: "amiya",
-        targetName: "阿米娅",
-        stat: FAVORABILITY_STAT,
-        label: FAVORABILITY_LABEL,
-        before: 0,
-        after: 1,
-        delta: 1,
-      },
-    ],
-  });
-  const reunion = session.handle({ t: "act", rev: 1, choice: "world.move.corridor" });
-  const event = reunion.frame.packets[1];
-  assert.ok(event?.kind === "story" && event.facts.action === "mover.reunion" && event.facts.now === 15);
+  assert.deepEqual(res.frame.packets, [
+    {
+      kind: "story",
+      facts: { now: 10, actor: "player", action: TALK_ACTION, target: "amiya", room: "office" },
+      notice: [{ kind: "text", text: "阿米娅中途离开了，交谈只好暂告一段落。" }],
+    },
+  ]);
+  const moved = session.handle({ t: "act", rev: 1, choice: "world.move.corridor" });
+  assert.equal(moved.frame.packets.length, 1);
+  const reunion = session.handle({ t: "act", rev: 2, choice: "talk.talk.amiya" });
+  assert.deepEqual(reunion.frame.snapshot.views[FAVORABILITY_VIEW.id], { amiya: 1 });
+  const event = reunion.frame.packets.find((p) => p.kind === "story" && p.facts.action === "mover.reunion");
+  assert.ok(event?.kind === "story" && event.facts.now === 25);
   session.verifyIndexes();
 });
 

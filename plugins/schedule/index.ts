@@ -53,6 +53,17 @@ export interface CharacterSchedule {
 
 export const SCHEDULES: Point<CharacterSchedule> = definePoint<CharacterSchedule>("schedule.entries");
 export const END_FOLLOW_ON = definePoint<true>("schedule.end_follow_on");
+export const SCHEDULE_PAUSES =
+  definePoint<(r: TriggerView, actor: EntityId, assembly: Assembly) => string | undefined>("schedule.pauses");
+
+function pauseFor(r: TriggerView, actor: EntityId, assembly: Assembly) {
+  for (const [, read] of assembly.entries(SCHEDULE_PAUSES)) {
+    const label = read(r, actor, assembly);
+    if (label !== undefined) return label;
+  }
+  return undefined;
+}
+
 const SCHEDULE_CACHE = new WeakMap<Assembly, ReadonlyMap<EntityId, CharacterSchedule["days"]>>();
 const ROUTINE = "schedule.routine";
 const FOLLOWER = globalField<string>("schedule.follower", "");
@@ -108,16 +119,21 @@ export function isFollowing(r: TriggerView, actor: EntityId): boolean {
   return followerOf(r) === actor;
 }
 
-function activityOf(
-  r: TriggerView,
-  entries: ReadonlyMap<EntityId, CharacterSchedule["days"]>,
-  clock: ReturnType<typeof getDayClock>,
-  follower: EntityId | undefined,
-  actor: EntityId,
-): string | undefined {
-  if (actor === follower) return FOLLOWING_STATUS;
-  const slot = activeSlot(entries.get(actor), clock);
-  return slot ? (slot.room === locationOf(r, actor) ? slot.label : "移动中") : undefined;
+function activitiesFor(r: TriggerView, assembly: Assembly, actors: readonly EntityId[]) {
+  const entries = schedules(assembly);
+  const clock = getDayClock(r.clock);
+  const follower = followerOf(r);
+  const activities = Object.create(null) as Record<string, string>;
+  for (const actor of actors) {
+    const paused = pauseFor(r, actor, assembly);
+    if (paused !== undefined) activities[actor] = paused;
+    else if (actor === follower) activities[actor] = FOLLOWING_STATUS;
+    else {
+      const slot = activeSlot(entries.get(actor), clock);
+      if (slot) activities[actor] = slot.room === locationOf(r, actor) ? slot.label : "移动中";
+    }
+  }
+  return activities;
 }
 
 export const schedulePlugin: PluginDef = definePlugin({
@@ -131,7 +147,12 @@ export const schedulePlugin: PluginDef = definePlugin({
       watch: [WATCH_ACTIONS, FOLLOWER],
       trigger(v, assembly) {
         const action = v.actionOf(v.playerId)?.action;
-        return action !== undefined && followerOf(v) !== undefined && assembly.get(END_FOLLOW_ON, action) === true;
+        const follower = followerOf(v);
+        return (
+          follower !== undefined &&
+          ((action !== undefined && assembly.get(END_FOLLOW_ON, action) === true) ||
+            pauseFor(v, follower, assembly) !== undefined)
+        );
       },
       handle(w) {
         const follower = followerOf(w);
@@ -141,6 +162,7 @@ export const schedulePlugin: PluginDef = definePlugin({
       },
     }),
     contribute(DECIDE_NPC, "schedule.decide", (r, actor, assembly) => {
+      if (pauseFor(r, actor, assembly) !== undefined) return null;
       const playerAction = r.actionOf(r.playerId);
       if (playerAction?.action === FOLLOW_ACTION && targetOf(playerAction.args) === actor) return null;
       if (isFollowing(r, actor)) {
@@ -164,13 +186,14 @@ export const schedulePlugin: PluginDef = definePlugin({
       end: () => {},
     }),
     contribute(ACTIONS, FOLLOW_ACTION, {
-      duration(r, actor, args) {
+      duration(r, actor, args, assembly) {
         const target = targetOf(args);
         if (
           actor !== r.playerId ||
           target === undefined ||
           !stayedWithPlayer(r, target, r.clock) ||
-          followerOf(r) === target
+          followerOf(r) === target ||
+          pauseFor(r, target, assembly) !== undefined
         ) {
           throw new RangeError(`"${actor}" cannot invite "${String(target)}" to follow`);
         }
@@ -204,10 +227,13 @@ export const schedulePlugin: PluginDef = definePlugin({
         w.interrupt(target);
       },
     }),
-    contribute(INSTRUCTIONS, FOLLOW_ACTION, (r) => {
+    contribute(INSTRUCTIONS, FOLLOW_ACTION, (r, assembly) => {
       const follower = followerOf(r);
       return npcsInRoom(r, locationOf(r, r.playerId))
-        .filter((target) => target !== follower && stayedWithPlayer(r, target, r.clock))
+        .filter(
+          (target) =>
+            target !== follower && stayedWithPlayer(r, target, r.clock) && pauseFor(r, target, assembly) === undefined,
+        )
         .map((target) => ({
           id: followChoiceId(target),
           label: FOLLOW_LABEL,
@@ -227,29 +253,13 @@ export const schedulePlugin: PluginDef = definePlugin({
         },
       ];
     }),
-    contributeView(NPC_ACTIVITY_VIEW, (r, assembly) => {
-      const room = locationOf(r, r.playerId);
-      const clock = getDayClock(r.clock);
-      const entries = schedules(assembly);
-      const follower = followerOf(r);
-      const activities = Object.create(null) as Record<string, string>;
-      for (const actor of npcsInRoom(r, room)) {
-        const label = activityOf(r, entries, clock, follower, actor);
-        if (label !== undefined) activities[actor] = label;
-      }
-      return activities;
-    }),
-    contributeView(FOLLOW_VIEW, (r, assembly) => {
-      const clock = getDayClock(r.clock);
-      const entries = schedules(assembly);
-      const follower = followerOf(r);
-      const activities = Object.create(null) as Record<string, string>;
-      for (const actor of npcs(r)) {
-        const label = activityOf(r, entries, clock, follower, actor);
-        if (label !== undefined) activities[actor] = label;
-      }
-      return { follower: follower ?? null, activities };
-    }),
+    contributeView(NPC_ACTIVITY_VIEW, (r, assembly) =>
+      activitiesFor(r, assembly, npcsInRoom(r, locationOf(r, r.playerId))),
+    ),
+    contributeView(FOLLOW_VIEW, (r, assembly) => ({
+      follower: followerOf(r) ?? null,
+      activities: activitiesFor(r, assembly, npcs(r)),
+    })),
     contribute(NARRATE, FOLLOW_ACTION, (r, ctx) => {
       const settled = ctx.report.settled.find((s) => s.who === r.playerId && s.activity.action === FOLLOW_ACTION);
       if (!settled) return null;
