@@ -162,3 +162,38 @@ test("consecutive reading turns with Amiya vary across turns without repeating b
   }
   assert.ok(new Set(replies).size >= 2);
 });
+
+test("solo exercise hunger warning stays visible alongside solo kojo", async (t) => {
+  const page = await openGame(t);
+  await travel(page, "健身区", "训练场");
+  await choose(page, "锻炼身体");
+  const log = page.getByRole("log");
+  const exerciseStory = await log.locator(".er-story-body").innerText();
+  const exerciseNotices = await log.locator(".er-notice").allTextContents();
+  assert.ok(exerciseStory.trim().length > 0);
+  assert.ok(exerciseNotices.includes("肚子有些饿了，该去吃点东西。"));
+  assert.equal(
+    exerciseNotices.some((text) => text.includes("你在健身区做完一组训练")),
+    false,
+  );
+});
+
+test("solo work exhaustion warning stays visible alongside solo kojo", async (t) => {
+  const page = await openGame(t);
+  await choose(page, "前往走廊");
+  await choose(page, "前往博士办公室");
+  await waitMinutes(page, 480);
+  const selected = page.locator('.er-person[aria-pressed="true"]');
+  if (await selected.count()) await selected.click();
+  await choose(page, "处理公务");
+  assert.equal(await page.getByRole("meter", { name: "博士体力" }).getAttribute("value"), "0");
+  const log = page.getByRole("log");
+  const workStory = await log.locator(".er-story-body").innerText();
+  const workNotices = await log.locator(".er-notice").allTextContents();
+  assert.ok(workStory.trim().length > 0);
+  assert.ok(workNotices.includes("你已经精疲力竭，最好尽早回宿舍休息。"));
+  assert.equal(
+    workNotices.some((text) => text.includes("你在桌前理清了一批文件")),
+    false,
+  );
+});

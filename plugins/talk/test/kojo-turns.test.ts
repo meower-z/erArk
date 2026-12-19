@@ -301,3 +301,61 @@ test("non-talk kojo varies across consecutive turns, isolates per-action history
   reloaded.verifyIndexes();
   legacySession.verifyIndexes();
 });
+
+test("solo kojo actions never share facts.action with stamina hunger or exhaustion warnings", () => {
+  const entries: readonly KojoEntry[] = [
+    {
+      id: "solo.exercise.1",
+      action: "stamina.exercise",
+      premises: [],
+      template: "{Name}完成了一组拉伸训练。",
+    },
+    {
+      id: "solo.work.1",
+      action: "stamina.work",
+      premises: [],
+      template: "{Name}整理完桌上的最后一批报告。",
+    },
+  ];
+  const fixture = definePlugin({
+    id: "solo_warning_fixture",
+    requires: [worldPlugin],
+    contributions: [
+      contribute(ROOMS, "sw.room", { id: "room", name: "训练办公室", exits: [] }),
+      contribute(PLAYER_START, "sw.start", { name: "博士", startRoom: "room" }),
+      contribute(STAMINA_ROOMS, "sw.room.act", { roomId: "room", activities: ["exercise", "work"] }),
+      contribute(KOJO_BANKS, "sw.bank", { id: "sw.bank", entries }),
+    ],
+  });
+  const session = createSession({
+    assembly: assemble([worldPlugin, dayCyclePlugin, staminaPlugin, talkPlugin, fixture]),
+  });
+
+  for (let i = 0; i < 4; i++) act(session, "day_cycle.wait");
+  const exercise = act(session, "stamina.exercise");
+  const exerciseKojo = exercise.frame.packets.find(
+    (p) => p.kind === "story" && p.story?.some((s) => s.text.includes("拉伸训练")),
+  );
+  const hungerNotice = exercise.frame.packets.find(
+    (p) => p.kind === "story" && p.notice?.some((n) => n.text === "肚子有些饿了，该去吃点东西。"),
+  );
+  assert.ok(exerciseKojo?.kind === "story" && hungerNotice?.kind === "story");
+  assert.equal(exerciseKojo.facts.action, "stamina.exercise");
+  assert.equal(hungerNotice.facts.action, "stamina.hunger");
+  assert.notEqual(hungerNotice.facts.action, exerciseKojo.facts.action);
+
+  for (let i = 0; i < 6; i++) act(session, "day_cycle.wait_1_hour");
+  for (let i = 0; i < 2; i++) act(session, "day_cycle.wait");
+  const work = act(session, "stamina.work");
+  const workKojo = work.frame.packets.find(
+    (p) => p.kind === "story" && p.story?.some((s) => s.text.includes("最后一批报告")),
+  );
+  const exhaustionNotice = work.frame.packets.find(
+    (p) => p.kind === "story" && p.notice?.some((n) => n.text === "你已经精疲力竭，最好尽早回宿舍休息。"),
+  );
+  assert.ok(workKojo?.kind === "story" && exhaustionNotice?.kind === "story");
+  assert.equal(workKojo.facts.action, "stamina.work");
+  assert.equal(exhaustionNotice.facts.action, "stamina.exhaustion");
+  assert.notEqual(exhaustionNotice.facts.action, workKojo.facts.action);
+  session.verifyIndexes();
+});

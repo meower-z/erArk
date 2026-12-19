@@ -54,6 +54,8 @@ const MINUTES_PER_DRAIN = 5;
 const EMPTY_AT = globalField<number>("stamina.empty_at", MORNING_SATIETY * MINUTES_PER_POINT);
 const ENERGY = entityField<number>("stamina.energy", INITIAL_ENERGY);
 const BOOK_ROOM = "stamina.order_hotel_room";
+const HUNGER_NOTICE = "stamina.hunger";
+const EXHAUSTION_NOTICE = "stamina.exhaustion";
 const CHECKOUT_DAY = globalField<number>("stamina.checkout_day", 0);
 const SLEEP_COUNT = globalField<number>("stamina.sleep_count", 0);
 
@@ -366,22 +368,22 @@ export const staminaPlugin: PluginDef = definePlugin({
     }),
     ...ROUTINES.flatMap(activity),
     ...foodCommands(facilitiesHere, canEat),
-    contribute(NARRATE, "stamina.hunger", (r, { instruction, beforeNow, afterNow }) => {
+    contribute(NARRATE, HUNGER_NOTICE, (r, { instruction, beforeNow, afterNow }) => {
       const hungryAt = r.getGlobal(EMPTY_AT) - HUNGRY * MINUTES_PER_POINT;
       if (instruction.kind === "command" || beforeNow >= hungryAt || afterNow < hungryAt) return null;
       return {
         kind: "story",
-        facts: { now: afterNow, actor: r.playerId, action: instruction.action },
+        facts: { now: afterNow, actor: r.playerId, action: HUNGER_NOTICE },
         notice: [{ kind: "text", text: "肚子有些饿了，该去吃点东西。" }],
       };
     }),
-    contribute(NARRATE, "stamina.exhaustion", (r, { instruction, afterNow, deltas }) => {
+    contribute(NARRATE, EXHAUSTION_NOTICE, (r, { instruction, afterNow, deltas }) => {
       if (instruction.kind === "command" || instruction.action === "stamina.sleep") return null;
       if (!deltas.some((d) => d.target === r.playerId && d.stat === ENERGY.id && d.before > 0 && d.after === 0))
         return null;
       return {
         kind: "story",
-        facts: { now: afterNow, actor: r.playerId, action: instruction.action },
+        facts: { now: afterNow, actor: r.playerId, action: EXHAUSTION_NOTICE },
         notice: [{ kind: "text", text: "你已经精疲力竭，最好尽早回宿舍休息。" }],
       };
     }),
