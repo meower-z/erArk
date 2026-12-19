@@ -20,6 +20,7 @@ import {
   INITIAL_ENERGY,
   leisure,
   leisureFields,
+  leisureNotice,
   maxEnergy,
   readChapter,
   readingProgress,
@@ -189,7 +190,8 @@ export function lastReadChapter(r: TriggerView, assembly: Assembly, bookId: stri
 function activity(routine: Routine) {
   const { kind, recovery } = routine;
   const id = `stamina.${kind}`;
-  const isLeisure = leisure.some((item) => item.kind === kind);
+  const leisureEntry = leisure.find((item) => item.kind === kind);
+  const isLeisure = leisureEntry !== undefined;
   function details(r: TriggerView, assembly: Assembly, start: number) {
     if (routine.kind === "meal") return mealAt(start);
     if (routine.kind === "eat")
@@ -250,6 +252,14 @@ function activity(routine: Routine) {
       const effect = details(r, assembly, turn.activity.start);
       if (!effect) return null;
       if ("chapters" in effect) return { kind: "story", facts, ...readingResult(r, effect, companion) };
+      if (leisureEntry && leisureEntry.kind !== "read") {
+        const roomName = resolveWorld(assembly).rooms.get(locationOf(r, r.playerId))?.name;
+        return {
+          kind: "story",
+          facts,
+          notice: [{ kind: "text", text: leisureNotice(r, leisureEntry, turn.activity, companion, roomName) }],
+        };
+      }
       const finished = kind === "work" && !r.getGlobal(PENDING_WORK);
       let text: string = effect.notice;
       if (companion && "sharedNotice" in effect) {
