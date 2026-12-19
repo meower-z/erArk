@@ -151,7 +151,7 @@ type ReactionLine = { readonly id: string; readonly target: EntityId | null };
 export const DIALOGUES: Point<DialogueEntry> = definePoint<DialogueEntry>("talk.dialogues");
 export const STORY_EVENTS: Point<StoryEventDef> = definePoint<StoryEventDef>("talk.story_events");
 const LAST_TALK = entityField<string>("talk.last_line", "");
-const LAST_ACTION_LINE = entityMap<string>("talk.last_action_line");
+const RECENT_LINES = entityMap<readonly string[] | string>("talk.last_action_line");
 const TURN_REACTIONS = globalField<readonly ReactionLine[]>("talk.turn_reactions", []);
 const SEEN_EVENTS = globalMap<number>("talk.seen_events");
 
@@ -212,25 +212,22 @@ interface LineFilter {
 const RECENT_LINE_LIMIT = 4;
 
 function recentLineIds(r: ReadView, entity: EntityId, action: string): readonly string[] {
-  const stored = r.getEntityMap(LAST_ACTION_LINE, entity, action);
-  if (stored !== undefined) return stored.split("\n").filter((id) => id.length > 0);
-  const legacy = r.getEntity(LAST_TALK, entity);
-  return legacy.length > 0 ? [legacy] : [];
+  const stored = r.getEntityMap(RECENT_LINES, entity, action) ?? r.getEntity(LAST_TALK, entity);
+  if (typeof stored !== "string") return stored;
+  return stored ? [stored] : [];
 }
 
 function recordLineId(w: WriteHandle, entity: EntityId, action: string, id: string | undefined): void {
   if (!id) return;
-  const stored = w.getEntityMap(LAST_ACTION_LINE, entity, action);
-  const prior = stored !== undefined ? stored.split("\n").filter((item) => item.length > 0) : [];
-  const next = [...prior.filter((seen) => seen !== id), id].slice(-RECENT_LINE_LIMIT);
-  w.putEntityMap(LAST_ACTION_LINE, entity, action, next.join("\n"));
+  const prior = recentLineIds(w, entity, action).filter((seen) => seen !== id);
+  w.putEntityMap(RECENT_LINES, entity, action, [...prior, id].slice(-RECENT_LINE_LIMIT));
 }
 
 function chooseLineId(r: ReadView, assembly: Assembly, target: EntityId, action: string, filter: LineFilter = {}) {
   const { together = false, outcome, clock = r.clock, intimateConsented } = filter;
   const angry = action === TALK_ACTION && moodOf(r, target) === "angry";
   const recent = recentLineIds(r, target, action);
-  const previous = recent[recent.length - 1] ?? "";
+  const previous = recent.at(-1);
   const entry = chooseKojo(r, assembly, {
     action,
     target,
@@ -341,7 +338,7 @@ export const talkPlugin: PluginDef = definePlugin({
     contribute(FIELDS, LAST_TALK.id, LAST_TALK),
     contribute(FIELDS, TURN_REACTIONS.id, TURN_REACTIONS),
     ...RELATION_FIELDS.map((field) => contribute(FIELDS, field.id, field)),
-    contribute(MAPS, LAST_ACTION_LINE.id, LAST_ACTION_LINE),
+    contribute(MAPS, RECENT_LINES.id, RECENT_LINES),
     contribute(MAPS, SEEN_EVENTS.id, SEEN_EVENTS),
     contribute(ON_TIME_ELAPSE, "talk.mood_cycle", (w, from, to, assembly) =>
       onRelationTimeElapse(w, from, to, assembly),

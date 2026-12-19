@@ -110,7 +110,6 @@ export interface KojoQuery {
   readonly outcome?: InteractionOutcome;
   readonly target?: EntityId;
   readonly together?: boolean;
-  readonly previousId?: string;
   readonly recentIds?: readonly string[];
   readonly perspective?: "player" | "npc";
   readonly clock?: number;
@@ -158,7 +157,7 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
   if (!candidates || candidates.length === 0) return undefined;
 
   const room = locationOf(r, r.playerId);
-  const { target, outcome, together = false, previousId, perspective = "player" } = query;
+  const { target, outcome, together = false, perspective = "player" } = query;
   const adultAllowed =
     target !== undefined &&
     (isAdultRelationAction(query.action)
@@ -189,8 +188,7 @@ export function chooseKojo(r: ReadView, assembly: Assembly, query: KojoQuery): K
   }
 
   if (matched.length === 0) return undefined;
-  const recentIds = query.recentIds ?? (previousId ? [previousId] : []);
-  const pool = avoidRecent(matched, recentIds);
+  const pool = avoidRecent(matched, query.recentIds ?? []);
 
   const byWeight = new Map<number, KojoEntry[]>();
   for (const { entry, weight } of pool) {
