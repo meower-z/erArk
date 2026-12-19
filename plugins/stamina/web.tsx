@@ -3,7 +3,17 @@ import { companionChoiceId } from "@erark/plugin-world/shared";
 import { CHARACTER_CHOICES } from "@erark/plugin-world/web";
 import { FEATURED_STORIES, PANELS, RESULT_PANELS, useView } from "@erark/web-kit";
 import "./status.css";
-import { HUNGRY, SHARED_ACTIVITIES, STAMINA_VIEW } from "./shared.ts";
+import {
+  BORROW_CHOICE_PREFIX,
+  BORROW_PANEL_COMMAND,
+  HUNGRY,
+  READ_PANEL_COMMAND,
+  READ_PICK_PREFIX,
+  RETURN_CHOICE_PREFIX,
+  readPickPrefix,
+  SHARED_ACTIVITIES,
+  STAMINA_VIEW,
+} from "./shared.ts";
 
 function StaminaPanel() {
   const { energy, maxEnergy, satiety } = useView(STAMINA_VIEW);
@@ -43,6 +53,19 @@ export const staminaWebPlugin: PluginDef = definePlugin({
     }),
     contribute(RESULT_PANELS, "stamina.fridge", {
       owns: (id) => id === "stamina.store_food" || id === "stamina.take_food",
+    }),
+    contribute(RESULT_PANELS, BORROW_PANEL_COMMAND, {
+      owns: (id) => id.startsWith(BORROW_CHOICE_PREFIX) || id.startsWith(RETURN_CHOICE_PREFIX),
+    }),
+    contribute(RESULT_PANELS, READ_PANEL_COMMAND, {
+      owns: (id) => id.startsWith(READ_PICK_PREFIX),
+      matches: (packet, id) => id.startsWith(readPickPrefix(packet.facts.target)),
+    }),
+    contribute(CHARACTER_CHOICES, READ_PANEL_COMMAND, {
+      solo: READ_PANEL_COMMAND,
+      group: "stamina.read",
+      label: SHARED_ACTIVITIES.read,
+      id: (actor) => companionChoiceId(READ_PANEL_COMMAND, actor),
     }),
     ...Object.entries(SHARED_ACTIVITIES)
       .filter(([kind]) => kind !== "eat")

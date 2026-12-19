@@ -28,7 +28,8 @@ test("rhodes_island maps all eight action venues to their exact legacy activitie
 
   for (const [roomId, activity] of Object.entries(EXPECTED_ROOMS)) {
     assert.ok(world.rooms.has(roomId), `missing room ${roomId}`);
-    assert.deepEqual(byRoom.get(roomId), [activity], `wrong activities for ${roomId}`);
+    const activities = byRoom.get(roomId)?.filter((item) => item !== "seat");
+    assert.deepEqual(activities, [activity], `wrong activities for ${roomId}`);
   }
 
   for (const [roomId, activities] of byRoom) {

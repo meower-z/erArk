@@ -3,8 +3,8 @@ import { END_FOLLOW_ON, SCHEDULES, type ScheduleSlot } from "@erark/plugin-sched
 import { STAMINA_ROOMS, type StaminaActivity } from "@erark/plugin-stamina";
 import { STORY_EVENTS } from "@erark/plugin-talk";
 import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
+import { libraryBooks } from "./books.ts";
 import { events } from "./events.ts";
-import { journal } from "./journal.ts";
 import { kojo } from "./kojo.ts";
 import { rooms } from "./shared.ts";
 
@@ -47,36 +47,51 @@ function kaltsitDay(alternate: boolean): ScheduleSlot[] {
 }
 
 const facilities = {
-  dorm: ["sleep", "rest"],
-  iberia_resort: ["hotel"],
-  columbia_hotel: ["hotel"],
-  kjerag_inn: ["hotel"],
-  tribal_inn: ["hotel"],
-  office: ["rest", "work"],
-  command: ["work"],
+  dorm: ["sleep", "rest", "seat"],
+  iberia_resort: ["hotel", "seat"],
+  columbia_hotel: ["hotel", "seat"],
+  kjerag_inn: ["hotel", "seat"],
+  tribal_inn: ["hotel", "seat"],
+  office: ["rest", "work", "seat"],
+  command: ["work", "seat"],
   canteen: ["rest", "meal"],
   pickup: ["counter"],
-  kitchen: ["cook", "fridge"],
-  pantry: ["coffee"],
+  kitchen: ["cook", "fridge", "seat"],
+  pantry: ["coffee", "seat"],
   shower: ["shower"],
-  lounge: ["rest"],
-  training_lounge: ["rest"],
-  bath_lounge: ["rest"],
-  library: [journal],
-  games: ["chess"],
+  lounge: ["rest", "seat"],
+  training_lounge: ["rest", "seat"],
+  bath_lounge: ["rest", "seat"],
+  library: [{ kind: "library", books: libraryBooks }],
+  games: ["chess", "seat"],
   gym: ["exercise"],
   dummy_room: ["training"],
   shooting_range: ["training"],
   pool: ["swimming"],
-  photo_studio: ["photography"],
-  aquapit: ["play_water"],
-  banquet: ["rehearse_dance"],
-  arcade: ["play_arcade_game"],
-  golden_games: ["play_house"],
+  photo_studio: ["photography", "seat"],
+  aquapit: ["play_water", "seat"],
+  banquet: ["rehearse_dance", "seat"],
+  arcade: ["play_arcade_game", "seat"],
+  golden_games: ["play_house", "seat"],
   deck: ["deck_walk"],
   garden_path: ["garden_walk"],
   greenhouse: ["garden_walk"],
-  cinema: ["movie"],
+  cinema: ["movie", "seat"],
+  aromatherapy: ["seat"],
+  sunset_music: ["seat"],
+  rehearsal: ["seat"],
+  bar: ["seat"],
+  medical_office: ["seat"],
+  seven_cities: ["seat"],
+  healthy_diner: ["seat"],
+  cafe: ["seat"],
+  teahouse: ["seat"],
+  pizzeria: ["seat"],
+  hair_salon: ["seat"],
+  cake_shop: ["seat"],
+  burger_shop: ["seat"],
+  styling_studio: ["seat"],
+  lungmen_diner: ["seat"],
 } satisfies Record<string, StaminaActivity[]>;
 
 export const rhodesIslandPlugin: PluginDef = definePlugin({
