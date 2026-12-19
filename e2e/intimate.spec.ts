@@ -97,7 +97,9 @@ test("adult consensual H cycle (5201/6001/6002) works end-to-end with refusal, s
 
   await selectPerson(page, "凯尔希");
   await choose(page, "邀请H");
-  assert.match(await page.getByRole("log").innerText(), /并非独处|旁人/);
+  const refuseText = await page.getByRole("log").innerText();
+  assert.match(refuseText, /并不领情|否决了这一提议/);
+  assert.doesNotMatch(refuseText, /\{[^}]+\}/);
   assert.equal(((await snapshotOf(page)).views["talk.intimate"] as { partner: string | null }).partner, null);
 
   // Meet Kal'tsit alone in private medical office (09:00-12:00)
@@ -128,7 +130,9 @@ test("adult consensual H cycle (5201/6001/6002) works end-to-end with refusal, s
   await page.locator(".er-choice:enabled").first().waitFor();
   assert.equal(await page.locator(".er-tail").getAttribute("data-rev"), String(revBefore + 1));
   assert.ok(await inviteBtn.isDisabled());
-  assert.match(await page.getByRole("log").innerText(), /属于我们|慢慢来/);
+  const inviteText = await page.getByRole("log").innerText();
+  assert.match(inviteText, /凯尔希/);
+  assert.doesNotMatch(inviteText, /\{[^}]+\}|属于我们|慢慢来/);
   assert.match(await page.getByRole("region", { name: "凯尔希状态" }).innerText(), /亲密中/);
 
   // Dismiss result -> 结束H replaces 邀请H in-place, and only ONE 等待五分钟 button exists
@@ -148,7 +152,9 @@ test("adult consensual H cycle (5201/6001/6002) works end-to-end with refusal, s
   const beforeWait = await dailyStatus(page);
   const favBeforeWait = (await favorabilityOf(page)).kaltsit ?? 0;
   await choose(page, "等待五分钟");
-  assert.match(await page.getByRole("log").innerText(), /放下防备|听你的节奏/);
+  const waitText = await page.getByRole("log").innerText();
+  assert.match(waitText, /凯尔希/);
+  assert.doesNotMatch(waitText, /\{[^}]+\}|放下防备|听你的节奏/);
   const afterWait1 = await dailyStatus(page);
   const favAfterWait1 = (await favorabilityOf(page)).kaltsit ?? 0;
   assert.equal(afterWait1.stamina.energy, beforeWait.stamina.energy - 1);
@@ -220,7 +226,7 @@ test("adult consensual H cycle (5201/6001/6002) works end-to-end with refusal, s
   assert.equal(await commands.getByRole("button", { name: "结束H", exact: true }).isEnabled(), true);
   await choose(page, "结束H");
   assert.equal(((await snapshotOf(page)).views["talk.intimate"] as { partner: string | null }).partner, null);
-  assert.match(await page.getByRole("log").innerText(), /今天就到这里|回到日常/);
+  assert.match(await page.getByRole("log").innerText(), /结束了和凯尔希的H|欲望均已消解|拥入怀中|告一段落/);
   assert.ok(await commands.getByRole("button", { name: "结束H", exact: true }).isDisabled());
   await dismissResult(page);
   assert.equal((await commandLabels(page)).includes("结束H"), false);
@@ -240,7 +246,7 @@ test("adult consensual H cycle (5201/6001/6002) works end-to-end with refusal, s
   await page.locator(".er-choice:enabled").first().waitFor();
   assert.equal(await page.locator(".er-tail").getAttribute("data-rev"), String(revBeforeEnd + 1));
   assert.ok(await endBtn.isDisabled());
-  assert.match(await page.getByRole("log").innerText(), /今天就到这里|回到日常/);
+  assert.match(await page.getByRole("log").innerText(), /结束了和凯尔希的H|欲望均已消解|拥入怀中|告一段落/);
   await dismissResult(page);
   assert.equal((await commandLabels(page)).includes("结束H"), false);
   assert.ok((await commandLabels(page)).includes("邀请H"));

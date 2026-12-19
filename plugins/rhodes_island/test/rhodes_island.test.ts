@@ -155,6 +155,11 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
     "talk.embrace",
     "talk.kiss",
     "talk.confession",
+    "talk.invite_h",
+    "talk.h_wait",
+    "talk.end_h",
+    "talk.end_h.tired",
+    "talk.end_h.privacy",
   ]);
   for (const entry of amiyaEntries) {
     assert.equal(entry.adultOnly ?? false, false, `Amiya entry ${entry.id} must not be adultOnly`);
@@ -274,6 +279,24 @@ test("rhodes_island loads original kojo banks with strict content boundaries and
   assert.equal(kaltsitLoverHand.action, "talk.hand_in_hand");
   assert.equal(kaltsitLoverHand.adultOnly, true);
   assert.ok(kaltsitLoverHand.premises.includes("love_ge_3"));
+  const kaltsitInvite = catalog.byId.get("kaltsit:27");
+  assert.ok(kaltsitInvite);
+  assert.equal(kaltsitInvite.action, "talk.invite_h");
+  assert.equal(kaltsitInvite.outcome, "accept");
+  assert.equal(kaltsitInvite.adultOnly, true);
+  assert.deepEqual(kaltsitInvite.premises, ["sys_0", "love_ge_1"]);
+  const kaltsitRefuse = catalog.byId.get("kaltsit:3");
+  assert.ok(kaltsitRefuse);
+  assert.equal(kaltsitRefuse.action, "talk.invite_h");
+  assert.equal(kaltsitRefuse.outcome, "refuse");
+  assert.deepEqual(kaltsitRefuse.premises, ["high_1", "sys_0", "love_0_or_le_2"]);
+  const kaltsitWait = catalog.byId.get("kaltsit:73");
+  assert.ok(kaltsitWait);
+  assert.equal(kaltsitWait.action, "talk.h_wait");
+  assert.equal(kaltsitWait.adultOnly, true);
+  for (const action of ["talk.invite_h", "talk.h_wait", "talk.end_h", "talk.end_h.tired", "talk.end_h.privacy"]) {
+    assert.ok((catalog.byAction.get(action)?.length ?? 0) > 0, `expected original kojo for ${action}`);
+  }
 });
 
 test("player-initiated follow, coffee, talk, and stroke never select sys_1 or invert titles", () => {

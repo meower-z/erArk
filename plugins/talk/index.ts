@@ -29,11 +29,12 @@ import {
   TURN_REACTIONS,
 } from "./dialogue.ts";
 import {
-  advanceHStep,
   decideHStay,
   endHAction,
   endHDuration,
+  endHWait,
   endInviteH,
+  H_LAST_EVENT,
   H_PARTNER,
   H_STAY_ACTION,
   handleGuardIntimate,
@@ -215,7 +216,7 @@ export const talkPlugin: PluginDef = definePlugin({
     contribute(EVENTS, "talk.h_guard", {
       scope: "global",
       priority: 1,
-      watch: [WATCH_CLOCK, WATCH_ACTIONS, H_PARTNER],
+      watch: [WATCH_CLOCK, WATCH_ACTIONS, H_PARTNER, H_LAST_EVENT],
       trigger: (v, assembly) => shouldGuardIntimate(v, assembly),
       handle(w, assembly) {
         handleGuardIntimate(w, assembly, intimateLinePicker(assembly));
@@ -246,8 +247,7 @@ export const talkPlugin: PluginDef = definePlugin({
     }),
     contribute(ACTIONS, H_WAIT_ACTION, {
       duration: (r, actor, args, assembly) => hWaitDuration(r, actor, args, assembly),
-      end: (w, _actor, activity, assembly) =>
-        advanceHStep(w, assembly, H_WAIT_ACTION, intimateLinePicker(assembly), activity.start),
+      end: (w, _actor, activity, assembly) => endHWait(w, activity, assembly, intimateLinePicker(assembly)),
     }),
     contribute(ACTIONS, END_H_ACTION, {
       duration: (r, actor, args, assembly) => endHDuration(r, actor, args, assembly),

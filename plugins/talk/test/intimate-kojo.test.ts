@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assemble, contribute, definePlugin } from "@erark/base";
 import { dayCyclePlugin } from "@erark/plugin-day-cycle";
-import { favorabilityPlugin } from "@erark/plugin-favorability";
+import { FAVORABILITY_VIEW, favorabilityPlugin } from "@erark/plugin-favorability";
 import { STAMINA_ROOMS, staminaPlugin } from "@erark/plugin-stamina";
-import { CHARACTERS, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
-import { createSession, INSTRUCTIONS, type Session } from "@erark/session";
+import { CHARACTERS, locationOf, PLAYER_START, ROOMS, worldPlugin } from "@erark/plugin-world";
+import { createSession, DECIDE_NPC, INSTRUCTIONS, type Session } from "@erark/session";
 import {
   CONFESSION_ACTION,
   chooseKojo,
@@ -15,6 +15,7 @@ import {
   GIVE_GIFT_ACTION,
   H_WAIT_ACTION,
   HAND_IN_HAND_ACTION,
+  hWaitChoiceId,
   INTIMATE_VIEW,
   INVITE_H_ACTION,
   type IntimateView,
@@ -22,6 +23,7 @@ import {
   isIntimateAction,
   KISS_ACTION,
   KOJO_BANKS,
+  KOJO_ROOM_TAGS,
   type KojoEntry,
   RELATION_PROFILES,
   RELATION_ROOMS,
@@ -253,4 +255,101 @@ test("chooseKojo blocks adultOnly H kojo when player is not explicitly adult or 
 
   createSession({ assembly: assemble([worldPlugin, talkPlugin, minorTargetFixture]) });
   assert.equal(pickedForMinor, undefined);
+});
+
+test("coincident arrival on invite_h refuses without favorability gain and renders HInterruptCharaName on privacy end", () => {
+  let guestGoal: "hall" | "private_room" = "hall";
+  const entries: readonly KojoEntry[] = [
+    {
+      id: "co.invite.accept",
+      action: INVITE_H_ACTION,
+      outcome: "accept",
+      requiresTarget: true,
+      adultOnly: true,
+      premises: ["high_1", "sys_0", "place_10", "place_covert", "place_furniture_3"],
+      template: "{Name}邀请{TargetName}在{SceneName}共处。",
+    },
+    {
+      id: "co.invite.refuse",
+      action: INVITE_H_ACTION,
+      outcome: "refuse",
+      requiresTarget: true,
+      adultOnly: true,
+      premises: ["high_1"],
+      template: "{TargetName}婉拒了{Name}的邀请。",
+    },
+    {
+      id: "co.end.privacy",
+      action: `${END_H_ACTION}.privacy`,
+      outcome: "accept",
+      requiresTarget: true,
+      adultOnly: true,
+      premises: ["high_1"],
+      template: "{Name}和{TargetName}被{HInterruptCharaName}的闯入打断了。",
+    },
+  ];
+  const fixture = definePlugin({
+    id: "coincident_fixture",
+    requires: [worldPlugin],
+    contributions: [
+      contribute(ROOMS, "co.private", { id: "private_room", name: "私密室", exits: [["hall", 5]] }),
+      contribute(ROOMS, "co.hall", { id: "hall", name: "大厅", exits: [["private_room", 5]] }),
+      contribute(PLAYER_START, "co.player", { name: "博士", startRoom: "private_room" }),
+      contribute(RELATION_ROOMS, "co.room.private", { roomId: "private_room", privacy: "private" }),
+      contribute(RELATION_ROOMS, "co.room.hall", { roomId: "hall", privacy: "public" }),
+      contribute(KOJO_ROOM_TAGS, "co.tags.private", {
+        roomId: "private_room",
+        tags: ["place_covert", "place_furniture_3"],
+      }),
+      contribute(CHARACTERS, "co.adult", { id: "adult", name: "成年恋人", startRoom: "private_room" }),
+      contribute(CHARACTERS, "co.guest", { id: "guest", name: "阿米娅", startRoom: "hall" }),
+      contribute(RELATION_PROFILES, "co.profile.player", {
+        characterId: "player",
+        adult: true,
+        romanceEligible: true,
+      }),
+      contribute(RELATION_PROFILES, "co.profile.adult", {
+        characterId: "adult",
+        adult: true,
+        romanceEligible: true,
+      }),
+      contribute(KOJO_BANKS, "co.bank", { id: "co.bank", entries }),
+      contribute(DECIDE_NPC, "co.guest_move", (r, actor) =>
+        actor === "guest" && locationOf(r, actor) !== guestGoal
+          ? { action: "world.move", args: { to: guestGoal } }
+          : null,
+      ),
+    ],
+  });
+
+  const session = createSession({
+    assembly: assemble([worldPlugin, fixture, favorabilityPlugin, talkPlugin]),
+  });
+  becomeLover(session);
+  const favBefore = (session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult ?? 0;
+
+  // Guest moves into private_room (5 min) finishing at the exact same tick as invite_h (5 min)
+  guestGoal = "private_room";
+  const coincident = act(session, inviteHChoiceId("adult"));
+  assert.deepEqual(session.snapshot.views[INTIMATE_VIEW.id], { partner: null, roomId: null, steps: 0 });
+  assert.equal((session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult, favBefore);
+  assert.match(JSON.stringify(coincident.frame.packets), /旁人/);
+  assert.equal(storyTexts(coincident).join("\n"), "成年恋人婉拒了博士的邀请。");
+
+  // Once guest leaves, invite_h accepts with place_10 + place_covert + place_furniture_3 and grants +1 fav
+  guestGoal = "hall";
+  act(session, `${TALK_ACTION}.adult`);
+  const favAfterTalk = (session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult ?? 0;
+  const accepted = act(session, inviteHChoiceId("adult"));
+  assert.deepEqual(session.snapshot.views[INTIMATE_VIEW.id], { partner: "adult", roomId: "private_room", steps: 0 });
+  assert.equal((session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult, favAfterTalk + 1);
+  assert.equal(storyTexts(accepted).join("\n"), "博士邀请成年恋人在私密室共处。");
+
+  // Guest arrives on the same tick as standalone talk.h_wait -> privacy end renders {HInterruptCharaName} without fav
+  guestGoal = "private_room";
+  const interrupted = act(session, hWaitChoiceId("adult"));
+  assert.deepEqual(session.snapshot.views[INTIMATE_VIEW.id], { partner: null, roomId: null, steps: 0 });
+  assert.equal((session.snapshot.views[FAVORABILITY_VIEW.id] as Record<string, number>).adult, favAfterTalk + 1);
+  assert.equal(storyTexts(interrupted).join("\n"), "博士和成年恋人被阿米娅的闯入打断了。");
+  session.verifyIndexes();
 });

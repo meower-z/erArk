@@ -50,6 +50,8 @@ import {
 export const H_STAY_ACTION = "talk.h_stay";
 
 type IntimateEvent = { readonly clock: number; readonly source: string; readonly target: EntityId } & (
+  | { readonly kind: "pending_invite"; readonly start: number }
+  | { readonly kind: "pending_wait"; readonly start: number }
   | { readonly kind: "accept"; readonly lineId: string }
   | { readonly kind: "refuse"; readonly reason: IntimateRefuseReason; readonly lineId: string }
   | { readonly kind: "interrupted" }
@@ -61,7 +63,7 @@ export const H_PARTNER = globalField<string>("talk.h_partner", "");
 const H_ROOM = globalField<string>("talk.h_room", "");
 const H_STEPS = globalField<number>("talk.h_steps", 0);
 const H_LAST_TICK = globalField<number>("talk.h_last_tick", -1);
-const H_LAST_EVENT = globalField<IntimateEvent | null>("talk.h_last_event", null);
+export const H_LAST_EVENT = globalField<IntimateEvent | null>("talk.h_last_event", null);
 const H_FAV_DAY = entityField<number>("talk.h_fav_day", 0);
 const H_FAV_COUNT = entityField<number>("talk.h_fav_count", 0);
 
@@ -238,18 +240,22 @@ export function inviteHDuration(r: ReadView, actor: EntityId, args: Json, assemb
   return H_MINUTES;
 }
 
-export function endInviteH(w: WriteHandle, activity: Activity, assembly: Assembly, pickLine: LinePicker): void {
-  const target = targetFromArgs(activity.args);
-  if (typeof target !== "string") return;
-  if (!stayedWithPlayer(w, target, activity.start)) {
+function settleInviteH(
+  w: WriteHandle,
+  target: EntityId,
+  start: number,
+  assembly: Assembly,
+  pickLine: LinePicker,
+): void {
+  if (!stayedWithPlayer(w, target, start)) {
     w.setGlobal(H_LAST_EVENT, { clock: w.clock, source: INVITE_H_ACTION, target, kind: "interrupted" });
     return;
   }
   const refused = refuseReasonForInvite(w, assembly, target);
   if (refused !== null) {
     const lineId =
-      pickLine(w, target, `${INVITE_H_ACTION}.${refused}`, "refuse", activity.start) ||
-      pickLine(w, target, INVITE_H_ACTION, "refuse", activity.start);
+      pickLine(w, target, `${INVITE_H_ACTION}.${refused}`, "refuse", start) ||
+      pickLine(w, target, INVITE_H_ACTION, "refuse", start);
     w.setGlobal(H_LAST_EVENT, {
       clock: w.clock,
       source: INVITE_H_ACTION,
@@ -267,11 +273,43 @@ export function endInviteH(w: WriteHandle, activity: Activity, assembly: Assembl
   grantHBonus(w, assembly, target);
   if (w.getEntity(MOOD, target) === "calm") w.setEntity(MOOD, target, "good");
   if (w.actionOf(target) !== undefined) w.interrupt(target);
-  const lineId = pickLine(w, target, INVITE_H_ACTION, "accept", activity.start);
+  const lineId = pickLine(w, target, INVITE_H_ACTION, "accept", start);
   w.setGlobal(H_LAST_EVENT, { clock: w.clock, source: INVITE_H_ACTION, target, kind: "accept", lineId });
 }
 
-export function advanceHStep(
+export function endInviteH(w: WriteHandle, activity: Activity, assembly: Assembly, pickLine: LinePicker): void {
+  const target = targetFromArgs(activity.args);
+  if (typeof target !== "string") return;
+  if (!allDueNpcsSettled(w)) {
+    w.setGlobal(H_LAST_EVENT, {
+      clock: w.clock,
+      source: INVITE_H_ACTION,
+      target,
+      kind: "pending_invite",
+      start: activity.start,
+    });
+    return;
+  }
+  settleInviteH(w, target, activity.start, assembly, pickLine);
+}
+
+export function endHWait(w: WriteHandle, activity: Activity, assembly: Assembly, pickLine: LinePicker): void {
+  const partner = w.getGlobal(H_PARTNER);
+  if (!partner) return;
+  if (!allDueNpcsSettled(w)) {
+    w.setGlobal(H_LAST_EVENT, {
+      clock: w.clock,
+      source: H_WAIT_ACTION,
+      target: partner,
+      kind: "pending_wait",
+      start: activity.start,
+    });
+    return;
+  }
+  advanceHStep(w, assembly, H_WAIT_ACTION, pickLine, activity.start);
+}
+
+function advanceHStep(
   w: WriteHandle,
   assembly: Assembly,
   sourceAction: string,
@@ -334,6 +372,14 @@ export function decideHStay(r: ReadView, actor: EntityId, assembly: Assembly): A
 }
 
 export function shouldGuardIntimate(v: TriggerView, assembly: Assembly): boolean {
+  const lastEvent = v.getGlobal(H_LAST_EVENT);
+  if (
+    (lastEvent?.kind === "pending_invite" || lastEvent?.kind === "pending_wait") &&
+    v.actionOf(v.playerId) === undefined &&
+    allDueNpcsSettled(v)
+  ) {
+    return true;
+  }
   const partner = v.getGlobal(H_PARTNER);
   if (!partner) return false;
   const playerAction = v.actionOf(v.playerId);
@@ -344,6 +390,19 @@ export function shouldGuardIntimate(v: TriggerView, assembly: Assembly): boolean
 }
 
 export function handleGuardIntimate(w: WriteHandle, assembly: Assembly, pickLine: LinePicker): void {
+  const lastEvent = w.getGlobal(H_LAST_EVENT);
+  if (lastEvent?.kind === "pending_invite") {
+    if (w.actionOf(w.playerId) === undefined && allDueNpcsSettled(w)) {
+      settleInviteH(w, lastEvent.target, lastEvent.start, assembly, pickLine);
+    }
+    return;
+  }
+  if (lastEvent?.kind === "pending_wait") {
+    if (w.actionOf(w.playerId) === undefined && allDueNpcsSettled(w)) {
+      advanceHStep(w, assembly, H_WAIT_ACTION, pickLine, lastEvent.start);
+    }
+    return;
+  }
   const partner = w.getGlobal(H_PARTNER);
   if (!partner) return;
   const playerAction = w.actionOf(w.playerId);

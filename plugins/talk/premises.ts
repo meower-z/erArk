@@ -254,6 +254,8 @@ function evaluateSinglePremise(token: string, ctx: PremiseContext): boolean {
       return ctx.target === undefined;
     case "sys_4":
       return ctx.perspective === "npc" && ctx.target !== undefined;
+    case "place_10":
+      return npcsInRoom(ctx.view, ctx.room).length === 1;
     case "place_11":
       return npcsInRoom(ctx.view, ctx.room).length >= 2;
     case "place_12":
@@ -264,7 +266,13 @@ function evaluateSinglePremise(token: string, ctx: PremiseContext): boolean {
       break;
   }
 
-  if (token.startsWith("in_") || token === "place_furniture_ge_1") {
+  if (
+    token.startsWith("in_") ||
+    token === "place_covert" ||
+    token === "place_furniture_ge_1" ||
+    token === "place_furniture_2" ||
+    token === "place_furniture_3"
+  ) {
     return roomTagsOf(ctx.assembly).get(ctx.room)?.has(token) ?? false;
   }
 
