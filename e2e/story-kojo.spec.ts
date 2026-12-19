@@ -285,3 +285,62 @@ test("quoted dialogue pages with its narration and retains the original paragrap
   const history = page.getByRole("dialog", { name: "行动记录" });
   assert.deepEqual(await history.locator(".er-round").last().locator(".er-story-body p").allTextContents(), lines);
 });
+
+test("small screens keep the face visible and page through each line and the summary once", async (t) => {
+  const page = await openGame(t);
+  await travel(page, "食堂", "生活娱乐区");
+  const lines = [
+    "博士放下手中的文件，语气温和地问道：“最近工作还适应吗？”",
+    "“博士早上好。我还好，就是很多事情还需要您多多指导，您不用担心我，我会努力尽快适应的。”阿米娅的声音很轻，带着一丝少女特有的软糯，她努力想表现得自信一些。",
+    "博士看着她略显局促的模样，微微一笑，起身走到桌前，轻轻地拍了拍桌子，示意她放松一些，然后继续和她进行简单的沟通，让阿米娅不要太紧张，慢慢适应就好。",
+  ];
+  const story = lines.map((text) => ({ kind: "text", text }));
+  await page.route("**/rpc", async (route) => {
+    const response = await route.fetch();
+    const frame = (await response.json()) as Frame;
+    const packets = frame.packets.map((p) => (p.kind === "story" && p.story?.length ? { ...p, story } : p));
+    await route.fulfill({ response, json: { ...frame, packets } });
+  });
+  for (const viewport of [
+    { width: 568, height: 320 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await choose(page, "聊天");
+    const log = page.getByRole("log");
+    await log.waitFor();
+    const image = await page.locator(".er-person img").first().boundingBox();
+    const box = await page.locator(".er-result").boundingBox();
+    assert.ok(image && box && box.y >= image.y + image.height / 2);
+    let read = "";
+    let summaries = 0;
+    for (let i = 0; i < 20 && (await log.isVisible()); i++) {
+      const visible = await log.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const inside = (rect: DOMRect) => rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;
+        const summary = el.querySelector(".er-deltas");
+        const range = new Range();
+        let text = "";
+        for (const paragraph of el.querySelectorAll(".er-story-body p")) {
+          const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const value = node.textContent ?? "";
+            for (let index = 0; index < value.length; index++) {
+              range.setStart(node, index);
+              range.setEnd(node, index + 1);
+              if (inside(range.getBoundingClientRect())) text += value[index];
+            }
+          }
+        }
+        return { text, summary: summary && inside(summary.getBoundingClientRect()) };
+      });
+      assert.ok(visible.text || visible.summary);
+      read += visible.text;
+      if (visible.summary) summaries++;
+      await log.click();
+    }
+    assert.equal(read, lines.join(""));
+    assert.equal(summaries, 1);
+    assert.equal(await log.count(), 0);
+  }
+});
