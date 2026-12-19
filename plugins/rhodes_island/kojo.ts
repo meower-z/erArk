@@ -1,5 +1,6 @@
 import { contribute } from "@erark/base";
 import { DIALOGUES, type DialogueEntry, TALK_ACTION } from "@erark/plugin-talk";
+import { intimateContent } from "./intimate.ts";
 import { journal } from "./journal.ts";
 import { originalKojo } from "./original-kojo.ts";
 import { relationContent } from "./profiles.ts";
@@ -45,6 +46,7 @@ function readingLines(
 export const kojo = [
   ...originalKojo,
   ...relationContent,
+  ...intimateContent,
   line(
     "amiya",
     "talk.general.1",

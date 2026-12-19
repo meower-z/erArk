@@ -24,6 +24,7 @@ export function interpolateKojo(template: string, vars: KojoTemplateVars): strin
     PlayerNickName: vars.playerName,
     SceneName: vars.sceneName,
     SceneOneCharaName: vars.sceneOtherName ?? vars.targetName,
+    HInterruptCharaName: vars.sceneOtherName ?? vars.targetName,
     BookName: vars.bookName ?? "",
     FoodName: vars.foodName ?? "",
     MakeFoodTime: vars.makeFoodTime !== undefined ? String(vars.makeFoodTime) : "",

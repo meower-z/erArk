@@ -1,3 +1,5 @@
+import { defineView, type ViewKey } from "@erark/protocol";
+
 export const TALK_LABEL = "聊天";
 export const TALK_ACTION = "talk.talk";
 
@@ -27,6 +29,25 @@ export const KISS_LABEL = "亲吻";
 
 export const CONFESSION_ACTION = "talk.confession";
 export const CONFESSION_LABEL = "告白";
+
+export const INVITE_H_ACTION = "talk.invite_h";
+export const INVITE_H_LABEL = "邀请H";
+
+export const H_WAIT_ACTION = "talk.h_wait";
+export const H_WAIT_LABEL = "等待五分钟";
+
+export const END_H_ACTION = "talk.end_h";
+export const END_H_LABEL = "结束H";
+
+export const INTIMATE_STATUS = "亲密中";
+
+export type IntimateView = {
+  readonly partner: string | null;
+  readonly roomId: string | null;
+  readonly steps: number;
+};
+
+export const INTIMATE_VIEW: ViewKey<IntimateView> = defineView<IntimateView>("talk.intimate");
 
 export type MoodState = "good" | "calm" | "upset" | "angry";
 export type RelationshipStage = "colleague" | "close" | "affection" | "lover";
@@ -69,10 +90,32 @@ export function isAdultRelationAction(action: string): boolean {
   return ADULT_RELATION_ACTIONS.has(action);
 }
 
+export function isIntimateAction(action: string): boolean {
+  return (
+    action === INVITE_H_ACTION ||
+    action.startsWith(`${INVITE_H_ACTION}.`) ||
+    action === H_WAIT_ACTION ||
+    action === END_H_ACTION ||
+    action.startsWith(`${END_H_ACTION}.`)
+  );
+}
+
 export function talkChoiceId(id: string) {
   return `${TALK_ACTION}.${id}`;
 }
 
 export function relationChoiceId(action: RelationActionId, target: string) {
   return `${action}.${target}`;
+}
+
+export function inviteHChoiceId(target: string) {
+  return `${INVITE_H_ACTION}.${target}`;
+}
+
+export function hWaitChoiceId(target: string) {
+  return `${H_WAIT_ACTION}.${target}`;
+}
+
+export function endHChoiceId(target: string) {
+  return `${END_H_ACTION}.${target}`;
 }
